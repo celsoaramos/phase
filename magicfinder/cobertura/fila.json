@@ -1,7 +1,1078 @@
 {
  "sobre": "Fila da rotina de cobertura do motor (contrato: docs/squad/cobertura.md no magic). Ordem = prioridade: ja_joga (falta só o teste), depois as abertas por grupo de frase (grupos.json) e uso recente. Gerada por scripts/coverage-queue.mjs (magic). Sem números de decks/usuários de propósito.",
- "gerada_em": "2026-12-31T21:08:42.441Z",
+ "gerada_em": "2027-01-01T11:09:23.276Z",
  "cartas": [
+  {
+   "carta": "Lukamina, Bear Form",
+   "estado": "aberta",
+   "grupo": 1
+  },
+  {
+   "carta": "Lukamina, Crocodile Form",
+   "estado": "aberta",
+   "grupo": 1
+  },
+  {
+   "carta": "Lukamina, Hawk Form",
+   "estado": "aberta",
+   "grupo": 1
+  },
+  {
+   "carta": "Lukamina, Scorpion Form",
+   "estado": "aberta",
+   "grupo": 1
+  },
+  {
+   "carta": "Lukamina, Wolf Form",
+   "estado": "aberta",
+   "grupo": 1
+  },
+  {
+   "carta": "Bind to Secrecy",
+   "estado": "corrigida",
+   "grupo": 2,
+   "branch": "card/mf-cobertura-20270101-11",
+   "motivo": "\"It perpetually gains prismatic\": prismatic vira a concessão \"pode gastar mana como se fosse de qualquer cor para conjurar esta mágica\", instalada na carta e lida na conjuração a partir da mão e da pilha (CR 113.6e); a carta de {U} com prismatic sai com mana verde, a mesma carta sem prismatic não. Teste prismatic_*"
+  },
+  {
+   "carta": "The Bloodbile Swarm",
+   "estado": "bloqueada",
+   "grupo": 2,
+   "branch": "card/mf-cobertura-20270101-11",
+   "motivo": "\"exile it. It perpetually gains prismatic. You may cast it…\": o \"it\" só é nomeado pelo evento do gatilho e não está provado que acompanhe a carta ao exílio; o braço do prismatic recusa esse antecedente para não instalar a concessão na carta errada"
+  },
+  {
+   "carta": "Vesuvan Mist",
+   "estado": "bloqueada",
+   "grupo": 2,
+   "branch": "card/mf-cobertura-20270101-11",
+   "motivo": "\"If this spell was kicked, conjure a duplicate of that card into your hand. It perpetually gains prismatic.\": o \"it\" depois do conjure guardado por \"if\" não se liga à cópia conjurada (a ligação ao objeto criado se perde na condição); prismatic em si já é lido desde a cobertura 01/01 11h"
+  },
+  {
+   "carta": "Warzone Duplicator",
+   "estado": "bloqueada",
+   "grupo": 2,
+   "branch": "card/mf-cobertura-20270101-11",
+   "motivo": "\"If that creature wasn't a token, conjure a duplicate of it into your hand. It perpetually gains prismatic.\": o \"it\" depois do conjure guardado por \"if\" não se liga à cópia conjurada; prismatic em si já é lido desde a cobertura 01/01 11h"
+  },
+  {
+   "carta": "Clone Crafter",
+   "estado": "aberta",
+   "grupo": 3
+  },
+  {
+   "carta": "Lae'zel, Illithid Thrall",
+   "estado": "aberta",
+   "grupo": 3
+  },
+  {
+   "carta": "Chronicler of Worship",
+   "estado": "aberta",
+   "grupo": 4
+  },
+  {
+   "carta": "Thought Rattle",
+   "estado": "aberta",
+   "grupo": 4
+  },
+  {
+   "carta": "Brokers' Safeguard",
+   "estado": "aberta",
+   "grupo": 5
+  },
+  {
+   "carta": "Spara's Bodyguard",
+   "estado": "aberta",
+   "grupo": 5
+  },
+  {
+   "carta": "Richlau, Headmaster",
+   "estado": "aberta",
+   "grupo": 6
+  },
+  {
+   "carta": "Undersimplify",
+   "estado": "aberta",
+   "grupo": 6
+  },
+  {
+   "carta": "Kamachal, Ship's Mascot",
+   "estado": "aberta",
+   "grupo": 7
+  },
+  {
+   "carta": "Quintorius, Fate Splitter",
+   "estado": "aberta",
+   "grupo": 7
+  },
+  {
+   "carta": "Shellfish Scholar",
+   "estado": "aberta",
+   "grupo": 7
+  },
+  {
+   "carta": "Tomakul Phoenix",
+   "estado": "aberta",
+   "grupo": 7
+  },
+  {
+   "carta": "Chittering Illuminator",
+   "estado": "aberta",
+   "grupo": 8
+  },
+  {
+   "carta": "Mine Security",
+   "estado": "aberta",
+   "grupo": 8
+  },
+  {
+   "carta": "Sanguine Soothsayer",
+   "estado": "aberta",
+   "grupo": 8
+  },
+  {
+   "carta": "Tan Jolom, the Worldwalker",
+   "estado": "aberta",
+   "grupo": 9
+  },
+  {
+   "carta": "Tezzeret's Reckoning",
+   "estado": "aberta",
+   "grupo": 9
+  },
+  {
+   "carta": "Captivating Crossroads",
+   "estado": "aberta",
+   "grupo": 10
+  },
+  {
+   "carta": "Liara of the Flaming Fist",
+   "estado": "aberta",
+   "grupo": 10
+  },
+  {
+   "carta": "Celestial Vault",
+   "estado": "aberta",
+   "grupo": 11
+  },
+  {
+   "carta": "Wilson, Majestic Bear",
+   "estado": "corrigida",
+   "grupo": 12,
+   "branch": "card/mf-cobertura-20270101-11",
+   "motivo": "\"perpetually gets +1/+1 and gains reach, trample, and ward {2}\": o complemento de palavras-chave aceita lista que termina em palavra-chave com parâmetro (ward {N}); o alvo ganha +1/+1, alcance, atropelar e salvaguarda {2} e mantém na mão, a outra criatura não. Teste wilson_*"
+  },
+  {
+   "carta": "Heir to Dragonfire",
+   "estado": "aberta",
+   "grupo": 13
+  },
+  {
+   "carta": "Volatile Orbit",
+   "estado": "aberta",
+   "grupo": 14
+  },
+  {
+   "carta": "Darigaaz's Whelp",
+   "estado": "aberta",
+   "grupo": 15
+  },
+  {
+   "carta": "Leaf-Leap Guide",
+   "estado": "aberta",
+   "grupo": 16
+  },
+  {
+   "carta": "Improvising Aerialist",
+   "estado": "aberta",
+   "grupo": 17
+  },
+  {
+   "carta": "Hurkyl's Prodigy",
+   "estado": "aberta",
+   "grupo": 18
+  },
+  {
+   "carta": "Mothrider Cavalry",
+   "estado": "aberta",
+   "grupo": 19
+  },
+  {
+   "carta": "Harrowing Swarm",
+   "estado": "aberta",
+   "grupo": 20
+  },
+  {
+   "carta": "Lupine Harbingers",
+   "estado": "aberta",
+   "grupo": 21
+  },
+  {
+   "carta": "Plunderer's Prize",
+   "estado": "aberta",
+   "grupo": 22
+  },
+  {
+   "carta": "Craving of Yeenoghu",
+   "estado": "aberta",
+   "grupo": 23
+  },
+  {
+   "carta": "Gale, Storm Conduit",
+   "estado": "aberta",
+   "grupo": 24
+  },
+  {
+   "carta": "Priest of Possibility",
+   "estado": "aberta",
+   "grupo": 25
+  },
+  {
+   "carta": "Wyll of the Fey Pact",
+   "estado": "corrigida",
+   "grupo": 26,
+   "branch": "card/mf-cobertura-20270101-11",
+   "motivo": "\"Wyll perpetually gets +3/+3 and gains trample\": o sujeito próprio (~) passa a ler o complemento de palavras-chave; ganha +3/+3 e atropelar e mantém de volta na mão, a outra criatura não. Teste wyll_*"
+  },
+  {
+   "carta": "Resourceful Collector",
+   "estado": "aberta",
+   "grupo": 27
+  },
+  {
+   "carta": "Gilded Ambusher",
+   "estado": "aberta",
+   "grupo": 28
+  },
+  {
+   "carta": "Foundry Beetle",
+   "estado": "aberta",
+   "grupo": 29
+  },
+  {
+   "carta": "Golden Sidekick",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Fuel Tank Feaster",
+   "estado": "aberta",
+   "grupo": 31
+  },
+  {
+   "carta": "Alora, Cheerful Thief",
+   "estado": "aberta",
+   "grupo": 32
+  },
+  {
+   "carta": "Second Little Pig",
+   "estado": "aberta",
+   "grupo": 33
+  },
+  {
+   "carta": "Hollowhenge Wrangler",
+   "estado": "aberta",
+   "grupo": 34
+  },
+  {
+   "carta": "Echogoyfs",
+   "estado": "aberta",
+   "grupo": 35
+  },
+  {
+   "carta": "Runaway Growth",
+   "estado": "aberta",
+   "grupo": 36
+  },
+  {
+   "carta": "Summitfest Closing Ceremony",
+   "estado": "aberta",
+   "grupo": 37
+  },
+  {
+   "carta": "Unbreakable Remnant",
+   "estado": "aberta",
+   "grupo": 38
+  },
+  {
+   "carta": "Network Marauder",
+   "estado": "aberta",
+   "grupo": 39
+  },
+  {
+   "carta": "Predatory Sludge",
+   "estado": "aberta",
+   "grupo": 40
+  },
+  {
+   "carta": "Protean War Engine",
+   "estado": "aberta",
+   "grupo": 41
+  },
+  {
+   "carta": "The Mystical Archive",
+   "estado": "aberta",
+   "grupo": 42
+  },
+  {
+   "carta": "Banescale Serpent",
+   "estado": "aberta",
+   "grupo": 43
+  },
+  {
+   "carta": "Favored Enemy",
+   "estado": "aberta",
+   "grupo": 44
+  },
+  {
+   "carta": "Opulent Clomper",
+   "estado": "aberta",
+   "grupo": 45
+  },
+  {
+   "carta": "Aquatic Subtlety",
+   "estado": "aberta",
+   "grupo": 46
+  },
+  {
+   "carta": "Absorb Energy",
+   "estado": "aberta",
+   "grupo": 47
+  },
+  {
+   "carta": "Awestruck Cygnet",
+   "estado": "aberta",
+   "grupo": 48
+  },
+  {
+   "carta": "Break Expectations",
+   "estado": "aberta",
+   "grupo": 49
+  },
+  {
+   "carta": "Phantasmal Extraction",
+   "estado": "aberta",
+   "grupo": 50
+  },
+  {
+   "carta": "Grizzled Huntmaster",
+   "estado": "aberta",
+   "grupo": 51
+  },
+  {
+   "carta": "Racketeer Boss",
+   "estado": "aberta",
+   "grupo": 52
+  },
+  {
+   "carta": "Dragonweave Tapestry",
+   "estado": "aberta",
+   "grupo": 53
+  },
+  {
+   "carta": "Brazen Boarding",
+   "estado": "aberta",
+   "grupo": 54
+  },
+  {
+   "carta": "Tajic, Legion's Valor",
+   "estado": "aberta",
+   "grupo": 55
+  },
+  {
+   "carta": "Undercity Plunder",
+   "estado": "aberta",
+   "grupo": 56
+  },
+  {
+   "carta": "Ulder Ravengard, Marshal",
+   "estado": "aberta",
+   "grupo": 57
+  },
+  {
+   "carta": "Fallaji Antiquarian",
+   "estado": "aberta",
+   "grupo": 58
+  },
+  {
+   "carta": "Flames of Moradin",
+   "estado": "aberta",
+   "grupo": 59
+  },
+  {
+   "carta": "Juggle the Performance",
+   "estado": "aberta",
+   "grupo": 60
+  },
+  {
+   "carta": "Snowborn Simulacra",
+   "estado": "aberta",
+   "grupo": 61
+  },
+  {
+   "carta": "Viconia, Disciple of Arcana",
+   "estado": "aberta",
+   "grupo": 62
+  },
+  {
+   "carta": "Sinister Reflections",
+   "estado": "aberta",
+   "grupo": 63
+  },
+  {
+   "carta": "Vona de Iedo, the Antifex",
+   "estado": "aberta",
+   "grupo": 64
+  },
+  {
+   "carta": "Vodalian Tide Mage",
+   "estado": "aberta",
+   "grupo": 65
+  },
+  {
+   "carta": "Soul Servitude",
+   "estado": "aberta",
+   "grupo": 66
+  },
+  {
+   "carta": "Agent of Raffine",
+   "estado": "aberta",
+   "grupo": 67
+  },
+  {
+   "carta": "Darigaaz, Shivan Champion",
+   "estado": "aberta",
+   "grupo": 68
+  },
+  {
+   "carta": "Urza's Construction Drone",
+   "estado": "aberta",
+   "grupo": 69
+  },
+  {
+   "carta": "Nylea's Oracle",
+   "estado": "aberta",
+   "grupo": 70
+  },
+  {
+   "carta": "Colossal Chorus",
+   "estado": "aberta",
+   "grupo": 71
+  },
+  {
+   "carta": "Gyox, Brutal Carnivora",
+   "estado": "aberta",
+   "grupo": 72
+  },
+  {
+   "carta": "Sarevok, Deadly Usurper",
+   "estado": "aberta",
+   "grupo": 73
+  },
+  {
+   "carta": "Juggernaut Peddler",
+   "estado": "aberta",
+   "grupo": 74
+  },
+  {
+   "carta": "Spellchain Scatter",
+   "estado": "aberta",
+   "grupo": 75
+  },
+  {
+   "carta": "Perilous Iteration",
+   "estado": "aberta",
+   "grupo": 76
+  },
+  {
+   "carta": "Enter the Eternities",
+   "estado": "aberta",
+   "grupo": 77
+  },
+  {
+   "carta": "Jon Irenicus, the Exile",
+   "estado": "aberta",
+   "grupo": 78
+  },
+  {
+   "carta": "Loose in the Park",
+   "estado": "aberta",
+   "grupo": 79
+  },
+  {
+   "carta": "Painful Bond",
+   "estado": "aberta",
+   "grupo": 80
+  },
+  {
+   "carta": "Thunderbond Vanguard",
+   "estado": "aberta",
+   "grupo": 81
+  },
+  {
+   "carta": "Arek, False Goldwarden",
+   "estado": "aberta",
+   "grupo": 82
+  },
+  {
+   "carta": "Mycoid Resurrection",
+   "estado": "aberta",
+   "grupo": 83
+  },
+  {
+   "carta": "Flourishing Forces",
+   "estado": "aberta",
+   "grupo": 84
+  },
+  {
+   "carta": "Unexpected Allies",
+   "estado": "aberta",
+   "grupo": 85
+  },
+  {
+   "carta": "Highway Reaver",
+   "estado": "aberta",
+   "grupo": 86
+  },
+  {
+   "carta": "Mangled Soulrager",
+   "estado": "aberta",
+   "grupo": 87
+  },
+  {
+   "carta": "Merfolk Tunnel-Guide",
+   "estado": "aberta",
+   "grupo": 88
+  },
+  {
+   "carta": "Archival Whorl",
+   "estado": "aberta",
+   "grupo": 89
+  },
+  {
+   "carta": "Phyresis Roach",
+   "estado": "aberta",
+   "grupo": 90
+  },
+  {
+   "carta": "Frenzied Geistblaster",
+   "estado": "aberta",
+   "grupo": 91
+  },
+  {
+   "carta": "Wickerwing Effigy",
+   "estado": "aberta",
+   "grupo": 92
+  },
+  {
+   "carta": "Herald's Reveille",
+   "estado": "aberta",
+   "grupo": 93
+  },
+  {
+   "carta": "Snarlfang Vermin",
+   "estado": "aberta",
+   "grupo": 94
+  },
+  {
+   "carta": "Swine Rebellion",
+   "estado": "aberta",
+   "grupo": 95
+  },
+  {
+   "carta": "Remnants of Beleren",
+   "estado": "aberta",
+   "grupo": 97
+  },
+  {
+   "carta": "Val, Marooned Surveyor",
+   "estado": "aberta",
+   "grupo": 98
+  },
+  {
+   "carta": "Angel of Eternal Dawn",
+   "estado": "aberta",
+   "grupo": 99
+  },
+  {
+   "carta": "Hinterland Chef",
+   "estado": "aberta",
+   "grupo": 100
+  },
+  {
+   "carta": "Woodland Investigation",
+   "estado": "aberta",
+   "grupo": 101
+  },
+  {
+   "carta": "Veko, Death's Doorkeeper",
+   "estado": "aberta",
+   "grupo": 102
+  },
+  {
+   "carta": "Kavaron Consumed",
+   "estado": "aberta",
+   "grupo": 103
+  },
+  {
+   "carta": "Thought Partition",
+   "estado": "aberta",
+   "grupo": 104
+  },
+  {
+   "carta": "Melt Through",
+   "estado": "aberta",
+   "grupo": 105
+  },
+  {
+   "carta": "Prophet of the Planeswalker",
+   "estado": "aberta",
+   "grupo": 106
+  },
+  {
+   "carta": "Pass the Torch",
+   "estado": "aberta",
+   "grupo": 107
+  },
+  {
+   "carta": "Riveteers Provocateur",
+   "estado": "aberta",
+   "grupo": 108
+  },
+  {
+   "carta": "Spelldrain Assassin",
+   "estado": "aberta",
+   "grupo": 109
+  },
+  {
+   "carta": "Sworn to the Legion",
+   "estado": "aberta",
+   "grupo": 110
+  },
+  {
+   "carta": "Kemba's Outfitter",
+   "estado": "aberta",
+   "grupo": 111
+  },
+  {
+   "carta": "Traumatic Prank",
+   "estado": "aberta",
+   "grupo": 112
+  },
+  {
+   "carta": "Sibsig's Artisan",
+   "estado": "aberta",
+   "grupo": 113
+  },
+  {
+   "carta": "Garruk, Wrath of the Wilds",
+   "estado": "aberta",
+   "grupo": 114
+  },
+  {
+   "carta": "Mace of Disruption",
+   "estado": "aberta",
+   "grupo": 115
+  },
+  {
+   "carta": "Better Offer",
+   "estado": "aberta",
+   "grupo": 116
+  },
+  {
+   "carta": "Inspiring Easel",
+   "estado": "aberta",
+   "grupo": 117
+  },
+  {
+   "carta": "Runeblade Raiser",
+   "estado": "aberta",
+   "grupo": 118
+  },
+  {
+   "carta": "Forgefire Automaton",
+   "estado": "aberta",
+   "grupo": 119
+  },
+  {
+   "carta": "Thendar, the Overminer",
+   "estado": "aberta",
+   "grupo": 120
+  },
+  {
+   "carta": "Obscura Polymorphist",
+   "estado": "aberta",
+   "grupo": 121
+  },
+  {
+   "carta": "Bank Job",
+   "estado": "aberta",
+   "grupo": 122
+  },
+  {
+   "carta": "Welcome the Darkness",
+   "estado": "aberta",
+   "grupo": 123
+  },
+  {
+   "carta": "Quicksilver Servitor",
+   "estado": "aberta",
+   "grupo": 125
+  },
+  {
+   "carta": "Conductive Current",
+   "estado": "aberta",
+   "grupo": 127
+  },
+  {
+   "carta": "Syr Joshua and Syr Saxon",
+   "estado": "aberta",
+   "grupo": 128
+  },
+  {
+   "carta": "Arming Gala",
+   "estado": "aberta",
+   "grupo": 129
+  },
+  {
+   "carta": "Glimmer Hoarder",
+   "estado": "aberta",
+   "grupo": 130
+  },
+  {
+   "carta": "Mischievous Lookout",
+   "estado": "aberta",
+   "grupo": 131
+  },
+  {
+   "carta": "Grenzo, Crooked Jailer",
+   "estado": "aberta",
+   "grupo": 132
+  },
+  {
+   "carta": "Stalwart Speartail",
+   "estado": "aberta",
+   "grupo": 134
+  },
+  {
+   "carta": "Lae'zel, Primal Warrior",
+   "estado": "aberta",
+   "grupo": 135
+  },
+  {
+   "carta": "Coalition Construct",
+   "estado": "aberta",
+   "grupo": 136
+  },
+  {
+   "carta": "Mephidross Slime",
+   "estado": "aberta",
+   "grupo": 137
+  },
+  {
+   "carta": "High Fae Prankster",
+   "estado": "aberta",
+   "grupo": 138
+  },
+  {
+   "carta": "Water Weird",
+   "estado": "aberta",
+   "grupo": 139
+  },
+  {
+   "carta": "Karlach, Raging Tiefling",
+   "estado": "aberta",
+   "grupo": 140
+  },
+  {
+   "carta": "Pampered Loamfrill",
+   "estado": "aberta",
+   "grupo": 141
+  },
+  {
+   "carta": "Skywriter Djinn",
+   "estado": "aberta",
+   "grupo": 142
+  },
+  {
+   "carta": "Nashi, Illusion Gadgeteer",
+   "estado": "aberta",
+   "grupo": 143
+  },
+  {
+   "carta": "Discover the Formula",
+   "estado": "aberta",
+   "grupo": 144
+  },
+  {
+   "carta": "Vhal, Scholar of Creation",
+   "estado": "aberta",
+   "grupo": 145
+  },
+  {
+   "carta": "Shadowheart, Sharran Cleric",
+   "estado": "aberta",
+   "grupo": 146
+  },
+  {
+   "carta": "Imoen, Trickster Friend",
+   "estado": "aberta",
+   "grupo": 147
+  },
+  {
+   "carta": "Distracted Botanist",
+   "estado": "aberta",
+   "grupo": 149
+  },
+  {
+   "carta": "Wildgrove Summoner",
+   "estado": "aberta",
+   "grupo": 150
+  },
+  {
+   "carta": "Rope Line Attendant",
+   "estado": "aberta",
+   "grupo": 151
+  },
+  {
+   "carta": "Seething Skitter-Priest",
+   "estado": "aberta",
+   "grupo": 152
+  },
+  {
+   "carta": "Antique Collector",
+   "estado": "aberta",
+   "grupo": 153
+  },
+  {
+   "carta": "Mardu Thunderkite",
+   "estado": "aberta",
+   "grupo": 154
+  },
+  {
+   "carta": "Legion of Clay",
+   "estado": "aberta",
+   "grupo": 155
+  },
+  {
+   "carta": "Razor Demon",
+   "estado": "aberta",
+   "grupo": 156
+  },
+  {
+   "carta": "Sewer Plague",
+   "estado": "aberta",
+   "grupo": 157
+  },
+  {
+   "carta": "Smogbelcher Chariot",
+   "estado": "aberta",
+   "grupo": 158
+  },
+  {
+   "carta": "Support Skyforge",
+   "estado": "aberta",
+   "grupo": 159
+  },
+  {
+   "carta": "Boareskyr Tollkeeper",
+   "estado": "aberta",
+   "grupo": 160
+  },
+  {
+   "carta": "Goblin Trapfinder",
+   "estado": "aberta",
+   "grupo": 161
+  },
+  {
+   "carta": "Cottontail Caretaker",
+   "estado": "aberta",
+   "grupo": 162
+  },
+  {
+   "carta": "Futurist Spellthief",
+   "estado": "bloqueada",
+   "grupo": 163,
+   "branch": "card/mf-cobertura-20270101-11",
+   "motivo": "\"conjure a duplicate of target spell into your hand. That card perpetually gains prismatic.\": \"that card\" se liga ao ALVO (a mágica original), não à cópia conjurada; falta ligar \"that card/that duplicate\" ao objeto criado"
+  },
+  {
+   "carta": "Ominous Traveler",
+   "estado": "aberta",
+   "grupo": 164
+  },
+  {
+   "carta": "Cogwork Progenitor",
+   "estado": "aberta",
+   "grupo": 165
+  },
+  {
+   "carta": "Scrutiny of the Guildpact",
+   "estado": "aberta",
+   "grupo": 166
+  },
+  {
+   "carta": "Mapping the Maze",
+   "estado": "aberta",
+   "grupo": 167
+  },
+  {
+   "carta": "Lurking Spinecrawler",
+   "estado": "aberta",
+   "grupo": 168
+  },
+  {
+   "carta": "Construction Arsonist",
+   "estado": "aberta",
+   "grupo": 169
+  },
+  {
+   "carta": "Guildpact Greenwalker",
+   "estado": "aberta",
+   "grupo": 170
+  },
+  {
+   "carta": "Grave Choice",
+   "estado": "bloqueada",
+   "grupo": 171,
+   "branch": "card/mf-cobertura-20270101-11",
+   "motivo": "\"conjure a duplicate of it into your hand. That duplicate perpetually gains prismatic.\": \"that duplicate\" se liga ao objeto-pai (a criatura sacrificada), não à cópia conjurada; falta ligar ao objeto criado"
+  },
+  {
+   "carta": "Boisterous Clique",
+   "estado": "aberta",
+   "grupo": 172
+  },
+  {
+   "carta": "Legion Reconsecrator",
+   "estado": "aberta",
+   "grupo": 173
+  },
+  {
+   "carta": "Viconia, Disciple of Rebirth",
+   "estado": "aberta",
+   "grupo": 174
+  },
+  {
+   "carta": "Viconia, Disciple of Blood",
+   "estado": "aberta",
+   "grupo": 175
+  },
+  {
+   "carta": "Viconia, Disciple of Violence",
+   "estado": "aberta",
+   "grupo": 176
+  },
+  {
+   "carta": "Viconia, Disciple of Strength",
+   "estado": "aberta",
+   "grupo": 177
+  },
+  {
+   "carta": "Stalwart Realmwarden",
+   "estado": "aberta",
+   "grupo": 178
+  },
+  {
+   "carta": "Vigorous Farming",
+   "estado": "aberta",
+   "grupo": 179
+  },
+  {
+   "carta": "Thorna and Twigtooth",
+   "estado": "aberta",
+   "grupo": 180
+  },
+  {
+   "carta": "Inquisitor Captain",
+   "estado": "aberta",
+   "grupo": 181
+  },
+  {
+   "carta": "Divine Purge",
+   "estado": "aberta",
+   "grupo": 182
+  },
+  {
+   "carta": "Chaos Balor",
+   "estado": "aberta",
+   "grupo": 183
+  },
+  {
+   "carta": "By Elspeth's Command",
+   "estado": "aberta",
+   "grupo": 184
+  },
+  {
+   "carta": "Adaptive Armorer",
+   "estado": "aberta",
+   "grupo": 185
+  },
+  {
+   "carta": "Masterpiece Vault",
+   "estado": "aberta",
+   "grupo": 186
+  },
+  {
+   "carta": "Goblin Crash Pilot",
+   "estado": "aberta",
+   "grupo": 187
+  },
+  {
+   "carta": "Goblin Morale Sergeant",
+   "estado": "aberta",
+   "grupo": 188
+  },
+  {
+   "carta": "Gutmorn, Pactbound Servant",
+   "estado": "aberta",
+   "grupo": 189
+  },
+  {
+   "carta": "Minthara of the Absolute",
+   "estado": "aberta",
+   "grupo": 191
+  },
+  {
+   "carta": "Thayan Evokers",
+   "estado": "aberta",
+   "grupo": 192
+  },
+  {
+   "carta": "Third Little Pig",
+   "estado": "aberta",
+   "grupo": 193
+  },
+  {
+   "carta": "Contagion Dispenser",
+   "estado": "aberta",
+   "grupo": 195
+  },
+  {
+   "carta": "Lurker in the Deep",
+   "estado": "aberta",
+   "grupo": 196
+  },
+  {
+   "carta": "Vexyr, Ich-Tekik's Heir",
+   "estado": "aberta",
+   "grupo": 197
+  },
+  {
+   "carta": "Concert Kaboomist",
+   "estado": "aberta",
+   "grupo": 198
+  },
+  {
+   "carta": "Lukamina, Moon Druid",
+   "estado": "aberta",
+   "grupo": 199
+  },
+  {
+   "carta": "Tasteful Offering",
+   "estado": "aberta",
+   "grupo": 200
+  },
   {
    "carta": "Axavar, Fate Thief",
    "estado": "corrigida",
@@ -17,121 +1088,11 @@
    "branch": "card/mf-cobertura-20261231-21"
   },
   {
-   "carta": "Chittering Illuminator",
-   "estado": "aberta",
-   "grupo": 2
-  },
-  {
-   "carta": "Mine Security",
-   "estado": "aberta",
-   "grupo": 2
-  },
-  {
-   "carta": "Quintorius, Fate Splitter",
-   "estado": "aberta",
-   "grupo": 2
-  },
-  {
-   "carta": "Sanguine Soothsayer",
-   "estado": "aberta",
-   "grupo": 2
-  },
-  {
-   "carta": "Shellfish Scholar",
-   "estado": "aberta",
-   "grupo": 3
-  },
-  {
-   "carta": "Volatile Orbit",
-   "estado": "aberta",
-   "grupo": 4
-  },
-  {
-   "carta": "Leaf-Leap Guide",
-   "estado": "aberta",
-   "grupo": 5
-  },
-  {
-   "carta": "Improvising Aerialist",
-   "estado": "aberta",
-   "grupo": 6
-  },
-  {
-   "carta": "Harrowing Swarm",
-   "estado": "aberta",
-   "grupo": 7
-  },
-  {
-   "carta": "Resourceful Collector",
-   "estado": "aberta",
-   "grupo": 8
-  },
-  {
-   "carta": "Gilded Ambusher",
-   "estado": "aberta",
-   "grupo": 9
-  },
-  {
-   "carta": "Golden Sidekick",
-   "estado": "aberta",
-   "grupo": 10
-  },
-  {
-   "carta": "Fuel Tank Feaster",
-   "estado": "aberta",
-   "grupo": 11
-  },
-  {
    "carta": "Paradox Kraken",
    "estado": "corrigida",
    "grupo": 12,
    "motivo": "\"Activate only if there are more cards in your graveyard than your library\": nova condição que compara duas zonas do próprio controlador (estritamente maior). Volta do cemitério com cemitério 3 × grimório 2; recusada com 3 × 3. Teste paradox_kraken_*",
    "branch": "card/mf-cobertura-20261231-21"
-  },
-  {
-   "carta": "Echogoyfs",
-   "estado": "aberta",
-   "grupo": 13
-  },
-  {
-   "carta": "Summitfest Closing Ceremony",
-   "estado": "aberta",
-   "grupo": 14
-  },
-  {
-   "carta": "Unbreakable Remnant",
-   "estado": "aberta",
-   "grupo": 15
-  },
-  {
-   "carta": "Network Marauder",
-   "estado": "aberta",
-   "grupo": 16
-  },
-  {
-   "carta": "The Mystical Archive",
-   "estado": "aberta",
-   "grupo": 17
-  },
-  {
-   "carta": "Banescale Serpent",
-   "estado": "aberta",
-   "grupo": 18
-  },
-  {
-   "carta": "Opulent Clomper",
-   "estado": "aberta",
-   "grupo": 19
-  },
-  {
-   "carta": "Aquatic Subtlety",
-   "estado": "aberta",
-   "grupo": 20
-  },
-  {
-   "carta": "Awestruck Cygnet",
-   "estado": "aberta",
-   "grupo": 21
   },
   {
    "carta": "Sleuth Instructor",
@@ -141,46 +1102,11 @@
    "branch": "card/mf-cobertura-20261231-21"
   },
   {
-   "carta": "Dragonweave Tapestry",
-   "estado": "aberta",
-   "grupo": 23
-  },
-  {
-   "carta": "Tajic, Legion's Valor",
-   "estado": "aberta",
-   "grupo": 24
-  },
-  {
-   "carta": "Juggle the Performance",
-   "estado": "aberta",
-   "grupo": 25
-  },
-  {
-   "carta": "Vona de Iedo, the Antifex",
-   "estado": "aberta",
-   "grupo": 26
-  },
-  {
-   "carta": "Nylea's Oracle",
-   "estado": "aberta",
-   "grupo": 27
-  },
-  {
    "carta": "Rankle, Pitiless Trickster",
    "estado": "corrigida",
    "grupo": 28,
    "motivo": "\"Each player discards a card and sacrifices a creature of their choice\": \"sacrifices <quantidade>\" depois de \" and \" vira instrução nova do mesmo jogador. Pagando 1 de vida, cada jogador descarta e sacrifica; recusando, nada. Teste rankle_*",
    "branch": "card/mf-cobertura-20261231-21"
-  },
-  {
-   "carta": "Enter the Eternities",
-   "estado": "aberta",
-   "grupo": 29
-  },
-  {
-   "carta": "Thunderbond Vanguard",
-   "estado": "aberta",
-   "grupo": 30
   },
   {
    "carta": "Sala, Deck Boss",
@@ -190,111 +1116,11 @@
    "branch": "card/mf-cobertura-20261231-21"
   },
   {
-   "carta": "Flourishing Forces",
-   "estado": "aberta",
-   "grupo": 32
-  },
-  {
-   "carta": "Highway Reaver",
-   "estado": "aberta",
-   "grupo": 33
-  },
-  {
-   "carta": "Mangled Soulrager",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Archival Whorl",
-   "estado": "aberta",
-   "grupo": 35
-  },
-  {
    "carta": "Perennial Gravewarden",
    "estado": "corrigida",
    "grupo": 36,
    "motivo": "\"If a creature entered and a creature died this turn\": as duas coisas no mesmo turno (entrada sob qualquer controle + morte). Volta virada do cemitério na etapa final; com só uma das duas, fica. Teste perennial_gravewarden_*",
    "branch": "card/mf-cobertura-20261231-21"
-  },
-  {
-   "carta": "Snarlfang Vermin",
-   "estado": "aberta",
-   "grupo": 37
-  },
-  {
-   "carta": "Remnants of Beleren",
-   "estado": "aberta",
-   "grupo": 38
-  },
-  {
-   "carta": "Val, Marooned Surveyor",
-   "estado": "aberta",
-   "grupo": 39
-  },
-  {
-   "carta": "Woodland Investigation",
-   "estado": "aberta",
-   "grupo": 40
-  },
-  {
-   "carta": "Veko, Death's Doorkeeper",
-   "estado": "aberta",
-   "grupo": 41
-  },
-  {
-   "carta": "Kavaron Consumed",
-   "estado": "aberta",
-   "grupo": 42
-  },
-  {
-   "carta": "Thought Partition",
-   "estado": "aberta",
-   "grupo": 43
-  },
-  {
-   "carta": "Thought Rattle",
-   "estado": "aberta",
-   "grupo": 44
-  },
-  {
-   "carta": "Prophet of the Planeswalker",
-   "estado": "aberta",
-   "grupo": 45
-  },
-  {
-   "carta": "The Bloodbile Swarm",
-   "estado": "aberta",
-   "grupo": 46
-  },
-  {
-   "carta": "Sibsig's Artisan",
-   "estado": "aberta",
-   "grupo": 47
-  },
-  {
-   "carta": "Inspiring Easel",
-   "estado": "aberta",
-   "grupo": 48
-  },
-  {
-   "carta": "Runeblade Raiser",
-   "estado": "aberta",
-   "grupo": 49
-  },
-  {
-   "carta": "Thendar, the Overminer",
-   "estado": "aberta",
-   "grupo": 50
-  },
-  {
-   "carta": "Welcome the Darkness",
-   "estado": "aberta",
-   "grupo": 51
-  },
-  {
-   "carta": "Glimmer Hoarder",
-   "estado": "aberta",
-   "grupo": 53
   },
   {
    "carta": "Hamza, Might of the Yathan",
@@ -304,136 +1130,11 @@
    "branch": "card/mf-cobertura-20261231-21"
   },
   {
-   "carta": "Mischievous Lookout",
-   "estado": "aberta",
-   "grupo": 55
-  },
-  {
-   "carta": "Grenzo, Crooked Jailer",
-   "estado": "aberta",
-   "grupo": 56
-  },
-  {
-   "carta": "Pampered Loamfrill",
-   "estado": "aberta",
-   "grupo": 57
-  },
-  {
-   "carta": "Nashi, Illusion Gadgeteer",
-   "estado": "aberta",
-   "grupo": 58
-  },
-  {
-   "carta": "Distracted Botanist",
-   "estado": "aberta",
-   "grupo": 60
-  },
-  {
-   "carta": "Wildgrove Summoner",
-   "estado": "aberta",
-   "grupo": 61
-  },
-  {
-   "carta": "Mardu Thunderkite",
-   "estado": "aberta",
-   "grupo": 62
-  },
-  {
-   "carta": "Razor Demon",
-   "estado": "aberta",
-   "grupo": 63
-  },
-  {
-   "carta": "Support Skyforge",
-   "estado": "aberta",
-   "grupo": 64
-  },
-  {
-   "carta": "Cottontail Caretaker",
-   "estado": "aberta",
-   "grupo": 65
-  },
-  {
-   "carta": "Scrutiny of the Guildpact",
-   "estado": "aberta",
-   "grupo": 66
-  },
-  {
-   "carta": "Mapping the Maze",
-   "estado": "aberta",
-   "grupo": 67
-  },
-  {
-   "carta": "Lurking Spinecrawler",
-   "estado": "aberta",
-   "grupo": 68
-  },
-  {
-   "carta": "Construction Arsonist",
-   "estado": "aberta",
-   "grupo": 69
-  },
-  {
-   "carta": "Guildpact Greenwalker",
-   "estado": "aberta",
-   "grupo": 70
-  },
-  {
-   "carta": "Boisterous Clique",
-   "estado": "aberta",
-   "grupo": 71
-  },
-  {
-   "carta": "Stalwart Realmwarden",
-   "estado": "aberta",
-   "grupo": 72
-  },
-  {
-   "carta": "Vigorous Farming",
-   "estado": "aberta",
-   "grupo": 73
-  },
-  {
-   "carta": "Thorna and Twigtooth",
-   "estado": "aberta",
-   "grupo": 74
-  },
-  {
-   "carta": "Adaptive Armorer",
-   "estado": "aberta",
-   "grupo": 75
-  },
-  {
-   "carta": "Masterpiece Vault",
-   "estado": "aberta",
-   "grupo": 76
-  },
-  {
    "carta": "Chomping Mastasaur",
    "estado": "corrigida",
    "grupo": 77,
    "motivo": "\"Discard a card, then seek a nonland card. When you discard a card this way, …\": o seek para a mão entre o descarte e o gatilho reflexivo não apaga o registro do descarte (como já valia para comprar). Causa dano igual ao valor de mana da carta descartada; sem descarte, nada. Teste chomping_mastasaur_*",
    "branch": "card/mf-cobertura-20261231-21"
-  },
-  {
-   "carta": "Goblin Crash Pilot",
-   "estado": "aberta",
-   "grupo": 78
-  },
-  {
-   "carta": "Lurker in the Deep",
-   "estado": "aberta",
-   "grupo": 79
-  },
-  {
-   "carta": "Concert Kaboomist",
-   "estado": "aberta",
-   "grupo": 80
-  },
-  {
-   "carta": "Tasteful Offering",
-   "estado": "aberta",
-   "grupo": 81
   },
   {
    "carta": "Pep, Raucous Raider",
@@ -782,10 +1483,10 @@
   },
   {
    "carta": "Titania's Song",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 3,
-   "motivo": "'If this enchantment leaves the battlefield, this effect continues until end of turn' é descartado: o efeito contínuo termina quando o encantamento sai (CR 611.3a), sem a extensão até o fim do turno.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "lido e jogado (faixa D, dan7): ao sair, o efeito dura até o fim do turno; teste titanias_song_outlives_itself_for_the_turn",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Henzie \"Toolbox\" Torre",
@@ -913,10 +1614,10 @@
   },
   {
    "carta": "Green Sun's Twilight",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 8,
-   "motivo": "três peças faltam. O número de cartas reveladas é X mais um (hoje lê só X); \"Choose a creature card and/or a land card\" são duas escolhas filtradas de até uma carta cada; e, com X 5 ou mais, as cartas escolhidas vão para o campo de batalha ou para a mão por escolha do jogador.",
-   "branch": "card/mf-cobertura-20261224-cel37"
+   "motivo": "lido e jogado: revela X mais um; escolhe uma criatura e/ou um terreno (uma carta por descrição; dois terrenos são recusados), que vão para a mão, e o resto vai para o fundo; com X 5 ou mais as escolhidas vão juntas para o campo ou juntas para a mão. Testes green_suns_twilight_puts_the_creature_and_the_land_into_the_hand, green_suns_twilight_rejects_two_cards_of_one_description, green_suns_twilight_with_x_five_puts_both_onto_the_battlefield e green_suns_twilight_with_x_five_may_put_both_into_the_hand.",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Selvala's Stampede",
@@ -955,10 +1656,10 @@
   },
   {
    "carta": "Back for Seconds",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 15,
-   "motivo": "o \"instead\" troca o destino de só uma das cartas alvo (valor de mana 4 ou menos, à escolha): falta escolher entre os alvos e dividir o destino num único movimento",
-   "branch": "card/mf-cobertura-20261225-cel48"
+   "motivo": "lido e jogado: com barganha, uma das cartas devolvidas com valor de mana 4 ou menos pode ir para o campo em vez da mão e a outra volta para a mão; recusar devolve as duas; a de valor 6 não pode ir para o campo; sem barganha as duas voltam para a mão (CR 702.166b + CR 614.15). Testes back_for_seconds_bargained_puts_the_picked_card_onto_the_battlefield, back_for_seconds_bargained_without_a_pick_returns_both, back_for_seconds_refuses_a_card_with_mana_value_above_four e back_for_seconds_unbargained_returns_both_to_hand.",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Sen Triplets",
@@ -982,10 +1683,10 @@
   },
   {
    "carta": "Goldberry, River-Daughter",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 19,
-   "motivo": "Mover 'a counter of each kind not on ~' e 'one or more counters' entre permanentes não tem efeito (só há mover marcadores de um tipo fixo).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "lido e jogado: a primeira habilidade move um marcador de cada tipo que Goldberry não tem (do Urso com dois +1/+1 e três de óleo sai só um de óleo, porque ela já tem um +1/+1); a segunda move ao menos um marcador e só então compra, e sem marcador nela nada se move e ninguém compra (CR 122.5 + CR 608.2c). Testes goldberry_moves_one_counter_of_each_kind_she_lacks, goldberry_moves_at_least_one_counter_and_draws e goldberry_without_counters_draws_nothing.",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Gauntlets of Chaos",
@@ -1216,10 +1917,10 @@
   },
   {
    "carta": "Juxtapose",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 54,
-   "motivo": "trocar o controle da criatura de maior valor de mana de cada um, depois de artefatos, com escolha em empate: o motor não tem essa troca por maior valor (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "lido e jogado: troca as criaturas e depois os artefatos de maior custo; teste juxtapose_swaps_the_greatest_creatures_then_artifacts",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "God-Eternal Kefnet",
@@ -1278,10 +1979,10 @@
   },
   {
    "carta": "Bamboozling Beeble",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 63,
-   "motivo": "\"instead they roll that many dice plus one and you choose one of those rolls to ignore\": quem escolhe o dado ignorado é o controlador da habilidade, não quem rola, e o ignorar é livre (não o menor); WaitingFor::DieKeepChoice tem um só jogador que rola e ignora, e a regra de ignorar só conhece Lowest/AllButHighest",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "motivo": "lido e jogado: escolhe qual dado o outro jogador ignora; teste bamboozling_beeble_picks_the_roll_another_player_ignores",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Mirror of Fate",
@@ -1397,10 +2098,10 @@
   },
   {
    "carta": "Vedalken Squirrel-Whacker",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 81,
-   "motivo": "P/T base definidos por dois d6 ao entrar e a substituição de rolagem não são representáveis. (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "lido e jogado: troca o resultado pelo poder base; teste squirrel_whacker_swaps_a_result_with_its_base_power",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Ixidron",
@@ -1577,10 +2278,10 @@
   },
   {
    "carta": "Quicksilver Fountain",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 110,
-   "motivo": "'That land is an Island for as long as it has a flood counter' e remoção global condicional não existem.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "lido e jogado (faixa D, dan7): cada jogador inunda um terreno próprio na própria manutenção, e quando todos são Ilhas os marcadores saem; teste quicksilver_fountain_floods_every_land_then_drains",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Verity Circle",
@@ -1674,10 +2375,10 @@
   },
   {
    "carta": "Monitor Monitor",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 125,
-   "motivo": "\"Once each turn, you may pay {1} to reroll one or more dice you rolled\" é um modificador de rolagem por rerrolagem com custo (CR 706.2a/706.2b); o motor não tem janela depois da rolagem para rerrolar dados",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "motivo": "lido e jogado: paga {1} e rola de novo; teste monitor_monitor_rerolls_for_one_mana",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Verrak, Warped Sengir",
@@ -1918,10 +2619,10 @@
   },
   {
    "carta": "Search the City",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 165,
-   "motivo": "o gatilho \"Whenever you play a card with the same name as one of the exiled cards\" não é reconhecido (fica Unknown)",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "lido e jogado (faixa D, dan7): carta de mesmo nome devolve a exilada; a última sacrifica o encantamento e dá um turno extra; teste search_the_city_returns_matching_cards_and_pays_with_a_turn",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Fall of Cair Andros",
@@ -2049,17 +2750,17 @@
   },
   {
    "carta": "Coalition Flag",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 181,
-   "motivo": "a card/mf-cobertura-20261231-dan5 (faixa D, mesclada na card/mf-cobertura-20261231-mec56) joga a regra (teste coalition_honor_guard_draws_an_opponents_targets / coalition_flag_makes_the_enchanted_creature_a_flagbearer), mas a medição da árvore integrada ainda acusa a lacuna SwallowedClause em \"While an opponent is choosing targets ...\"; segue bloqueada até a leitura ser reconhecida",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "a dan5 já jogava a regra (teste coalition_flag_makes_the_enchanted_creature_a_flagbearer); faltava o falso aviso do medidor, que a dan7 tira (\"if\" que outro campo já diz). Conferido no card-data da árvore final: sem aviso e sem trecho sem suporte.",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Coalition Honor Guard",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 181,
-   "motivo": "a card/mf-cobertura-20261231-dan5 (faixa D, mesclada na card/mf-cobertura-20261231-mec56) joga a regra (teste coalition_honor_guard_draws_an_opponents_targets / coalition_flag_makes_the_enchanted_creature_a_flagbearer), mas a medição da árvore integrada ainda acusa a lacuna SwallowedClause em \"While an opponent is choosing targets ...\"; segue bloqueada até a leitura ser reconhecida",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "a dan5 já jogava a regra (testes coalition_honor_guard_draws_an_opponents_targets, coalition_honor_guard_asks_only_opponents_and_only_if_able e coalition_honor_guard_leaves_triggered_abilities_alone); faltava o falso aviso do medidor, que a dan7 tira (\"if\" que outro campo já diz). Conferido no card-data da árvore final: sem aviso e sem trecho sem suporte.",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Space Beleren",
@@ -2138,10 +2839,10 @@
   },
   {
    "carta": "Helm of Kaldra",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 195,
-   "motivo": "a condição \"if you control Equipment named Helm of Kaldra, Sword of Kaldra, and Shield of Kaldra\" corta na primeira vírgula, e \"Attach those Equipment to it\" se refere a um conjunto de objetos nomeado pela condição; o parser recusa esse anafórico plural de propósito, até existir proveniência tipada para conjuntos.",
-   "branch": "card/mf-cobertura-20261224-cel37"
+   "motivo": "lido e jogado (faixa D, dan7): precisa dos três Equipamentos nomeados, e a ficha entra com os três anexados; teste helm_of_kaldra_needs_all_three_and_attaches_them",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Soldevi Digger",
@@ -2262,10 +2963,10 @@
   },
   {
    "carta": "Night Shift of the Living Dead",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 213,
-   "motivo": "depois de rolar um dado, pagar 1 de vida para somar ou subtrair 1: o motor não tem reposição do resultado do dado (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "lido e jogado: muda um resultado por turno, também nas Atrações; testes night_shift_changes_one_result_each_turn e night_shift_changes_the_roll_to_visit_attractions",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Mark of Eviction",
@@ -2318,10 +3019,10 @@
   },
   {
    "carta": "Council of the Absolute",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 221,
-   "motivo": "a escolha de nome com característica (\"a noncreature, nonland card name\") não é lida, e mesmo a forma \"a nonland card name\" descarta a característica: ChoiceType::CardName não a carrega, e a única checagem da resposta é a lista all_card_names (nome existe). Falta o estado conhecer os tipos de cada nome para recusar um nome de criatura ou terreno",
-   "branch": "card/mf-cobertura-20261224-jog16"
+   "motivo": "lido e jogado: nomeia só nome que não é de criatura nem de terreno; os oponentes não conjuram mágicas com esse nome e as suas custam {2} a menos",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Grifter's Blade",
@@ -2512,10 +3213,10 @@
   },
   {
    "carta": "Spiny Starfish",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 250,
-   "motivo": "Contar quantas vezes regenerou no turno ('for each time it regenerated this turn') não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "lido e jogado (faixa D, dan7): uma ficha por regeneração usada, não por escudo criado; teste spiny_starfish_counts_each_regeneration",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Rith, the Awakener",
@@ -2838,10 +3539,10 @@
   },
   {
    "carta": "Soulgorger Orgg",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 297,
-   "motivo": "'When this creature leaves the battlefield, you gain life equal to the life you lost when it entered' exige guardar no próprio objeto a vida perdida pela habilidade de entrada (habilidades ligadas, CR 607.2); o motor não tem essa memória por objeto, e 'you lose all but 1 life' também não é lido.",
-   "branch": "card/mf-cobertura-20261219-cel8"
+   "motivo": "lido e jogado (faixa D, dan7): devolve a vida perdida na entrada, não a do turno; teste soulgorger_orgg_returns_the_life_it_took",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Tablet of the Guilds",
@@ -2956,10 +3657,10 @@
   },
   {
    "carta": "Ochre Jelly",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 315,
-   "motivo": "a ficha cópia atrasada 'with half that many counters' perde a contagem de marcadores do momento da morte dentro do gatilho atrasado.",
-   "branch": "card/mf-cobertura-20261220-cel12"
+   "motivo": "lido e jogado: morrendo com dois ou mais marcadores +1/+1, cria no próximo passo final uma cópia que entra com metade dos marcadores, arredondada para baixo (5 dão 2, 3 dão 1), e a cópia se divide de novo; com um marcador nada acontece (CR 603.10a + CR 614.1c + CR 107.1a). Testes ochre_jelly_copy_enters_with_half_the_counters_rounded_down, ochre_jelly_three_counters_make_a_copy_with_one e ochre_jelly_with_one_counter_does_not_split.",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Meticulous Excavation",
@@ -3101,16 +3802,16 @@
   },
   {
    "carta": "Scrambleverse",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 337,
-   "motivo": "\"For each nonland permanent, choose a player at random. Then each player gains control of each permanent for which they were chosen\": o laço \"para cada permanente\" sobre o campo (não uma população publicada) não guarda a atribuição objeto→jogador de uma escolha aleatória entre as iterações; só a escolha interativa sobre população publicada registra a atribuição",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "motivo": "lido e jogado: cada permanente que não é terreno vai para um jogador ao acaso e desvira; teste scrambleverse_deals_every_nonland_permanent_at_random",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Varchild's War-Riders",
-   "estado": "bloqueada",
-   "motivo": "o custo \"have an opponent create a token\" exige escolher um oponente por marcador de idade (em multijogador, oponentes diferentes por ficha); o pagamento por escolha (mec38) só escolhe objetos, não jogadores, e o Token do custo cria para o controlador quando não há jogador escolhido",
-   "branch": "card/mf-cobertura-20261224-mec38",
+   "estado": "corrigida",
+   "motivo": "lido e jogado (faixa D, dan7): um Survivor por marcador de idade, cada um para o oponente escolhido (3 jogadores); teste war_riders_hand_survivors_to_opponents",
+   "branch": "card/mf-cobertura-20261231-cel66",
    "grupo": 338
   },
   {
@@ -3396,9 +4097,9 @@
   },
   {
    "carta": "Qarsi Deceiver",
-   "estado": "bloqueada",
-   "motivo": "\"pay a mana cost to turn a manifested creature face up\": o pagamento de virar para cima não diz a rota (custo de morph, custo de mana da criatura manifestada, disfarce), então a restrição não distingue os casos",
-   "branch": "card/mf-cobertura-20261221-mec21",
+   "estado": "corrigida",
+   "motivo": "lido e jogado (faixa D, dan7): a mana paga metamorfose, mas não mágica comum nem disfarce; testes qarsi_deceiver_pays_for_morphs_only e qarsi_deceiver_unmorphs_but_does_not_undisguise",
+   "branch": "card/mf-cobertura-20261231-cel66",
    "grupo": 393
   },
   {
@@ -3564,10 +4265,10 @@
   },
   {
    "carta": "Cultural Exchange",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 419,
-   "motivo": "\"Choose any number of creatures target player controls. Choose the same number of creatures another target player controls. Those players exchange control of those creatures\": a troca de controle existente é de um objeto por outro; trocar dois grupos do mesmo tamanho não existe",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "motivo": "lido e jogado: troca a mesma quantidade de criaturas de cada jogador; teste cultural_exchange_swaps_as_many_from_each_player",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Three-Headed Goblin",
@@ -3658,10 +4359,10 @@
   },
   {
    "carta": "Uvilda, Dean of Perfection",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 433,
-   "motivo": "O gatilho concedido à carta no exílio não é instalado pelo motor (mesma lacuna de Alaundo); além disso, a redução 'It costs {4} less to cast this way' numa conjuração durante a resolução e o marcador 'refine' no gatilho passivo não são lidos.",
-   "branch": "card/mf-cobertura-20261220-cel11"
+   "motivo": "lido e jogado (faixa D, dan7): a carta exilada perde marcadores e é conjurada por {4} a menos; teste uvilda_refines_a_spell_and_discounts_it",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Yes Man, Personal Securitron",
@@ -4315,10 +5016,9 @@
   },
   {
    "carta": "Jötun Grunt",
-   "estado": "bloqueada",
-   "motivo": "o pagamento por escolha de objeto (mec38) cobre um card por perna, mas aqui cada marcador de idade pede dois cards de um mesmo cemitério (cemitérios diferentes por marcador são permitidos); a restrição \"from a single graveyard\" só existe para alvos (TargetSelectionConstraint::SameZoneOwner) e o PutAtLibraryPosition do custo não a carrega",
-   "branch": "card/mf-cobertura-20261224-mec38",
-   "grupo": 81
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a manutenção cumulativa pede dois cards de um mesmo cemitério por marcador de idade (pares de cemitérios diferentes valem); sem par num cemitério, é sacrificada; mesa de 3 jogadores; teste jotun_grunt_takes_both_cards_from_one_graveyard",
+   "branch": "card/mf-cobertura-20270101-mec58"
   },
   {
    "carta": "Karplusan Minotaur",
@@ -4384,9 +5084,10 @@
   },
   {
    "carta": "Feroz, Ulgrotha's Warden",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 92,
-   "motivo": "A ficha Feroz's Ban é definida pelo lembrete com custo {6}; a ficha do motor não guarda custo de mana (valor de mana ficaria 0)"
+   "motivo": "lido e jogado: cria um Feroz's Ban que encarece mágicas de criatura; teste feroz_creates_a_ban_that_taxes_creature_spells",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Pit Automaton",
@@ -4613,9 +5314,10 @@
   },
   {
    "carta": "Worzel, the Protector",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 259,
-   "motivo": "As fichas Scryb Sprites são definidas pelo lembrete com custo {G}; a ficha do motor não guarda custo de mana (valor de mana ficaria 0)"
+   "motivo": "lido e jogado: cria dez Scryb Sprites, com o custo de mana da carta; teste worzel_creates_ten_scryb_sprites_with_their_mana_cost",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Mordenkainen",
@@ -5036,9 +5738,9 @@
   },
   {
    "carta": "Gale, Waterdeep Prodigy",
-   "estado": "bloqueada",
-   "motivo": "\"cast up to one target card of the other type\": o alvo depende do tipo da mágica que disparou (instantânea ↔ feitiço); não há filtro relativo ao evento, e o exílio no lugar do cemitério da carta conjurada também falta",
-   "branch": "card/mf-cobertura-20261218-16"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: conjurar uma instantânea da mão permite conjurar a feitiçaria do cemitério, e vice-versa (a carta do outro tipo), que é exilada depois; sem alvo nada é conjurado (CR 205.2a + CR 608.2g). Testes gale_instant_from_hand_casts_the_graveyard_sorcery_and_exiles_it, gale_sorcery_from_hand_casts_the_graveyard_instant_and_exiles_it e gale_with_no_target_casts_nothing.",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Võx, Child of the Collective",
@@ -5350,9 +6052,10 @@
   },
   {
    "carta": "Abstruse Appropriation",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 40,
-   "motivo": "\"you may spend colorless mana as though it were mana of any color to cast that spell\": a permissão de conjuração só guarda concessão para toda mana (qualquer cor/tipo); \"só a mana incolor\" existe no pagamento de habilidade emprestada, mas não chega à permissão de conjuração"
+   "motivo": "lido e jogado: exila e deixa conjurar, com mana incolor valendo qualquer cor; teste abstruse_appropriation_lets_only_colorless_mana_pay_any_color",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Oscorp Industries",
@@ -5465,9 +6168,10 @@
   },
   {
    "carta": "Adrestia",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 185,
-   "motivo": "\"if an Assassin crewed it this turn\": não há registro de quais criaturas tripularam um Veículo no turno (só o evento de tripular); precisa do histórico de tripulantes por tipo"
+   "motivo": "lido e jogado: tripulada por um Assassino, o ataque compra uma carta e a torna Assassino até o fim do turno; tripulada por quem não é Assassino, não dispara; conta o Assassino que tripulou mesmo depois de ele morrer, e não conta quem virou Assassino depois de tripular (CR 702.122b + CR 400.7). Testes adrestia_crewed_by_an_assassin_draws_and_becomes_an_assassin, adrestia_crewed_by_a_non_assassin_does_not_trigger, adrestia_counts_an_assassin_crewer_that_has_since_died e adrestia_ignores_a_crewer_that_became_an_assassin_after_crewing.",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Ramses, Assassin Lord",
@@ -6043,10 +6747,10 @@
   },
   {
    "carta": "Caravan Vigil",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 244,
-   "motivo": "o \"you may put that card onto the battlefield instead ... if\" troca o destino de uma cláusula que não é a primeira, numa linha separada; nem na mesma linha a forma opcional com \"if\" no fim é lida (a busca iria sempre ao campo); pede seleção de cláusula e ramo opcional com cauda nos dois lados",
-   "branch": "card/mf-cobertura-20261225-cel48"
+   "motivo": "lido e jogado: sem morbid o terreno básico vai para a mão; com uma criatura morta no turno, P0 escolhe entre o campo e a mão, e recusar ainda entrega a carta na mão; o embaralhar vale nos dois destinos (CR 614.15). Testes caravan_vigil_puts_the_land_into_the_hand_without_morbid, caravan_vigil_with_morbid_may_put_the_land_onto_the_battlefield e caravan_vigil_with_morbid_may_keep_the_land_in_the_hand. O medidor ainda acusa um \"You may\" engolido (Optional_YouMay), e o aviso é falso: o \"você pode\" é a escolha entre o campo e a mão (ChooseOneOf), e recusar entrega o terreno na mão, como mostra o terceiro teste.",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Hog-Monkey Rampage",
@@ -6083,9 +6787,10 @@
   },
   {
    "carta": "Mistbind Clique",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 303,
-   "motivo": "\"When a Faerie is championed with ~\": o gatilho sobre a carta exilada pelo champion não casa — o registro da mudança de zona não lê o vínculo de exílio com a fonte (testado: a Fada é exilada e nenhuma terra vira)"
+   "motivo": "lido e jogado: \"When a Faerie is championed with this creature\" era gatilho desconhecido; agora dispara quando a Clique exila a Faerie com o campeão, e mira um jogador cujos terrenos viram (CR 702.72c + CR 607.2a). Mesa de 3 jogadores: só os terrenos de P1, o alvo, viram; uma Faerie exilada por outra mágica não dispara. Testes mistbind_clique_taps_the_target_players_lands_when_a_faerie_is_championed e mistbind_clique_ignores_a_faerie_exiled_by_another_spell.",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Summon: Kujata",
@@ -6533,9 +7238,10 @@
   },
   {
    "carta": "Stardew Valley",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 8,
-   "motivo": "'outro jogador à sua escolha PODE ganhar o controle': falta a escolha de jogador com aceite opcional dele (lacuna confirmada no parser atual)"
+   "motivo": "lido e jogado: o jogador escolhido recebe o permanente; teste stardew_valley_offers_the_permanent_to_the_player_you_choose",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Pinkie Pie",
@@ -7547,9 +8253,10 @@
   },
   {
    "carta": "Volshe Tideturner",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 334,
-   "motivo": "o pagamento da mana não enxerga o kicker escolhido: ele fica só no PendingCast local de pay_and_push_with_lock (não está em state.pending_cast nem no objeto), então build_spell_meta não sabe que a mágica foi kickada; gravar no objeto deixaria resto se o cast for cancelado. Precisa levar o contexto do cast até a SpellMeta do pagamento."
+   "motivo": "lido e jogado: a mana paga instantâneas, feitiços e mágicas com kicker, e só elas; teste volshe_tideturner_pays_for_instants_and_kicked_spells",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Unblinking Observer",
@@ -7844,10 +8551,10 @@
   },
   {
    "carta": "Brilliant Ultimatum",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 183,
-   "motivo": "\"You may play any number of lands and cast any number of spells from that pile without paying their mana costs\": jogar terrenos e lançar mágicas de uma pilha durante a resolução não existe — a jogada durante a resolução (CastFromZone DuringResolution) aceita uma carta só, a janela de lançamento gratuito (ResolutionWindow) não deixa jogar terreno, e o efeito da pilha escolhida é aplicado carta a carta",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "motivo": "lido e jogado: oponente separa as pilhas, você joga uma de graça; teste brilliant_ultimatum_plays_one_pile_for_free",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Windshaper Planetar",
@@ -8512,9 +9219,9 @@
   },
   {
    "carta": "Wand of Wonder",
-   "estado": "bloqueada",
-   "motivo": "X fixado pela tabela do d20 (\"X is one/two/three\"), limite dinâmico \"up to X\" na conjuração e a pilha exilada \"the rest\" embaralhada de volta (CR 701.24c) ainda sem representação",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: exila e conjura tantas quantas o d20 diz; teste wand_of_wonder_casts_as_many_as_the_roll_says",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Perch Protection",
@@ -8594,8 +9301,9 @@
   },
   {
    "carta": "Karn Liberated",
-   "estado": "bloqueada",
-   "motivo": "reiniciar o jogo: peça de motor que não existe"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o −14 reinicia o jogo (CR 727): quem controlou a habilidade começa, cada jogador refaz o grimório com todas as suas cartas e compra 7, e só a permanente exilada com o Karn fica de fora e entra no campo sob controle de quem reiniciou antes do primeiro passo de desvirar (CR 727.4). Teste karn_liberated_restarts_the_game_keeping_the_exiled_permanents.",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Lightning Runner",
@@ -9679,9 +10387,9 @@
   },
   {
    "carta": "Shape of the Wiitigo",
-   "estado": "bloqueada",
-   "motivo": "\"if it attacked or blocked since your last upkeep\": o motor só registra ataque e bloqueio por turno; a janela \"desde a sua última manutenção\" atravessa o turno do oponente e precisa de um registro próprio, zerado na manutenção do controlador (CR 503.1 + CR 603.4)",
-   "branch": "card/mf-cobertura-20261225-cel50"
+   "estado": "corrigida",
+   "motivo": "lido e jogado (faixa D, dan7): ganha ou perde marcador conforme o combate desde a sua última manutenção; teste shape_of_the_wiitigo_feeds_on_combat",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Optimus Prime, Autobot Leader",
@@ -9828,9 +10536,9 @@
   },
   {
    "carta": "Light Up the Night",
-   "estado": "bloqueada",
-   "motivo": "O \"instead if that target is\" agora é lido, mas o custo de flashback \"Remove X loyalty counters from among planeswalkers you control\" vira remoção de X marcadores de um único objeto, \"X can't be 0\" fica engolido e o X do custo não alimenta o X do dano.",
-   "branch": null
+   "estado": "corrigida",
+   "motivo": "lido e jogado (faixa D, dan7): X mais 1 em criatura ou planeswalker; no recapitular, X vem da lealdade e não pode ser 0; testes light_up_the_night_adds_one_against_creatures e light_up_the_night_flashback_burns_loyalty",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Display of Dominance",
@@ -9846,9 +10554,9 @@
   },
   {
    "carta": "Trial of Agony",
-   "estado": "bloqueada",
-   "motivo": "três peças: \"two target creatures controlled by the same opponent\" precisa ler \"same opponent\" (hoje só \"same player\"), \"That player chooses one of those creatures\" vira escolha errada no exílio em vez de escolha do oponente entre os dois alvos, e \"the other can't block this turn\" precisa apontar para o alvo não escolhido",
-   "branch": "card/mf-cobertura-20261225-cel50"
+   "estado": "corrigida",
+   "motivo": "lido e jogado (faixa D, dan7): o oponente escolhe qual leva 5 de dano, a outra não bloqueia; teste trial_of_agony_burns_one_and_disarms_the_other",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Misty Salon",
@@ -9948,9 +10656,9 @@
   },
   {
    "carta": "Marchesa, Resolute Monarch",
-   "estado": "bloqueada",
-   "motivo": "\"if you haven't been dealt combat damage since your last turn\": o motor não guarda o dano de combate recebido desde o fim do seu último turno (só existe um contador desse tipo para mágicas de oponentes); precisa de um contador por jogador zerado no fim do turno dele (CR 603.4)",
-   "branch": "card/mf-cobertura-20261225-cel50"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a condição \"if you haven't been dealt combat damage since your last turn\" agora é lida: cada jogador conta o dano de combate recebido desde o fim do próprio último turno (CR 120.2a + CR 603.4). Sem ataque, P0 compra uma carta e perde 1 de vida na manutenção; com o Urso de P1 acertando P0, o gatilho não resolve. Teste marchesa_draws_and_pays_when_no_combat_damage_was_dealt.",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Ral Zarek",
@@ -10014,9 +10722,9 @@
   },
   {
    "carta": "Loxodon Peacekeeper",
-   "estado": "bloqueada",
-   "motivo": "\"the player with the lowest life total gains control of this creature. If two or more players are tied for lowest life total, you choose one of them\": o sujeito \"the player with the lowest life total\" não é lido (só \"with the most ...\") e o desempate escolhido pelo controlador entre os empatados não tem passo; o GiveControl com destinatário ambíguo falha fechado",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: vai para quem tem menos vida, com escolha no empate (3 jogadores); teste loxodon_peacekeeper_goes_to_the_lowest_life_total",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Thrasher Brute",
@@ -10605,9 +11313,9 @@
   },
   {
    "carta": "Xenosquirrels",
-   "estado": "bloqueada",
-   "motivo": "\"After you roll a die, you may remove a +1/+1 counter from this creature. If you do, increase or decrease the result by 1\": alterar o resultado de um dado depois da rolagem não existe",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "lido e jogado pela faixa D na dan6, junto desta publicação",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "White Glove Gourmand",
@@ -10781,9 +11489,9 @@
   },
   {
    "carta": "Fight or Flight",
-   "estado": "bloqueada",
-   "motivo": "\"separate all creatures that player controls into two piles. Only creatures in the pile of their choice can attack this turn\": separar as criaturas de outro jogador em pilhas e proibir de atacar as da pilha não escolhida não existe (a separação em pilhas no meio da cadeia usa só as cartas exiladas pelo efeito)",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: você separa as criaturas do jogador em duas pilhas, ele escolhe uma, e só as criaturas dessa pilha podem atacar neste turno, inclusive contra criatura que entra depois; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Smoldering Stagecoach",
@@ -10896,9 +11604,9 @@
   },
   {
    "carta": "Death or Glory",
-   "estado": "bloqueada",
-   "motivo": "\"Separate all creature cards in your graveyard into two piles. Exile the pile of an opponent's choice and return the other to the battlefield\": a separação em pilhas não tem fonte \"cemitério\" (só campo, topo revelado e exiladas por este efeito), e a pilha escolhida por oponente para exílio com a outra voltando ao campo não é lida",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: separa as cartas de criatura do seu cemitério em duas pilhas; a pilha escolhida por um oponente é exilada e a outra volta ao campo",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Selective Adaptation",
@@ -11146,9 +11854,9 @@
   },
   {
    "carta": "Bronze Cudgels",
-   "estado": "bloqueada",
-   "motivo": "\"where X is the number of times this ability has resolved this turn\": o motor não conta resoluções de uma habilidade no turno",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: X é o número de vezes que a habilidade resolveu neste turno, contando a própria resolução: três ativações dão +1, +2 e +3",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Decorated Champion",
@@ -11295,8 +12003,9 @@
   },
   {
    "carta": "Halls of Mist",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:static_structure: Creatures that attacked during their controller's last turn can't attack."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a criatura que atacou no último turno do controlador não pode atacar; as outras atacam; mesa de 3 jogadores; teste halls_of_mist_stops_last_turns_attacker",
+   "branch": "card/mf-cobertura-20270101-mec58"
   },
   {
    "carta": "Swirl the Mists",
@@ -11396,8 +12105,9 @@
   },
   {
    "carta": "Nivea, Beloved Battlemage",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: {5}{W}{W}{W}, Sacrifice ~: Create an Akroma, Angel of Wrath token."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a ficha Akroma sai com o custo {5}{W}{W}{W} do lembrete (valor de mana 8, branca), 6/6, lendária, com voar, vigilância e proteção contra preto e contra vermelho (CR 111.3 + CR 202.1). Teste nivea_creates_akroma_with_the_reminder_mana_cost.",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Overlaid Terrain",
@@ -11514,9 +12224,9 @@
   },
   {
    "carta": "Withering Wisps",
-   "estado": "bloqueada",
-   "motivo": "\"Activate no more times each turn than the number of snow Swamps you control\": o limite de ativações por turno (ActivationRestriction::MaxTimesEachTurn) só guarda um número fixo; um limite que é uma contagem do campo exige mudar o formato serializado da restrição, e só esta carta usa a forma",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o limite de ativações por turno é o número de Pântanos da neve que você controla, contado na ativação (CR 602.5b); só Pântanos da neve contam",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Capricious Efreet",
@@ -11601,8 +12311,9 @@
   },
   {
    "carta": "Rasputin Dreamweaver",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:static_structure: ~ can't have more than seven dream counters on it."
+   "estado": "corrigida",
+   "motivo": "lido e jogado (faixa D, dan7): só ganha marcador se começou o turno desvirado, e nunca passa de sete; teste rasputin_dreams_only_while_rested_and_never_past_seven",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Aven Shrine",
@@ -12019,9 +12730,9 @@
   },
   {
    "carta": "Lost Legacy",
-   "estado": "bloqueada",
-   "motivo": "\"Choose a nonartifact, nonland card name\": a escolha de nome não tem domínio restrito por tipo; e a compra por carta exilada da mão exige contar só as cartas exiladas daquela zona",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: nomeia só nome que não é de artefato nem de terreno, exila as cópias e o jogador compra uma carta para cada cópia exilada da mão",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Takklemaggot",
@@ -12296,8 +13007,9 @@
   },
   {
    "carta": "Guardian Beast",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_AsLongAs: As long as this creature is untapped, noncreature artifacts you control can't be enchanted, they have indestructible, and other players can't gain control of th"
+   "estado": "corrigida",
+   "motivo": "lido e jogado (faixa D, dan7): protege os artefatos só enquanto desvirada; teste guardian_beast_guards_artifacts_only_while_untapped",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Okk",
@@ -12319,9 +13031,9 @@
   },
   {
    "carta": "Stand or Fall",
-   "estado": "bloqueada",
-   "motivo": "\"separate all creatures that player controls into two piles and that player chooses one. Only creatures in the chosen piles can block\": separação em pilhas e restrição de bloqueio por pilha não existem",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: para cada jogador defensor, você separa as criaturas dele em duas pilhas e ele escolhe uma; só as criaturas das pilhas escolhidas podem bloquear neste turno; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Demonic Hordes",
@@ -12419,9 +13131,9 @@
   },
   {
    "carta": "Heretic's Punishment",
-   "estado": "bloqueada",
-   "motivo": "\"Choose any target\" numa habilidade ativada não abre alvo (TargetOnly com filtro Any fica sem slot; \"Choose target creature\" abre), e \"the greatest mana value among the milled cards\" não é lido; ler \"that permanent or player\" como o alvo escolhido quebra a Erratic Explosion, que depende da forma atual",
-   "branch": "card/mf-cobertura-20261225-jog19"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"choose any target\" declara o alvo antes de moer três cartas, e o dano igual ao maior valor de mana entre as cartas moídas vai para esse permanente ou jogador",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Kudzu",
@@ -12503,9 +13215,9 @@
   },
   {
    "carta": "Inferno Trap",
-   "estado": "bloqueada",
-   "motivo": "A condição \"you've been dealt damage by two or more creatures this turn\" conta fontes distintas (criaturas) que causaram dano a você no turno; o registro de dano do turno só soma quantidades (soma, máximo, mínimo) e não conta grupos de fontes, e contar criaturas no campo erraria quando o atacante já saiu (CR 120.1).",
-   "branch": null
+   "estado": "corrigida",
+   "motivo": "lido e jogado: depois que duas criaturas diferentes causaram dano a você no turno, custa {R}; com uma só, custo cheio; dano a outro jogador não conta; mesa de 3 jogadores; teste inferno_trap_costs_r_after_two_creatures_dealt_you_damage",
+   "branch": "card/mf-cobertura-20270101-mec58"
   },
   {
    "carta": "Rohgahh of Kher Keep",
@@ -12533,9 +13245,9 @@
   },
   {
    "carta": "Whipkeeper",
-   "estado": "bloqueada",
-   "motivo": "\"it\" em \"equal to the damage already dealt to it this turn\" precisa ligar ao alvo, mas o parser liga \"it/its\" à fonte; precisa de contexto da oração",
-   "branch": "card/mf-cobertura-20261225-jog19"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o dano é igual ao dano que a criatura alvo já recebeu neste turno, lido só dos registros desse alvo",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Circling Vultures",
@@ -12668,9 +13380,9 @@
   },
   {
    "carta": "Menacing Ogre",
-   "estado": "bloqueada",
-   "motivo": "\"If you are one of those players, put two +1/+1 counters on this creature\": a condição que remete aos jogadores da frase anterior não é lida; os marcadores entram sempre (testado: entram até quando o oponente escolhe o número maior)",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: cada jogador escolhe um número em segredo; cada jogador com o maior número perde vida igual ao número que escolheu, e o Ogre ganha dois marcadores +1/+1 só se você estiver entre eles; testes com 3 jogadores",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Roiling Horror",
@@ -12911,9 +13623,9 @@
   },
   {
    "carta": "Dispossess",
-   "estado": "bloqueada",
-   "motivo": "\"Choose an artifact card name\": a escolha de nome não tem domínio restrito a artefatos",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: nomeia só nome de artefato e exila todas as cópias do jogador alvo de cemitério, mão e grimório, e ele embaralha",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Rock Hydra",
@@ -13238,9 +13950,9 @@
   },
   {
    "carta": "Retribution",
-   "estado": "bloqueada",
-   "motivo": "\"Choose two target creatures controlled by the same opponent. That player chooses and sacrifices one of those creatures. Put a -1/-1 counter on the other\": a escolha do oponente entre os dois alvos e o efeito no outro não existem",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "lido e jogado (faixa D, dan7): o oponente escolhe qual sacrificar, a outra leva o marcador; teste retribution_sacrifices_one_and_shrinks_the_other",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Karona's Zealot",
@@ -13346,8 +14058,9 @@
   },
   {
    "carta": "Cyclopean Tomb",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: at the beginning of each of your upkeeps for the rest of the game, remove all mire counters from a land that a mire counter was put onto with ~ but that a mire "
+   "estado": "corrigida",
+   "motivo": "lido e jogado (faixa D, dan7): depois que ela sai, cada manutenção limpa um terreno que ela marcou; teste cyclopean_tomb_gives_the_lands_back_one_by_one",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Alloy Golem",
@@ -13735,8 +14448,9 @@
   },
   {
    "carta": "Cocoon",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:cant_rider_without_zone_change_antecedent: If you can't, sacrifice it, put a +1/+1 counter on enchanted creature, and that creature gains flying"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: na manutenção, com marcador de pupa só perde um; sem marcador, é sacrificada e a criatura encantada ganha +1/+1 e voar; a criatura de outro jogador não muda; mesa de 3 jogadores; teste cocoon_without_pupa_counters_hatches_its_creature",
+   "branch": "card/mf-cobertura-20270101-mec58"
   },
   {
    "carta": "Arcane Savant",
@@ -13764,8 +14478,9 @@
   },
   {
    "carta": "Wiitigo",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:otherwise: Otherwise"
+   "estado": "corrigida",
+   "motivo": "lido e jogado (faixa D, dan7): só cresce se bloqueou ou foi bloqueada; teste wiitigo_wants_to_be_blocked",
+   "branch": "card/mf-cobertura-20261231-cel66"
   },
   {
    "carta": "Controlled Instincts",
@@ -15552,8 +16267,9 @@
   },
   {
    "carta": "Zoyowa Lava-Tongue",
-   "estado": "bloqueada",
-   "motivo": "o trecho \"Zoyowa deals 3 damage to each opponent who didn't\" não é reconhecido pelo parser (damage_player_relative_clause); o dano não sai para quem não descartou nem sacrificou."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: cada oponente pode descartar uma carta ou sacrificar um permanente (todos escolhem, depois tudo acontece, CR 101.4); Zoyowa causa 3 de dano a cada oponente que não fez; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261231-jog39"
   },
   {
    "carta": "Orim's Thunder",
@@ -15990,6 +16706,54 @@
    "estado": "corrigida",
    "motivo": "lido e jogado: cada jogador escolhe seis terrenos que controla e a destruição poupa as escolhas de todos, não só as do último; mesa de 3 jogadores; teste urzas_sylex_spares_the_lands_every_player_chose",
    "branch": "card/mf-cobertura-20261231-mec56"
+  },
+  {
+   "carta": "Sludge Titan",
+   "estado": "corrigida",
+   "motivo": "lido e jogado: mesma peça da Green Sun's Twilight: mói cinco e escolhe uma criatura e/ou um terreno entre as moídas para a mão; pode não escolher nada; dois terrenos são recusados. Testes sludge_titan_puts_a_milled_creature_and_land_into_the_hand, sludge_titan_may_keep_nothing e sludge_titan_rejects_two_lands.",
+   "branch": "card/mf-cobertura-20261231-cel66"
+  },
+  {
+   "carta": "In the Presence of Ages",
+   "estado": "corrigida",
+   "motivo": "lido e jogado: mesma peça: olha quatro e guarda uma criatura e/ou um terreno; pode guardar só o terreno; um terreno duas vezes é recusado. Testes in_the_presence_of_ages_keeps_a_creature_and_a_land, in_the_presence_of_ages_may_keep_only_the_land e in_the_presence_of_ages_rejects_a_land_twice.",
+   "branch": "card/mf-cobertura-20261231-cel66"
+  },
+  {
+   "carta": "Wall of Frost",
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"that creature\" em \"whenever ~ blocks a creature\" agora é a criatura bloqueada (antes a própria parede), e o \"doesn't untap\" dura até a próxima etapa de desvirar do controlador dela (CR 509.1a + CR 608.2k). Teste wall_of_frost_keeps_the_blocked_attacker_tapped.",
+   "branch": "card/mf-cobertura-20261231-cel66"
+  },
+  {
+   "carta": "Vertigo Spawn",
+   "estado": "corrigida",
+   "motivo": "lido e jogado: mesma peça: a criatura bloqueada vira e não desvira na próxima etapa de desvirar do controlador dela. Teste vertigo_spawn_keeps_the_blocked_attacker_tapped.",
+   "branch": "card/mf-cobertura-20261231-cel66"
+  },
+  {
+   "carta": "Mesmerizing Benthid",
+   "estado": "corrigida",
+   "motivo": "lido e jogado: mesma peça, na ficha Illusion: a criatura bloqueada não desvira na próxima etapa de desvirar do controlador dela. Teste mesmerizing_benthid_token_keeps_the_blocked_attacker_tapped.",
+   "branch": "card/mf-cobertura-20261231-cel66"
+  },
+  {
+   "carta": "Harness the Storm",
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o alvo agora exige \"with the same name as that spell\": com dois Choques no cemitério, só eles são alvo, não a outra instantânea (CR 201.2a + CR 608.2k). Teste harness_the_storm_targets_only_the_card_named_like_the_spell.",
+   "branch": "card/mf-cobertura-20261231-cel66"
+  },
+  {
+   "carta": "Bloodbond March",
+   "estado": "corrigida",
+   "motivo": "lido e jogado: devolve só as cartas com o nome da mágica de criatura conjurada, de todos os cemitérios (3 jogadores: os Ursos dos três cemitérios voltam, os Lobos ficam). Teste bloodbond_march_returns_only_cards_named_like_the_spell.",
+   "branch": "card/mf-cobertura-20261231-cel66"
+  },
+  {
+   "carta": "Wall of Shards",
+   "estado": "corrigida",
+   "motivo": "lido e jogado (faixa D, dan7): o custo de manutenção cumulativa dá 1 de vida a um oponente escolhido por marcador, e quem paga não perde vida (CR 702.24a); teste wall_of_shards_gives_life_to_a_chosen_opponent",
+   "branch": "card/mf-cobertura-20261231-cel66"
   }
  ]
 }
