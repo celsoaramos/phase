@@ -12600,10 +12600,12 @@ fn try_routed_nom_condition_in_scope(
     // a type/subtype phrase, so it does not collide with the bare-color form
     // (which `parse_condition_text` handles separately).
     let stack_slot = TargetFilter::StackSpell;
-    let declared_slot = ctx.chain_declared_object_target.as_ref().or(ctx
-        .chain_declared_stack_spell_target
-        .then_some(&stack_slot));
-    if let Some(condition) = parse_target_type_membership_condition_text(lower.as_str(), declared_slot)
+    let declared_slot = ctx
+        .chain_declared_object_target
+        .as_ref()
+        .or(ctx.chain_declared_stack_spell_target.then_some(&stack_slot));
+    if let Some(condition) =
+        parse_target_type_membership_condition_text(lower.as_str(), declared_slot)
     {
         return Some((condition, LeadingConditionRoute::General));
     }

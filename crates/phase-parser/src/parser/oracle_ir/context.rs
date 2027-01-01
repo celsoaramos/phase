@@ -1363,6 +1363,10 @@ pub struct ParseContext {
     /// move, …), so a plural attachment anaphor ("then attach them to another
     /// creature", Fumble) names that set. `false` on every standalone parse.
     pub prior_clause_publishes_tracked_set: bool,
+    /// CR 608.2c: the nearest earlier clause of this chain is a seek
+    /// (Alchemy). Fork (MagicFinder): lets a bare "it perpetually gains …"
+    /// name the sought card (Thought Rattle).
+    pub prior_clause_is_seek: bool,
     /// CR 201.2 + CR 608.2c: the objects an earlier clause's gate named one by
     /// one ("If you control Equipment named A, B, and C, …"), the antecedent of
     /// a later plural attachment anaphor ("Attach those Equipment to it").
