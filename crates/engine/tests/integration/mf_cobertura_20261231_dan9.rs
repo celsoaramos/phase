@@ -1127,3 +1127,41 @@ fn damping_engine_binds_the_player_ahead_until_they_pay() {
     assert_eq!(zone(&runner, bear), Zone::Battlefield);
     assert_eq!(zone(&runner, relics[0]), Zone::Graveyard);
 }
+
+/// CR 108.2: "casts a card" vale para qualquer card (Spellweaver Helix), e o "card" de outra
+/// frase não muda a mágica que dispara (Thought Prison).
+#[test]
+fn casting_a_card_is_read_whole() {
+    use engine::types::ability::{FilterProp, TargetFilter};
+    use engine::types::triggers::TriggerMode;
+    for (name, text, by_card) in [
+        (
+            "Spellweaver Helix",
+            "Whenever a player casts a card, if it has the same name as one of the cards exiled with this artifact, you may copy the other. If you do, you may cast the copy without paying its mana cost.",
+            true,
+        ),
+        (
+            "Thought Prison",
+            "Whenever a player casts a spell that shares a color or mana value with the exiled card, this artifact deals 2 damage to that player.",
+            false,
+        ),
+    ] {
+        let parsed = engine::parser::oracle::parse_oracle_text(
+            text,
+            name,
+            &[],
+            &["Artifact".to_string()],
+            &[],
+        );
+        let trigger = &parsed.triggers[0];
+        assert_eq!(trigger.mode, TriggerMode::SpellCast, "{name}");
+        let Some(TargetFilter::Typed(cast)) = &trigger.valid_card else {
+            panic!("{name}: {:?}", trigger.valid_card);
+        };
+        assert_eq!(
+            cast.properties.contains(&FilterProp::RepresentedByCard),
+            by_card,
+            "{name}"
+        );
+    }
+}

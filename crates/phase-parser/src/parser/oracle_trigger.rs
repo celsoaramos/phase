@@ -28918,10 +28918,16 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
     ))
     .parse(lower)
     {
-        if scan_contains(noun, "casts a") || scan_contains(noun, "casts an") {
+        // A noun that already has its "spell" names some other card after it ("a spell that
+        // shares a color with the exiled card", Thought Prison).
+        if (scan_contains(noun, "casts a") || scan_contains(noun, "casts an"))
+            && !scan_contains(noun, "spell")
+        {
             let (mode, mut def) = try_parse_player_trigger(&format!("{noun} spell"))?;
             def.valid_card = Some(conjoin_filter_property(
-                def.valid_card.take()?,
+                def.valid_card
+                    .take()
+                    .unwrap_or_else(|| TargetFilter::Typed(TypedFilter::card())),
                 FilterProp::RepresentedByCard,
             ));
             return Some((mode, def));
