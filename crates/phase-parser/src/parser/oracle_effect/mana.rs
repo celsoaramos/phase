@@ -2507,7 +2507,31 @@ fn parse_face_down_spell_clause(clause: &str, clause_lower: &str) -> Option<Mana
         let (i, _) = alt((tag("face-down"), tag("face down"))).parse(i)?;
         value(
             ManaSpendRestriction::FaceDownSpell,
-            all_consuming(alt((tag(" spells"), tag(" spell")))),
+            // CR 708.2a: every face-down spell is a creature spell.
+            all_consuming((opt(tag(" creature")), alt((tag(" spells"), tag(" spell"))))),
+        )
+        .parse(i)
+    })
+    .map(|(restriction, _)| restriction)
+}
+
+/// CR 106.6 + CR 702.37e + CR 701.40b: "pay a mana cost to turn a manifested
+/// creature face up" and "pay a morph cost" (Qarsi Deceiver) — the two halves of
+/// the same turn-face-up payment class, always printed together.
+fn parse_morph_or_manifest_clause(
+    clause: &str,
+    clause_lower: &str,
+) -> Option<ManaSpendRestriction> {
+    nom_on_lower(clause, clause_lower, |i| {
+        value(
+            ManaSpendRestriction::TurnMorphOrManifestFaceUp,
+            all_consuming((
+                opt(tag("to ")),
+                alt((
+                    tag("pay a mana cost to turn a manifested creature face up"),
+                    tag("pay a morph cost"),
+                )),
+            )),
         )
         .parse(i)
     })
@@ -2528,6 +2552,10 @@ fn parse_disjunctive_clause(clause: &str) -> Option<ManaSpendRestriction> {
     // CR 116.2b + CR 702.37e: Non-cast turn-face-up special-action clause — tried
     // before the cast/activate arms for the same reason as the door clause.
     if let Some(restriction) = parse_turn_face_up_clause(clause, &clause_lower) {
+        return Some(restriction);
+    }
+
+    if let Some(restriction) = parse_morph_or_manifest_clause(clause, &clause_lower) {
         return Some(restriction);
     }
 

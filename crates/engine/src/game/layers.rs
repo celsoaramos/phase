@@ -5424,6 +5424,7 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         | QuantityRef::SelfManaValue
         | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
+        | QuantityRef::TimesRegeneratedThisTurn
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
         | QuantityRef::CardsExiledBySource { .. }
@@ -5859,6 +5860,7 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
         | QuantityRef::SelfManaValue
         | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
+        | QuantityRef::TimesRegeneratedThisTurn
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }
@@ -6134,6 +6136,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::AttackedDuringControllersLastTurn
+        | FilterProp::History { .. }
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -13330,6 +13333,8 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::SkipStep { .. }
         | StaticMode::SpendManaAsAnyColor { .. }
         | StaticMode::AdjustDieRolls { .. }
+        | StaticMode::CounterCeiling { .. }
+        | StaticMode::OutlivesSourceThisTurn
         | StaticMode::PayLifeAsColoredMana { .. }
         | StaticMode::StepEndUnspentMana { .. }
         | StaticMode::UnspentManaLossCausesLifeLoss

@@ -15253,6 +15253,7 @@ fn static_mode_reads_filter_population(
             .as_ref()
             .is_some_and(|extra| has_cost(&extra.cost)),
         StaticMode::AdjustDieRolls { cost, .. } => cost.as_ref().is_some_and(has_cost),
+        StaticMode::CounterCeiling { .. } | StaticMode::OutlivesSourceThisTurn => false,
         StaticMode::PerTurnCastLimit { spell_filter, .. } => {
             spell_filter.as_ref().is_some_and(has_filter)
         }

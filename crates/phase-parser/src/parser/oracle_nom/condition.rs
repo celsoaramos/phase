@@ -42,6 +42,7 @@ use crate::types::ability::{
     ZoneRef,
 };
 use crate::types::ability::{AttackSubject, CombatHistoryScope};
+use crate::types::ability::{CombatDeed, ObjectHistoryClaim};
 use crate::types::ability::{ContinuousModification, StaticDefinition};
 use crate::types::ability::{TurnStartValue, TurnWindow};
 use crate::types::card_type::CoreType;
@@ -959,6 +960,7 @@ fn parse_remaining_state_presence_conditions_tail(
         parse_permanent_on_battlefield,
         parse_permanent_with_counters_present,
         parse_all_permanents_are_color,
+        parse_all_permanents_are_subtype,
     ))
     .parse(input)
 }
@@ -979,6 +981,8 @@ fn parse_event_history_conditions(input: &str) -> OracleResult<'_, StaticConditi
         parse_source_devoured,
         // CR 702.122c: "a <quality> crewed it this turn" (Adrestia).
         parse_quality_crewed_source_this_turn,
+        parse_source_history_claim,
+        parse_source_regenerated_this_turn,
         parse_source_didnt_this_turn,
         parse_was_cast_condition,
         parse_entered_this_turn,
@@ -1843,7 +1847,7 @@ impl ControlNamedConnector {
 /// names.
 /// Must precede `parse_compound_control_presence` so the trailing " and "
 /// is bound to the names list, not interpreted as a second `you control` clause.
-fn parse_control_named_pair(input: &str) -> OracleResult<'_, StaticCondition> {
+pub(crate) fn parse_control_named_pair(input: &str) -> OracleResult<'_, StaticCondition> {
     let (rest, _) = tag("you control ").parse(input)?;
     // Split on " named " — the type-phrase head precedes it, the names list follows.
     let (after_named, type_text) = take_until(" named ").parse(rest)?;
@@ -8321,6 +8325,31 @@ fn parse_all_permanents_are_color(input: &str) -> OracleResult<'_, StaticConditi
     ))
 }
 
+/// CR 603.4 + CR 205.3i: universal "all <type phrase> are <subtype>" ("all
+/// lands on the battlefield are Islands") — the subtype sibling of
+/// [`parse_all_permanents_are_color`]: no matching permanent lacks the subtype.
+fn parse_all_permanents_are_subtype(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = tag("all ").parse(input)?;
+    let (filter, remainder) = parse_type_phrase_folding(rest);
+    let TargetFilter::Typed(mut complement) = filter else {
+        return Err(oracle_err(input));
+    };
+    let (rest, _) = tag(" are ").parse(remainder)?;
+    let (subtype, len) = parse_subtype(rest).ok_or_else(|| oracle_err(input))?;
+    let (rest, _) = peek(alt((tag(","), tag("."), eof))).parse(&rest[len..])?;
+    complement
+        .type_filters
+        .push(TypeFilter::Non(Box::new(TypeFilter::Subtype(subtype))));
+    Ok((
+        rest,
+        StaticCondition::Not {
+            condition: Box::new(StaticCondition::IsPresent {
+                filter: Some(inject_battlefield_presence(TargetFilter::Typed(complement))),
+            }),
+        },
+    ))
+}
+
 /// Maps the aggregate a universal life threshold needs onto the subject's
 /// `PlayerScope` ("each player" → `AllPlayers`, "each opponent" → `Opponent`).
 type UniversalLifeScopeOf = fn(AggregateFunction) -> PlayerScope;
@@ -13364,6 +13393,67 @@ fn parse_source_attacked_last_turn(input: &str) -> OracleResult<'_, StaticCondit
                 TypedFilter::default()
                     .properties(vec![FilterProp::AttackedDuringControllersLastTurn]),
             ),
+        },
+    ))
+}
+
+/// CR 508.1a + CR 509.1a + CR 503.1a: "[has] attacked or blocked since your last
+/// upkeep" (Shape of the Wiitigo), "has blocked or been blocked since your last
+/// upkeep" (Wiitigo) — a creature's combat deeds since the ability controller's
+/// previous upkeep.
+pub(crate) fn parse_combat_since_last_upkeep(input: &str) -> OracleResult<'_, ObjectHistoryClaim> {
+    let (rest, _) = opt(tag("has ")).parse(input)?;
+    let (rest, deeds) = nom::multi::separated_list1(
+        tag(" or "),
+        alt((
+            value(CombatDeed::Attacked, tag("attacked")),
+            value(CombatDeed::WasBlocked, tag("been blocked")),
+            value(CombatDeed::Blocked, tag("blocked")),
+        )),
+    )
+    .parse(rest)?;
+    let (rest, _) = tag(" since your last upkeep").parse(rest)?;
+    Ok((
+        rest,
+        ObjectHistoryClaim::CombatSinceYourLastUpkeep { deeds },
+    ))
+}
+
+/// CR 502.3: "<self> started the turn untapped" (Rasputin Dreamweaver), and the
+/// source's own combat deeds since the last upkeep.
+fn parse_source_history_claim(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = parse_explicit_self_source_subject(input)?;
+    let (rest, claim) = alt((
+        value(
+            ObjectHistoryClaim::StartedTurnUntapped,
+            tag("started the turn untapped"),
+        ),
+        parse_combat_since_last_upkeep,
+    ))
+    .parse(rest)?;
+    Ok((
+        rest,
+        StaticCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(
+                TypedFilter::default().properties(vec![FilterProp::History { claim }]),
+            ),
+        },
+    ))
+}
+
+/// CR 701.19a + CR 603.4: "<self> regenerated this turn" (Spiny Starfish) — a
+/// regeneration shield replaced its destruction at least once this turn.
+fn parse_source_regenerated_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = parse_explicit_self_source_subject(input)?;
+    let (rest, _) = tag("regenerated this turn").parse(rest)?;
+    Ok((
+        rest,
+        StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::TimesRegeneratedThisTurn,
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
         },
     ))
 }

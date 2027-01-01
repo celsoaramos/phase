@@ -490,6 +490,8 @@ fn run_state_based_action_iterations(
 
             // CR 704.5q: +1/+1 and -1/-1 counters on the same permanent cancel in pairs.
             check_counter_cancellation(state, events, &mut any_performed, &battlefield_snapshot);
+            // CR 704.5r: counters past an "it can't have more than N" ability are removed.
+            check_counter_ceilings(state, events, &mut any_performed, &battlefield_snapshot);
         }
 
         // CR 704.5d: Tokens in zones other than the battlefield cease to exist.
@@ -2711,6 +2713,55 @@ fn check_counter_cancellation(
                 events,
             );
             if removed_p1p1 > 0 || removed_m1m1 > 0 {
+                *any_performed = true;
+            }
+        }
+    }
+}
+
+/// CR 704.5r: a permanent with an ability that says it can't have more than N
+/// counters of a kind on it loses all but N of them. The removal goes through the
+/// counter-removal authority, like the CR 704.5q cancellation above.
+fn check_counter_ceilings(
+    state: &mut GameState,
+    events: &mut Vec<GameEvent>,
+    any_performed: &mut bool,
+    battlefield_snapshot: &[ObjectId],
+) {
+    if !static_kind_present(state, StaticModeKind::CounterCeiling) {
+        return;
+    }
+    for &obj_id in battlefield_snapshot {
+        let Some(obj) = live_battlefield_object(state, &obj_id) else {
+            continue;
+        };
+        if obj.counters.is_empty() {
+            continue;
+        }
+        let excess: Vec<(CounterType, u32)> =
+            crate::game::functioning_abilities::active_static_definitions(state, obj)
+                .filter_map(|definition| match &definition.mode {
+                    StaticMode::CounterCeiling {
+                        counter_type,
+                        maximum,
+                    } => obj
+                        .counters
+                        .get(counter_type)
+                        .and_then(|count| count.checked_sub(*maximum))
+                        .filter(|excess| *excess > 0)
+                        .map(|excess| (counter_type.clone(), excess)),
+                    _ => None,
+                })
+                .collect();
+        for (counter_type, excess) in excess {
+            if crate::game::effects::counters::apply_counter_removal(
+                state,
+                obj_id,
+                counter_type,
+                excess,
+                events,
+            ) > 0
+            {
                 *any_performed = true;
             }
         }

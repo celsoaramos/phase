@@ -1327,6 +1327,11 @@ pub struct TriggerSourceContext {
     /// through the `GameState` stack budget.
     #[serde(default, skip_serializing_if = "LazyBoxedVec::is_empty")]
     pub cards_exiled_this_turn: LazyBoxedVec<ObjectId>,
+    /// CR 607.2e + CR 608.2h: the numbers noted for the source as it last existed,
+    /// for its linked ability that triggers as it leaves ("the life you lost when
+    /// it entered", Soulgorger Orgg).
+    #[serde(default, skip_serializing_if = "LazyBoxedVec::is_empty")]
+    pub noted_values: LazyBoxedVec<crate::game::game_object::NotedValue>,
     #[serde(default)]
     pub combat_status: ZoneChangeCombatStatus,
     /// Cast and as-cast facts are source facts, not a reason to read a later
@@ -1453,6 +1458,9 @@ impl std::fmt::Debug for TriggerSourceContext {
             .field("attached_to", &self.attached_to)
             .field("attachments", &self.attachments)
             .field("linked_exile_snapshot", &self.linked_exile_snapshot);
+        if !self.noted_values.is_empty() {
+            debug.field("noted_values", &self.noted_values);
+        }
         if !self.cards_exiled_this_turn.is_empty() {
             debug.field("cards_exiled_this_turn", &self.cards_exiled_this_turn);
         }
@@ -35306,9 +35314,10 @@ declare_game_state! {
     /// name by the same player do NOT re-arm (reminder: "After you **first**
     /// resolve a spell with this name"). Entries are never cleared — Paradigm
     /// is a once-per-name-per-player gate for the game. Assign when WotC
-    /// publishes SOS CR update.
+    /// publishes SOS CR update. Boxed because `GameState` has a stack budget
+    /// (`game_state_size.rs`) and the list is empty in nearly every game.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub paradigm_primed: Vec<ParadigmPrime>,
+    pub paradigm_primed: Box<Vec<ParadigmPrime>>,
 
     /// CR 603.7: Delayed triggered abilities waiting to fire.
     #[serde(default)]
@@ -47930,7 +47939,7 @@ impl GameState {
             pending_trigger_order: None,
             consumed_before_priority_trigger_events: Vec::new(),
             exile_links: Vec::new(),
-            paradigm_primed: Vec::new(),
+            paradigm_primed: Box::default(),
             delayed_triggers: Vec::new(),
             tracked_object_sets: im::HashMap::new(),
             next_tracked_set_id: 1,
@@ -49037,7 +49046,12 @@ impl GameState {
         if modifications
             .iter()
             .any(|m| matches!(m, ContinuousModification::ChangeController))
-            && !crate::game::players::is_alive(self, controller)
+            && (!crate::game::players::is_alive(self, controller)
+                // CR 101.2: "other players can't gain control of them" (Guardian Beast).
+                || matches!(affected, TargetFilter::SpecificObject { id }
+                    if crate::game::static_abilities::player_cant_gain_control(
+                        self, controller, *id,
+                    )))
         {
             return false;
         }
@@ -50743,6 +50757,7 @@ impl GameState {
                 attachments,
                 linked_exile_snapshot,
                 cards_exiled_this_turn: _,
+                noted_values: _,
                 combat_status,
                 cast_from_zone: _,
                 played_from_zone: _,
@@ -53828,6 +53843,8 @@ pub(crate) fn object_content_eq(x: &GameObject, y: &GameObject) -> bool {
         && x.face_down == y.face_down
         // CR 708.8: "turned face up this turn" reads this, so it is position state.
         && x.turned_face_up_turn == y.turned_face_up_turn
+        && x.history.as_ref().map(|history| history.position())
+            == y.history.as_ref().map(|history| history.position())
         && x.flipped == y.flipped
         && x.transformed == y.transformed
         // CR 712.8a: MDFC back-face toggle — oscillates without changing zone or

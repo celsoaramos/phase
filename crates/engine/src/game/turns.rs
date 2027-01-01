@@ -2256,6 +2256,7 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     }
 
     state.turn_number += 1;
+    record_permanents_tapped_as_turn_begins(state);
 
     // CR 500.7: Determine the active player and whether this turn is an *extra*
     // turn (LIFO-popped from `state.extra_turns`) or a natural turn. When the
@@ -3269,6 +3270,35 @@ fn expire_next_turn_durations(state: &mut GameState, active: PlayerId) {
         GameRestriction::DamagePreventionDisabled { .. }
         | GameRestriction::CantEnterBattlefieldFrom { .. } => true,
     });
+}
+
+/// CR 502.3: note the permanents that are tapped as the turn begins, before its
+/// untap step, for "if ~ started the turn untapped" (Rasputin Dreamweaver).
+fn record_permanents_tapped_as_turn_begins(state: &mut GameState) {
+    let permanents: Vec<ObjectId> = state.battlefield.iter().copied().collect();
+    for id in permanents {
+        if let Some(object) = state.objects.get_mut(&id) {
+            object.begin_turn_record();
+        }
+    }
+}
+
+/// CR 503.1a + CR 805.4a: stamp the upkeep that is beginning for each player whose
+/// turn it is, for "since your last upkeep".
+fn record_upkeep_beginning(state: &mut GameState) {
+    let active_key = super::topology::normalize_shared_turn_recipient(state, state.active_player);
+    let stamped: Vec<PlayerId> = state
+        .players
+        .iter()
+        .map(|player| player.id)
+        .filter(|id| super::topology::normalize_shared_turn_recipient(state, *id) == active_key)
+        .collect();
+    let now = state.next_timestamp();
+    for player in &mut state.players {
+        if stamped.contains(&player.id) {
+            player.upkeeps_began_at = [player.upkeeps_began_at[1], Some(now)];
+        }
+    }
 }
 
 /// CR 514.2 + CR 500.7 + CR 805.4a: arm every "until the end of that player's
@@ -4970,6 +5000,8 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::SkipStep { .. }
         | StaticMode::SpendManaAsAnyColor { .. }
         | StaticMode::AdjustDieRolls { .. }
+        | StaticMode::CounterCeiling { .. }
+        | StaticMode::OutlivesSourceThisTurn
         | StaticMode::PayLifeAsColoredMana { .. }
         | StaticMode::StepEndUnspentMana { .. }
         | StaticMode::UnspentManaLossCausesLifeLoss
@@ -5916,6 +5948,7 @@ fn auto_advance_once(state: &mut GameState, events: &mut Vec<GameEvent>) -> Auto
             // first occurrence that isn't skipped, so an Eon-Hub-skipped
             // upkeep must NOT expire the effect.
             //
+            record_upkeep_beginning(state);
             // CR 500.6: ahead of the upkeep's beginning triggers, which are held right below,
             // so an expiring grant is already gone (Cycle of Life).
             super::layers::prune_until_next_upkeep_effects(state, state.active_player);

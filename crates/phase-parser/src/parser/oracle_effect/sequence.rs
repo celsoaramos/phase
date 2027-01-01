@@ -6807,9 +6807,10 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // subject elided ("Each player discards a card and sacrifices a creature of
     // their choice." — Rankle, Pitiless Trickster). Only a player sacrifices, so
     // the conjugated verb plus a count is a fresh player predicate, never a
-    // continuation of the noun phrase before the " and ".
+    // continuation of the noun phrase before the " and ". "Chooses and sacrifices one
+    // of those creatures" (Retribution) is one act on a set already named.
     if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("sacrifices ").parse(s) {
-        if (nom_primitives::parse_number, multispace1)
+        if (nom_primitives::parse_number, multispace1, not(tag("of ")))
             .parse(rest.trim_start())
             .is_ok()
         {

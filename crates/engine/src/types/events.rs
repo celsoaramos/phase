@@ -943,6 +943,7 @@ impl EventObjectSnapshot {
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::AttackedDuringControllersLastTurn
+            | FilterProp::History { .. }
             | FilterProp::AttackedOrBlockedThisTurn
             | FilterProp::ZoneChangedThisTurn { .. }
             | FilterProp::CardActionThisTurn { .. }

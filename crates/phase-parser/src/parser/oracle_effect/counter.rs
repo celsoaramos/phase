@@ -1403,6 +1403,24 @@ pub(super) fn try_parse_remove_counter(lower: &str, ctx: &mut ParseContext) -> O
         }
     }
 
+    // CR 603.4 + CR 608.2c: "from them" after an intervening-if that ranged over
+    // a population ("if all lands on the battlefield are Islands") removes from
+    // every object of that population.
+    if super::is_bare_plural_object_pronoun(target_text.trim_end_matches('.'))
+        && !ctx.parent_target_available
+    {
+        if let Some(target @ TargetFilter::Typed(_)) = ctx.plural_object_pronoun_ref.clone() {
+            if mass_removal_is_admissible(&target, "", counter_type.as_ref(), &count) {
+                return Some(Effect::RemoveCounter {
+                    counter_type,
+                    count,
+                    target,
+                    scope: EffectScope::All,
+                });
+            }
+        }
+    }
+
     // CR 115.10a + CR 608.2d: a recipient the text chooses ("a creature you
     // control", "each of two creatures", "target permanent", "up to one ...")
     // keeps today's single-scope reading, byte-identical.

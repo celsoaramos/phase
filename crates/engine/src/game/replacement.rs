@@ -5199,6 +5199,10 @@ fn destroy_applier(
         }
     }
 
+    // CR 701.19a: the shield replaced the destruction, so the permanent regenerated.
+    if let Some(object) = state.objects.get_mut(&oid) {
+        object.record_regeneration();
+    }
     events.push(GameEvent::Regenerated { object_id: oid });
     ApplyResult::Prevented
 }

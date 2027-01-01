@@ -2972,6 +2972,8 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::SkipStep { .. }
         | StaticMode::SpendManaAsAnyColor { .. }
         | StaticMode::AdjustDieRolls { .. }
+        | StaticMode::CounterCeiling { .. }
+        | StaticMode::OutlivesSourceThisTurn
         | StaticMode::PayLifeAsColoredMana { .. }
         | StaticMode::StepEndUnspentMana { .. }
         | StaticMode::UnspentManaLossCausesLifeLoss

@@ -94,7 +94,7 @@ pub(crate) fn turn_face_up_offer(
                 player,
                 Some(object_id),
                 &cost,
-                crate::types::mana::SpecialAction::TurnFaceUp,
+                turn_face_up_payment(state, object_id, cost_source),
                 // Live payment carries `ManaAbilityResume::TurnFaceUp`.
                 super::casting::PausedManaPayment::Resumable,
             )
@@ -448,6 +448,34 @@ pub(crate) fn is_blocked_by_cant_be_turned_face_up(state: &GameState, object_id:
         }
     }
     false
+}
+
+/// CR 702.37e + CR 701.40b: which turn-face-up payment `cost_source` is, for mana that
+/// may be spent only on some of them (`SpecialAction::TurnMorphOrManifestFaceUp`).
+fn turn_face_up_payment(
+    state: &GameState,
+    object_id: ObjectId,
+    cost_source: TurnUpCostSource,
+) -> crate::types::mana::SpecialAction {
+    use crate::types::ability::FaceDownCause;
+    use crate::types::mana::SpecialAction;
+    match cost_source {
+        TurnUpCostSource::Morph | TurnUpCostSource::Megamorph => {
+            SpecialAction::TurnMorphOrManifestFaceUp
+        }
+        TurnUpCostSource::Disguise => SpecialAction::TurnFaceUp,
+        TurnUpCostSource::ManifestManaCost => {
+            let manifested = state
+                .objects
+                .get(&object_id)
+                .is_some_and(|object| object.face_down_cause == Some(FaceDownCause::Manifest));
+            if manifested {
+                SpecialAction::TurnMorphOrManifestFaceUp
+            } else {
+                SpecialAction::TurnFaceUp
+            }
+        }
+    }
 }
 
 /// CR 702.37e / CR 702.168d / CR 701.40b: Validate a turn-face-up special action
@@ -1074,12 +1102,13 @@ pub(crate) fn pay_turn_face_up_cost(
         announced_x,
         cost_source,
     };
+    let payment = turn_face_up_payment(state, source.object_id, cost_source);
     super::casting::pay_special_action_mana_cost_with_resume(
         state,
         player,
         Some(source.object_id),
         cost,
-        crate::types::mana::SpecialAction::TurnFaceUp,
+        payment,
         Some(&resume),
         events,
     )

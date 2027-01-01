@@ -3867,6 +3867,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
         }
         QuantityRef::SelfManaValue | QuantityRef::NotedForSource { .. } => Axes::NONE,
         QuantityRef::TimesMutated => Axes::NONE,
+        QuantityRef::TimesRegeneratedThisTurn => Axes::NONE,
         QuantityRef::CrewHistoryCount { .. } | QuantityRef::Devoured { .. } => Axes::NONE,
         QuantityRef::PropertyAggregate(aggregate) => {
             scan_property_aggregate_source(aggregate.source(), mode)
@@ -7071,6 +7072,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::BlockedThisTurn
         | FilterProp::AttackedDuringControllersLastTurn
+        | FilterProp::History { .. }
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -9782,6 +9784,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
             cost_opt(extra_cost.as_ref().map(|extra| &extra.cost), mode)
         }
         StaticMode::AdjustDieRolls { cost, .. } => cost_opt(cost.as_ref(), mode),
+        StaticMode::CounterCeiling { .. } | StaticMode::OutlivesSourceThisTurn => Axes::NONE,
         StaticMode::PerTurnCastLimit { spell_filter, .. } => census_opt(spell_filter, mode),
         StaticMode::SuppressTriggers {
             source_filter,

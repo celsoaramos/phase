@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::game::game_object::ObjectIncarnationRefExt;
-use crate::types::ability::{EffectKind, InstructionJoin, StaticDefinition};
+use crate::types::ability::{Duration, EffectKind, InstructionJoin, StaticDefinition};
 use crate::types::card_type::CoreType;
 use crate::types::events::GameEvent;
 pub(crate) use crate::types::game_state::LibraryReorderOperation;
@@ -305,6 +305,45 @@ pub(super) fn capture_exit_lki(
     }
 }
 
+/// "If ~ leaves the battlefield, this effect continues until end of turn"
+/// (Titania's Song, `StaticMode::OutlivesSourceThisTurn`): install the departing
+/// source's continuous effects as end-of-turn ones, over the same live population.
+fn outlast_departing_source(state: &mut GameState, source: ObjectId) {
+    let Some(object) = state.objects.get(&source) else {
+        return;
+    };
+    let definitions: Vec<&StaticDefinition> =
+        super::functioning_abilities::active_static_definitions(state, object).collect();
+    if !definitions
+        .iter()
+        .any(|definition| definition.mode == StaticMode::OutlivesSourceThisTurn)
+    {
+        return;
+    }
+    let controller = object.controller;
+    let outlasting: Vec<_> = definitions
+        .iter()
+        .filter(|definition| definition.mode == StaticMode::Continuous)
+        .filter_map(|definition| {
+            Some((
+                definition.affected.clone()?,
+                definition.modifications.clone(),
+                definition.condition.clone(),
+            ))
+        })
+        .collect();
+    for (affected, modifications, condition) in outlasting {
+        state.add_transient_continuous_effect(
+            source,
+            controller,
+            Duration::UntilEndOfTurn,
+            affected,
+            modifications,
+            condition,
+        );
+    }
+}
+
 /// CR 400.7: Snapshot LKI and apply all cleanup side effects when an object
 /// leaves its current zone. Shared by `move_to_zone` and `move_to_library_at_index`.
 ///
@@ -338,6 +377,9 @@ pub(crate) fn apply_zone_exit_cleanup(
         if let Some(entry) = departed_entry {
             super::stack::record_departed_stack_spell(state, &entry);
         }
+    }
+    if from == Zone::Battlefield && to != Zone::Battlefield {
+        outlast_departing_source(state, object_id);
     }
     // CR 400.7: An object that changes zones becomes a new object with no
     // memory of its previous existence. The information authority receives the

@@ -220,7 +220,8 @@ pub fn resolve(
             | ZoneChoiceChooser::ImmediatePriorSelectedCardOwner { .. }
             | ZoneChoiceChooser::DeclaredPlayer { .. }
             | ZoneChoiceChooser::DefendingPlayer { .. }
-            | ZoneChoiceChooser::TriggeringPlayer => None,
+            | ZoneChoiceChooser::TriggeringPlayer
+            | ZoneChoiceChooser::AnnouncedTargetsController => None,
         };
         let mut cursor = PerPlayerCursor {
             prior_choices: Default::default(),
@@ -1298,7 +1299,8 @@ fn per_player_order_chooser(
         // No per-player producer announces a player for its choice.
         ZoneChoiceChooser::DeclaredPlayer { .. }
         | ZoneChoiceChooser::DefendingPlayer { .. }
-        | ZoneChoiceChooser::TriggeringPlayer => None,
+        | ZoneChoiceChooser::TriggeringPlayer
+        | ZoneChoiceChooser::AnnouncedTargetsController => None,
     }
 }
 
@@ -1673,7 +1675,8 @@ fn advance_per_player_iteration(
         ZoneChoiceChooser::ImmediatePriorSelectedCardOwner { .. } => Some(base_maker),
         ZoneChoiceChooser::DeclaredPlayer { .. }
         | ZoneChoiceChooser::DefendingPlayer { .. }
-        | ZoneChoiceChooser::TriggeringPlayer => Some(base_maker),
+        | ZoneChoiceChooser::TriggeringPlayer
+        | ZoneChoiceChooser::AnnouncedTargetsController => Some(base_maker),
     };
     let cursor = PerPlayerCursor {
         prior_choices,
@@ -3083,6 +3086,20 @@ fn resolve_chooser(
             .ok_or_else(|| {
                 EffectError::MissingParam(
                     "ChooseFromZone defending-player chooser names no player".to_string(),
+                )
+            })
+        }
+        // CR 109.4 + CR 608.2h: the controller of the announced targets, whose set
+        // constraint gave them one controller.
+        ZoneChoiceChooser::AnnouncedTargetsController => {
+            crate::game::targeting::resolve_effect_player_ref(
+                state,
+                ability,
+                &crate::types::ability::TargetFilter::ParentTargetController,
+            )
+            .ok_or_else(|| {
+                EffectError::MissingParam(
+                    "ChooseFromZone announced-targets chooser names no player".to_string(),
                 )
             })
         }

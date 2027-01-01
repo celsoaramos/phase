@@ -238,6 +238,11 @@ pub enum ZoneChoiceChooser {
     /// chooses a permanent card in your graveyard" — Neyam Shai Murad),
     /// resolved from the trigger event. The pool is still the zone owner's.
     TriggeringPlayer,
+    /// CR 109.4 + CR 608.2d: the controller of the objects the chain announced as
+    /// targets makes the choice among them ("Choose two target creatures
+    /// controlled by the same opponent. That player chooses one of those
+    /// creatures.", Trial of Agony).
+    AnnouncedTargetsController,
 }
 
 impl From<Chooser> for ZoneChoiceChooser {
@@ -5239,6 +5244,10 @@ pub enum ManaSpendRestriction {
     /// and correctly rejected for any other context — see
     /// [`SpecialAction::TurnFaceUp`](super::mana::SpecialAction::TurnFaceUp).
     TurnPermanentFaceUp,
+    /// CR 106.6 + CR 702.37e + CR 701.40b: "pay a mana cost to turn a manifested
+    /// creature face up, or pay a morph cost" (Qarsi Deceiver). Lowered to
+    /// `ManaRestriction::OnlyForSpecialAction(SpecialAction::TurnMorphOrManifestFaceUp)`.
+    TurnMorphOrManifestFaceUp,
     /// CR 106.6: Disjunction of spend restrictions ("cast X or Y or activate Z").
     /// Lowered to `ManaRestriction::OnlyForAny`.
     Any(Vec<ManaSpendRestriction>),
@@ -5286,6 +5295,7 @@ impl ManaSpendRestriction {
             // the `GameAction::TurnFaceUp` handler pays the morph/disguise/manifest
             // cost through `PaymentContext::SpecialAction(TurnFaceUp)`.
             ManaSpendRestriction::TurnPermanentFaceUp
+            | ManaSpendRestriction::TurnMorphOrManifestFaceUp
             | ManaSpendRestriction::SpellOnly
             | ManaSpendRestriction::SpellType(_)
             | ManaSpendRestriction::ChosenCreatureType
@@ -9009,6 +9019,35 @@ impl LabelChoiceRecord {
     }
 }
 
+/// CR 508.1a + CR 509.1a + CR 509.1h: one way a creature takes part in combat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CombatDeed {
+    /// It was declared as an attacker.
+    Attacked,
+    /// It was declared as a blocker.
+    Blocked,
+    /// A creature was declared as a blocker for it.
+    WasBlocked,
+}
+
+/// A claim about an object's past ([`FilterProp::History`]).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ObjectHistoryClaim {
+    /// CR 502.3: "started the turn untapped" (Rasputin Dreamweaver) — it was on
+    /// the battlefield, untapped, as the current turn began.
+    StartedTurnUntapped,
+    /// CR 503.1a + CR 508.1a + CR 509.1a: "attacked or blocked since your last
+    /// upkeep" (Shape of the Wiitigo), "blocked or been blocked since your last
+    /// upkeep" (Wiitigo) — any of `deeds` since the ability's controller's
+    /// previous upkeep began, or since the game began if there was none.
+    CombatSinceYourLastUpkeep { deeds: Vec<CombatDeed> },
+    /// CR 607.2: "a <kind> counter was put onto with ~ but … has not been removed
+    /// from with ~" (Cyclopean Tomb) — the source's own instructions put such a
+    /// counter on it, and none of them has removed one since.
+    MarkedBySource { counter_type: CounterType },
+}
+
 /// Individual filter properties that can be combined in a Typed filter.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -9766,6 +9805,12 @@ pub enum FilterProp {
     /// cleanup-time `creatures_attacked_last_turn` snapshot, keyed by the
     /// player whose turn it was.
     AttackedDuringControllersLastTurn,
+    /// CR 400.7 + CR 608.2i: something the object did, or how it was, at a moment
+    /// before now that no this-turn ledger covers ([`ObjectHistoryClaim`]). Reads
+    /// the object's own history, which a new object never carries.
+    History {
+        claim: ObjectHistoryClaim,
+    },
     /// CR 509.1a: Creature was declared as a blocker this turn.
     /// Checks `creatures_blocked_this_turn` tracking set on GameState.
     BlockedThisTurn,
@@ -10177,6 +10222,7 @@ impl FilterProp {
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::AttackedDuringControllersLastTurn
+            | FilterProp::History { .. }
             | FilterProp::FoughtThisTurn
             | FilterProp::EnlistedThisCombat
             | FilterProp::HadToAttackThisCombat
@@ -11525,6 +11571,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::AttackedDuringControllersLastTurn
+        | FilterProp::History { .. }
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -11823,6 +11870,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::AttackedDuringControllersLastTurn
+        | FilterProp::History { .. }
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -12172,6 +12220,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::AttackedDuringControllersLastTurn
+            | FilterProp::History { .. }
             | FilterProp::FoughtThisTurn
             | FilterProp::EnlistedThisCombat
             | FilterProp::HadToAttackThisCombat
@@ -12396,6 +12445,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::SelfManaValue
         | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
+        | QuantityRef::TimesRegeneratedThisTurn
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }
@@ -12938,6 +12988,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::AttackedDuringControllersLastTurn
+        | FilterProp::History { .. }
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -13379,6 +13430,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::SelfManaValue
         | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
+        | QuantityRef::TimesRegeneratedThisTurn
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }
@@ -15832,6 +15884,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::AttackedDuringControllersLastTurn
+        | FilterProp::History { .. }
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -16203,6 +16256,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::SelfManaValue
         | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
+        | QuantityRef::TimesRegeneratedThisTurn
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
         | QuantityRef::CardsExiledBySource { .. }
@@ -17410,6 +17464,11 @@ pub enum QuantityRef {
     /// merged permanent while it stays on the battlefield. A non-mutated
     /// object reads 0.
     TimesMutated,
+    /// CR 701.19a: The number of times the source permanent regenerated this
+    /// turn — a regeneration shield replaced its destruction ("for each time it
+    /// regenerated this turn", Spiny Starfish). A shield that was created but
+    /// never used is not a regeneration.
+    TimesRegeneratedThisTurn,
     /// CR 702.122b + CR 702.122c + CR 400.7: how many objects stand on the
     /// other side of a crew payment with the source this turn — `CrewedSource`:
     /// the creatures that crewed the source Vehicle ("a Treasure token for each
@@ -18522,6 +18581,7 @@ impl QuantityRef {
             | QuantityRef::SelfManaValue
             | QuantityRef::NotedForSource { .. }
             | QuantityRef::TimesMutated
+            | QuantityRef::TimesRegeneratedThisTurn
             | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::Devoured { .. }
             | QuantityRef::PropertyAggregate(_)
@@ -18713,6 +18773,7 @@ impl QuantityRef {
             | QuantityRef::SelfManaValue
             | QuantityRef::NotedForSource { .. }
             | QuantityRef::TimesMutated
+            | QuantityRef::TimesRegeneratedThisTurn
             | QuantityRef::TargetZoneCardCount { .. }
             | QuantityRef::Devotion { .. }
             | QuantityRef::CardsExiledBySource { .. }
@@ -18848,6 +18909,7 @@ impl QuantityRef {
             | QuantityRef::SelfManaValue
             | QuantityRef::NotedForSource { .. }
             | QuantityRef::TimesMutated
+            | QuantityRef::TimesRegeneratedThisTurn
             | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::Devoured { .. }
             | QuantityRef::PropertyAggregate(_)
@@ -20133,6 +20195,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::SelfManaValue
         | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
+        | QuantityRef::TimesRegeneratedThisTurn
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
         | QuantityRef::ExiledCardPower { .. }
@@ -24632,6 +24695,9 @@ pub fn supported_at_resolution(cost: &AbilityCost) -> bool {
         // CR 118.3 + CR 118.12: an effect cost on an object the payer chooses is
         // paid through the interactive `PayCost { EffectOnChosen }` prompt.
         AbilityCost::EffectCost { .. } if cost.chosen_object_effect_filter().is_some() => true,
+        // CR 118.3 + CR 118.12: an effect cost an opponent of the payer's choice
+        // carries out is paid through the opponent choice.
+        AbilityCost::EffectCost { .. } if cost.is_chosen_opponent_effect() => true,
         // CR 614.12a + CR 118.3 + CR 701.4a: a single-object "behold a [quality]"
         // replacement cost has an interactive resolution path.
         AbilityCost::Behold {
@@ -25269,6 +25335,9 @@ impl AbilityCost {
             // chooses ("put a +1/+1 counter on a creature an opponent
             // controls") is paid through the per-age-counter choice prompt.
             AbilityCost::EffectCost { .. } if self.chosen_object_effect_filter().is_some() => true,
+            // CR 702.24a: "have an opponent create ..." is paid with one opponent
+            // chosen for each age counter.
+            AbilityCost::EffectCost { .. } if self.is_chosen_opponent_effect() => true,
             // CR 118.12a: OneOf at the base must be a disjunction of mana
             // costs; mixed-shape disjunctions are not yet expanded into a
             // payable per-counter form.
@@ -25512,6 +25581,42 @@ impl AbilityCost {
             recipient,
             selection,
         })
+    }
+
+    /// CR 118.3 + CR 115.10a: whether this effect-as-cost has one opponent, whom the
+    /// payer chooses while paying, carry out its instruction: "have an opponent
+    /// create a 1/1 red Survivor creature token" (Varchild's War-Riders), "an
+    /// opponent gains 1 life" (Wall of Shards).
+    pub fn is_chosen_opponent_effect(&self) -> bool {
+        self.chosen_opponent_effect_for(TargetFilter::Controller)
+            .is_some()
+    }
+
+    /// The instruction of a chosen-opponent effect cost, addressed to `recipient`
+    /// in the place of "an opponent". `None` for every other cost.
+    pub fn chosen_opponent_effect_for(&self, recipient: TargetFilter) -> Option<Effect> {
+        let AbilityCost::EffectCost { effect } = self else {
+            return None;
+        };
+        let mut addressed = effect.as_ref().clone();
+        let slot = match &mut addressed {
+            Effect::Token { owner, .. } => owner,
+            Effect::GainLife { player, .. } => player,
+            _ => return None,
+        };
+        let TargetFilter::Typed(TypedFilter {
+            type_filters,
+            controller: Some(ControllerRef::Opponent),
+            properties,
+        }) = &*slot
+        else {
+            return None;
+        };
+        if !type_filters.is_empty() || !properties.is_empty() {
+            return None;
+        }
+        *slot = recipient;
+        Some(addressed)
     }
 
     /// CR 118: Classify this cost into one or more `CostCategory` buckets.
@@ -35223,6 +35328,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::SelfManaValue
         | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
+        | QuantityRef::TimesRegeneratedThisTurn
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
         | QuantityRef::TargetZoneCardCount { .. }
@@ -35557,6 +35663,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::AttackedDuringControllersLastTurn
+        | FilterProp::History { .. }
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -35871,6 +35978,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::AttackedDuringControllersLastTurn
+        | FilterProp::History { .. }
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -44783,6 +44891,12 @@ pub enum CastingRestriction {
     AnnouncedXBound {
         comparator: Comparator,
         bound: QuantityExpr,
+    },
+    /// CR 107.3a + CR 702.34a: "If you cast this spell this way, X can't be 0"
+    /// beside a flashback cost that announces X (Light Up the Night) — the lowest
+    /// X a flashback cast may announce. Never a timing gate.
+    FlashbackAnnouncedXFloor {
+        minimum: u32,
     },
     /// CR 601.3 + CR 113.6f: "You may cast this card from your graveyard, but
     /// not from anywhere else." (Haakon, Stromgald Scourge) — restricts WHERE
