@@ -36,6 +36,48 @@ fn spell_cant_be_countered(state: &GameState, object_id: ObjectId) -> bool {
         || crate::game::static_abilities::transient_cant_be_countered_prohibits(state, object_id)
 }
 
+/// CR 101.2 + CR 611.2c: a resolved "spells you control can't be countered by blue or black
+/// spells this turn" (Autumn's Veil) stops only a countering whose source is one of them. It is
+/// read live, off the effect, whose controller is its "you" (CR 109.5).
+fn counter_source_is_barred(state: &GameState, spell: ObjectId, ability: &ResolvedAbility) -> bool {
+    use crate::types::ability::ContinuousModification;
+    use crate::types::statics::TargetingSourceQuality;
+    let Some(source) = state.objects.get(&ability.source_id) else {
+        return false;
+    };
+    let source_is_spell = source.zone == Zone::Stack;
+    state.transient_continuous_effects.iter().any(|tce| {
+        tce.modifications.iter().any(|modification| {
+            matches!(
+                modification,
+                ContinuousModification::AddStaticMode {
+                    mode: StaticMode::CantBeCounteredBy { restriction },
+                } if !matches!(
+                    restriction.quality,
+                    TargetingSourceQuality::CanTargetOnlySubtype { .. }
+                ) && targeting::targeting_restriction_matches(
+                    restriction,
+                    source,
+                    source_is_spell,
+                    ability.controller,
+                    tce.controller,
+                    None,
+                    &state.all_creature_types,
+                )
+            )
+        }) && crate::game::layers::transient_effect_is_live(state, tce)
+            && crate::game::filter::matches_target_filter(
+                state,
+                spell,
+                &tce.affected,
+                &crate::game::filter::FilterContext::from_source_with_controller(
+                    tce.source_id,
+                    tce.controller,
+                ),
+            )
+    })
+}
+
 /// Counter target spells or abilities on the stack.
 /// Spells are removed from the stack and moved to graveyard.
 /// Abilities are simply removed from the stack (they aren't cards).
@@ -75,7 +117,7 @@ pub fn resolve(
     // CR 614.1a: an exile rider only names cards countered by this instruction.
     state.exile_rider_countered_ids.clear();
     let mut seen = std::collections::HashSet::new();
-    let targets = countered_targets(state, ability)
+    let targets: Vec<AdmittedCounter> = countered_targets(state, ability)
         .into_iter()
         .filter_map(|target| {
             let TargetRef::Object(referent) = target else {
@@ -87,6 +129,7 @@ pub fn resolve(
             admit_counter(state, ability, entry, referent)
         })
         .collect();
+    let exiled = exiled_instead(&targets);
     let mut countered_ability_source = None;
     if matches!(
         drive_counters(
@@ -161,7 +204,48 @@ pub fn resolve(
         }
     }
 
-    Ok(())
+    offer_exiled_cards(state, ability, exiled, events)
+}
+
+/// The spells of this instruction that are exiled rather than countered.
+fn exiled_instead(targets: &[AdmittedCounter]) -> Vec<ObjectId> {
+    targets
+        .iter()
+        .filter(|target| target.exiled_instead)
+        .map(|target| target.entry)
+        .collect()
+}
+
+/// CR 614.1a + CR 608.2g: "… and you may play that card without paying its mana cost" (Guile) —
+/// part of what the replacement does, so it happens before the next instruction.
+fn offer_exiled_cards(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    exiled: Vec<ObjectId>,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    let offers = exiled
+        .into_iter()
+        .filter(|card| {
+            state
+                .objects
+                .get(card)
+                .is_some_and(|object| object.zone == Zone::Exile && !object.is_token)
+        })
+        .rev()
+        .fold(None, |next: Option<ResolvedAbility>, card| {
+            let mut offer =
+                super::cast_from_zone::offer_during_resolution(card, ability.controller, true);
+            offer.sub_ability = next.map(|mut next| {
+                next.sub_link = crate::types::ability::SubAbilityLink::SequentialSibling;
+                Box::new(next)
+            });
+            Some(offer)
+        });
+    match offers {
+        Some(offer) => super::resolve_ability_chain(state, &offer, events, 1),
+        None => Ok(()),
+    }
 }
 
 /// CR 401.7 + CR 608.2d: the top-or-bottom prompt a counter with the
@@ -385,15 +469,23 @@ pub fn resolve_all(
             )
         })
         .filter_map(|entry| admit_counter(state, ability, entry, entry.id))
-        .collect();
-    drive_counters(state, ability, targets, &mut None, events);
-    Ok(())
+        .collect::<Vec<_>>();
+    let exiled = exiled_instead(&targets);
+    if matches!(
+        drive_counters(state, ability, targets, &mut None, events),
+        BatchMoveResult::NeedsChoice
+    ) {
+        return Ok(());
+    }
+    offer_exiled_cards(state, ability, exiled, events)
 }
 
 struct AdmittedCounter {
     entry: ObjectId,
     referent: ObjectId,
     spell: Option<AdmittedSpell>,
+    /// CR 614.6: exiled in the place of being countered, so it never was countered (Guile).
+    exiled_instead: bool,
 }
 
 struct AdmittedSpell {
@@ -411,7 +503,9 @@ fn admit_counter(
 ) -> Option<AdmittedCounter> {
     // CR 101.2: a counter prohibition is checked before any of the other
     // entries affected by this instruction are removed.
-    if spell_cant_be_countered(state, referent) {
+    if spell_cant_be_countered(state, referent)
+        || counter_source_is_barred(state, referent, ability)
+    {
         return None;
     }
     let spell = if let StackEntryKind::Spell {
@@ -429,10 +523,25 @@ fn admit_counter(
     } else {
         None
     };
+    let exiled_instead = spell.is_some()
+        && crate::game::functioning_abilities::battlefield_active_statics(state).any(
+            |(source, definition)| {
+                definition.mode == StaticMode::ExilesInsteadOfCountering
+                    && source.controller == ability.controller
+            },
+        );
+    let spell = spell.map(|mut spell| {
+        if exiled_instead {
+            spell.request = ZoneMoveRequest::effect(entry.id, Zone::Exile, ability.source_id);
+            spell.cause = None;
+        }
+        spell
+    });
     Some(AdmittedCounter {
         entry: entry.id,
         referent,
         spell,
+        exiled_instead,
     })
 }
 
@@ -466,11 +575,13 @@ fn drive_counters(
             crate::game::lifecycle::DelayedTerminalDisposition::Countered,
         )
         .expect("matched entry is on the stack");
-        events.push(GameEvent::SpellCountered {
-            object_id: target.referent,
-            countered_by: ability.source_id,
-            countered_by_controller: ability.controller,
-        });
+        if !target.exiled_instead {
+            events.push(GameEvent::SpellCountered {
+                object_id: target.referent,
+                countered_by: ability.source_id,
+                countered_by_controller: ability.controller,
+            });
+        }
         if let Some(spell) = target.spell {
             if spell.cause.is_some() {
                 state.exile_rider_countered_ids.push(target.entry);
@@ -487,7 +598,9 @@ fn drive_counters(
                 destination: spell.request.to,
             });
             requests.push(spell.request);
-            population.countered.push((target.referent, spell.cause));
+            if !target.exiled_instead {
+                population.countered.push((target.referent, spell.cause));
+            }
         } else {
             *countered_ability_source = Some(removed.entry.source_id);
             population.countered.push((target.referent, None));
@@ -496,7 +609,7 @@ fn drive_counters(
     }
     if !requests.is_empty() {
         let batch_depth = state.resolution_stack.capture_child_boundary();
-        let result = if population.countered.len() > 1 {
+        let result = if requests.len() > 1 {
             zone_pipeline::move_countered_population(state, requests, events)
         } else {
             zone_pipeline::move_objects_returning_group(state, requests, events)

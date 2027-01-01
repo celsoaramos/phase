@@ -8750,7 +8750,9 @@ mod tests {
         let ReplacementMode::MayCost { cost, .. } = &mut replacements[0].mode else {
             unreachable!("mox_diamond_like_spell carries a MayCost replacement");
         };
-        *cost = AbilityCost::CollectEvidence { amount };
+        *cost = AbilityCost::CollectEvidence {
+            amount: amount.into(),
+        };
         let id = create_object(
             state,
             CardId(state.next_object_id),

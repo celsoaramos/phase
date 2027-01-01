@@ -570,7 +570,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::CreatePlaneswalkReplacement { .. }
         | Effect::CreateTokenCopyFromPool { .. }
         | Effect::DamageEachPlayer { .. }
-        | Effect::Detain { .. }
+        | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
         | Effect::Dig { .. }
         | Effect::Discard { .. }
         | Effect::Discover { .. }
@@ -590,6 +590,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::EpicCopy { .. }
         | Effect::ExchangeLifeWithStat { .. }
         | Effect::LoseUnspentMana { .. }
+        | Effect::ActivateManaAbilityOfEach { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExileFromTopUntil { .. }
         | Effect::ExileHaunting { .. }
@@ -614,6 +615,11 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::GrantExtraLoyaltyActivations { .. }
         | Effect::GrantNextSpellAbility { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::Heist { .. }
         | Effect::HeistExile
         | Effect::HideawayConceal { .. }
@@ -673,7 +679,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::RevealTop { .. }
         | Effect::RevealUntil { .. }
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. }
+        | Effect::ExchangeZones { .. } | Effect::AuraSwap
         | Effect::RingTemptsYou
         | Effect::Ripple { .. }
         | Effect::RollDie { .. }
@@ -685,6 +691,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::SetClassLevel { .. }
         | Effect::SetDayNight { .. }
         | Effect::SetLifeTotal { .. }
@@ -710,6 +717,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::Unimplemented { .. }
         | Effect::Unsuspect { .. }
         | Effect::Ungoad { .. }
+        | Effect::EnterWithNotedCounters { .. }
         | Effect::VentureInto { .. }
         | Effect::VentureIntoDungeon
         | Effect::Vote { .. }
@@ -2846,6 +2854,7 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::CantBeBlockedByMoreThan { .. }
         | StaticMode::CanAttackWithDefender => true,
         StaticMode::CantBeTargetedBy { .. }
+        | StaticMode::CantBeCounteredBy { .. }
         | // Exhaustive: classify each new StaticMode explicitly here to decide
         // whether it rides a trick.
         StaticMode::Continuous
@@ -2879,6 +2888,8 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::GrantSpellAdditionalCost { .. }
         | StaticMode::ReduceAbilityCost { .. }
         | StaticMode::ReduceActionCost { .. }
+        | StaticMode::SpecialActionAnyTurn { .. }
+        | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor | StaticMode::AttackAsThoughHaste | StaticMode::ExilesInsteadOfCountering | StaticMode::CastFromLibraryWhileSearching
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantPayCost { .. }

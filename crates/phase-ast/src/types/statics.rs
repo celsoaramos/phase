@@ -1363,6 +1363,15 @@ fn mana_type_from_word(word: &str) -> Option<crate::types::mana::ManaType> {
         .map(|(mana_type, _)| *mana_type)
 }
 
+/// The name of the `StaticMode::Other` a permanent has while it is to go back to its owner's
+/// hand during its player's next untap step (CR 502.3, Undiscovered Paradise).
+pub const RETURNS_AS_YOU_UNTAP: &str = "ReturnsAsYouUntap";
+
+/// The name of the `StaticMode::Other` that makes its controller exile cards from the top of
+/// their library instead of paying life, while there are enough (CR 118.11 + CR 614.1a,
+/// Ashiok, Wicked Manipulator).
+pub const LIFE_PAYMENTS_EXILE_LIBRARY: &str = "LifePaymentsExileLibrary";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StaticMode {
     Continuous,
@@ -1444,6 +1453,11 @@ pub enum StaticMode {
     /// nongreen sources" (Gaea's Revenge). The affected object can't be the
     /// target of a spell or ability whose source matches `restriction`.
     CantBeTargetedBy {
+        restriction: TargetingRestriction,
+    },
+    /// CR 101.2 + CR 701.6a: the affected spell can't be countered by a spell or ability whose
+    /// source matches `restriction` ("by blue or black spells" — Autumn's Veil).
+    CantBeCounteredBy {
         restriction: TargetingRestriction,
     },
     /// CR 101.2: Blanket casting prohibition — prevents the scoped player(s) from casting spells.
@@ -1802,6 +1816,28 @@ pub enum StaticMode {
         /// Generic mana adjustment per the special action (CR 118.7a).
         amount: u32,
     },
+    /// CR 116.2h + CR 702.143a: a special action taken only during its player's turn "can be
+    /// done on any player's turn" (Cosmos Charger's foretelling).
+    SpecialActionAnyTurn {
+        action: SpecialAction,
+    },
+    /// CR 702.177a + CR 602.5b: the controller may activate exhaust abilities "as though they
+    /// haven't been activated" (Elvish Refueler).
+    ExhaustAsUnactivated,
+    /// CR 306.8 + CR 614.1a: damage that would remove every loyalty counter from an affected
+    /// planeswalker removes all but one of them instead (Deification).
+    KeepsLastLoyaltyFromDamage,
+    /// "If you would roll one or more planar dice, instead roll that many planar dice plus one
+    /// and ignore one." (Ichor Elixir) — CR 614.1a + CR 706.6.
+    ExtraPlanarDie,
+    /// CR 702.158a: "Space sculptor" (Space Beleren): creatures have sector designations.
+    SpaceSculptor,
+    /// "All creatures can attack your opponents and planeswalkers your opponents control as though
+    /// those creatures had haste." (Frenzied Saddlebrute) — CR 702.10b, for those attacks only.
+    AttackAsThoughHaste,
+    /// "If a spell or ability you control would counter a spell, instead exile that spell and you
+    /// may play that card without paying its mana cost." (Guile) — CR 614.1a + CR 701.6a.
+    ExilesInsteadOfCountering,
     /// CR 702.142b: Modifies the per-turn activation limit for abilities matching
     /// a keyword tag. E.g., "Creatures you control can boast twice during each of
     /// your turns rather than once" → overrides `OnlyOnceEachTurn` to `MaxTimesEachTurn(2)`
@@ -2815,6 +2851,10 @@ pub enum StaticMode {
     },
     /// CR 402.2: No maximum hand size.
     NoMaximumHandSize,
+    /// "While you're searching your library, you may cast this card from your library."
+    /// (Panglacial Wurm) — CR 601.3b + CR 608.2g: a cast made in the middle of the resolution
+    /// that searches, which goes on afterwards.
+    CastFromLibraryWhileSearching,
     /// CR 402.2 + CR 514.1: Maximum hand size modification.
     /// Applied during cleanup to determine the discard threshold.
     MaximumHandSize {
@@ -3255,6 +3295,7 @@ pub enum StaticModeKind {
     MaxBlockersEachCombat,
     CantBeTargeted,
     CantBeTargetedBy,
+    CantBeCounteredBy,
     CantBeCast,
     CantBeActivated,
     CantSearchLibrary,
@@ -3274,6 +3315,13 @@ pub enum StaticModeKind {
     GrantSpellAdditionalCost,
     ReduceAbilityCost,
     ReduceActionCost,
+    SpecialActionAnyTurn,
+    ExhaustAsUnactivated,
+    KeepsLastLoyaltyFromDamage,
+    ExtraPlanarDie,
+    SpaceSculptor,
+    AttackAsThoughHaste,
+    ExilesInsteadOfCountering,
     ModifyActivationLimit,
     ActivateAsInstant,
     CantPayCost,
@@ -3365,6 +3413,7 @@ pub enum StaticModeKind {
     EmblemStatic,
     BlockRestriction,
     NoMaximumHandSize,
+    CastFromLibraryWhileSearching,
     MaximumHandSize,
     IncreaseDevotion,
     MayPlayAdditionalLand,
@@ -3468,6 +3517,7 @@ impl StaticMode {
             StaticMode::MaxBlockersEachCombat { .. } => StaticModeKind::MaxBlockersEachCombat,
             StaticMode::CantBeTargeted { .. } => StaticModeKind::CantBeTargeted,
             StaticMode::CantBeTargetedBy { .. } => StaticModeKind::CantBeTargetedBy,
+            StaticMode::CantBeCounteredBy { .. } => StaticModeKind::CantBeCounteredBy,
             StaticMode::CantBeCast { .. } => StaticModeKind::CantBeCast,
             StaticMode::CantBeActivated { .. } => StaticModeKind::CantBeActivated,
             StaticMode::CantSearchLibrary { .. } => StaticModeKind::CantSearchLibrary,
@@ -3495,6 +3545,13 @@ impl StaticMode {
             StaticMode::GrantSpellAdditionalCost { .. } => StaticModeKind::GrantSpellAdditionalCost,
             StaticMode::ReduceAbilityCost { .. } => StaticModeKind::ReduceAbilityCost,
             StaticMode::ReduceActionCost { .. } => StaticModeKind::ReduceActionCost,
+            StaticMode::SpecialActionAnyTurn { .. } => StaticModeKind::SpecialActionAnyTurn,
+            StaticMode::ExhaustAsUnactivated => StaticModeKind::ExhaustAsUnactivated,
+            StaticMode::KeepsLastLoyaltyFromDamage => StaticModeKind::KeepsLastLoyaltyFromDamage,
+            StaticMode::ExtraPlanarDie => StaticModeKind::ExtraPlanarDie,
+            StaticMode::SpaceSculptor => StaticModeKind::SpaceSculptor,
+            StaticMode::AttackAsThoughHaste => StaticModeKind::AttackAsThoughHaste,
+            StaticMode::ExilesInsteadOfCountering => StaticModeKind::ExilesInsteadOfCountering,
             StaticMode::ModifyActivationLimit { .. } => StaticModeKind::ModifyActivationLimit,
             StaticMode::ActivateAsInstant { .. } => StaticModeKind::ActivateAsInstant,
             StaticMode::CantPayCost { .. } => StaticModeKind::CantPayCost,
@@ -3595,6 +3652,9 @@ impl StaticMode {
             StaticMode::EmblemStatic => StaticModeKind::EmblemStatic,
             StaticMode::BlockRestriction { .. } => StaticModeKind::BlockRestriction,
             StaticMode::NoMaximumHandSize => StaticModeKind::NoMaximumHandSize,
+            StaticMode::CastFromLibraryWhileSearching => {
+                StaticModeKind::CastFromLibraryWhileSearching
+            }
             StaticMode::MaximumHandSize { .. } => StaticModeKind::MaximumHandSize,
             StaticMode::IncreaseDevotion { .. } => StaticModeKind::IncreaseDevotion,
             StaticMode::MayPlayAdditionalLand => StaticModeKind::MayPlayAdditionalLand,
@@ -3688,6 +3748,7 @@ impl StaticMode {
             | StaticMode::MaxBlockersEachCombat { .. }
             | StaticMode::CantBeTargeted { .. }
             | StaticMode::CantBeTargetedBy { .. }
+            | StaticMode::CantBeCounteredBy { .. }
             | StaticMode::CantBeCast { .. }
             | StaticMode::CantBeActivated { .. }
             | StaticMode::CantSearchLibrary { .. }
@@ -3707,6 +3768,13 @@ impl StaticMode {
             | StaticMode::GrantSpellAdditionalCost { .. }
             | StaticMode::ReduceAbilityCost { .. }
             | StaticMode::ReduceActionCost { .. }
+            | StaticMode::SpecialActionAnyTurn { .. }
+            | StaticMode::ExhaustAsUnactivated
+            | StaticMode::KeepsLastLoyaltyFromDamage
+            | StaticMode::ExtraPlanarDie
+            | StaticMode::SpaceSculptor
+            | StaticMode::AttackAsThoughHaste
+            | StaticMode::ExilesInsteadOfCountering
             | StaticMode::ModifyActivationLimit { .. }
             | StaticMode::ActivateAsInstant { .. }
             | StaticMode::CantPayCost { .. }
@@ -3783,6 +3851,7 @@ impl StaticMode {
             | StaticMode::EmblemStatic
             | StaticMode::BlockRestriction { .. }
             | StaticMode::NoMaximumHandSize
+            | StaticMode::CastFromLibraryWhileSearching
             | StaticMode::MaximumHandSize { .. }
             | StaticMode::IncreaseDevotion { .. }
             | StaticMode::MayPlayAdditionalLand
@@ -4108,6 +4177,8 @@ impl Hash for StaticMode {
             // consumed by direct match in the special-action cost-reduction
             // resolver, never used as a HashMap key.
             | StaticMode::ReduceActionCost { .. }
+            | StaticMode::SpecialActionAnyTurn { .. }
+            | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor | StaticMode::AttackAsThoughHaste | StaticMode::ExilesInsteadOfCountering
             | StaticMode::SuppressTriggers { .. } => {}
             StaticMode::ChoosesCombatDeclaration { declaration } => declaration.hash(state),
             StaticMode::StateBasedActionDoesntApply { action } => action.hash(state),
@@ -4142,6 +4213,7 @@ impl StaticMode {
             | StaticMode::MaxBlockersEachCombat { .. }
             | StaticMode::CantBeTargeted { .. }
             | StaticMode::CantBeTargetedBy { .. }
+            | StaticMode::CantBeCounteredBy { .. }
             | StaticMode::CantBeCast { .. }
             | StaticMode::CantBeActivated { .. }
             | StaticMode::CantSearchLibrary { .. }
@@ -4161,6 +4233,13 @@ impl StaticMode {
             | StaticMode::GrantSpellAdditionalCost { .. }
             | StaticMode::ReduceAbilityCost { .. }
             | StaticMode::ReduceActionCost { .. }
+            | StaticMode::SpecialActionAnyTurn { .. }
+            | StaticMode::ExhaustAsUnactivated
+            | StaticMode::KeepsLastLoyaltyFromDamage
+            | StaticMode::ExtraPlanarDie
+            | StaticMode::SpaceSculptor
+            | StaticMode::AttackAsThoughHaste
+            | StaticMode::ExilesInsteadOfCountering
             | StaticMode::ModifyActivationLimit { .. }
             | StaticMode::ActivateAsInstant { .. }
             | StaticMode::CantPayCost { .. }
@@ -4237,6 +4316,7 @@ impl StaticMode {
             | StaticMode::EmblemStatic
             | StaticMode::BlockRestriction { .. }
             | StaticMode::NoMaximumHandSize
+            | StaticMode::CastFromLibraryWhileSearching
             | StaticMode::MaximumHandSize { .. }
             | StaticMode::IncreaseDevotion { .. }
             | StaticMode::MayPlayAdditionalLand
@@ -4313,6 +4393,7 @@ impl fmt::Display for StaticMode {
                 _ => write!(f, "CantBeTargeted({who})"),
             },
             StaticMode::CantBeTargetedBy { .. } => write!(f, "CantBeTargetedBy"),
+            StaticMode::CantBeCounteredBy { .. } => write!(f, "CantBeCounteredBy"),
             StaticMode::CantBeCast { who } => write!(f, "CantBeCast({who})"),
             StaticMode::CantBeActivated { who, .. } => write!(f, "CantBeActivated({who})"),
             StaticMode::CantSearchLibrary { cause, subject } => match subject {
@@ -4413,6 +4494,17 @@ impl fmt::Display for StaticMode {
                     special_action_registry_str(*action)
                 )
             }
+            StaticMode::SpecialActionAnyTurn { action } => write!(
+                f,
+                "SpecialActionAnyTurn({})",
+                special_action_registry_str(*action)
+            ),
+            StaticMode::ExhaustAsUnactivated => write!(f, "ExhaustAsUnactivated"),
+            StaticMode::KeepsLastLoyaltyFromDamage => write!(f, "KeepsLastLoyaltyFromDamage"),
+            StaticMode::ExtraPlanarDie => write!(f, "ExtraPlanarDie"),
+            StaticMode::SpaceSculptor => write!(f, "SpaceSculptor"),
+            StaticMode::AttackAsThoughHaste => write!(f, "AttackAsThoughHaste"),
+            StaticMode::ExilesInsteadOfCountering => write!(f, "ExilesInsteadOfCountering"),
             StaticMode::ModifyActivationLimit { keyword, new_limit } => {
                 write!(f, "ModifyActivationLimit({keyword},{new_limit})")
             }
@@ -4824,6 +4916,9 @@ impl fmt::Display for StaticMode {
                 }
             }
             StaticMode::NoMaximumHandSize => write!(f, "NoMaximumHandSize"),
+            StaticMode::CastFromLibraryWhileSearching => {
+                write!(f, "CastFromLibraryWhileSearching")
+            }
             StaticMode::IncreaseDevotion { amount } => write!(f, "IncreaseDevotion({amount})"),
             StaticMode::MaximumHandSize { modification } => {
                 write!(f, "MaximumHandSize({modification})")
@@ -5043,6 +5138,20 @@ impl FromStr for StaticMode {
                     });
                 parsed.unwrap_or_else(|| StaticMode::Other(s.to_string()))
             }
+            "ExhaustAsUnactivated" => StaticMode::ExhaustAsUnactivated,
+            "KeepsLastLoyaltyFromDamage" => StaticMode::KeepsLastLoyaltyFromDamage,
+            "ExtraPlanarDie" => StaticMode::ExtraPlanarDie,
+            "SpaceSculptor" => StaticMode::SpaceSculptor,
+            "AttackAsThoughHaste" => StaticMode::AttackAsThoughHaste,
+            "ExilesInsteadOfCountering" => StaticMode::ExilesInsteadOfCountering,
+            s if s.starts_with("SpecialActionAnyTurn(") => s
+                .strip_prefix("SpecialActionAnyTurn(")
+                .and_then(|inner| inner.strip_suffix(')'))
+                .and_then(special_action_from_registry_str)
+                .map_or_else(
+                    || StaticMode::Other(s.to_string()),
+                    |action| StaticMode::SpecialActionAnyTurn { action },
+                ),
             s if s.starts_with("SurveilLookAdditional(") => s
                 .strip_prefix("SurveilLookAdditional(")
                 .and_then(|inner| inner.strip_suffix(')'))
@@ -5476,6 +5585,7 @@ impl FromStr for StaticMode {
                 filter: block_only_creatures_with_flying_filter(),
             },
             "NoMaximumHandSize" => StaticMode::NoMaximumHandSize,
+            "CastFromLibraryWhileSearching" => StaticMode::CastFromLibraryWhileSearching,
             s if s.starts_with("MaximumHandSize(") => {
                 // MaximumHandSize is data-carrying; FromStr round-trip not required.
                 // Display output is for diagnostics only.

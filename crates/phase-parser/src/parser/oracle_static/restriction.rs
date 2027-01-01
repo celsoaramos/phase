@@ -550,9 +550,13 @@ pub(crate) fn parse_filter_scoped_cant_be_activated(
     // "sources with the chosen name". Composed nom dispatch: `tag` matches the
     // chosen-name source phrase, then `tag` consumes the predicate, then the
     // exemption combinator handles the optional suffix.
-    if let Ok((after_source, source_filter)) = (value(
-        TargetFilter::HasChosenName,
-        tag::<_, _, OracleError<'_>>("sources with the chosen name"),
+    if let Ok((after_source, source_filter)) = alt((
+        value(
+            TargetFilter::HasChosenName,
+            tag::<_, _, OracleError<'_>>("sources with the chosen name"),
+        ),
+        // CR 607.2d: the permanent chosen as this one entered (Scheming Fence).
+        value(TargetFilter::ChosenCard, tag("the chosen permanent")),
     ))
     .parse(rest_tp.lower)
     {
@@ -5067,6 +5071,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -5162,7 +5167,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::InZone { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::WasDealtDamageThisTurn { .. }
@@ -5203,6 +5208,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::PrepareSpell
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::IsAnyChosenCreatureType

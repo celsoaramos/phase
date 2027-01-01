@@ -900,6 +900,7 @@ fn keys_from_effect_kind(kind: EffectKind, push: &mut impl FnMut(TriggerEventKey
         | EffectKind::SeparateIntoPiles
         | EffectKind::ExileTopCardContest
         | EffectKind::BidLife
+        | EffectKind::SplitBlockers | EffectKind::OfferFromOutside
         | EffectKind::SwitchPT
         | EffectKind::CopySpell
         | EffectKind::EpicCopy
@@ -941,6 +942,7 @@ fn keys_from_effect_kind(kind: EffectKind, push: &mut impl FnMut(TriggerEventKey
         | EffectKind::Suspect
         | EffectKind::Unsuspect
         | EffectKind::Ungoad
+        | EffectKind::EnterWithNotedCounters
         | EffectKind::PhaseOut
         | EffectKind::PhaseIn
         | EffectKind::ForceBlock
@@ -990,7 +992,7 @@ fn keys_from_effect_kind(kind: EffectKind, push: &mut impl FnMut(TriggerEventKey
         // EffectResolved-dispatching matcher. No-op here.
         | EffectKind::RedistributeLifeTotals
         | EffectKind::ReverseTurnOrder
-        | EffectKind::ExchangeZones
+        | EffectKind::ExchangeZones | EffectKind::AuraSwap
         | EffectKind::OpenAttractions
         | EffectKind::RollToVisitAttractions
         | EffectKind::ProcessRadCounters
@@ -1025,7 +1027,7 @@ fn keys_from_effect_kind(kind: EffectKind, push: &mut impl FnMut(TriggerEventKey
         | EffectKind::GiftDelivery
         | EffectKind::Goad
         | EffectKind::GoadAll
-        | EffectKind::Detain
+        | EffectKind::Detain | EffectKind::AdaptIgnoringCounters
         // CR 709.5h-i unlock/fully-unlock triggers fire on the
         // `RoomDoorUnlocked` event, not on this `EffectResolved` kind.
         | EffectKind::SetRoomDoorLock
@@ -1049,6 +1051,11 @@ fn keys_from_effect_kind(kind: EffectKind, push: &mut impl FnMut(TriggerEventKey
         | EffectKind::Forage
         | EffectKind::CompletePlayerAction
         | EffectKind::Harness
+        | EffectKind::OriginalSpell
+        | EffectKind::RollPlanarDie
+        | EffectKind::AssignSector
+        | EffectKind::CommandPlayer
+        | EffectKind::MaskedCast
         | EffectKind::CollectEvidence
         | EffectKind::Endure
         | EffectKind::BlightEffect
@@ -1102,6 +1109,7 @@ fn keys_from_effect_kind(kind: EffectKind, push: &mut impl FnMut(TriggerEventKey
         | EffectKind::CastCopyOfCard
         | EffectKind::ExchangeLifeWithStat
         | EffectKind::LoseUnspentMana
+        | EffectKind::ActivateManaAbilityOfEach { .. }
         | EffectKind::ExchangeStat
         | EffectKind::ExchangeLifeTotals
         // Heist/HeistExile have no production EffectResolved-dispatching matcher.

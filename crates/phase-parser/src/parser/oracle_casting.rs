@@ -225,6 +225,10 @@ pub fn parse_additional_cost_line(lower: &str, raw: &str) -> Option<AdditionalCo
         return Some(AdditionalCost::Required(behold));
     }
 
+    if let Some(cost) = super::oracle_cost::parse_choose_yours_or_warped_cost(body_lower) {
+        return Some(AdditionalCost::Required(cost));
+    }
+
     // CR 701.4a + CR 601.2b/f: A line that unambiguously opens the spelled-out
     // choose-behold cost ("choose a/an <type> you control or ...") but whose
     // alternative leg is NOT a recognized behold-reveal alternative is NOT a real
@@ -232,9 +236,7 @@ pub fn parse_additional_cost_line(lower: &str, raw: &str) -> Option<AdditionalCo
     // misparse. Without this guard the general "X or Y" split below — or the
     // single-cost effect fallback — silently swallows only the "choose ... you
     // control" leg as a `TargetOnly` cost and drops the alternative entirely
-    // (Close Encounter's "or a warped creature card you own in exile":
-    // exile-zone selection plus the "warped" property are unsupported by
-    // `eligible_behold_choices`). That leaves the card falsely green while the
+    // (an alternative leg nothing above reads). That leaves the card falsely green while the
     // damage clause references a chosen object no cost ever produces. Surface an
     // honest unimplemented cost so coverage stays red. Scoped to exactly this
     // prefix shape so ordinary "X or Y" alternative costs are unaffected.
@@ -247,6 +249,15 @@ pub fn parse_additional_cost_line(lower: &str, raw: &str) -> Option<AdditionalCo
     // "you may [cost]" → Optional wrapping
     if let Ok((opt_lower, _)) = tag::<_, _, OracleError<'_>>("you may ").parse(body_lower) {
         let opt_raw = &body_raw[body_raw.len() - opt_lower.len()..];
+        // CR 107.1c + CR 601.2b: "you may tap any number of untapped creatures you control"
+        // (Explosive Singularity).
+        if let Some(cost) = super::oracle_cost::parse_tap_any_number_spell_cost(opt_lower) {
+            return Some(AdditionalCost::Optional {
+                cost,
+                printed_additional_cost_ordinal: None,
+                repeatability: crate::types::ability::AdditionalCostRepeatability::Once,
+            });
+        }
         // CR 601.2b + CR 601.2f: "you may pay {M} any number of times" is one
         // optional additional cost the caster may pay repeatedly; each payment
         // is counted (Taste of Paradise: "… for each additional {1}{G} you
@@ -496,7 +507,7 @@ fn parse_additional_cost_alternatives(body: &str) -> Option<Vec<AbilityCost>> {
 /// `parse_choose_or_reveal_behold_cost` (oracle_cost.rs) recognizes the FULL
 /// shape of both orders and yields a `Behold`. When only this prefix matches but
 /// the full behold parse declined (an unrecognized alternative leg such as Close
-/// Encounter's "a warped creature card you own in exile"), the line is
+/// Encounter's "a warped creature card you own in exile" has its own reader), the line is
 /// unambiguously a choose-behold cost the engine cannot model. This guard lets
 /// the caller surface an honest unimplemented cost instead of misparsing the
 /// fragment. The guard anchors the first leg to its zone qualifier and the
@@ -1950,8 +1961,8 @@ Trample";
     /// CR 107.1c + CR 601.2h: the mandatory "tap any number of untapped
     /// creatures you control" cost (Burn at the Stake) is a free selection —
     /// the aggregate requirement every subset meets — over the controller's
-    /// creatures. The optional "you may" form (Explosive Singularity) keeps
-    /// its own reading.
+    /// creatures. The "you may" form (Explosive Singularity) is the same cost,
+    /// optional.
     #[test]
     fn parse_additional_cost_tap_any_number_of_creatures() {
         let raw = "As an additional cost to cast this spell, tap any number of untapped creatures you control.";
@@ -1971,13 +1982,12 @@ Trample";
         assert!(filter.type_filters.contains(&TypeFilter::Creature));
 
         let optional = "As an additional cost to cast this spell, you may tap any number of untapped creatures you control.";
-        assert!(!matches!(
+        assert!(matches!(
             parse_additional_cost_line(&optional.to_lowercase(), optional),
-            Some(AdditionalCost::Required(AbilityCost::TapCreatures { .. }))
-                | Some(AdditionalCost::Optional {
-                    cost: AbilityCost::TapCreatures { .. },
-                    ..
-                })
+            Some(AdditionalCost::Optional {
+                cost: AbilityCost::TapCreatures { .. },
+                ..
+            })
         ));
     }
 
@@ -2116,8 +2126,8 @@ Trample";
     }
 
     /// CR 701.4a + CR 601.2b/f (coverage honesty): a choose-behold cost whose
-    /// alternative leg is NOT a recognized behold-reveal alternative (Close
-    /// Encounter: "or a warped creature card you own in exile") must surface an
+    /// alternative leg is NOT a recognized one (unlike Close Encounter's "or a warped
+    /// creature card you own in exile") must surface an
     /// honest unimplemented cost — NOT silently drop the alternative leg and
     /// misparse only "choose a creature you control" as a `TargetOnly` cost.
     /// Reverting the prefix guard regresses this assertion: the line would parse
@@ -2125,19 +2135,19 @@ Trample";
     #[test]
     fn parse_additional_cost_choose_behold_unrecognized_alternative_is_unimplemented() {
         let lower =
-            "as an additional cost to cast this spell, choose a creature you control or a warped creature card you own in exile.";
+            "as an additional cost to cast this spell, choose a creature you control or a foretold creature card you own in exile.";
         let raw =
-            "As an additional cost to cast this spell, choose a creature you control or a warped creature card you own in exile.";
+            "As an additional cost to cast this spell, choose a creature you control or a foretold creature card you own in exile.";
         let result = parse_additional_cost_line(lower, raw);
         match result {
             Some(AdditionalCost::Required(AbilityCost::Unimplemented { description })) => {
                 assert_eq!(
                     description,
-                    "choose a creature you control or a warped creature card you own in exile",
+                    "choose a creature you control or a foretold creature card you own in exile",
                     "unimplemented cost must preserve the full unrecognized line"
                 );
             }
-            other => panic!("Close Encounter must surface Required(Unimplemented), got {other:?}"),
+            other => panic!("an unread leg must surface Required(Unimplemented), got {other:?}"),
         }
     }
 

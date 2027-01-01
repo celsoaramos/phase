@@ -2194,6 +2194,7 @@ fn build_all_direct_numeric_maps_state() -> GameState {
                 source_zone: engine::types::zones::Zone::Battlefield,
                 ability_tag: None,
                 is_loyalty_ability: false,
+                is_mana_ability: false,
                 activation_cost: BoundActivationCost::Cost(Box::new(AbilityCost::Tap)),
                 targets: vec![ActivationTargetFact::Object {
                     id: ObjectId(2),
@@ -2210,6 +2211,7 @@ fn build_all_direct_numeric_maps_state() -> GameState {
                 source_zone: engine::types::zones::Zone::Battlefield,
                 ability_tag: None,
                 is_loyalty_ability: true,
+                is_mana_ability: false,
                 activation_cost: BoundActivationCost::Cost(Box::new(AbilityCost::Loyalty {
                     amount: 1,
                 })),

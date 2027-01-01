@@ -296,6 +296,7 @@ fn face_down_source_name_is_redacted_from_the_parked_mana_resume() {
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost: None,
         }),
     };
 

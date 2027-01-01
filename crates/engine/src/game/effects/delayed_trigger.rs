@@ -1159,6 +1159,11 @@ pub fn resolve(
         .unwrap_or(target_pins);
     delayed_ability.set_target_incarnations_recursive(target_pins);
     delayed_ability.set_unpinned_targets(snapshot_targets);
+    // CR 607.2e + CR 122.2: "Note the number and kind of counters that were on
+    // that creature" is noted now, in the resolution that exiled it, so the
+    // delayed return gives back what it had after its last known information
+    // is gone.
+    note_counters_for_delayed_return(state, &mut delayed_ability);
     // CR 115.10a: the creation-time referents are not chosen targets; a
     // target the payload declares is chosen when it triggers (CR 603.3d).
     crate::game::ability_utils::clear_chosen_target_slots(&mut delayed_ability);
@@ -1995,6 +2000,33 @@ fn bind_defending_player_filter(
     }
 }
 
+/// CR 607.2e + CR 122.2: take the note of an `EnterWithNotedCounters` carried
+/// by a delayed trigger when the trigger is created: the counters its object
+/// (the node's first object referent, or the specific object it names) had as
+/// it last existed on the battlefield.
+fn note_counters_for_delayed_return(state: &GameState, ability: &mut ResolvedAbility) {
+    let referent = ability.targets.iter().find_map(|target| match target {
+        TargetRef::Object(id) => Some(*id),
+        TargetRef::Player(_) => None,
+    });
+    if let Effect::EnterWithNotedCounters {
+        target,
+        noted: noted @ None,
+    } = &mut ability.effect
+    {
+        let object = match target {
+            TargetFilter::SpecificObject { id } => Some(*id),
+            _ => referent,
+        };
+        if let Some(object) = object {
+            *noted = Some(super::counters::noted_counters_of(state, object));
+        }
+    }
+    for (_, child) in ability.child_links_mut() {
+        note_counters_for_delayed_return(state, child);
+    }
+}
+
 fn bind_contextual_filter_to_condition(
     condition: &mut DelayedTriggerCondition,
     parent_targets: &[TargetRef],
@@ -2557,6 +2589,16 @@ fn snapshot_quantity_ref(
     // extraction below, which would short-circuit an untargeted parent (Synthetic Destiny).
     if matches!(qty, QuantityRef::EventContextAmount) {
         return first_instruction_amount;
+    }
+    // CR 603.7a + CR 608.2h: "the amount of mana that player lost this way"
+    // (Pygmy Hippo) names the loss of the creating resolution, whose ledger is
+    // cleared when that resolution ends; freeze the count at creation.
+    if matches!(qty, QuantityRef::ManaLostThisWay { .. }) {
+        return Some(crate::game::quantity::resolve_quantity_with_targets(
+            state,
+            &QuantityExpr::Ref { qty: qty.clone() },
+            ability,
+        ));
     }
     // CR 603.7c + CR 400.7: CountersOn { Source } uses ability.source_id,
     // not targets — handle it before the target_object_id extraction which

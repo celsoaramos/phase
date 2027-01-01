@@ -347,6 +347,31 @@ pub(super) fn try_parse_add_mana_effect_with_context(
         None => (clause, ManaContribution::Base),
     };
 
+    // CR 106.4 + CR 608.2c: "add the mana lost this way" (Drain Power) — the
+    // mana this resolution's "loses all unspent mana" dropped, unit for unit.
+    let clause_lower_for_lost = clause.to_lowercase();
+    if let Some(((), rest)) = nom_on_lower(clause, &clause_lower_for_lost, |i| {
+        value(
+            (),
+            (
+                tag("the mana "),
+                alt((tag("lost"), tag("they lost"))),
+                tag(" this way"),
+            ),
+        )
+        .parse(i)
+    }) {
+        if rest.trim().is_empty() {
+            return Some(Effect::Mana {
+                produced: ManaProduction::LostThisWay,
+                restrictions: vec![],
+                grants: vec![],
+                expiry: None,
+                target: None,
+            });
+        }
+    }
+
     // CR 106.1: Count-prefixed disjunctive color choice — `"X {C1} or X {C2}"`
     // (Brigid, Doun's Mind). The combinator declines when there is no leading
     // count token, so count-free `"{G}{G} or {W}{W}"` text still routes to

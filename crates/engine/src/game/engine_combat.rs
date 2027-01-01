@@ -31,8 +31,13 @@ pub(super) fn handle_declare_attackers(
     super::combat::validate_attack_declaration(state, attacks, bands)
         .map_err(EngineError::InvalidAction)?;
 
-    let attackers: Vec<ObjectId> = attacks.iter().map(|(attacker, _)| *attacker).collect();
-    if !super::attack_payments::attack_costs_are_payable(state, player, &attackers) {
+    let declared = super::attack_payments::declared_attacks(attacks);
+    if !super::attack_payments::costs_are_payable(
+        state,
+        player,
+        &CombatTaxContext::Attacking,
+        &declared,
+    ) {
         return Err(EngineError::InvalidAction(
             "Those attackers' costs can't all be paid".to_string(),
         ));
@@ -56,6 +61,7 @@ pub(super) fn handle_declare_attackers(
                 attacks: snap_attacks,
                 bands: snap_bands,
             },
+            life: super::attack_payments::life_owed(state, &CombatTaxContext::Attacking, &declared),
         });
     }
 
@@ -67,6 +73,7 @@ pub(super) fn handle_declare_attackers(
         AttackPaymentResume {
             attacks: snap_attacks,
             bands: snap_bands,
+            blocks: Vec::new(),
             mana_paid: false,
             chosen: Vec::new(),
         },
@@ -447,6 +454,18 @@ pub(super) fn handle_declare_blockers(
     super::combat::validate_blockers_for_player(state, player, assignments)
         .map_err(EngineError::InvalidAction)?;
 
+    let declared = super::attack_payments::declared_blocks(assignments);
+    if !super::attack_payments::costs_are_payable(
+        state,
+        player,
+        &CombatTaxContext::Blocking,
+        &declared,
+    ) {
+        return Err(EngineError::InvalidAction(
+            "Those blockers' costs can't all be paid".to_string(),
+        ));
+    }
+
     // CR 509.1c + CR 509.1d: Enumerate UnlessPay block-tax static abilities after
     // finalizing the blocker declaration. Defending player pays or declines the
     // locked-in total; on decline, taxed blockers are dropped from the assignment
@@ -460,7 +479,11 @@ pub(super) fn handle_declare_blockers(
             pending: CombatTaxPending::Block {
                 assignments: super::combat::snapshot_block_declaration(state, assignments),
             },
+            life: super::attack_payments::life_owed(state, &CombatTaxContext::Blocking, &declared),
         });
+    }
+    if let Some(prompt) = block_payment_prompt(state, player, assignments, false) {
+        return Ok(prompt);
     }
     super::combat::declare_blockers_for_player(state, player, assignments, events)
         .map_err(EngineError::InvalidAction)?;
@@ -489,6 +512,7 @@ pub(super) fn handle_pay_combat_tax(
         total_cost,
         per_creature,
         pending,
+        life: _,
     } = waiting_for
     else {
         return Err(EngineError::InvalidAction(
@@ -559,7 +583,7 @@ fn accept_combat_tax(
     // mana of the cost is spent and before the declaration commits.
     let resume = crate::types::game_state::ManaAbilityResume::CombatTaxPayment {
         player,
-        context,
+        context: context.clone(),
         total_cost: total_cost.clone(),
         per_creature,
         pending: pending.clone(),
@@ -580,6 +604,25 @@ fn accept_combat_tax(
         }
         CombatTaxPending::Attack { .. } => None,
     };
+    // CR 119.4: the life of the same declaration, paid once the mana is.
+    let declared = match (&pending, &accepted_block_assignments) {
+        (CombatTaxPending::Attack { attacks, .. }, _) => super::attack_payments::declared_attacks(
+            &attacks
+                .iter()
+                .map(|(attacker, target)| (attacker.object_id, *target))
+                .collect::<Vec<_>>(),
+        ),
+        (CombatTaxPending::Block { .. }, Some(assignments)) => {
+            super::attack_payments::declared_blocks(assignments)
+        }
+        (CombatTaxPending::Block { .. }, None) => Vec::new(),
+    };
+    let life = super::attack_payments::life_owed(state, &context, &declared);
+    if life > 0 && !super::life_costs::can_pay_life_cost(state, player, life) {
+        return Err(EngineError::ActionNotAllowed(
+            "Not enough life to pay for that declaration".to_string(),
+        ));
+    }
 
     // CR 508.1i–j / CR 509.1e–f + CR 605.4a: pay the locked-in total through
     // the effect-time mana authority, naming this declaration as the typed
@@ -601,6 +644,11 @@ fn accept_combat_tax(
         return Ok(state.waiting_for.clone());
     }
     payment?;
+    if life > 0 && !super::life_costs::pay_life_as_cost(state, player, life, events).is_paid() {
+        return Err(EngineError::ActionNotAllowed(
+            "That life can't be paid for the declaration".to_string(),
+        ));
+    }
 
     events.push(GameEvent::CombatTaxPaid {
         player,
@@ -614,6 +662,7 @@ fn accept_combat_tax(
                 AttackPaymentResume {
                     attacks: attacks.clone(),
                     bands: bands.clone(),
+                    blocks: Vec::new(),
                     mana_paid: true,
                     chosen: Vec::new(),
                 },
@@ -638,9 +687,50 @@ fn accept_combat_tax(
         CombatTaxPending::Block { assignments: _ } => {
             let assignments = accepted_block_assignments
                 .expect("block tax snapshots are restored and validated before payment");
+            if let Some(prompt) = block_payment_prompt(state, player, &assignments, true) {
+                return Ok(prompt);
+            }
+            if life > 0 {
+                return finish_paid_blocks(state, player, &assignments, events);
+            }
             resume_declare_blockers(state, player, &assignments, events)
         }
     }
+}
+
+/// CR 509.1f-g: the paid declaration is committed as it was validated.
+fn finish_paid_blocks(
+    state: &mut GameState,
+    player: PlayerId,
+    assignments: &[(ObjectId, ObjectId)],
+    events: &mut Vec<GameEvent>,
+) -> Result<WaitingFor, EngineError> {
+    super::combat::commit_blockers_for_player(state, player, assignments, events)
+        .map_err(EngineError::InvalidAction)?;
+    next_blocker_or_finish_declaration(state, events)
+}
+
+/// CR 509.1d-e: the first permanent a block declaration asks for, if any.
+fn block_payment_prompt(
+    state: &GameState,
+    player: PlayerId,
+    assignments: &[(ObjectId, ObjectId)],
+    mana_paid: bool,
+) -> Option<WaitingFor> {
+    if assignments.is_empty() {
+        return None;
+    }
+    super::attack_payments::next_payment_prompt(
+        state,
+        player,
+        AttackPaymentResume {
+            attacks: Vec::new(),
+            bands: Vec::new(),
+            blocks: super::combat::snapshot_block_declaration(state, assignments),
+            mana_paid,
+            chosen: Vec::new(),
+        },
+    )
 }
 
 /// CR 508.1g–k: one answer to an attack cost paid with permanents. The last one pays
@@ -670,6 +760,10 @@ pub(super) fn handle_attack_payment_selection(
         events,
     )? {
         return Ok(prompt);
+    }
+    if !attack.blocks.is_empty() {
+        let assignments = super::combat::block_declaration_from_snapshot(state, &attack.blocks);
+        return finish_paid_blocks(state, player, &assignments, events);
     }
     let committed = super::combat::commit_attack_declaration_from_snapshot(
         state,

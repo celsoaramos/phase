@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "ChoiceType::RevealedNonlandCardName, ChosenAttribute::PlaneswalkerType, AbilityTag::Modular, NextSpellModifier::ReturnsToHandAsItResolves, DamageChannel::Absorbed, CastPermissionConstraint::DuringYourTurn, FilterProp::InTopOfLibrary, Effect::AdaptIgnoringCounters, StaticMode CantBeCounteredBy/SpecialActionAnyTurn/ExhaustAsUnactivated/KeepsLastLoyaltyFromDamage"
+}

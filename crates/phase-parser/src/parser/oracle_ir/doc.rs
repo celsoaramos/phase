@@ -1266,7 +1266,8 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
                 stamp_retained_printed_slot(outcome_template, slot, kind);
             }
         }
-        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
+        Effect::ExileTopCardContest { winner_effect, .. }
+        | Effect::BidLife { winner_effect, .. } => {
             stamp_retained_printed_slot(winner_effect, slot, kind);
         }
         Effect::SeparateIntoPiles {
@@ -1413,6 +1414,7 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
         Effect::Suspect { .. } => {}
         Effect::Unsuspect { .. } => {}
         Effect::Ungoad { .. } => {}
+        Effect::EnterWithNotedCounters { .. } => {}
         Effect::Connive { .. } => {}
         Effect::PhaseOut { .. } => {}
         Effect::PhaseIn { .. } => {}
@@ -1470,7 +1472,10 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
         Effect::SetSchemeInMotion { .. } => {}
         Effect::ChaosEnsues => {}
         Effect::ReverseTurnOrder => {}
-        Effect::ExchangeZones { .. } => {}
+        Effect::ExchangeZones { .. }
+        | Effect::AuraSwap
+        | Effect::SplitBlockers { .. }
+        | Effect::OfferFromOutside { .. } => {}
         Effect::RedistributeLifeTotals => {}
         Effect::OpenAttractions { .. } => {}
         Effect::RollToVisitAttractions => {}
@@ -1510,7 +1515,7 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
         Effect::GiftDelivery { .. } => {}
         Effect::Goad { .. } => {}
         Effect::GoadAll { .. } => {}
-        Effect::Detain { .. } => {}
+        Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. } => {}
         Effect::SetRoomDoorLock { .. } => {}
         Effect::ExchangeControl { .. } => {}
         Effect::ChangeTargets { .. } => {}
@@ -1538,14 +1543,19 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
         Effect::Learn => {}
         Effect::Forage => {}
         Effect::CompletePlayerAction { .. } => {}
-        Effect::Harness => {}
+        Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
+        | Effect::MaskedCast { .. } => {}
         Effect::CollectEvidence { .. } => {}
         Effect::Endure { .. } => {}
         Effect::BlightEffect { .. } => {}
         Effect::Seek { .. } => {}
         Effect::SetLifeTotal { .. } => {}
         Effect::ExchangeLifeWithStat { .. } => {}
-        Effect::LoseUnspentMana { .. } => {}
+        Effect::ActivateManaAbilityOfEach { .. } | Effect::LoseUnspentMana { .. } => {}
         Effect::ExchangeStat { .. } => {}
         Effect::ExchangeLifeTotals { .. } => {}
         Effect::SetDayNight { .. } => {}

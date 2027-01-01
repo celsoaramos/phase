@@ -404,6 +404,7 @@ pub fn build_static_registry() -> HashMap<StaticMode, StaticAbilityHandler> {
     // is via is_data_carrying_static().
     // CR 402.2: NoMaximumHandSize — player has no maximum hand size.
     registry.insert(StaticMode::NoMaximumHandSize, handle_rule_mod);
+    registry.insert(StaticMode::CastFromLibraryWhileSearching, handle_rule_mod);
     // CR 305.2: MayPlayAdditionalLand — player may play additional lands.
     registry.insert(StaticMode::MayPlayAdditionalLand, handle_rule_mod);
     // CR 502.3: MayChooseNotToUntap — player may choose not to untap a permanent.
@@ -477,6 +478,13 @@ pub fn build_static_registry() -> HashMap<StaticMode, StaticAbilityHandler> {
     for mode in &prohibitions {
         registry.insert(StaticMode::Other((*mode).into()), handle_rule_mod);
     }
+    // CR 118.11 + CR 614.1a: "you exile that many cards from the top of your library
+    // instead" (Ashiok, Wicked Manipulator) modifies how life is paid; enforced where a
+    // life payment is made (`life_costs.rs`).
+    registry.insert(
+        StaticMode::Other(crate::types::statics::LIFE_PAYMENTS_EXILE_LIBRARY.into()),
+        handle_rule_mod,
+    );
 
     registry
 }
@@ -3211,6 +3219,11 @@ fn check_static_other_by_name_exempting(
                 StaticMode::Other(s) if s == name => {}
                 _ => continue,
             }
+            // CR 305.1: one about lands with some quality binds no player as such; see
+            // `land_cant_be_played`.
+            if context.target_id.is_none() && names_lands(def) {
+                continue;
+            }
             if exempt_source == Some(source_obj.id)
                 && def.protection_does_not_remove
                     == Some(crate::types::ability::ProtectionDoesNotRemove::Source)
@@ -3536,6 +3549,50 @@ pub fn player_has_static_other(state: &GameState, player_id: PlayerId, name: &st
             ..Default::default()
         },
     )
+}
+
+/// Whether a static ability is about lands of some description rather than players.
+fn names_lands(definition: &StaticDefinition) -> bool {
+    matches!(
+        &definition.affected,
+        Some(TargetFilter::Typed(typed))
+            if typed.type_filters.contains(&crate::types::ability::TypeFilter::Land)
+    )
+}
+
+/// CR 101.2 + CR 305.1: whether a "players can't play lands with <quality>" ability (City in
+/// a Bottle) names this very land. One that binds a player whatever the land is
+/// [`player_has_static_other`]'s to answer.
+pub(crate) fn land_cant_be_played(
+    state: &GameState,
+    player: PlayerId,
+    land: &crate::game::game_object::GameObject,
+) -> bool {
+    if !static_kind_present(state, StaticModeKind::Other) {
+        return false;
+    }
+    let context = StaticCheckContext {
+        target_id: Some(land.id),
+        ..Default::default()
+    };
+    game_functioning_statics(state).any(|(source, definition)| {
+        let Some(affected) = &definition.affected else {
+            return false;
+        };
+        matches!(&definition.mode, StaticMode::Other(name) if name == "CantPlayLand")
+            && names_lands(definition)
+            && static_filter_matches(state, &context, affected, source.id)
+            && !super::ignore_static_effect::player_ignores_static_effect(
+                state, player, source.id, definition,
+            )
+            && static_condition_matches_context(
+                state,
+                source.id,
+                source.controller,
+                definition,
+                &context,
+            )
+    })
 }
 
 /// Check if a static ability's affected filter matches the check context.

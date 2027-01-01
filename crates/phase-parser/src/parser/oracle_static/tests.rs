@@ -5044,7 +5044,7 @@ fn alt_cost_non_mana_payment_defers_to_none() {
 /// CR 118.9: full-dispatcher regression — Fist of Suns must route through
 /// the new Priority 6c-altcost branch into a CastWithAlternativeCost static
 /// with NO free-floating Effect::PayCost ability (the prior misparse), and
-/// the deferred non-mana classes (Bolas's Citadel, Dream Halls, As Foretold,
+/// the deferred non-mana classes (Bolas's Citadel, As Foretold,
 /// Conspiracy Unraveler) must NOT be newly misparsed into this static.
 #[test]
 fn full_dispatch_alt_cost_routing_and_deferrals() {
@@ -5077,16 +5077,32 @@ fn full_dispatch_alt_cost_routing_and_deferrals() {
     );
 
     // Deferred non-mana payment classes: must NOT produce the new static.
-    let deferred = [
-            (
-                "Bolas's Citadel",
-                "You may pay life equal to a spell's mana value rather than pay its mana cost.",
-            ),
-            (
-                "Dream Halls",
-                "Rather than pay the mana cost for a spell, its controller may discard a card that shares a color with that spell.",
-            ),
-        ];
+    let deferred = [(
+        "Bolas's Citadel",
+        "You may pay life equal to a spell's mana value rather than pay its mana cost.",
+    )];
+    // Dream Halls' own cost is read: a discard, for every player's spells.
+    let halls = parse_oracle_text(
+        "Rather than pay the mana cost for a spell, its controller may discard a card that shares a color with that spell.",
+        "Dream Halls",
+        &[],
+        &["Enchantment".to_string()],
+        &[],
+    );
+    assert!(
+        matches!(
+            &halls.statics[..],
+            [definition] if matches!(
+                &definition.mode,
+                StaticMode::CastWithAlternativeCost {
+                    cost: crate::types::ability::AbilityCost::Discard { .. },
+                    ..
+                }
+            )
+        ),
+        "{:?}",
+        halls.statics
+    );
     for (name, text) in deferred {
         let parsed = parse_oracle_text(text, name, &[], &["Enchantment".to_string()], &[]);
         assert!(
@@ -35031,24 +35047,21 @@ fn chained_throatseeker_defending_player_poisoned_gates_the_attack() {
         .is_some_and(StaticCondition::needs_defending_player_anchor));
 }
 
-/// Arboria's turn-history rider is preserved in the AST, but not yet decomposed
-/// into runtime semantics.
+/// CR 508.1c: Arboria's turn-history rider is asked of whoever is attacked, so the
+/// prohibition itself defends no player in particular.
 #[test]
-fn arboria_cant_attack_player_unless_rider_preserved_not_decomposed() {
+fn arboria_cant_attack_player_unless_they_acted_last_turn() {
     let def = parse_static_line(
         "Creatures can't attack a player unless that player cast a spell or put a nontoken permanent onto the battlefield during their last turn.",
     )
     .expect("Arboria should parse");
     assert_eq!(def.mode, StaticMode::CantAttack);
-    let Some(StaticCondition::Not { condition }) = def.condition.as_ref() else {
-        panic!("expected Not(Unrecognized), got {:?}", def.condition);
-    };
-    let StaticCondition::Unrecognized { text } = condition.as_ref() else {
-        panic!("expected preserved unrecognized rider, got {condition:?}");
-    };
+    assert_eq!(def.attack_defended, None);
     assert_eq!(
-        text,
-        "unless that player cast a spell or put a nontoken permanent onto the battlefield during their last turn"
+        def.condition,
+        Some(StaticCondition::Not {
+            condition: Box::new(StaticCondition::DefendingPlayerActedLastTurn),
+        })
     );
 }
 
@@ -45005,7 +45018,7 @@ fn bello_verbatim_line_retains_each_compound_subject_owner() {
 }
 
 /// V5 — HOSTILE / lying-green: an unenforceable recursed static (Elvish
-/// Refueler's remainder parses to `Continuous` with ZERO modifications) is
+/// Refueler's shape about another keyword parses to `Continuous` with ZERO modifications) is
 /// REFUSED by `can_compose_leading_turn_scope`, so the card stays an honest
 /// `Effect::Unimplemented` rather than becoming a silent no-op that reports as
 /// supported.
@@ -45016,18 +45029,18 @@ fn bello_verbatim_line_retains_each_compound_subject_owner() {
 /// because the peel itself failed to fire.
 #[test]
 fn during_your_turn_unenforceable_remainder_stays_unsupported() {
-    const ELVISH_REFUELER_LINE: &str = "During your turn, as long as you haven't activated an \
-        exhaust ability this turn, you may activate exhaust abilities as though they haven't \
+    const UNREAD_LINE: &str = "During your turn, as long as you haven't activated an \
+        exhaust ability this turn, you may activate boast abilities as though they haven't \
         been activated.";
-    const ELVISH_REFUELER_REMAINDER: &str = "as long as you haven't activated an exhaust ability \
-        this turn, you may activate exhaust abilities as though they haven't been activated.";
+    const UNREAD_REMAINDER: &str = "as long as you haven't activated an exhaust ability \
+        this turn, you may activate boast abilities as though they haven't been activated.";
 
     assert!(
-        parse_static_line(ELVISH_REFUELER_LINE).is_none(),
+        parse_static_line(UNREAD_LINE).is_none(),
         "an unenforceable recursed static must not be accepted through the window"
     );
 
-    let remainder_def = parse_static_line(ELVISH_REFUELER_REMAINDER)
+    let remainder_def = parse_static_line(UNREAD_REMAINDER)
         .expect("reach-guard: the bare remainder must still parse on its own");
     assert_eq!(
         remainder_def.mode,

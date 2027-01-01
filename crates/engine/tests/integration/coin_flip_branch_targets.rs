@@ -9263,14 +9263,12 @@ fn divided_damage_coin_chain_is_refused_not_mis_assigned_when_the_pool_caps_the_
 /// Game of Chaos — verbatim Oracle text (Scryfall).
 const GAME_OF_CHAOS: &str = "Flip a coin. If you win the flip, you gain 1 life and target opponent loses 1 life, and you decide whether to flip again. If you lose the flip, you lose 1 life and that opponent gains 1 life, and that player decides whether to flip again. Double the life stakes with each flip.";
 
-/// CR 705.2 + CR 608.2c: Game of Chaos's loss outcome is explicitly
-/// unsupported (its life pair names a cross-branch opponent no announcement
-/// supplies), so a lost flip moves no life: neither the caster's loss nor
-/// the opponent's gain may resolve, and in particular the caster must not
-/// gain the opponent's life. REVERT-FAIL: before the fence the loss branch
-/// resolved a target-less GainLife, so P0 gained 1 here.
+/// CR 705.2 + CR 608.2c: a lost flip costs the caster 1 life and gives it to
+/// the announced opponent ("that opponent" names the win branch's target); in
+/// particular the caster never gains the opponent's life. The opponent then
+/// declines another flip.
 #[test]
-fn game_of_chaos_lost_flip_moves_no_life() {
+fn game_of_chaos_lost_flip_pays_the_opponent() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let spell = scenario
@@ -9310,19 +9308,18 @@ fn game_of_chaos_lost_flip_moves_no_life() {
     );
     assert_eq!(
         runner.state().players[P0.0 as usize].life,
-        p0_before,
-        "the fenced loss outcome must not move the caster's life"
+        p0_before - 1,
+        "the loss branch costs the caster 1"
     );
     assert_eq!(
         runner.state().players[P1.0 as usize].life,
-        p1_before,
-        "the fenced loss outcome must not move the opponent's life"
+        p1_before + 1,
+        "the loss branch gives the opponent 1"
     );
     assert_finished(&runner);
 }
 
-/// Precision control for the loss fence: the win branch keeps its life
-/// exchange — a won flip gains the caster 1 and drains the opponent 1.
+/// The win branch's life exchange — a won flip gains the caster 1 and drains the opponent 1.
 #[test]
 fn game_of_chaos_won_flip_keeps_working_life_exchange() {
     let mut scenario = GameScenario::new();

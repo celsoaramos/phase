@@ -5,6 +5,7 @@ use super::prelude::*;
 #[allow(unused_imports)]
 use super::support::*;
 use crate::parser::oracle_nom::error::oracle_err;
+use crate::parser::oracle_static::PrintedSubject;
 use crate::types::ability::{CastTimingPermission, PlayerScope};
 use crate::types::event_kinds::PlayerActionKind;
 use crate::types::game_state_kinds::CastingVariant;
@@ -140,6 +141,333 @@ pub(crate) fn parse_action_cost_reduction(text: &str, lower: &str) -> Option<Sta
             comparator: Comparator::EQ,
             rhs: QuantityExpr::Fixed { value: 0 },
         });
+    }
+    Some(def)
+}
+
+/// "Foretelling cards from your hand costs {1} less and can be done on any player's turn."
+/// (Cosmos Charger) — CR 116.2h + CR 118.7a: two facts about the special action.
+pub(crate) fn parse_foretelling_permission(text: &str) -> Option<Vec<StaticDefinition>> {
+    let lower = text.to_lowercase();
+    let (_, less) = all_consuming(nom::sequence::delimited(
+        tag::<_, _, OracleError<'_>>("foretelling cards from your hand costs {"),
+        nom_primitives::parse_number,
+        (
+            tag("} less and can be done on any player's turn"),
+            opt(nom::character::complete::char('.')),
+        ),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let action = SpecialAction::Foretell;
+    Some(
+        [
+            StaticMode::ReduceActionCost {
+                action,
+                mode: CostModifyMode::Reduce,
+                amount: less,
+            },
+            StaticMode::SpecialActionAnyTurn { action },
+        ]
+        .into_iter()
+        .map(|mode| StaticDefinition::new(mode).description(text.to_string()))
+        .collect(),
+    )
+}
+
+/// "During your turn, as long as you haven't activated an exhaust ability this turn, you may
+/// activate exhaust abilities as though they haven't been activated." (Elvish Refueler) —
+/// CR 702.177b.
+pub(crate) fn parse_exhaust_as_unactivated(text: &str, lower: &str) -> Option<StaticDefinition> {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("during your turn, as long as you haven't activated an exhaust ability this turn, you may activate exhaust abilities as though they haven't been activated"),
+        opt(nom::character::complete::char('.')),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let mut def =
+        StaticDefinition::new(StaticMode::ExhaustAsUnactivated).description(text.to_string());
+    def.condition = Some(StaticCondition::And {
+        conditions: vec![
+            StaticCondition::DuringYourTurn,
+            StaticCondition::QuantityComparison {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::PlayerActionsThisTurn {
+                        player: PlayerScope::Controller,
+                        action: PlayerActionKind::ActivateExhaust,
+                    },
+                },
+                comparator: Comparator::EQ,
+                rhs: QuantityExpr::Fixed { value: 0 },
+            },
+        ],
+    });
+    Some(def)
+}
+
+/// "Commander creatures you own have "This creature enters with an additional +1/+1 counter on
+/// it" and "Other creatures you control enter with an additional +1/+1 counter on them.""
+/// (Master Chef) — CR 614.12: an ability a creature would have on the battlefield counts as it
+/// enters, so the first grant is this source's own word on how those creatures enter.
+pub(crate) fn parse_granted_entry_counter(
+    text: &str,
+    lower: &str,
+) -> Option<Vec<StaticDefinition>> {
+    let (rest, (subject, counter_type)) = (
+        terminated(
+            take_until::<_, _, OracleError<'_>>(" have \""),
+            tag(" have \""),
+        ),
+        nom::sequence::delimited(
+            (
+                alt((tag("this creature"), tag("~"))),
+                tag(" enters with an additional "),
+            ),
+            nom_primitives::parse_counter_type_typed,
+            tag(" counter on it\" and "),
+        ),
+    )
+        .parse(lower)
+        .ok()?;
+    let (affected, unread) = parse_type_phrase_folding(subject);
+    if !unread.trim().is_empty() {
+        return None;
+    }
+    let other = parse_static_line_multi(&format!(
+        "{} have {}",
+        &text[..subject.len()],
+        &text[text.len() - rest.len()..]
+    ));
+    if other.is_empty() {
+        return None;
+    }
+    let mut defs = vec![
+        StaticDefinition::new(StaticMode::EntersWithAdditionalCounters {
+            counter_type,
+            count: 1,
+        })
+        .affected(affected)
+        .description(text.to_string()),
+    ];
+    defs.extend(other);
+    Some(defs)
+}
+
+/// "While you're searching your library, you may cast this card from your library."
+/// (Panglacial Wurm) — CR 113.6b: an ability that works only from the library.
+pub(crate) fn parse_cast_while_searching(text: &str, lower: &str) -> Option<StaticDefinition> {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("while you're searching your library, you may cast "),
+        alt((tag("this card"), tag("~"))),
+        tag(" from your library"),
+        opt(nom::character::complete::char('.')),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::CastFromLibraryWhileSearching)
+            .affected(TargetFilter::SelfRef)
+            .active_zones(vec![Zone::Library])
+            .description(text.to_string()),
+    )
+}
+
+/// "All creatures can attack your opponents and planeswalkers your opponents control as though
+/// those creatures had haste." (Frenzied Saddlebrute) — CR 702.10b.
+pub(crate) fn parse_attack_as_though_haste(text: &str, lower: &str) -> Option<StaticDefinition> {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("all creatures can attack your opponents and "),
+        tag("planeswalkers your opponents control as though those creatures had haste"),
+        opt(nom::character::complete::char('.')),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::AttackAsThoughHaste)
+            .affected(TargetFilter::Typed(TypedFilter::creature()))
+            .description(text.to_string()),
+    )
+}
+
+/// "If a spell or ability you control would counter a spell, instead exile that spell and you may
+/// play that card without paying its mana cost." (Guile) — CR 614.1a.
+pub(crate) fn parse_exiles_instead_of_countering(
+    text: &str,
+    lower: &str,
+) -> Option<StaticDefinition> {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("if a spell or ability you control would counter a spell, "),
+        tag("instead exile that spell and you may play that card "),
+        tag("without paying its mana cost"),
+        opt(nom::character::complete::char('.')),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::ExilesInsteadOfCountering)
+            .affected(TargetFilter::Controller)
+            .description(text.to_string()),
+    )
+}
+
+/// "Once during each of your turns, you may play a permanent card you own from outside the game or
+/// from your graveyard." (The Holodeck) — CR 601.3b. Read as its graveyard half: nothing is
+/// outside a Commander game (CR 903.11), and the engine plays no card straight from a sideboard.
+pub(crate) fn parse_play_from_outside_or_graveyard(
+    text: &str,
+    lower: &str,
+) -> Option<StaticDefinition> {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("once during each of your turns, you may play "),
+        tag("a permanent card you own from outside the game or from your graveyard"),
+        opt(nom::character::complete::char('.')),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let permission = super::parse_static_line(
+        "Once during each of your turns, you may play a land or cast a permanent spell from your graveyard.",
+    )?;
+    Some(permission.description(text.to_string()))
+}
+
+/// "Space sculptor" (Space Beleren) — CR 702.158a. The card's own short name is the keyword's
+/// first word, so the line may arrive with it replaced.
+pub(crate) fn is_space_sculptor(lower: &str) -> bool {
+    all_consuming((
+        alt((tag::<_, _, OracleError<'_>>("space"), tag("~"))),
+        tag(" sculptor"),
+        opt(nom::character::complete::char('.')),
+    ))
+    .parse(lower.trim())
+    .is_ok()
+}
+
+/// CR 702.158a-c: the keyword as the static ability that gives creatures their sectors.
+pub(crate) fn parse_space_sculptor(text: &str, lower: &str) -> Option<StaticDefinition> {
+    is_space_sculptor(lower).then(|| {
+        StaticDefinition::new(StaticMode::SpaceSculptor)
+            .affected(TargetFilter::SelfRef)
+            .description(text.to_string())
+    })
+}
+
+/// "If you would roll one or more planar dice, instead roll that many planar dice plus one and
+/// ignore one." (Ichor Elixir) — CR 614.1a + CR 706.6.
+pub(crate) fn parse_extra_planar_die(text: &str, lower: &str) -> Option<StaticDefinition> {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("if you would roll one or more planar dice, "),
+        tag("instead roll that many planar dice plus one and ignore one"),
+        opt(nom::character::complete::char('.')),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::ExtraPlanarDie)
+            .affected(TargetFilter::Controller)
+            .description(text.to_string()),
+    )
+}
+
+/// "Rather than pay the mana cost for a spell, its controller may discard a card that shares a
+/// color with that spell." (Dream Halls) — CR 118.9: an alternative cost for every player's
+/// spells. The cost is the spell's, so "that spell" is the cost's own source.
+pub(crate) fn parse_discard_for_any_spell(text: &str, lower: &str) -> Option<StaticDefinition> {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("rather than pay the mana cost for a spell, its controller may discard a card that shares a color with that spell"),
+        opt(nom::character::complete::char('.')),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let fuel = TargetFilter::Typed(TypedFilter::card().properties(vec![
+        FilterProp::Another,
+        FilterProp::SharesQuality {
+            quality: SharedQuality::Color,
+            reference: Some(Box::new(TargetFilter::SelfRef)),
+            relation: Default::default(),
+        },
+    ]));
+    Some(
+        StaticDefinition::new(StaticMode::CastWithAlternativeCost {
+            cost: AbilityCost::Discard {
+                count: QuantityExpr::Fixed { value: 1 },
+                filter: Some(fuel),
+                selection: Default::default(),
+                self_scope: Default::default(),
+            },
+            timing_permission: None,
+            frequency: CastFrequency::Unlimited,
+        })
+        // CR 118.9: wherever the spell is cast from; a zone other than a hand is named.
+        .affected(TargetFilter::Or {
+            filters: std::iter::once(TypedFilter::card())
+                .chain(
+                    [Zone::Command, Zone::Graveyard, Zone::Exile, Zone::Library].map(|zone| {
+                        TypedFilter::card().properties(vec![FilterProp::InZone { zone }])
+                    }),
+                )
+                .map(TargetFilter::Typed)
+                .collect(),
+        })
+        .description(text.to_string())
+        .active_zones(vec![Zone::Battlefield]),
+    )
+}
+
+/// "Planeswalkers you control of the chosen type have hexproof." (Deification) — CR 205.3j:
+/// the type chosen as the source entered is part of who has it.
+pub(crate) fn parse_chosen_planeswalkers_have(text: &str, lower: &str) -> Option<StaticDefinition> {
+    let (_, subject) = terminated(
+        nom::combinator::recognize((
+            tag::<_, _, OracleError<'_>>("planeswalkers you control "),
+            tag("of the chosen type"),
+        )),
+        tag(" have "),
+    )
+    .parse(lower)
+    .ok()?;
+    let affected = super::keyword_grant::parse_chosen_qualifier_subject(&TextPair::new(
+        &text[..subject.len()],
+        subject,
+    ))?;
+    parse_continuous_gets_has(
+        text[subject.len()..].trim_start(),
+        affected,
+        text,
+        PrintedSubject::Other,
+    )
+}
+
+/// "As long as you control a creature, if damage dealt to a planeswalker you control of the
+/// chosen type would result in all loyalty counters on it being removed, instead all but one of
+/// those counters are removed." (Deification) — CR 306.8 + CR 614.1a.
+pub(crate) fn parse_keeps_last_loyalty(text: &str, lower: &str) -> Option<StaticDefinition> {
+    let (_, (gate, kept)) = all_consuming((
+        opt(nom::sequence::delimited(
+            tag::<_, _, OracleError<'_>>("as long as "),
+            take_until(", if damage dealt to "),
+            tag(", "),
+        )),
+        nom::sequence::delimited(
+            tag("if damage dealt to a "),
+            take_until(" would result in all loyalty counters on it being removed"),
+            (
+                tag(" would result in all loyalty counters on it being removed, instead all but one of those counters are removed"),
+                opt(nom::character::complete::char('.')),
+            ),
+        ),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let affected = super::keyword_grant::parse_chosen_qualifier_subject(&TextPair::new(kept, kept))
+        .or_else(|| {
+            let (filter, unread) = parse_type_phrase_folding(kept);
+            unread.trim().is_empty().then_some(filter)
+        })?;
+    let mut def = StaticDefinition::new(StaticMode::KeepsLastLoyaltyFromDamage)
+        .affected(affected)
+        .description(text.to_string());
+    if let Some(gate) = gate {
+        def.condition = Some(parse_static_condition(gate)?);
     }
     Some(def)
 }
@@ -810,7 +1138,9 @@ pub(crate) fn parse_collect_evidence_alt_cost(text: &str) -> Option<StaticDefini
     // matches "rather than pay " without a leading space.
     let tp = TextPair::new(&tp.original[consumed..], i_lower).trim_start();
 
-    let cost = AbilityCost::CollectEvidence { amount };
+    let cost = AbilityCost::CollectEvidence {
+        amount: amount.into(),
+    };
 
     // "rather than pay [the/its] mana cost for [filter] spells you cast".
     let tp = nom_tag_tp(&tp, "rather than pay ")?;

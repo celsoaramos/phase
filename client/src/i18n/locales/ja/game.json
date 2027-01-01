@@ -17,6 +17,10 @@
     "prohibited": "この能力の起動は禁止されています",
     "costNotPayableNow": "今はこのコストを支払えません"
   },
+  "forcedManaActivation": {
+    "title": "マナ能力を起動する",
+    "description": "効果により、ここに表示されたあなたの各パーマネントのマナ能力を1つずつ起動しなければなりません。起動するものを選んでください。"
+  },
   "manaSourceSelection": {
     "title": "マナ源を選択",
     "description": "このマナ能力にはパーマネントの生け贄が必要です。",

@@ -302,7 +302,23 @@ pub(crate) fn check_swallowed_clauses(
 ///   raised cap on loyalty activations;
 /// - CR 707.12: "for each copy, the player may cast the copy …" (Eye of the Storm) — the
 ///   copies cast one by one;
-/// - CR 608.2d: the rules of a bidding, which are all its ability says (Illicit Auction).
+/// - CR 608.2d: the rules of a bidding, which are all its ability says (Illicit Auction);
+/// - CR 118.11: "exile that many cards from the top of your library instead" (Ashiok, Wicked
+///   Manipulator) — the static that pays life with the library;
+/// - CR 601.2f: "if you do, it has affinity for artifacts" (Chiss-Goria, Forge Tyrant) — the
+///   keyword the cards have while they may be cast;
+/// - CR 120.4a: "if excess damage would be dealt …, instead that damage is dealt to that
+///   creature's controller" (Megatron, Destructive Force) — the damage's excess recipient;
+/// - CR 400.11b + CR 700.3: a pair offered from outside the game (Extrapolate the
+///   Impossible) and blockers split in two (Raging River);
+/// - CR 702.177a: exhaust abilities used "as though they haven't been activated" (Elvish
+///   Refueler); CR 701.46a: the next adaptation (Biomancer's Familiar); CR 306.8: the last
+///   loyalty counter kept (Deification); CR 122.1: the copied permanent's counters (Dominion
+///   Saboteur); CR 608.2n: the next spell back to hand (Soulfire Grand Master);
+/// - CR 115.7: no change of targets on a tie (Psychic Battle);
+/// - CR 706.6: the extra planar die (Ichor Elixir);
+/// - CR 614.1a: the spell exiled in the place of being countered (Guile);
+/// - CR 723.7: what a commanded player may do (Word of Command).
 fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
     let picks_host = || {
         evidence.any_effect(|effect| {
@@ -329,7 +345,139 @@ fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
     let bids = || evidence.any_effect(|effect| matches!(effect, Effect::BidLife { .. }));
     let casts_copies =
         || evidence.any_effect(|effect| matches!(effect, Effect::CastCopyOfCard { .. }));
-    let restated: [(&str, &dyn Fn() -> bool); 3] = [
+    let pays_with_library = || {
+        evidence.any_static_mode(|mode| {
+            matches!(mode, StaticMode::Other(name)
+                if name == crate::types::statics::LIFE_PAYMENTS_EXILE_LIBRARY)
+        })
+    };
+    let gives_affinity = || {
+        evidence.any::<ContinuousModification>(|modification| {
+            matches!(
+                modification,
+                ContinuousModification::AddKeyword {
+                    keyword: crate::types::keywords::Keyword::Affinity(_)
+                }
+            )
+        })
+    };
+    let spills_over = || {
+        evidence.any_effect(|effect| {
+            matches!(
+                effect,
+                Effect::DealDamage {
+                    excess: Some(crate::types::ability::ExcessRecipient::TargetController { .. }),
+                    ..
+                }
+            )
+        })
+    };
+    let offers_pair =
+        || evidence.any_effect(|effect| matches!(effect, Effect::OfferFromOutside { .. }));
+    let splits_blockers =
+        || evidence.any_effect(|effect| matches!(effect, Effect::SplitBlockers { .. }));
+    let reuses_exhaust =
+        || evidence.any_static_mode(|mode| matches!(mode, StaticMode::ExhaustAsUnactivated));
+    let next_adaptation =
+        || evidence.any_effect(|effect| matches!(effect, Effect::AdaptIgnoringCounters { .. }));
+    let keeps_loyalty =
+        || evidence.any_static_mode(|mode| matches!(mode, StaticMode::KeepsLastLoyaltyFromDamage));
+    let copies_counters = || {
+        evidence.any_effect(|effect| {
+            matches!(
+                effect,
+                Effect::MoveCounters {
+                    source: TargetFilter::ParentTarget,
+                    counter_type: None,
+                    target: TargetFilter::SelfRef,
+                    ..
+                }
+            )
+        })
+    };
+    let back_to_hand = || {
+        evidence.any_effect(|effect| {
+            matches!(
+                effect,
+                Effect::GrantNextSpellAbility {
+                    modifier: crate::types::game_state_kinds::NextSpellModifier::ReturnsToHandAsItResolves,
+                    ..
+                }
+            )
+        })
+    };
+    let contests_targets = || {
+        evidence.any_effect(|effect| {
+            matches!(
+                effect,
+                Effect::ExileTopCardContest {
+                    contest: crate::types::ability::TopCardContest::RevealedOnce,
+                    ..
+                }
+            )
+        })
+    };
+    let adds_planar_die =
+        || evidence.any_static_mode(|mode| matches!(mode, StaticMode::ExtraPlanarDie));
+    let steals_countered =
+        || evidence.any_static_mode(|mode| matches!(mode, StaticMode::ExilesInsteadOfCountering));
+    let commands = || evidence.any_effect(|effect| matches!(effect, Effect::CommandPlayer));
+    let restated: [(&str, &dyn Fn() -> bool); 19] = [
+        ("the player plays that card if able", &commands),
+        (
+            "while doing so, the player can activate mana abilities only if they're from lands that player controls and only if mana they produce is spent to activate other mana abilities of lands the player controls and/or to play that card",
+            &commands,
+        ),
+        (
+            "if the chosen card is cast as a spell, you control the player while that spell is resolving",
+            &commands,
+        ),
+        (
+            "instead exile that spell and you may play that card without paying its mana cost",
+            &steals_countered,
+        ),
+        (
+            "instead roll that many planar dice plus one and ignore one",
+            &adds_planar_die,
+        ),
+        (
+            "if two or more cards are tied for greatest, the target or targets remain unchanged",
+            &contests_targets,
+        ),
+        (
+            "you may activate exhaust abilities as though they haven't been activated",
+            &reuses_exhaust,
+        ),
+        (
+            "adapts this turn, it adapts as though it had no +1/+1 counters on it",
+            &next_adaptation,
+        ),
+        (
+            "instead all but one of those counters are removed",
+            &keeps_loyalty,
+        ),
+        (
+            "equal to the same number and kinds of counters the copied permanent has on it",
+            &copies_counters,
+        ),
+        (
+            "from your hand this turn, put that card into your hand instead of into your graveyard as it resolves",
+            &back_to_hand,
+        ),
+        (
+            "exile that many cards from the top of your library instead",
+            &pays_with_library,
+        ),
+        ("if you do, it has affinity for artifacts", &gives_affinity),
+        (
+            "if excess damage would be dealt to that creature this way, instead that damage is dealt to that creature's controller",
+            &spills_over,
+        ),
+        ("you may reveal exactly two cards", &offers_pair),
+        (
+            "for each attacking creature you control, choose",
+            &splits_blockers,
+        ),
         (
             "if you do, it enters attached to that creature",
             &picks_host,
@@ -1497,6 +1645,22 @@ fn def_tree_has_optional(def: &AbilityDefinition) -> bool {
     if effect_has_internal_optionality(&def.effect) {
         return true;
     }
+    // CR 608.2d + CR 614.15: "you may put that card onto the battlefield
+    // instead of putting it into your hand" (Caravan Vigil) lowers to the
+    // controller's choice between the instead-delivery and the delivery it
+    // replaces; choosing the replaced delivery is the decline.
+    if matches!(
+        def.effect.as_ref(),
+        Effect::ChooseOneOf {
+            chooser: crate::types::ability::PlayerFilter::Controller,
+            ..
+        }
+    ) && matches!(
+        def.condition,
+        Some(crate::types::ability::AbilityCondition::ConditionInstead { .. })
+    ) {
+        return true;
+    }
     if let Some(ref sub) = def.sub_ability {
         if def_tree_has_optional(sub) {
             return true;
@@ -1886,6 +2050,8 @@ fn static_mode_is_optional_permission(mode: &StaticMode) -> bool {
             }
             | StaticMode::MayPlayAdditionalLand
             | StaticMode::AdditionalLandDrop { .. }
+            // CR 608.2g: the searching player is offered the cast (Panglacial Wurm).
+            | StaticMode::CastFromLibraryWhileSearching
             | StaticMode::TopOfLibraryCastPermission { .. }
             // CR 702.170a grant + CR 702.170f permission: "The top card of your
             // library has plot" / "You may plot [filter] cards from the top of
@@ -4507,7 +4673,12 @@ fn detect_dynamic_qty(
     //   CR 508.1h + CR 509.1d  Ghostly Prison / Propaganda phrase their combat tax with
     //              "for each creature", but it is a typed scaling mode on
     //              `StaticCondition::UnlessPay`, not a `QuantityExpr`.
-    if evidence.any::<UnlessPayScaling>(|s| matches!(s, UnlessPayScaling::PerAffectedCreature)) {
+    // CR 508.1h + CR 509.1d: a cost of permanents or life is always asked for each creature.
+    if evidence.any::<UnlessPayScaling>(|s| matches!(s, UnlessPayScaling::PerAffectedCreature))
+        || evidence.any::<StaticCondition>(|condition| {
+            matches!(condition, StaticCondition::UnlessPermanentsPaid { .. })
+        })
+    {
         return;
     }
     //   CR 118.12a  "unless … pays {cost} for each <kind> counter on <self>" lowers to
@@ -7790,7 +7961,12 @@ fn detect_condition_unless(
         return;
     }
     // CR 118.12: `StaticCondition::UnlessPay` — the payment gate itself.
-    if evidence.any::<StaticCondition>(|c| matches!(c, StaticCondition::UnlessPay { .. })) {
+    if evidence.any::<StaticCondition>(|c| {
+        matches!(
+            c,
+            StaticCondition::UnlessPay { .. } | StaticCondition::UnlessPermanentsPaid { .. }
+        )
+    }) {
         return;
     }
     // CR 608.2c: "<mass instruction> unless it's <quality>" spares those members
@@ -13067,6 +13243,23 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         );
 
         assert!(!has_swallowed_detector(&parsed, "Replacement_Instead"));
+    }
+
+    /// CR 608.2d + CR 614.15: "you may put that card onto the battlefield
+    /// instead of putting it into your hand" is the controller's choice between
+    /// the two deliveries, so its "you may" is carried (Caravan Vigil).
+    #[test]
+    fn optional_you_may_accepts_a_choice_between_instead_and_replaced_delivery() {
+        let parsed = parse_named(
+            "Search your library for a basic land card, reveal it, put it into your hand, then shuffle.\nMorbid \u{2014} You may put that card onto the battlefield instead of putting it into your hand if a creature died this turn.",
+            "Caravan Vigil",
+            &["Sorcery"],
+        );
+        assert!(
+            !has_swallowed_detector(&parsed, "Optional_YouMay"),
+            "{:?}",
+            parsed.parse_warnings
+        );
     }
 
     #[test]

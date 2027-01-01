@@ -202,6 +202,7 @@ pub mod scenario;
 #[cfg(any(test, feature = "test-support"))]
 pub mod scenario_db;
 pub(crate) mod scoped_unless_poll;
+pub(crate) mod sectors;
 pub mod specialize;
 pub mod speed;
 pub mod splice;

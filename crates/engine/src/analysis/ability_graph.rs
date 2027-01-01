@@ -642,9 +642,8 @@ fn project_mana_production(p: &ManaProduction) -> (Vec<(usize, i64)>, AxisMagnit
         }
         ManaProduction::ChoiceAmongExiledColors { .. }
         | ManaProduction::ChoiceAmongCombinations { .. }
-        | ManaProduction::TriggerEventManaType => {
-            (vec![(COLORLESS_INDEX, 1)], AxisMagnitude::Fixed(1))
-        }
+        | ManaProduction::TriggerEventManaType
+        | ManaProduction::LostThisWay => (vec![(COLORLESS_INDEX, 1)], AxisMagnitude::Fixed(1)),
         ManaProduction::DistinctColorsAmongPermanents { .. } => {
             (vec![(COLORLESS_INDEX, 1)], AxisMagnitude::Unbounded)
         }
@@ -1067,6 +1066,7 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::SwitchPT { .. }
         | Effect::CombineHost { .. }
         | Effect::ChooseAugmentAndCombineWithHost { .. }
@@ -1115,6 +1115,7 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
         | Effect::Ungoad { .. }
+        | Effect::EnterWithNotedCounters { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -1161,7 +1162,7 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. }
+        | Effect::ExchangeZones { .. } | Effect::AuraSwap
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
         | Effect::AssembleContraptions { .. }
@@ -1196,7 +1197,7 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::GiftDelivery { .. }
         | Effect::Goad { .. }
         | Effect::GoadAll { .. }
-        | Effect::Detain { .. }
+        | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
@@ -1223,12 +1224,18 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
         | Effect::LoseUnspentMana { .. }
+        | Effect::ActivateManaAbilityOfEach { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
@@ -1566,9 +1573,8 @@ fn collect_effects_in_effect<'a>(
                 collect_effects(outcome_template, out);
             }
         }
-        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
-            collect_effects(winner_effect, out)
-        }
+        Effect::ExileTopCardContest { winner_effect, .. }
+        | Effect::BidLife { winner_effect, .. } => collect_effects(winner_effect, out),
         Effect::SeparateIntoPiles {
             chosen_pile_effect,
             unchosen_pile_effect,
@@ -1804,7 +1810,8 @@ fn fold_cost(acc: &mut NodeAcc, cost: &AbilityCost) {
         // CR 106.1: mana costs ⇒ requires Mana (R3-MANA-COLLAPSE).
         AbilityCost::Mana { cost }
         | AbilityCost::ManaDynamic { printed: Some(cost), .. }
-        | AbilityCost::Waterbend { cost } => sink_mana_cost(acc, cost),
+        | AbilityCost::Waterbend { cost }
+        | AbilityCost::ConvokeMana { cost } => sink_mana_cost(acc, cost),
         // Un-card: saying a phrase consumes and produces nothing on any axis.
         AbilityCost::SayPhrase { .. } => {}
         AbilityCost::ManaDynamic { printed: None, .. } => acc.net.mana[COLORLESS_INDEX] -= 1,

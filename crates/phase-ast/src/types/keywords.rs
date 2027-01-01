@@ -467,6 +467,7 @@ pub fn is_ability_cost_supported_for_morph(cost: &AbilityCost) -> bool {
         | AbilityCost::Composite { .. }
         | AbilityCost::OneOf { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::EffectCost { .. }
         | AbilityCost::PerCounter { .. }
@@ -4302,6 +4303,9 @@ pub fn parse_protection_target(s: &str) -> ProtectionTarget {
             // creatures", "God creatures", "creatures your opponents control",
             // "instant spells") — protection from every object the phrase
             // describes.
+            if let Some(filter) = parse_protection_cast_this_turn(&lower) {
+                return ProtectionTarget::Filter(TargetFilter::Typed(filter));
+            }
             if let Some(filter) = parse_protection_typed_phrase(&lower) {
                 return ProtectionTarget::Filter(TargetFilter::Typed(filter));
             }
@@ -4445,6 +4449,29 @@ fn parse_protection_typed_phrase(s: &str) -> Option<TypedFilter> {
     }
     Some(TypedFilter {
         type_filters,
+        ..TypedFilter::default()
+    })
+}
+
+/// CR 702.16a + CR 601.2i: "permanents that were cast this turn" (Emrakul, the World Anew) —
+/// whoever cast them.
+fn parse_protection_cast_this_turn(s: &str) -> Option<TypedFilter> {
+    use super::ability::ControllerRef;
+    type E<'a> = nom::error::Error<&'a str>;
+
+    all_consuming(terminated(
+        tag::<_, _, E<'_>>("permanents that were cast this turn"),
+        opt(tag(".")),
+    ))
+    .parse(s)
+    .ok()
+    .map(|_| TypedFilter {
+        type_filters: vec![TypeFilter::Permanent],
+        properties: vec![FilterProp::AnyOf {
+            props: [ControllerRef::You, ControllerRef::Opponent]
+                .map(|caster| FilterProp::CastThisTurn { caster })
+                .to_vec(),
+        }],
         ..TypedFilter::default()
     })
 }

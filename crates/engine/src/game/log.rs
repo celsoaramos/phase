@@ -937,6 +937,7 @@ fn player_action_label(action: PlayerActionKind) -> &'static str {
         PlayerActionKind::FaceDilemma => "faces a dilemma",
         PlayerActionKind::TurnFaceUp => "turns a permanent face up",
         PlayerActionKind::Foretell => "foretells a card",
+        PlayerActionKind::ActivateExhaust => "activates an exhaust ability",
         PlayerActionKind::RollDie => "rolls a die",
         PlayerActionKind::FlippedCoin { .. } => "flips a coin",
         PlayerActionKind::TappedLandForMana => "taps a land for mana",
@@ -1337,6 +1338,8 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
                 AbilityTag::CumulativeUpkeep => " pays cumulative upkeep: ",
                 // CR 702.30a: echo is a triggered ability — same as above.
                 AbilityTag::Echo => " pays echo: ",
+                // CR 702.43a: only the triggered half of modular carries the tag.
+                AbilityTag::Modular => " uses modular: ",
             };
             vec![
                 player_seg(state, *player_id),

@@ -8,7 +8,7 @@ use crate::game::replacement::{self, ReplacementResult};
 use crate::types::ability::{
     Effect, EffectError, EffectKind, QuantityExpr, ResolvedAbility, TargetFilter, TargetRef,
 };
-use crate::types::events::{DamageResultSource, GameEvent, LifeLossEffect, LifeTotalReading};
+use crate::types::events::{DamageResultSource, GameEvent, LifeChangeEffect, LifeTotalReading};
 use crate::types::game_state::{
     GameState, IngressLifeWindow, PendingEffectResolutionEvent, PendingEffectResolved,
     PendingLifeTotalAssignment, ResidentDrainPolicy, StagedLifeGainSubstitute, StagedLifeGains,
@@ -780,6 +780,25 @@ fn drain_substitution_continuation(
     }
 }
 
+/// The spell or ability whose own effect is changing a life total now. CR 119.3 + CR 120.3a:
+/// what damage causes is the damage's result, not the effect's; outside a resolution the
+/// life is a cost or a turn-based loss.
+fn resolving_effect(state: &GameState, damage_source: DamageResultSource) -> LifeChangeEffect {
+    state
+        .resolving_stack_entry
+        .as_ref()
+        .filter(|_| damage_source.is_unreported())
+        .map(|entry| LifeChangeEffect {
+            controller: Some(entry.controller),
+            spell: matches!(
+                entry.kind,
+                crate::types::game_state::StackEntryKind::Spell { .. }
+            )
+            .then_some(entry.source_id),
+        })
+        .unwrap_or_default()
+}
+
 /// CR 119.3: Settle a post-replacement `ProposedEvent::LifeGain`: the one
 /// place the final gain edit is made.
 ///
@@ -850,7 +869,7 @@ fn settle_life_gain(
         } else {
             DamageResultSource::default()
         },
-        effect_source: Default::default(),
+        effect_source: resolving_effect(state, damage_source),
     });
     Ok(gain_amount)
 }
@@ -1263,15 +1282,7 @@ fn settle_life_loss(
         // loss, not the final snapshot or the changed seat's stored share.
         new_total: LifeTotalReading(crate::game::players::reported_life(state, pid)),
         damage_source,
-        // CR 119.3 + CR 120.3a: the loss damage causes is the damage's result, not the
-        // effect's; outside a resolution the life is a cost or a turn-based loss.
-        effect_source: LifeLossEffect(
-            state
-                .resolving_stack_entry
-                .as_ref()
-                .filter(|_| damage_source.is_unreported())
-                .map(|entry| entry.controller),
-        ),
+        effect_source: resolving_effect(state, damage_source),
     });
     Ok(loss_amount)
 }

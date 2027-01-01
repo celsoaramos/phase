@@ -160,6 +160,7 @@ fn redact_paid_cast_cleanup_authority(waiting_for: &mut WaitingFor) {
         | WaitingFor::OpeningHandBottomCards { .. }
         | WaitingFor::ManaPayment { .. }
         | WaitingFor::ManaSourceSelection { .. }
+        | WaitingFor::ForcedManaActivation { .. }
         | WaitingFor::AssistChoosePlayer { .. }
         | WaitingFor::AssistPayment { .. }
         | WaitingFor::ChooseXValue { .. }
@@ -5827,7 +5828,8 @@ fn redact_mana_ability_resume_payment(
         }
         // Keep this complete rather than using a catch-all: a new resume must decide
         // whether it retains an ability. None of these holds one.
-        ManaAbilityResume::Priority
+        ManaAbilityResume::ForcedManaActivation { .. }
+        | ManaAbilityResume::Priority
         | ManaAbilityResume::CompanionToHand { .. }
         | ManaAbilityResume::PlanarDieRoll { .. }
         | ManaAbilityResume::TurnFaceUp { .. }
@@ -6542,6 +6544,7 @@ fn redact_damage_record_source(record: &mut crate::types::game_state::DamageReco
         source_owner: _,
         source_zone: _,
         excess: _,
+        absorbed: _,
     } = record;
     *source_name = HIDDEN_CARD_NAME.to_string();
     source_core_types.clear();
@@ -7915,6 +7918,7 @@ mod tests {
                 source_zone: Zone::Battlefield,
                 ability_tag: None,
                 is_loyalty_ability: false,
+                is_mana_ability: false,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 targets: Vec::new(),
             },
@@ -10562,6 +10566,7 @@ mod tests {
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost: None,
         })
     }
 
@@ -15803,6 +15808,7 @@ mod tests {
                 cost_paid_object: None,
                 cost_removed_counters: None,
                 batch_siblings: Vec::new(),
+                announced_cost: None,
             }),
         };
 

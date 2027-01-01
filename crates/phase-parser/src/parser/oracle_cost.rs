@@ -21,6 +21,7 @@ use super::oracle_nom::target::{
     parse_cost_self_reference, parse_cost_self_reference_for, parse_granting_object_ref,
     parse_self_reference, split_counted_return_to_hand_object, CostChannel, CountedReturnObject,
 };
+use super::oracle_quantity::parse_cda_quantity;
 use super::oracle_static::parse_dynamic_x_clause;
 use super::oracle_target::{
     distribute_shared_properties, fold_article_led_type_union, parse_shared_quality,
@@ -33,6 +34,7 @@ use super::oracle_util::parse_mana_symbols;
 use super::oracle_util::parse_number;
 use super::oracle_util::CountWord;
 use super::oracle_util::TextPair;
+use crate::types::ability::EvidenceAmount;
 use crate::types::ability::{
     AbilityCost, AggregateFunction, AttachmentReferent, BeholdCostAction, BlightCount, ChoiceType,
     ChooseFromZoneConstraint, Comparator, ControllerRef, CostObjectCount, CostReduction,
@@ -900,6 +902,58 @@ fn parse_choose_or_reveal_behold_cost(lower: &str) -> Option<AbilityCost> {
     })
 }
 
+/// CR 601.2b + CR 702.185b: "choose a creature you control or a warped creature card you own
+/// in exile" (Close Encounter). Both legs name the same type; the chosen object is left
+/// where it is. Each leg carries its zone, so a card in hand answers neither.
+pub(crate) fn parse_choose_yours_or_warped_cost(lower: &str) -> Option<AbilityCost> {
+    type E<'a> = super::oracle_nom::error::OracleError<'a>;
+    let (_, (yours, warped)) = all_consuming((
+        preceded(
+            (tag::<_, _, E<'_>>("choose "), alt((tag("a "), tag("an ")))),
+            terminated(
+                take_until(" you control or a warped "),
+                tag(" you control or a warped "),
+            ),
+        ),
+        terminated(
+            take_until(" card you own in exile"),
+            (tag(" card you own in exile"), opt(tag("."))),
+        ),
+    ))
+    .parse(lower)
+    .ok()?;
+    let (kind, unread) = parse_type_phrase_folding(yours);
+    if yours != warped || !unread.trim().is_empty() {
+        return None;
+    }
+    let TargetFilter::Typed(kind) = kind else {
+        return None;
+    };
+    let leg = |properties: Vec<FilterProp>| {
+        let mut leg = kind.clone();
+        leg.properties.extend(properties);
+        TargetFilter::Typed(leg)
+    };
+    Some(AbilityCost::Behold {
+        count: 1,
+        filter: TargetFilter::Or {
+            filters: vec![
+                leg(vec![FilterProp::InZone {
+                    zone: Zone::Battlefield,
+                }]),
+                leg(vec![
+                    FilterProp::InZone { zone: Zone::Exile },
+                    FilterProp::History {
+                        claim: crate::types::ability::ObjectHistoryClaim::Warped,
+                    },
+                ]),
+            ],
+        },
+        action: BeholdCostAction::ChooseOrReveal,
+        type_choice: None,
+    })
+}
+
 /// Choose-first printing: "choose a/an \<type\> you control or reveal a/an
 /// \<type\> card from your hand" (Monstrous Emergence). Returns the two legs'
 /// type phrases as `(choose, reveal)` — the same tuple order as the
@@ -1649,6 +1703,21 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
                 constraint: None,
             };
         }
+        // CR 601.2f: "Exile cards from your graveyard equal to the number of opponents you
+        // have" (Araumi of the Dead Tide).
+        if all_consuming(tag::<_, _, OracleError<'_>>(
+            "cards from your graveyard equal to the number of opponents you have",
+        ))
+        .parse(rest_lower.trim())
+        .is_ok()
+        {
+            return AbilityCost::Exile {
+                count: crate::types::ability::EXILE_COST_OPPONENT_COUNT,
+                zone: Some(Zone::Graveyard),
+                filter: None,
+                constraint: None,
+            };
+        }
         // "Exile the top card of your library" / "Exile the top N cards of your library"
         if let Some(count) = try_parse_exile_top_library(&rest_lower) {
             return AbilityCost::Exile {
@@ -1963,7 +2032,18 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
     }) {
         let rest_lower = rest.to_lowercase();
         if let Some((n, _)) = parse_number(rest_lower.trim()) {
-            return AbilityCost::CollectEvidence { amount: n };
+            return AbilityCost::CollectEvidence { amount: n.into() };
+        }
+        // CR 701.59a + CR 601.2f: "collect evidence X, where X is the total mana value of the
+        // permanents this spell targets" (Urgent Necropsy).
+        let defined = tag::<_, _, OracleError<'_>>("x, where x is ")
+            .parse(rest_lower.trim())
+            .ok()
+            .and_then(|(quantity, _)| parse_cda_quantity(quantity.trim_end_matches('.')));
+        if let Some(amount) = defined {
+            return AbilityCost::CollectEvidence {
+                amount: EvidenceAmount::Dynamic(Box::new(amount)),
+            };
         }
     }
 
@@ -6662,7 +6742,9 @@ mod tests {
     fn cost_collect_evidence() {
         assert_eq!(
             parse_oracle_cost("Collect evidence 8"),
-            AbilityCost::CollectEvidence { amount: 8 }
+            AbilityCost::CollectEvidence {
+                amount: EvidenceAmount::Fixed(8)
+            }
         );
     }
 

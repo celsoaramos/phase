@@ -3086,12 +3086,14 @@ fn an_activation_that_lost_its_draft_is_reversed_not_recorded() {
     assert!(journal(&r, P0).is_empty(), "no journal row");
 }
 
-/// The journal holds non-mana activations only: a mana ability is counted
-/// (CR 602.5b) but not journaled, whether the player activates it (here, one
-/// that suspends on its color choice) or payment auto-taps it (a basic land's
-/// intrinsic ability). The non-mana ability it paid for is journaled.
+/// CR 605.1a + CR 605.3a: a mana ability is an activated ability, so it is
+/// journaled too, flagged as a mana ability, whether the player activates it
+/// (here, one that suspends on its color choice) or payment auto-taps it (a
+/// basic land's intrinsic ability); the non-mana ability it paid for is
+/// journaled after it, unflagged. An untargeted "first activated ability of an
+/// artifact" reader (Tezzeret, Betrayer of Flesh) counts the mana ones.
 #[test]
-fn mana_abilities_are_not_journaled_manual_or_automatic() {
+fn mana_abilities_are_journaled_as_mana_abilities_manual_or_automatic() {
     let mut s = GameScenario::new();
     s.at_phase(Phase::PreCombatMain);
     let prism = s
@@ -3134,7 +3136,14 @@ fn mana_abilities_are_not_journaled_manual_or_automatic() {
         Some(&1),
         "reach guard: the manual mana ability completed and was counted"
     );
-    assert!(journal(&r, P0).is_empty(), "manual: not journaled");
+    let rows = journal(&r, P0);
+    assert_eq!(
+        rows.iter()
+            .map(|row| (row.source, row.is_mana_ability))
+            .collect::<Vec<_>>(),
+        vec![(prism, true)],
+        "manual: journaled as a mana ability when it completes"
+    );
 
     // Automatic: the Prism's mana floats; payment auto-taps the Forest.
     act(
@@ -3153,9 +3162,11 @@ fn mana_abilities_are_not_journaled_manual_or_automatic() {
     );
     let rows = journal(&r, P0);
     assert_eq!(
-        rows.iter().map(|row| row.source).collect::<Vec<_>>(),
-        vec![lifestone],
-        "automatic: only the ability it paid for is journaled"
+        rows.iter()
+            .map(|row| (row.source, row.is_mana_ability))
+            .collect::<Vec<_>>(),
+        vec![(prism, true), (forest, true), (lifestone, false)],
+        "automatic: the auto-tapped mana ability, then the ability it paid for"
     );
 }
 

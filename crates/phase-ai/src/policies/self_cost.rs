@@ -50,7 +50,7 @@ use engine::game::players;
 use engine::game::quantity::resolve_quantity;
 use engine::types::ability::{
     AbilityCost, AbilityDefinition, ControllerRef, CostCategory, Effect, PtValue, QuantityExpr,
-    QuantityRef, TargetFilter, EXILE_COST_ANY_NUMBER,
+    QuantityRef, TargetFilter, EXILE_COST_ANY_NUMBER, EXILE_COST_OPPONENT_COUNT,
 };
 use engine::types::card_type::CoreType;
 use engine::types::counter::{CounterMatch, CounterType};
@@ -231,7 +231,7 @@ pub(crate) fn real_self_cost(
             // is not a literal count — price the marginal unit (one card),
             // mirroring `sacrifice_leaf_cost`'s cheapest-single pricing for
             // count-open sacrifice costs.
-            let cards = if *count == EXILE_COST_ANY_NUMBER {
+            let cards = if [EXILE_COST_ANY_NUMBER, EXILE_COST_OPPONENT_COUNT].contains(count) {
                 1.0
             } else {
                 *count as f64

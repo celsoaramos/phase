@@ -973,7 +973,20 @@ fn suspend_generates_no_activation_event_or_history() {
     assert_eq!(r.state().objects[&spare].zone, Zone::Hand);
     assert!(r.state().objects[&spare].counters.is_empty());
     assert!(!r.state().objects[&card].face_down);
-    assert!(r.state().abilities_activated_this_turn_by_player.is_empty());
+    // CR 116.2f + CR 605.3a: Suspend is a special action, not an activation;
+    // the Mountain's mana ability the payment activated is journaled alone.
+    let journaled = |r: &GameRunner| -> Vec<(ObjectId, bool)> {
+        r.state()
+            .abilities_activated_this_turn_by_player
+            .get(&P0)
+            .map(|rows| {
+                rows.iter()
+                    .map(|row| (row.source, row.is_mana_ability))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(journaled(&r), vec![(mountain, true)]);
     assert!(finished.events.iter().any(|event| matches!(event,
         GameEvent::AbilityActivated { source_id, kind: ActivatedAbilityKind::Mana, .. }
             if *source_id == mountain
@@ -998,10 +1011,7 @@ fn suspend_generates_no_activation_event_or_history() {
     assert!(result.events.iter().any(
         |event| matches!(event, GameEvent::AbilityActivated { source_id, .. } if *source_id == card)
     ));
-    assert_eq!(
-        r.state().abilities_activated_this_turn_by_player[&P0].len(),
-        1
-    );
+    assert_eq!(journaled(&r), vec![(mountain, true), (card, false)]);
     assert_eq!(
         r.state().stack.last().expect("Shaman's trigger").source_id,
         shaman

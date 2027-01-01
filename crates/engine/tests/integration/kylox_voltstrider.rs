@@ -77,7 +77,7 @@ fn kylox_line_zero_dispatches_collect_evidence_animate() {
     match ability.cost.as_ref() {
         Some(cost) if cost_has_collect_evidence(cost) => match cost {
             AbilityCost::CollectEvidence { amount } => {
-                assert_eq!(*amount, 6, "collect evidence 6")
+                assert_eq!(amount.fixed(), Some(6), "collect evidence 6")
             }
             other => panic!("expected bare CollectEvidence cost, got {other:?}"),
         },

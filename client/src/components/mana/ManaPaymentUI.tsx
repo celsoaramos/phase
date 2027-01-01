@@ -690,8 +690,10 @@ function manaSourceOutputDisplay(selection: ManaSourceSelection): string[] {
 }
 
 /** CR 605.3b: The engine has reached a mana ability that sacrifices a
- * permanent. It supplies every legal capability; this display layer only
- * renders those rows and returns the selected opaque action. */
+ * permanent, or (CR 605.3 + CR 608.2c) an effect makes the player activate a
+ * mana ability of each of several permanents. It supplies every legal
+ * capability; this display layer only renders those rows and returns the
+ * selected opaque action. A forced activation cannot be backed out of. */
 export function ManaSourceSelectionUI() {
   const { t } = useTranslation("game");
   const waitingFor = useGameStore((s) => s.waitingFor);
@@ -699,7 +701,17 @@ export function ManaSourceSelectionUI() {
   const dispatch = useGameStore((s) => s.dispatch);
   const canAct = useCanActForWaitingState();
 
-  if (waitingFor?.type !== "ManaSourceSelection" || !canAct) return null;
+  if (
+    (waitingFor?.type !== "ManaSourceSelection" && waitingFor?.type !== "ForcedManaActivation") ||
+    !canAct
+  ) {
+    return null;
+  }
+  const forced = waitingFor.type === "ForcedManaActivation";
+  const title = forced ? t("forcedManaActivation.title") : t("manaSourceSelection.title");
+  const description = forced
+    ? t("forcedManaActivation.description")
+    : t("manaSourceSelection.description");
 
   return (
     <AnimatePresence>
@@ -712,14 +724,14 @@ export function ManaSourceSelectionUI() {
         <motion.section
           role="dialog"
           aria-modal="true"
-          aria-label={t("manaSourceSelection.title")}
+          aria-label={title}
           className="w-full max-w-md rounded-xl bg-slate-900 p-5 shadow-2xl ring-1 ring-amber-400/40"
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 16 }}
         >
-          <h2 className="text-lg font-semibold text-amber-200">{t("manaSourceSelection.title")}</h2>
-          <p className="mt-1 text-sm text-slate-300">{t("manaSourceSelection.description")}</p>
+          <h2 className="text-lg font-semibold text-amber-200">{title}</h2>
+          <p className="mt-1 text-sm text-slate-300">{description}</p>
           <div className="mt-4 space-y-2">
             {waitingFor.data.options.map((selection, index) => {
               const source = gameState?.objects[selection.source.object_id];
@@ -757,17 +769,19 @@ export function ManaSourceSelectionUI() {
               );
             })}
           </div>
-          <button
-            type="button"
-            className={gameButtonClass({
-              tone: "slate",
-              size: "md",
-              className: "mt-4 w-full",
-            })}
-            onClick={() => dispatch({ type: "BackToManaPayment" })}
-          >
-            {t("manaSourceSelection.back")}
-          </button>
+          {forced ? null : (
+            <button
+              type="button"
+              className={gameButtonClass({
+                tone: "slate",
+                size: "md",
+                className: "mt-4 w-full",
+              })}
+              onClick={() => dispatch({ type: "BackToManaPayment" })}
+            >
+              {t("manaSourceSelection.back")}
+            </button>
+          )}
         </motion.section>
       </motion.div>
     </AnimatePresence>

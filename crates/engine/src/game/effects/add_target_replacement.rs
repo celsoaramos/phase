@@ -501,6 +501,7 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::LifePaidThisWay { .. }
+        | QuantityRef::ManaLostThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
         | QuantityRef::AbilitiesActivatedThisTurn { .. }
@@ -517,6 +518,7 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
         | QuantityRef::EnteredThisTurn { .. }
         | QuantityRef::DistinctCounterKindsAmong { .. }
         | QuantityRef::FilteredTrackedSetSize { .. }
+        | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ZoneCardCount { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::CounterAddedThisTurn { .. }
@@ -581,6 +583,7 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::DescendedThisTurn
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::CombatDamageTakenSinceLastTurn { .. }

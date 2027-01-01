@@ -2160,6 +2160,10 @@
     "onlyForColorlessCosts": "只能用于包含{C}的费用",
     "onlyForXCosts": "只能用于包含{X}的费用"
   },
+  "forcedManaActivation": {
+    "title": "启动一个法术力异能",
+    "description": "某效应要求你启动此处列出的每个永久物的一个法术力异能。请选择要启动的异能。"
+  },
   "manaSourceSelection": {
     "back": "返回法术力支付",
     "baseOutputVariable": "基础数量在起动时决定",

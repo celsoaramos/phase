@@ -963,12 +963,12 @@ fn r17_end_hostilities_destroys_creatures_and_their_attachments() {
 }
 
 // ---------------------------------------------------------------------------
-// R18: Tawnos's Coffin — shared-gap card, first instruction modelled
+// R18: Tawnos's Coffin — the exile instruction
 // ---------------------------------------------------------------------------
 
-/// R18 (CR 608.2c): the exile instruction is modelled — creature and its Auras
-/// leave in one instruction — while the card stays unsupported on its
-/// pre-existing "Note the number…" gap.
+/// R18 (CR 608.2c): the exile instruction — creature and its Auras leave in
+/// one instruction. The noted counters and the return are played in
+/// `mf_cobertura_20270101_cel68`.
 #[test]
 fn r18_tawnos_coffin_exiles_creature_and_its_auras() {
     let mut scenario = GameScenario::new();

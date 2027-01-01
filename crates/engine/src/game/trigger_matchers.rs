@@ -3785,7 +3785,11 @@ pub(super) fn match_life_gained(
     state: &GameState,
 ) -> bool {
     if let GameEvent::LifeChanged {
-        player_id, amount, ..
+        player_id,
+        amount,
+        damage_source,
+        effect_source,
+        ..
     } = event
     {
         if *amount <= 0 {
@@ -3794,6 +3798,19 @@ pub(super) fn match_life_gained(
         // CR 119.3: optional per-event magnitude constraint ("gains exactly N life").
         if !life_amount_matches(trigger, *amount) {
             return false;
+        }
+        // "whenever a white instant or sorcery spell causes you to gain life" (Firesong and
+        // Sunspeaker): by its own effect, or by lifelink on the damage it dealt (CR 120.3f).
+        if let Some(cause) = &trigger.valid_source {
+            let caused = effect_source
+                .spell
+                .or(damage_source.0)
+                .is_some_and(|spell| {
+                    target_filter_matches_object(state, spell, cause, source_context)
+                });
+            if !caused {
+                return false;
+            }
         }
         valid_player_matches(trigger, state, *player_id, source_context)
     } else {
@@ -3870,7 +3887,7 @@ pub(super) fn match_life_lost(
         if let Some(cause) = &trigger.valid_source {
             let you = source_context.source_read(state).controller();
             let caused = effect_source
-                .0
+                .controller
                 .is_some_and(|controller| effect_controller_matches(state, cause, controller, you));
             if !caused {
                 return false;
@@ -6340,6 +6357,15 @@ pub(super) fn you_attack_binds_attacked_player(trig_def: &TriggerDefinition) -> 
     )
 }
 
+/// CR 508.3a + CR 603.2c: "whenever you attack a player or planeswalker with one or more
+/// <creatures>" (Rigo, Streetwise Mentor) fires once for each player and each planeswalker
+/// so attacked. A batched head counts the whole declaration instead.
+pub(super) fn you_attack_binds_destination(trig_def: &TriggerDefinition) -> bool {
+    !trig_def.batched
+        && trig_def.attack_target_filter
+            == Some(crate::types::triggers::AttackTargetFilter::PlayerOrPlaneswalker)
+}
+
 /// CR 508.3e + CR 508.5a: split one attack declaration into a synthesized
 /// `AttackersDeclared` per DISTINCT attacked player, each carrying only that
 /// player's attackers and naming that player as the event's `defending_player`.
@@ -6372,23 +6398,28 @@ pub(super) fn matching_you_attack_events_by_attacked_player(
         return Vec::new();
     };
 
-    let mut groups: Vec<(PlayerId, Vec<(ObjectId, crate::game::combat::AttackTarget)>)> =
-        Vec::new();
+    type Attacks = Vec<(ObjectId, crate::game::combat::AttackTarget)>;
+    let by_destination = you_attack_binds_destination(trigger);
+    let mut groups: Vec<(
+        (PlayerId, Option<crate::game::combat::AttackTarget>),
+        Attacks,
+    )> = Vec::new();
     for (attacker, target) in matching_you_attack_pairs(event, trigger, source_context, state) {
         // CR 508.5a + CR 310.9d: resolve the attacked object to the one player
         // it answers for (planeswalker → controller, battle → protector) so a
         // mixed declaration still groups by player identity.
         let attacked =
             crate::game::combat::defending_player_for_target_or(state, target, *defending_player);
-        match groups.iter_mut().find(|(player, _)| *player == attacked) {
+        let key = (attacked, by_destination.then_some(target));
+        match groups.iter_mut().find(|(group, _)| *group == key) {
             Some((_, attacks)) => attacks.push((attacker, target)),
-            None => groups.push((attacked, vec![(attacker, target)])),
+            None => groups.push((key, vec![(attacker, target)])),
         }
     }
 
     groups
         .into_iter()
-        .map(|(attacked, attacks)| GameEvent::AttackersDeclared {
+        .map(|((attacked, _), attacks)| GameEvent::AttackersDeclared {
             attacker_ids: attacks.iter().map(|(id, _)| *id).collect(),
             defending_player: attacked,
             attacks,
@@ -7087,8 +7118,54 @@ fn activated_source_matches(
                 &ctx,
             )
         }
+        // CR 113.6k + CR 602.2b: "a card in your graveyard" whose ability exiled it as its own
+        // cost (Neerdiv, Devious Diver) was there when the ability was activated.
+        None if activation_exiled_its_card(activation_cost) => {
+            let ctx = super::filter::FilterContext::from_trigger_source(source_context);
+            super::filter::matches_target_filter_in_owner_zone(
+                state,
+                activated_id,
+                &without_graveyard_position(filter),
+                &ctx,
+            )
+        }
         None => target_filter_matches_object(state, activated_id, &filter, source_context),
     }
+}
+
+/// `filter` without "in a graveyard", which the activation itself has settled.
+fn without_graveyard_position(filter: TargetFilter) -> TargetFilter {
+    match filter {
+        TargetFilter::Typed(mut typed) => {
+            typed.properties.retain(|property| {
+                !matches!(
+                    property,
+                    FilterProp::InZone {
+                        zone: Zone::Graveyard
+                    }
+                )
+            });
+            TargetFilter::Typed(typed)
+        }
+        other => other,
+    }
+}
+
+/// Whether this activation's own cost is "Exile this card from your graveyard".
+fn activation_exiled_its_card(activation_cost: &BoundActivationCost) -> bool {
+    fn exiles_it(cost: &crate::types::ability::AbilityCost) -> bool {
+        use crate::types::ability::AbilityCost;
+        match cost {
+            AbilityCost::Exile {
+                zone: Some(Zone::Graveyard),
+                filter: Some(TargetFilter::SelfRef),
+                ..
+            } => true,
+            AbilityCost::Composite { costs } => costs.iter().any(exiles_it),
+            _ => false,
+        }
+    }
+    matches!(activation_cost, BoundActivationCost::Cost(cost) if exiles_it(cost))
 }
 
 /// CR 602.1a + CR 603.2: an activation trigger's `valid_card` as matched against

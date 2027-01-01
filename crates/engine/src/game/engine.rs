@@ -16778,11 +16778,18 @@ fn apply_non_priority_pass_action(
         // still make a different declaration, unless a mana tax was already paid.
         (
             WaitingFor::PayCost {
+                player,
                 resume: CostResume::AttackDeclaration { attack },
                 ..
             },
             GameAction::CancelCast,
-        ) if !attack.mana_paid => super::combat::build_declare_attackers_waiting_for(state),
+        ) if !attack.mana_paid => {
+            if attack.blocks.is_empty() {
+                super::combat::build_declare_attackers_waiting_for(state)
+            } else {
+                super::combat::build_declare_blockers_waiting_for(state, *player)
+            }
+        }
         // CR 116.2d: nothing has been paid, so the player may still think better of it.
         (
             WaitingFor::PayCost {
@@ -17602,6 +17609,30 @@ fn apply_non_priority_pass_action(
             )?;
             triggers::resolve_tap_mana_triggers_inline(state, &mut events, events_before);
             waiting_for
+        }
+        // CR 605.3 + CR 608.2c: "activates a mana ability of each land they
+        // control" — the player names which ability (and mana) of a remaining
+        // land to activate; the sweep continues until none is owed.
+        (
+            WaitingFor::ForcedManaActivation {
+                player,
+                source_id,
+                remaining,
+                options,
+            },
+            GameAction::ActivateManaSource { selection } | GameAction::TapLandForMana { selection },
+        ) => {
+            let (player, source_id, remaining, options) =
+                (*player, *source_id, remaining.clone(), options.clone());
+            super::effects::activate_mana_abilities::answer(
+                state,
+                player,
+                source_id,
+                remaining,
+                &options,
+                &selection,
+                &mut events,
+            )?
         }
         (WaitingFor::ChooseXValue { player, .. }, GameAction::CancelCast) => {
             // CR 601.2f + CR 733.1: Caster may back out before committing to an

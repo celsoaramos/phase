@@ -17812,12 +17812,10 @@ fn reversed_life_pair_with_swallowed_leg_fences_explicitly() {
     );
 }
 
-/// CR 705.2 + CR 608.2c: Game of Chaos — verbatim Oracle text. The win branch
-/// keeps its life exchange; the loss branch is explicitly unsupported (its
-/// life pair names a cross-branch opponent no announcement supplies, and the
-/// repeat/stakes machinery is unimplemented), so a lost flip moves no life.
+/// CR 705.2 + CR 608.2c: Game of Chaos — verbatim Oracle text. Both outcomes move the same
+/// stake between the two players and end by asking whoever won the flip for another one.
 #[test]
-fn game_of_chaos_loss_outcome_explicitly_unsupported() {
+fn game_of_chaos_reads_both_outcomes() {
     let parsed = parse_oracle_text(
         "Flip a coin. If you win the flip, you gain 1 life and target opponent loses 1 life, and you decide whether to flip again. If you lose the flip, you lose 1 life and that opponent gains 1 life, and that player decides whether to flip again. Double the life stakes with each flip.",
         "Game of Chaos",
@@ -17827,26 +17825,30 @@ fn game_of_chaos_loss_outcome_explicitly_unsupported() {
     );
     assert_eq!(parsed.abilities.len(), 1, "one spell ability");
     let head = &parsed.abilities[0];
-    let Effect::FlipCoins {
-        win_effect,
-        lose_effect,
-        ..
-    } = head.effect.as_ref()
-    else {
-        panic!("head must be FlipCoins, got {:?}", head.effect);
+    assert!(!ability_chain_has_unimplemented(head), "{head:#?}");
+    assert!(
+        matches!(
+            head.repeat_until,
+            Some(RepeatContinuation::WhileCondition { .. })
+        ),
+        "{head:#?}"
+    );
+    let flip = collect_chain_effects(head)
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::FlipCoins {
+                win_effect,
+                lose_effect,
+                ..
+            } => Some((win_effect, lose_effect)),
+            _ => None,
+        })
+        .expect("a coin is flipped");
+    let (Some(win), Some(lose)) = flip else {
+        panic!("both outcomes must exist: {flip:?}");
     };
-    let win = win_effect.as_ref().expect("the win branch must exist");
-    assert!(
-        matches!(win.effect.as_ref(), Effect::GainLife { .. }),
-        "win head must be GainLife, got {:?}",
-        win.effect
-    );
-    let lose = lose_effect.as_ref().expect("the lose branch must exist");
-    assert!(
-        matches!(lose.effect.as_ref(), Effect::Unimplemented { .. }),
-        "the loss outcome must report unsupported, got {:?}",
-        lose.effect
-    );
+    assert!(matches!(win.effect.as_ref(), Effect::GainLife { .. }));
+    assert!(matches!(lose.effect.as_ref(), Effect::LoseLife { .. }));
 }
 
 /// CR 705: Prior flip-coin chunks must not poison win-branch retarget absorption.
@@ -35284,16 +35286,32 @@ fn self_departure_pin_preserves_demonstrative_and_disjunctive_cards() {
         ),
         "Tawnos's Coffin: got condition {condition:?}"
     );
+    // CR 607.2e + CR 122.6: the noted counters are placed on the returning
+    // card, so the return rides under the wrapper that carries them.
     assert!(
         matches!(
             payload.effect.as_ref(),
-            Effect::ChangeZone {
+            Effect::EnterWithNotedCounters {
                 target: TargetFilter::ParentTarget,
-                ..
+                noted: None,
             }
         ),
         "Tawnos's Coffin: got payload {:?}",
         payload.effect
+    );
+    assert!(
+        matches!(
+            payload
+                .sub_ability
+                .as_deref()
+                .map(|sub| sub.effect.as_ref()),
+            Some(Effect::ChangeZone {
+                target: TargetFilter::ParentTarget,
+                ..
+            })
+        ),
+        "Tawnos's Coffin: got return {:?}",
+        payload.sub_ability
     );
 }
 
@@ -54409,12 +54427,13 @@ fn knights_of_round_chapter_five_binds_counter_to_recorded_set() {
 /// tapped this way. Put a stun counter on each of them." — "each of them" names
 /// the chosen creatures): the mass tap is not the NEAREST
 /// antecedent clause, because the energy payment and the choice intervene, so
-/// the counter clause does not rebind to the tap's population. It keeps
-/// `ParentTarget`, and the upstream choice stays honestly unimplemented.
+/// the counter clause does not rebind to the tap's population. With a choice nothing
+/// reads it keeps `ParentTarget`, and that choice stays honestly unimplemented; the
+/// printed choice is read, and the counter reads the set it makes.
 #[test]
 fn suppression_ray_counter_keeps_parent_target_behind_its_choice() {
     let def = parse_effect_chain(
-        "Tap all creatures target player controls. You may pay any amount of {E}. If you do, choose up to that many creatures tapped this way. Put a stun counter on each of them. (If a permanent with a stun counter would become untapped, remove one from it instead.)",
+        "Tap all creatures target player controls. You may pay any amount of {E}. If you do, serenade up to that many creatures tapped this way. Put a stun counter on each of them. (If a permanent with a stun counter would become untapped, remove one from it instead.)",
         AbilityKind::Spell,
     );
     match def.effect.as_ref() {
@@ -54435,6 +54454,31 @@ fn suppression_ray_counter_keeps_parent_target_behind_its_choice() {
     let (targets, has_all) = put_counter_targets(&def);
     assert!(!has_all, "the far mass tap must not rebind the counter");
     assert_eq!(targets, vec![TargetFilter::ParentTarget]);
+
+    let printed = parse_effect_chain(
+        "Tap all creatures target player controls. You may pay any amount of {E}. If you do, choose up to that many creatures tapped this way. Put a stun counter on each of them.",
+        AbilityKind::Spell,
+    );
+    assert!(!tree_has_unimplemented(&printed), "{printed:?}");
+    let choice = printed
+        .sub_ability
+        .as_deref()
+        .and_then(|pay| pay.sub_ability.as_deref())
+        .expect("the choice follows the payment");
+    assert!(matches!(
+        &*choice.effect,
+        Effect::ChooseObjectsIntoTrackedSet {
+            filter: TargetFilter::TrackedSetFiltered { .. },
+            ..
+        }
+    ));
+    assert!(matches!(
+        choice.sub_ability.as_deref().map(|mark| &*mark.effect),
+        Some(Effect::PutCounterAll {
+            target: TargetFilter::TrackedSet { .. },
+            ..
+        })
+    ));
 }
 
 /// CR 508.5 + CR 205.2a: "exile up to one card of each card type from
@@ -78393,9 +78437,9 @@ fn suspend_cost_rider_recognized() {
 }
 
 /// CR 118.9: a cast grant whose "rather than paying its mana cost" rider names
-/// a cost the rider parser cannot read (Hama, the Bloodbender: "by waterbending
-/// {X} …, where X is its mana value") is an honest gap, never a cast grant for
-/// the printed mana cost.
+/// a cost the rider parser cannot read is an honest gap, never a cast grant for
+/// the printed mana cost. Hama, the Bloodbender's "by waterbending {X} …, where X
+/// is its mana value" is read.
 #[test]
 fn unreadable_alt_cost_rider_is_a_gap_not_a_printed_cost_cast() {
     let hama = crate::parser::oracle::parse_oracle_text(
@@ -78407,8 +78451,20 @@ fn unreadable_alt_cost_rider_is_a_gap_not_a_printed_cost_cast() {
     );
     let s = format!("{:?}", hama.triggers);
     assert!(
+        s.contains("Waterbend") && !s.contains("Unimplemented"), // allow-noncombinator: Debug-string assertion
+        "the waterbend rider is the cost of the cast: {s}"
+    );
+    let other = crate::parser::oracle::parse_oracle_text(
+        "When this creature enters, target opponent mills three cards. Exile up to one noncreature, nonland card from that player's graveyard. For as long as you control this creature, you may cast the exiled card during your turn by humming {X} rather than paying its mana cost, where X is its mana value.",
+        "Other Bender",
+        &[],
+        &["Creature".to_string()],
+        &["Human".to_string()],
+    );
+    let s = format!("{:?}", other.triggers);
+    assert!(
         s.contains("unrepresentable_alt_cost_rider"), // allow-noncombinator: Debug-string assertion
-        "the waterbend rider is a gap: {s}"
+        "an unreadable rider is a gap: {s}"
     );
     assert!(
         !s.contains("CastFromZone"), // allow-noncombinator: Debug-string assertion
@@ -85207,9 +85263,9 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
             reference.as_deref().is_some_and(filter_has_chosen_color)
         }
         FilterProp::TargetsOnly { filter } => filter_has_chosen_color(filter),
-        FilterProp::Targets { filter } | FilterProp::AbilitySourceMatches { filter } => {
-            filter_has_chosen_color(filter)
-        }
+        FilterProp::Targets { filter }
+        | FilterProp::AbilitySourceMatches { filter }
+        | FilterProp::AttachmentMatches { filter } => filter_has_chosen_color(filter),
         // CR 701.3a: the filter-matched host axis boxes a whole `TargetFilter`,
         // so a stamped prop can sit inside it.
         FilterProp::AttachedTo {
@@ -85226,6 +85282,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
         | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -85235,6 +85292,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -85598,6 +85656,7 @@ fn nested_chosen_color_is_seen_at_every_depth_of_the_filter_closure() {
 fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
     match effect {
         Effect::RestartGame { exempt } => exempt.as_ref().is_some_and(filter_has_chosen_color),
+        Effect::ActivateManaAbilityOfEach { filter, .. } => filter_has_chosen_color(filter),
         Effect::BounceAll { target, .. }
         | Effect::DestroyAll { target, .. }
         | Effect::DamageAll { target, .. } => filter_has_chosen_color(target),
@@ -85719,6 +85778,7 @@ fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
         | Effect::Ungoad { .. }
+        | Effect::EnterWithNotedCounters { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -85761,6 +85821,9 @@ fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
         | Effect::ExchangeZones { .. }
+        | Effect::AuraSwap
+        | Effect::SplitBlockers { .. }
+        | Effect::OfferFromOutside { .. }
         | Effect::BidLife { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
@@ -85804,6 +85867,7 @@ fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
         | Effect::Goad { .. }
         | Effect::GoadAll { .. }
         | Effect::Detain { .. }
+        | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
@@ -85832,6 +85896,11 @@ fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -96007,34 +96076,26 @@ fn compound_choice_controller_object_and_player_chain_keeps_resolution_timing() 
 /// choice stays at cast because `TargetOnly` cannot prompt that player as the
 /// effect is applied, so the controller's choice beside it keeps the `Stack` timing
 /// it had before the producer existed (pinned as the unchanged baseline, not as a
-/// rules claim). Printed cards: Sculpted Sunburst, whose opponents' choice depends
-/// on the controller's ("with equal or lesser power"), and Tunnel of Love. The
+/// rules claim). Printed card: Tunnel of Love. (Sculpted
+/// Sunburst, whose opponents' choice depends on the controller's, is read whole.) The
 /// matched control is a synthetic chain of two controller choices (Final
 /// Showdown's mode twice), which both move.
 #[test]
 fn bare_choose_beside_a_cast_time_choice_keeps_base_timing() {
+    // Sculpted Sunburst's choices are one resolution-time instruction, in turn order from you.
     let sunburst = parse_card(
         "Choose a creature you control, then each opponent chooses a creature they control with equal or lesser power. If you chose a creature this way, exile each creature not chosen by any player this way.",
         "Sculpted Sunburst",
         &[],
         &["Sorcery"],
     );
-    let head = &sunburst.abilities[0];
-    let opponents = head
+    let choice = sunburst.abilities[0]
         .sub_ability
         .as_deref()
-        .expect("Sculpted Sunburst: the opponents' choice follows the controller's");
+        .expect("the choice follows its head");
     assert!(
-        matches!(
-            (head.effect.as_ref(), opponents.effect.as_ref()),
-            (Effect::TargetOnly { .. }, Effect::TargetOnly { .. })
-        ),
-        "Sculpted Sunburst: reach guard for the two bare choices: {head:#?}"
-    );
-    assert_eq!(
-        (head.target_choice_timing, opponents.target_choice_timing),
-        (TargetChoiceTiming::Stack, TargetChoiceTiming::Stack),
-        "Sculpted Sunburst: the controller's choice is not moved past the opponents'"
+        matches!(*choice.effect, Effect::ChooseFromZone { .. }) && choice.starting_with.is_some(),
+        "{choice:#?}"
     );
 
     // The Visit-trigger gate requires the Attraction subtype.
@@ -106791,26 +106852,31 @@ fn milled_shared_quality_gate_is_recognized_by_the_general_cascade() {
     );
 }
 
-/// A multi-clause process is never stamped on the root: the runtime repeats only
-/// the root instruction of a `repeat_for` chain whose following sentences are
-/// independent siblings, so stamping the count there would repeat the wrong scope.
-/// The dropped cap is surfaced as the named `repeat_process_multi_clause` gap so the
-/// card cannot count as supported while running the process once.
+/// CR 608.2c: "Repeat this process once" after several sentences runs all of them again,
+/// so the whole chain carries the loop, capped at one more pass.
 #[test]
-fn repeat_process_once_after_a_multi_clause_process_fails_closed() {
+fn repeat_process_once_after_a_multi_clause_process_repeats_all_of_it() {
     let def = parse_effect_chain(
         "Draw a card. Each opponent loses 1 life. Repeat this process once.",
         AbilityKind::Spell,
     );
     assert!(def.repeat_for.is_none(), "{def:?}");
-    let gaps: Vec<_> = collect_chain_effects(&def)
-        .into_iter()
-        .filter_map(|effect| match effect {
-            Effect::Unimplemented { name, .. } => Some(name.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(gaps, vec!["repeat_process_multi_clause"], "{def:?}");
+    assert!(
+        matches!(
+            def.repeat_until,
+            Some(RepeatContinuation::WhileCondition {
+                max_iterations: Some(1),
+                ..
+            })
+        ),
+        "{def:?}"
+    );
+    assert!(
+        !collect_chain_effects(&def)
+            .into_iter()
+            .any(|effect| matches!(effect, Effect::Unimplemented { .. })),
+        "{def:?}"
+    );
 }
 
 /// CR 608.2c + CR 118.12a: the counted repeat lands on the ROOT ability as
@@ -110966,7 +111032,8 @@ mod carried_player_reference_tests {
             let expected = match carry {
                 CarriedPlayerSubject::Declared => TargetFilter::ParentTargetController,
                 CarriedPlayerSubject::TargetPopulation => TargetFilter::ScopedPlayer,
-                CarriedPlayerSubject::Reference { filter, .. } => filter.clone(),
+                CarriedPlayerSubject::Reference { filter, .. }
+                | CarriedPlayerSubject::Causee { filter } => filter.clone(),
             };
             assert!(matches!(
                 lib,
@@ -112304,12 +112371,12 @@ fn life_count_slot_cells() {
 /// an `Unimplemented` branch instead of collapsing the choice.
 #[test]
 fn villainous_choice_keeps_unparsed_option_as_gap() {
-    let missy = parse_named_face(
-        "Whenever another nonartifact creature dies, return it to the battlefield under your control face down and tapped. It's a 2/2 Cyberman artifact creature.\nAt the beginning of your end step, each opponent faces a villainous choice — Each artifact creature you control deals 1 damage to that opponent, or you draw a card and chaos ensues.",
-        "Missy",
+    let nemesis = parse_named_face(
+        "Whenever another nonartifact creature dies, return it to the battlefield under your control face down and tapped. It's a 2/2 Cyberman artifact creature.\nAt the beginning of your end step, each opponent faces a villainous choice — Each artifact creature you control deals 1 damage to that opponent, or you glorp the florb.",
+        "Quiet Nemesis",
         &["Creature"],
     );
-    let execute = missy.triggers[1].execute.as_deref().expect("end step");
+    let execute = nemesis.triggers[1].execute.as_deref().expect("end step");
     let Effect::ChooseOneOf {
         chooser,
         branches,
@@ -120051,10 +120118,14 @@ fn counter_prohibition_rejects_unrepresented_restrictions() {
         "Creature spells you cast this turn can't be countered.",
         AbilityKind::Spell,
     )));
+    assert!(!ability_chain_has_unimplemented(&parse_effect_chain(
+        "Spells you control can't be countered by blue or black spells this turn, and creatures you control can't be the targets of blue or black spells this turn.",
+        AbilityKind::Spell,
+    )));
     for text in [
         "Creature spells you cast this turn yesterday can't be countered.",
-        "Spells you control can't be countered by blue or black spells this turn.",
-        "Spells you control can't be countered by blue or black spells this turn, and creatures you control can't be the targets of blue or black spells this turn.",
+        "Spells you control can't be countered by blue or black spells this turn yesterday.",
+        "Spells you control can't be countered by loud or quiet spells this turn.",
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
         assert!(ability_chain_has_unimplemented(&def), "{text}: {def:#?}");
@@ -131691,4 +131762,134 @@ fn play_grant_if_you_do_enters_tapped_rides_the_grant() {
     );
     assert!(matches!(bare.effect.as_ref(), Effect::CastFromZone { .. }));
     assert!(bare.sub_ability.is_none());
+}
+
+/// CR 605.3 + CR 608.2c: "<player> activates a mana ability of each <type> they
+/// control" names the activating player through the clause subject and keeps the
+/// permanent type printed; the engine restricts it to that player's permanents.
+#[test]
+fn activate_mana_ability_of_each_binds_subject_and_type() {
+    for (oracle, core) in [
+        (
+            "Target player activates a mana ability of each land they control.",
+            TypeFilter::Land,
+        ),
+        (
+            "Target player activates a mana ability of each artifact they control.",
+            TypeFilter::Artifact,
+        ),
+    ] {
+        let parsed = sorcery(oracle, "Sweep");
+        let Effect::ActivateManaAbilityOfEach {
+            player,
+            filter: TargetFilter::Typed(filter),
+        } = parsed.abilities[0].effect.as_ref()
+        else {
+            panic!("{oracle}: {:?}", parsed.abilities[0].effect);
+        };
+        assert_eq!(*player, TargetFilter::Player, "{oracle}");
+        assert_eq!(filter.get_primary_type(), Some(&core), "{oracle}");
+    }
+}
+
+/// CR 106.4 + CR 608.2c: "Then that player loses all unspent mana and you add the
+/// mana lost this way" — the loss names the declared player and the caster adds
+/// exactly what was lost.
+#[test]
+fn mana_lost_this_way_follows_the_unspent_loss() {
+    let parsed = sorcery(
+        "Target player activates a mana ability of each land they control. Then that player loses all unspent mana and you add the mana lost this way.",
+        "Drain Power",
+    );
+    let root = &parsed.abilities[0];
+    let lose = root.sub_ability.as_deref().expect("loss clause");
+    assert!(
+        matches!(
+            lose.effect.as_ref(),
+            Effect::LoseUnspentMana {
+                target: TargetFilter::DeclaredPlayer { .. }
+            }
+        ),
+        "{:?}",
+        lose.effect
+    );
+    let add = lose.sub_ability.as_deref().expect("add clause");
+    assert!(
+        matches!(
+            add.effect.as_ref(),
+            Effect::Mana {
+                produced: ManaProduction::LostThisWay,
+                ..
+            }
+        ),
+        "{:?}",
+        add.effect
+    );
+}
+
+fn unblocked_trigger_body(body: &str) -> AbilityDefinition {
+    let text = format!("Whenever this creature attacks and isn't blocked, {body}");
+    let parsed = parse_oracle_text(&text, "Causee", &[], &["Creature".to_string()], &[]);
+    parsed.triggers[0]
+        .execute
+        .as_deref()
+        .expect("trigger body")
+        .clone()
+}
+
+/// CR 608.2c: one causative "have <player>" governs every bare verb of its list,
+/// so "… and lose …" is the causee's instruction too. Control: a printed "you"
+/// names the controller, not the causee.
+#[test]
+fn causative_have_carries_the_causee_to_bare_verbs() {
+    let body = unblocked_trigger_body("you may have defending player draw a card and lose 2 life.");
+    let lose = body.sub_ability.as_deref().expect("loss clause");
+    assert!(
+        matches!(
+            lose.effect.as_ref(),
+            Effect::LoseLife {
+                target: Some(TargetFilter::DefendingPlayer { .. }),
+                ..
+            }
+        ),
+        "{:?}",
+        lose.effect
+    );
+    let control =
+        unblocked_trigger_body("you may have defending player draw a card and you gain 2 life.");
+    let gain = control.sub_ability.as_deref().expect("gain clause");
+    assert!(
+        !matches!(
+            gain.effect.as_ref(),
+            Effect::GainLife {
+                player: TargetFilter::DefendingPlayer { .. },
+                ..
+            }
+        ),
+        "{:?}",
+        gain.effect
+    );
+}
+
+/// CR 603.7a: "<effect> and at the beginning of the next end step, <effect>" — the
+/// delayed trigger wraps only what follows its head; the earlier effect happens now.
+#[test]
+fn and_joined_delayed_head_wraps_only_its_own_body() {
+    let body = unblocked_trigger_body(
+        "you gain 2 life and at the beginning of the next end step, you draw a card.",
+    );
+    assert!(
+        matches!(body.effect.as_ref(), Effect::GainLife { .. }),
+        "{:?}",
+        body.effect
+    );
+    let delayed = body.sub_ability.as_deref().expect("delayed trigger");
+    let Effect::CreateDelayedTrigger { effect, .. } = delayed.effect.as_ref() else {
+        panic!("{:?}", delayed.effect);
+    };
+    assert!(
+        matches!(effect.effect.as_ref(), Effect::Draw { .. }),
+        "{:?}",
+        effect.effect
+    );
 }

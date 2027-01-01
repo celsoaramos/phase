@@ -1428,6 +1428,30 @@ pub(crate) fn parse_paid_energy_this_way_ref(input: &str) -> OracleResult<'_, Qu
     .parse(input)
 }
 
+/// CR 106.4 + CR 608.2c: "the amount of mana <that player|you> lost this way"
+/// (Pygmy Hippo) — the mana lost at this resolution's "loses all unspent mana"
+/// instruction. "That player" is the player that instruction named, the only
+/// one whose mana it took, so the resolution's whole loss is theirs.
+fn parse_mana_lost_this_way_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = (opt(tag("the ")), tag("amount of mana ")).parse(input)?;
+    let (rest, player) = alt((
+        value(
+            PlayerScope::AllPlayers {
+                aggregate: AggregateFunction::Sum,
+                exclude: None,
+            },
+            tag("that player "),
+        ),
+        value(PlayerScope::Controller, tag("you ")),
+    ))
+    .parse(rest)?;
+    value(
+        QuantityRef::ManaLostThisWay { player },
+        tag("lost this way"),
+    )
+    .parse(rest)
+}
+
 /// CR 107.14 + CR 122.1: "the amount of {E} you have" — the energy counters the
 /// controller has right now ("where X is the amount of {E} you have", Razorfield
 /// Ripper). `tag_no_case` accepts the symbol printed (`{E}`) or lowered (`{e}`).
@@ -1689,6 +1713,7 @@ fn parse_quantity_ref_inner(input: &str) -> OracleResult<'_, QuantityRef> {
             // CR 107.14 + CR 122.1: "the amount of {E} you have" (Razorfield
             // Ripper) — the energy counters the player holds right now.
             parse_player_energy_ref,
+            parse_mana_lost_this_way_ref,
         )),
         parse_the_number_of,
         // The cast journal is an occurrence population, not a live-object type
@@ -3160,6 +3185,20 @@ fn parse_object_property_aggregate<'a>(
     }
 
     let (rest, (function, property)) = parse_object_property_aggregate_head(input)?;
+    // CR 115.1 + CR 601.2c: "the permanents this spell targets" (Urgent Necropsy) — the
+    // spell's own chosen targets.
+    if let (None, Ok((rest, _))) = (
+        antecedents,
+        tag::<_, _, OracleError<'_>>("the permanents this spell targets").parse(rest),
+    ) {
+        if let Ok(aggregate) = PropertyAggregate::new(
+            function,
+            property.clone(),
+            CardTypeSetSource::TargetedObjects { slot: None },
+        ) {
+            return Ok((rest, Ok(QuantityRef::PropertyAggregate(aggregate))));
+        }
+    }
     // CR 702.167c: "the total power of the exiled cards used to craft it" — the
     // craft-material aggregate (Mastercraft Raptor). Tried before the bare
     // "the exiled cards" tracked-set anaphor because the craft form shares that
@@ -4580,7 +4619,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -4590,6 +4629,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -4677,6 +4717,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -5350,6 +5391,20 @@ fn parse_sacrifice_journal_source(input: &str) -> OracleResult<'_, CardTypeSetSo
             filter: None,
         },
     ))
+}
+
+/// "[noncreature] spells you've cast this turn" — the filter over those spells, `None` when
+/// any spell counts.
+pub(crate) fn parse_spells_cast_this_turn(input: &str) -> OracleResult<'_, Option<TargetFilter>> {
+    let (rest, source) = parse_cast_journal_source(input)?;
+    match source {
+        CardTypeSetSource::TurnJournal {
+            journal: TurnJournalKind::SpellsCast,
+            scope: CountScope::Controller,
+            filter,
+        } => Ok((rest, filter)),
+        _ => Err(oracle_err(input)),
+    }
 }
 
 /// CR 601.2a + CR 112.1: the per-turn cast journal as a population —

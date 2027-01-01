@@ -1502,6 +1502,39 @@ fn handle_player_scope_token_unless_payment(
     };
     Ok(action_result(events, state.waiting_for.clone()))
 }
+/// CR 118.3 + CR 701.67a: an unless cost of mana and taps ("waterbend {2}" paid with one of
+/// each) is paid whole or not at all. The mana, which asks nothing, is paid here once a dry run
+/// has shown that the taps can follow; the taps are returned as what is still owed. `None` when
+/// the whole cannot be paid; any other cost is returned as it came.
+fn pay_mana_before_taps(
+    state: &mut GameState,
+    player: PlayerId,
+    pending_effect: &ResolvedAbility,
+    cost: AbilityCost,
+    events: &mut Vec<GameEvent>,
+) -> Result<Option<AbilityCost>, EngineError> {
+    let AbilityCost::Composite { costs } = &cost else {
+        return Ok(Some(cost));
+    };
+    let [mana @ AbilityCost::Mana { .. }, taps @ AbilityCost::TapCreatures { .. }] = &costs[..]
+    else {
+        return Ok(Some(cost));
+    };
+    let mut payer = pending_effect.clone();
+    payer.controller = player;
+    let mut probe = state.clone();
+    let mut ignored = Vec::new();
+    let mut settles = |cost: &AbilityCost| {
+        costs::pay_ability_cost_for_resolution(&mut probe, player, cost, &payer, &mut ignored)
+    };
+    if !matches!(settles(mana)?, PaymentOutcome::Paid)
+        || matches!(settles(taps)?, PaymentOutcome::Failed { .. })
+    {
+        return Ok(None);
+    }
+    costs::pay_ability_cost_for_resolution(state, player, mana, &payer, events)?;
+    Ok(Some(taps.clone()))
+}
 
 pub(super) fn handle_unless_payment(
     state: &mut GameState,
@@ -1713,6 +1746,16 @@ pub(super) fn handle_unless_payment(
             )?;
             return Ok(action_result(events, waiting_for));
         }
+        let cost = match pay_mana_before_taps(state, player, pending_effect.as_ref(), cost, events)?
+        {
+            Some(owed) => owed,
+            None => {
+                payment_failed = true;
+                AbilityCost::Mana {
+                    cost: ManaCost::zero(),
+                }
+            }
+        };
         match cost {
             // CR 118.12: Pay the static mana component of the unless cost
             // through the single payment authority (cost-payment unification,
@@ -1956,6 +1999,17 @@ pub(super) fn handle_unless_payment(
             // cards with enough total mana value; unpayable (CR 701.59b) when
             // their graveyard can't reach it.
             AbilityCost::CollectEvidence { amount } => {
+                let amount = match amount {
+                    crate::types::ability::EvidenceAmount::Fixed(amount) => amount,
+                    crate::types::ability::EvidenceAmount::Dynamic(amount) => {
+                        crate::game::quantity::resolve_quantity_with_targets(
+                            state,
+                            &amount,
+                            pending_effect.as_ref(),
+                        )
+                        .max(0) as u32
+                    }
+                };
                 match effects::collect_evidence::begin_unless_payment(
                     state,
                     player,
@@ -2443,6 +2497,7 @@ pub(super) fn handle_unless_payment(
             | AbilityCost::Reveal { .. }
             | AbilityCost::Behold { .. }
             | AbilityCost::Waterbend { .. }
+            | AbilityCost::ConvokeMana { .. }
             | AbilityCost::NinjutsuFamily { .. } => {
                 payment_failed = true;
             }
@@ -4737,6 +4792,7 @@ pub(crate) fn fixed_unless_blight_count(cost: &AbilityCost) -> Option<u32> {
         | AbilityCost::Behold { .. }
         | AbilityCost::OneOf { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::EffectCost { .. }
         | AbilityCost::PerCounter { .. }
@@ -5106,6 +5162,7 @@ fn prepare_unless_selection_payment_in(
         | AbilityCost::Behold { .. }
         | AbilityCost::Composite { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::EffectCost { .. }
         | AbilityCost::PerCounter { .. }

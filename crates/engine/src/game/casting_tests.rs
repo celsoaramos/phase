@@ -63608,7 +63608,7 @@ mod unreadable_additional_cost_is_refused_not_free {
     use super::*;
     use crate::game::scenario::{GameScenario, P0, P1};
 
-    const CLOSE_ENCOUNTER_ORACLE: &str = "As an additional cost to cast this spell, choose a creature you control or a warped creature card you own in exile.\nClose Encounter deals damage equal to the power of the chosen creature or card to target creature.";
+    const UNREAD_COST_ORACLE: &str = "As an additional cost to cast this spell, choose a creature you control or a dancing creature card you own in exile.\nQuiet Encounter deals damage equal to the power of the chosen creature or card to target creature.";
 
     fn setup() -> (
         crate::game::scenario::GameRunner,
@@ -63623,12 +63623,12 @@ mod unreadable_additional_cost_is_refused_not_free {
         let mine = scenario.add_creature(P0, "Chosen Creature", 3, 3).id();
         let victim = scenario.add_creature(P1, "Victim", 0, 5).id();
         let spell = scenario
-            .add_spell_to_hand(P0, "Close Encounter", true)
+            .add_spell_to_hand(P0, "Quiet Encounter", true)
             .with_mana_cost(ManaCost::Cost {
                 shards: vec![ManaCostShard::Green],
                 generic: 1,
             })
-            .from_oracle_text(CLOSE_ENCOUNTER_ORACLE)
+            .from_oracle_text(UNREAD_COST_ORACLE)
             .id();
         (scenario.build(), spell, mine, victim)
     }
@@ -64748,6 +64748,7 @@ fn an_activation_journal_row_round_trips() {
         source_zone: crate::types::zones::Zone::Battlefield,
         ability_tag: Some(crate::types::ability::AbilityTag::Boast),
         is_loyalty_ability: true,
+        is_mana_ability: false,
         activation_cost: crate::types::events::BoundActivationCost::Unknown,
         targets: vec![
             ActivationTargetFact::Player(PlayerId(1)),
@@ -64766,10 +64767,8 @@ fn an_activation_journal_row_round_trips() {
 ///
 /// Tezzeret, Betrayer of Flesh ("The first activated ability of an artifact you
 /// activate each turn costs {2} less to activate.") is the nearest printed card,
-/// but its line is a strict parse failure today (`dispatch.rs` declines it; see
-/// `professor_hojo_activation_cost.rs::
-/// once_per_turn_discount_without_a_target_restriction_stays_unsupported`), so
-/// no supported card reaches this arm. The journal arm is therefore pinned with
+/// but no printed card scopes such a discount to creatures while admitting a
+/// graveyard activation. The journal arm is therefore pinned with
 /// a hand-built definition: a once-per-turn reducer whose scope is "a creature
 /// you control" must not count an activation announced from a graveyard as its
 /// qualifying first activation, while a battlefield activation of the same shape

@@ -2267,6 +2267,7 @@ impl GameRunner {
             WaitingFor::OpeningHandBottomCards { .. } => "OpeningHandBottomCards",
             WaitingFor::ManaPayment { .. } => "ManaPayment",
             WaitingFor::ManaSourceSelection { .. } => "ManaSourceSelection",
+            WaitingFor::ForcedManaActivation { .. } => "ForcedManaActivation",
             WaitingFor::TargetSelection { .. } => "TargetSelection",
             WaitingFor::DeclareAttackers { .. } => "DeclareAttackers",
             WaitingFor::DeclareBlockers { .. } => "DeclareBlockers",

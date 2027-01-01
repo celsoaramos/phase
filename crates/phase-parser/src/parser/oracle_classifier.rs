@@ -747,6 +747,10 @@ pub(crate) fn is_static_pattern(lower: &str) -> bool {
         return true;
     }
 
+    if super::oracle_static::is_space_sculptor(lower) {
+        return true;
+    }
+
     if super::oracle_static::is_tiered_enters_with_additional_counters_static(lower) {
         return true;
     }
@@ -1341,6 +1345,11 @@ fn is_replacement_compound_pattern(lower: &str) -> bool {
     // payments (Phyrexian Processor class) route to `parse_replacement_line`;
     // the builder carries the anchored-`as ` frame guard (F7).
     if is_as_enters_pay_pattern(lower) {
+        return true;
+    }
+    // CR 614.1c + CR 201.4: "As ~ enters, each opponent reveals their hand. You choose the
+    // name of …" (Alhammarret, High Arbiter).
+    if super::oracle_replacement::is_as_enters_revealed_name(lower) {
         return true;
     }
     // CR 701.3a + CR 614.1: "As ~ becomes attached [to X], choose …" — the
