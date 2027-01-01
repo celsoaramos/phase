@@ -2839,7 +2839,8 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
         }
-        Effect::Ungoad { target, scope: _ } => {
+        Effect::Ungoad { target, scope: _ }
+        | Effect::EnterWithNotedCounters { target, noted: _ } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
@@ -8049,6 +8050,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
             | Effect::Ungoad { .. }
+            | Effect::EnterWithNotedCounters { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -10590,6 +10592,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::Suspect { scope: EffectScope::Single, .. }
         | Effect::Unsuspect { scope: EffectScope::Single, .. }
         | Effect::Ungoad { scope: EffectScope::Single, .. }
+        | Effect::EnterWithNotedCounters { .. }
         | Effect::Connive { .. }
         | Effect::ForceBlock { .. }
         | Effect::ForceAttack { .. }
@@ -10901,7 +10904,10 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::Ungoad {
             scope: EffectScope::Single,
             ..
-        } => CensusRole::Relax(RelaxReason::BoundedOrNoPopulation),
+        }
+        | Effect::EnterWithNotedCounters { .. } => {
+            CensusRole::Relax(RelaxReason::BoundedOrNoPopulation)
+        }
 
         // -- ZONE-DISJOINT: reads a non-battlefield pool (library/hand/graveyard/
         // exile/outside-game/stack), disjoint from the battlefield growth class.

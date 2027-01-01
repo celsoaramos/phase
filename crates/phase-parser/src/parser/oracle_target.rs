@@ -2352,12 +2352,16 @@ fn parse_target_with_referent<'a>(
     // of the chain's set: the card the earlier instruction returned has left
     // exile, so the members still there are exactly "the other" ones. Matched
     // before the bare "the other" prefix below, which would bind the whole set.
-    if let Ok((rest_lower, _)) = (
+    // "the other exiled cards" (Tawnos's Coffin) is the same referent with the
+    // participle before the noun.
+    if let Ok((rest_lower, _)) = preceded(
         tag::<_, _, OracleError<'_>>("the other "),
-        alt((tag("cards"), tag("card"))),
-        tag(" exiled this way"),
+        alt((
+            terminated(alt((tag("cards"), tag("card"))), tag(" exiled this way")),
+            preceded(tag("exiled "), alt((tag("cards"), tag("card")))),
+        )),
     )
-        .parse(lower.as_str())
+    .parse(lower.as_str())
     {
         return (
             exiled_caused_tracked_set_matching(TargetFilter::Typed(TypedFilter::card())),

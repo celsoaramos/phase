@@ -14385,6 +14385,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
         | Effect::Ungoad { .. }
+        | Effect::EnterWithNotedCounters { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -20538,6 +20539,7 @@ impl Effect {
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
             | Effect::Ungoad { .. }
+            | Effect::EnterWithNotedCounters { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -20864,6 +20866,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
         | Effect::Ungoad { .. }
+        | Effect::EnterWithNotedCounters { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -30936,6 +30939,22 @@ pub enum Effect {
         #[serde(default = "default_effect_scope_single")]
         scope: EffectScope,
     },
+    /// CR 607.2e + CR 122.2 + CR 122.6: "Note the number and kind of counters
+    /// that were on that creature. … return that exiled card to the battlefield
+    /// … with the noted number and kind of counters on it" (Tawnos's Coffin).
+    /// The counters `target` had as it last existed on the battlefield — they
+    /// cease to exist when it leaves (CR 122.2) — are the noted information,
+    /// and the object is given them as it next enters the battlefield
+    /// (CR 122.6), so this precedes the move that returns it. `noted` is `None`
+    /// as parsed: the note is read from the object's last known information
+    /// when this resolves, or, when this rides a delayed trigger, when the
+    /// delayed trigger is created, in the resolution that noted it (CR 603.7),
+    /// so the note survives the wait.
+    EnterWithNotedCounters {
+        target: TargetFilter,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        noted: Option<Vec<(CounterType, u32)>>,
+    },
     /// CR 701.50a: Target creature connives (draw a card, then discard a card;
     /// if a nonland card is discarded, put a +1/+1 counter on it).
     /// CR 701.50d: "Connive N" draws N, discards N, counters per nonland.
@@ -39370,6 +39389,7 @@ impl Effect {
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
             | Effect::Ungoad { .. }
+            | Effect::EnterWithNotedCounters { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -39637,6 +39657,7 @@ impl Effect {
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
             | Effect::Ungoad { .. }
+            | Effect::EnterWithNotedCounters { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -40226,6 +40247,7 @@ impl Effect {
                 scope: EffectScope::Single,
                 target,
             }
+            | Effect::EnterWithNotedCounters { target, .. }
             | Effect::Ungoad {
                 scope: EffectScope::Single,
                 target,
@@ -40855,6 +40877,7 @@ impl Effect {
                 scope: EffectScope::Single,
                 target,
             }
+            | Effect::EnterWithNotedCounters { target, .. }
             | Effect::Ungoad {
                 scope: EffectScope::Single,
                 target,
@@ -41767,6 +41790,7 @@ impl Effect {
             | Effect::UnattachAll { .. }
             | Effect::Unsuspect { .. }
             | Effect::Ungoad { .. }
+            | Effect::EnterWithNotedCounters { .. }
             | Effect::ReproduceEventCounters { .. }
             | Effect::GameIsDraw
             | Effect::WinTheGame { .. } => false,
@@ -42071,6 +42095,7 @@ impl Effect {
             | Effect::Unimplemented { .. }
             | Effect::Unsuspect { .. }
             | Effect::Ungoad { .. }
+            | Effect::EnterWithNotedCounters { .. }
             | Effect::VentureInto { .. }
             | Effect::VentureIntoDungeon
             | Effect::GameIsDraw
@@ -42739,6 +42764,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
             | Effect::Ungoad { .. }
+            | Effect::EnterWithNotedCounters { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
             | Effect::ForceBlock { .. }
@@ -43086,6 +43112,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
             | Effect::Ungoad { .. }
+            | Effect::EnterWithNotedCounters { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -43402,6 +43429,7 @@ impl Effect {
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
             | Effect::Ungoad { .. }
+            | Effect::EnterWithNotedCounters { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -43690,6 +43718,7 @@ impl Effect {
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
             | Effect::Ungoad { .. }
+            | Effect::EnterWithNotedCounters { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -43942,6 +43971,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::Suspect { .. } => "Suspect",
         Effect::Unsuspect { .. } => "Unsuspect",
         Effect::Ungoad { .. } => "Ungoad",
+        Effect::EnterWithNotedCounters { .. } => "EnterWithNotedCounters",
         Effect::Connive { .. } => "Connive",
         Effect::PhaseOut { .. } => "PhaseOut",
         Effect::PhaseIn { .. } => "PhaseIn",
@@ -44219,6 +44249,7 @@ pub enum EffectKind {
     Suspect,
     Unsuspect,
     Ungoad,
+    EnterWithNotedCounters,
     Connive,
     PhaseOut,
     PhaseIn,
@@ -44519,6 +44550,7 @@ impl From<&Effect> for EffectKind {
             Effect::Suspect { .. } => EffectKind::Suspect,
             Effect::Unsuspect { .. } => EffectKind::Unsuspect,
             Effect::Ungoad { .. } => EffectKind::Ungoad,
+            Effect::EnterWithNotedCounters { .. } => EffectKind::EnterWithNotedCounters,
             Effect::Connive { .. } => EffectKind::Connive,
             Effect::PhaseOut { .. } => EffectKind::PhaseOut,
             Effect::PhaseIn { .. } => EffectKind::PhaseIn,

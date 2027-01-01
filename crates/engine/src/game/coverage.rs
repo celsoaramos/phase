@@ -3847,6 +3847,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         | Effect::Suspect { target, .. }
         | Effect::Unsuspect { target, .. }
         | Effect::Ungoad { target, .. }
+        | Effect::EnterWithNotedCounters { target, .. }
         | Effect::Connive { target, .. }
         | Effect::PhaseOut { target }
         | Effect::PhaseIn { target }

@@ -15638,6 +15638,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::Suspect { .. }
                 | Effect::Unsuspect { .. }
                 | Effect::Ungoad { .. }
+                | Effect::EnterWithNotedCounters { .. }
                 | Effect::Connive { .. }
                 | Effect::PhaseOut { .. }
                 | Effect::PhaseIn { .. }

@@ -10414,3 +10414,90 @@ fn tezzeret_betrayer_of_flesh_discounts_the_first_artifact_ability() {
         parsed.abilities
     );
 }
+
+/// CR 607.2e + CR 122.6: the note is game-inert and its linked reader, "with the
+/// noted number and kind of counters on it", puts `EnterWithNotedCounters` in
+/// front of the delayed return, which keeps its "tapped" rider and the Aura
+/// return beneath it.
+#[test]
+fn tawnos_coffin_returns_the_exiled_creature_with_the_noted_counters() {
+    let parsed = parse(
+        "You may choose not to untap this artifact during your untap step.\n{3}, {T}: Exile target creature and all Auras attached to it. Note the number and kind of counters that were on that creature. When this artifact leaves the battlefield or becomes untapped, return that exiled card to the battlefield under its owner's control tapped with the noted number and kind of counters on it. If you do, return the other exiled cards to the battlefield under their owner's control attached to that permanent.",
+        "Tawnos's Coffin",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.abilities).expect("serializes");
+    assert!(!json.contains("Unimplemented"), "{json}");
+    let mut node = parsed.abilities.first();
+    let mut delayed = None;
+    while let Some(def) = node {
+        if let Effect::CreateDelayedTrigger { effect, .. } = def.effect.as_ref() {
+            delayed = Some(effect.as_ref());
+        }
+        node = def.sub_ability.as_deref();
+    }
+    let payload = delayed.unwrap_or_else(|| panic!("{json}"));
+    assert!(
+        matches!(
+            payload.effect.as_ref(),
+            Effect::EnterWithNotedCounters {
+                target: TargetFilter::ParentTarget,
+                noted: None,
+            }
+        ),
+        "{payload:#?}"
+    );
+    let moved = payload
+        .sub_ability
+        .as_deref()
+        .unwrap_or_else(|| panic!("{payload:#?}"));
+    let Effect::ChangeZone {
+        destination,
+        target,
+        enter_tapped,
+        ..
+    } = moved.effect.as_ref()
+    else {
+        panic!("{moved:#?}")
+    };
+    assert_eq!(*destination, crate::types::zones::Zone::Battlefield);
+    assert_eq!(*target, TargetFilter::ParentTarget);
+    assert!(enter_tapped.is_tapped(), "{moved:#?}");
+    // CR 608.2c + CR 400.7j: "the other exiled cards" reads like Flickerform's
+    // "the other cards exiled this way": the Exiled-caused members still there.
+    let others = moved
+        .sub_ability
+        .as_deref()
+        .unwrap_or_else(|| panic!("the Aura return follows: {moved:#?}"));
+    assert!(
+        matches!(
+            others.effect.as_ref(),
+            Effect::ChangeZone {
+                origin: Some(crate::types::zones::Zone::Exile),
+                target: TargetFilter::TrackedSetFiltered {
+                    caused_by: Some(crate::types::ability::ThisWayCause::Exiled),
+                    ..
+                },
+                ..
+            }
+        ),
+        "{others:#?}"
+    );
+}
+
+/// Control: a return without the rider keeps its plain shape.
+#[test]
+fn a_return_without_the_noted_counters_rider_is_not_wrapped() {
+    let parsed = parse(
+        "Return target creature card from your graveyard to the battlefield tapped.",
+        "Test Returner",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.abilities).expect("serializes");
+    assert!(json.contains("ChangeZone"), "{json}");
+    assert!(!json.contains("EnterWithNotedCounters"), "{json}");
+}

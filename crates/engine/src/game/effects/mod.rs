@@ -8486,6 +8486,7 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
         | Effect::Ungoad { .. }
+        | Effect::EnterWithNotedCounters { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -9150,6 +9151,7 @@ impl MovedObjectsSource {
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
             | Effect::Ungoad { .. }
+            | Effect::EnterWithNotedCounters { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -9651,6 +9653,7 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
         | Effect::Ungoad { .. }
+        | Effect::EnterWithNotedCounters { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -10248,6 +10251,7 @@ fn node_with_entry_modifications(
         | Effect::Unimplemented { .. }
         | Effect::Unsuspect { .. }
         | Effect::Ungoad { .. }
+        | Effect::EnterWithNotedCounters { .. }
         | Effect::VentureInto { .. }
         | Effect::VentureIntoDungeon
         | Effect::Vote { .. }
@@ -12878,6 +12882,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
         | Effect::Ungoad { .. }
+        | Effect::EnterWithNotedCounters { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -13576,6 +13581,7 @@ fn effect_fields_read_filter_population(
         | Effect::Suspect { target, .. }
         | Effect::Unsuspect { target, .. }
         | Effect::Ungoad { target, .. }
+        | Effect::EnterWithNotedCounters { target, .. }
         | Effect::BecomePrepared { target, .. }
         | Effect::BecomeUnprepared { target, .. } => has_filter(target),
         Effect::PreventDamage {
@@ -19059,6 +19065,9 @@ fn resolve_legacy_effect(
         Effect::Suspect { .. } => suspect::resolve(state, ability, events),
         Effect::Unsuspect { .. } => suspect::resolve_unsuspect(state, ability, events),
         Effect::Ungoad { .. } => goad::resolve_ungoad(state, ability, events),
+        Effect::EnterWithNotedCounters { .. } => {
+            counters::resolve_enter_with_noted_counters(state, ability, events)
+        }
         Effect::Connive { .. } => connive::resolve(state, ability, events),
         Effect::PhaseOut { .. } => phase_out::resolve(state, ability, events),
         Effect::PhaseIn { .. } => phase_out::resolve_phase_in(state, ability, events),

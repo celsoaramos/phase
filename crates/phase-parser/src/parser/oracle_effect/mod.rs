@@ -35157,6 +35157,7 @@ fn try_parse_verb_and_target<'a>(
                             enters_attacking: d.enters_attacking,
                             enter_with_counters: d.enter_with_counters,
                             face_down: d.face_down,
+                            counter_note: None,
                             attach_host,
                             linked_exile_return: None,
                         },
@@ -51689,6 +51690,7 @@ fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, origin
         | Effect::Suspect { target, .. }
         | Effect::Unsuspect { target, .. }
         | Effect::Ungoad { target, .. }
+        | Effect::EnterWithNotedCounters { target, .. }
         | Effect::Goad { target }
         | Effect::Mill { target, .. }
         | Effect::LoseUnspentMana { target }
@@ -61789,6 +61791,7 @@ pub fn each_target_filter_mut(effect: &mut Effect, f: &mut impl FnMut(&mut Targe
         // "~ is no longer suspected") reach it.
         | Effect::Unsuspect { target, .. }
         | Effect::Ungoad { target, .. }
+        | Effect::EnterWithNotedCounters { target, .. }
         | Effect::TargetOnly { target, .. } => f(target),
         // CR 608.2c: a named subject that performs the exile is a player slot
         // like the library owner, so an anaphor rewrite reaches both alike.
@@ -63685,6 +63688,7 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
         | Effect::Ungoad { .. }
+        | Effect::EnterWithNotedCounters { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }

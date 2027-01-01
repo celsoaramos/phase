@@ -1413,6 +1413,7 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
         Effect::Suspect { .. } => {}
         Effect::Unsuspect { .. } => {}
         Effect::Ungoad { .. } => {}
+        Effect::EnterWithNotedCounters { .. } => {}
         Effect::Connive { .. } => {}
         Effect::PhaseOut { .. } => {}
         Effect::PhaseIn { .. } => {}

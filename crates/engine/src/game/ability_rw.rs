@@ -3499,6 +3499,7 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::Suspect { target, .. }
         | Effect::Unsuspect { target, .. }
         | Effect::Ungoad { target, .. }
+        | Effect::EnterWithNotedCounters { target, .. }
         | Effect::PhaseOut { target }
         | Effect::PhaseIn { target }
         // Both scopes' `target` (announced or population filter) can carry a tag;
@@ -5890,6 +5891,11 @@ fn rw_effect(
             let (mut p, sc) = obj(StateKind::ObjectCounters, target);
             p.merge(rw_quantity_expr(count));
             (p, sc)
+        }
+        // CR 122.6 + CR 607.2e: the noted counters are given to `target` as it
+        // next enters, so the instruction writes that object's counters.
+        Effect::EnterWithNotedCounters { target, noted: _ } => {
+            obj(StateKind::ObjectCounters, target)
         }
         Effect::PutCounterAll {
             count,

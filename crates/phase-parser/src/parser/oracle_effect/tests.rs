@@ -35200,16 +35200,32 @@ fn self_departure_pin_preserves_demonstrative_and_disjunctive_cards() {
         ),
         "Tawnos's Coffin: got condition {condition:?}"
     );
+    // CR 607.2e + CR 122.6: the noted counters are placed on the returning
+    // card, so the return rides under the wrapper that carries them.
     assert!(
         matches!(
             payload.effect.as_ref(),
-            Effect::ChangeZone {
+            Effect::EnterWithNotedCounters {
                 target: TargetFilter::ParentTarget,
-                ..
+                noted: None,
             }
         ),
         "Tawnos's Coffin: got payload {:?}",
         payload.effect
+    );
+    assert!(
+        matches!(
+            payload
+                .sub_ability
+                .as_deref()
+                .map(|sub| sub.effect.as_ref()),
+            Some(Effect::ChangeZone {
+                target: TargetFilter::ParentTarget,
+                ..
+            })
+        ),
+        "Tawnos's Coffin: got return {:?}",
+        payload.sub_ability
     );
 }
 
@@ -85601,6 +85617,7 @@ fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
         | Effect::Ungoad { .. }
+        | Effect::EnterWithNotedCounters { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }

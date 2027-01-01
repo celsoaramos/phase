@@ -813,7 +813,10 @@ fn render_net_effect_carrier_census() {
     // 255: + `Effect::RestartGame` (CR 727.1; Karn Liberated). Its only field is an
     // optional `TargetFilter` (the exempt cards), which reaches no `description`, so no
     // RENDER_DESCEND arm.
-    const EFFECT_VARIANT_PIN: usize = 255;
+    // 256: + `Effect::EnterWithNotedCounters` (CR 607.2e + CR 122.6; Tawnos's Coffin).
+    // Its fields are a `TargetFilter` and the noted counters, which reach no
+    // `description`, so no RENDER_DESCEND arm.
+    const EFFECT_VARIANT_PIN: usize = 256;
     /// `(enum header, pinned variant count, the ONE variant the net destructures)`.
     const PAYLOAD_ENUM_PINS: &[(&str, usize, &str)] = &[
         ("pub enum CastingPermission {", 7, "ExileWithAltCost"),
