@@ -1875,6 +1875,10 @@ pub struct GameObject {
     /// `None` for every non-emblem object. See [`EmblemSource`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub emblem_source: Option<EmblemSource>,
+    /// CR 611.2a + CR 514.2: this command-zone marker carries an ability a player has only
+    /// until end of turn (Channel), and leaves in the cleanup step.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ends_with_turn: bool,
 
     /// CR 607.1d + CR 607.5 + CR 400.7: for an emblem, the exact object (storage
     /// id + incarnation) that was the source of the ability that created it — the
@@ -2525,6 +2529,7 @@ fn _gameobject_partition_is_total(o: &GameObject) {
         is_conspiracy: _,
         agenda_name_count: _,
         emblem_source: _,
+        ends_with_turn: _,
         // omitted-safe-by-write-site: written once at emblem creation, immutable after.
         linked_ability_source: _,
         is_token: _,
@@ -4018,6 +4023,7 @@ impl GameObject {
             is_conspiracy: false,
             agenda_name_count: 0,
             emblem_source: None,
+            ends_with_turn: false,
             linked_ability_source: None,
             is_token: false,
             is_copy: false,

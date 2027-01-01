@@ -166,6 +166,8 @@ pub fn resolve(
     // pairing identity latched above.
     let emblem = state.objects.get_mut(&emblem_id).unwrap();
     emblem.emblem_source = emblem_source;
+    emblem.ends_with_turn =
+        ability.duration == Some(crate::types::ability::Duration::UntilEndOfTurn);
     emblem.linked_ability_source = linked_ability_source;
     emblem
         .chosen_attributes

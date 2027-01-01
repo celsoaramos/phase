@@ -537,7 +537,23 @@ pub fn prune_end_of_turn_effects(state: &mut GameState) {
     state
         .transient_continuous_effects
         .retain(|e| e.duration != Duration::UntilEndOfTurn);
-    if state.transient_continuous_effects.len() != before {
+    // An ability a player had until end of turn goes with its marker (Channel).
+    let ended: Vec<ObjectId> = state
+        .command_zone
+        .iter()
+        .copied()
+        .filter(|id| {
+            state
+                .objects
+                .get(id)
+                .is_some_and(|object| object.ends_with_turn)
+        })
+        .collect();
+    for id in &ended {
+        state.command_zone.retain(|held| held != id);
+        state.objects.remove(id);
+    }
+    if state.transient_continuous_effects.len() != before || !ended.is_empty() {
         state.layers_dirty.mark_full();
     }
 }

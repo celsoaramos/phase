@@ -116,6 +116,7 @@ pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefiniti
         .or_else(|| milled_card_by_waterbending(text, &lower, kind))
         .or_else(|| hands_exiled_for_energy(&lower, kind))
         .or_else(|| unless_you_waterbend(text, &lower, kind))
+        .or_else(|| life_for_mana_this_turn(&lower, kind))
         .or_else(|| target_players_may_each_search(&lower, kind))
         .or_else(|| one_spared_by_each(&lower, kind))
         .or_else(|| doubling_coin_stakes(&lower, kind))
@@ -2701,6 +2702,48 @@ fn hands_exiled_for_energy(lower: &str, kind: AbilityKind) -> Option<AbilityDefi
         draw.sub_ability = Some(Box::new(play));
     }
     Some(under_a_head(kind, exile))
+}
+
+// ---------------------------------------------------------------------------
+// A mana ability a player has for the turn
+// ---------------------------------------------------------------------------
+
+/// "Until end of turn, any time you could activate a mana ability, you may pay 1 life. If you
+/// do, add {C}." (Channel) — CR 605.3a: a mana ability of the player, not of a permanent. It
+/// sits in the command zone as a marker until the cleanup step (CR 514.2).
+fn life_for_mana_this_turn(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("until end of turn, any time you could activate a mana ability, you may pay "),
+        nom_primitives::parse_number,
+        tag(" life"),
+        clause_joint,
+        tag("if you do, "),
+        rest,
+    ))
+    .parse(lower);
+    let (_, (_, life, _, _, _, mana)) = parsed.ok()?;
+    let mut ability = parse_effect_chain(mana, AbilityKind::Activated);
+    if !matches!(*ability.effect, Effect::Mana { .. }) {
+        return None;
+    }
+    ability.cost = Some(AbilityCost::PayLife {
+        amount: QuantityExpr::Fixed {
+            value: i32::try_from(life).ok()?,
+        },
+    });
+    ability.activation_zone = Some(Zone::Command);
+    let mut marker = step(
+        kind,
+        Effect::CreateEmblem {
+            statics: Vec::new(),
+            triggers: Vec::new(),
+            abilities: vec![ability],
+            replacements: Vec::new(),
+        },
+        None,
+    );
+    marker.duration = Some(crate::types::ability::Duration::UntilEndOfTurn);
+    Some(marker)
 }
 
 // ---------------------------------------------------------------------------
