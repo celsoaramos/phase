@@ -83,7 +83,7 @@ fn captain_nghathrod_end_step_skips_eliminated_opponent_graveyard() {
             subtypes: vec![],
             supertypes: vec![],
             keywords: vec![],
-            trigger_definitions: vec![],
+            trigger_definitions: Default::default(),
             trigger_source_context: None,
             departure_copy: None,
             power: Some(2),

@@ -137,7 +137,7 @@ fn gandalf_parsed_static_doubles_legendary_reentry_triggers() {
             is_token: false,
             combat_status: Default::default(),
             block_pairs: Vec::new(),
-            trigger_definitions: Vec::new(),
+            trigger_definitions: Default::default(),
             co_departed: Vec::new(),
             co_entered: Vec::new(),
             instruction_lead: None,

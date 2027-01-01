@@ -3647,7 +3647,7 @@ impl GameObject {
             subtypes: self.card_types.subtypes.clone(),
             supertypes: self.card_types.supertypes.clone(),
             keywords: self.keywords.clone(),
-            trigger_definitions: self.trigger_definitions.iter_all().cloned().collect(),
+            trigger_definitions: self.trigger_definitions.shared(),
             departure_copy: None,
             trigger_source_context: Some(TriggerSourceContext {
                 identity: ObjectIdentityBinding::new(
@@ -3675,7 +3675,7 @@ impl GameObject {
                 convoked_creatures: self.convoked_creatures.clone(),
                 case_state: self.case_state.clone(),
                 class_level: self.class_level,
-                trigger_entries: self.trigger_definitions.iter_all().cloned().collect(),
+                trigger_entries: self.trigger_definitions.shared(),
                 timestamp: self.timestamp,
                 entered_battlefield_turn: self.entered_battlefield_turn,
                 paired_with: self.paired_with,
@@ -6208,7 +6208,7 @@ mod tests {
             ObjectIncarnationRef::from_object(&object)
         );
         assert_eq!(source.card_id, CardId(100));
-        assert_eq!(source.trigger_entries, vec![entry]);
+        assert_eq!(*source.trigger_entries, vec![entry]);
 
         // Meld refreshes a record after snapshot construction. The source context
         // must follow those final record projections rather than retaining stale
