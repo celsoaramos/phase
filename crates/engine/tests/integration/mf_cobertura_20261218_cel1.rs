@@ -51071,3 +51071,130 @@ fn nivea_creates_akroma_with_the_reminder_mana_cost() {
         assert!(akroma.keywords.contains(&keyword), "falta {keyword:?}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// Mesmerizing Benthid — "When this creature enters, create two 0/2 blue
+// Illusion creature tokens with "Whenever this token blocks a creature, that
+// creature doesn't untap during its controller's next untap step." / This
+// creature has hexproof as long as you control an Illusion."
+// ---------------------------------------------------------------------------
+
+const MESMERIZING_BENTHID: &str = "When this creature enters, create two 0/2 blue Illusion creature tokens with \"Whenever this token blocks a creature, that creature doesn't untap during its controller's next untap step.\"\nThis creature has hexproof as long as you control an Illusion.";
+
+/// CR 509.1a + CR 502.3: no turno de P1 o Urso ataca e `blocker` (de P0)
+/// bloqueia. Devolve se o Urso seguia virado depois da etapa de desvirar
+/// seguinte de P1 (o controlador dele); na outra ele tem de desvirar.
+fn blocked_attacker_stays_tapped(
+    mut runner: GameRunner,
+    blocker: ObjectId,
+    bear: ObjectId,
+) -> bool {
+    use engine::game::combat::AttackTarget;
+    let mut p1_untaps_seen = 0;
+    let mut last_turn = runner.state().turn_number;
+    let mut blocked = false;
+    let mut tapped_after_first_untap = None;
+    for _ in 0..300 {
+        let st = runner.state();
+        // A primeira decisão de um turno novo de P1 já vem depois da etapa
+        // de desvirar dele (CR 502.3).
+        if st.turn_number != last_turn && st.active_player == P1 {
+            p1_untaps_seen += 1;
+            let tapped = st.objects[&bear].tapped;
+            if p1_untaps_seen == 2 {
+                tapped_after_first_untap = Some(tapped);
+            } else if p1_untaps_seen == 3 {
+                assert!(!tapped, "desvira na etapa seguinte");
+                break;
+            }
+        }
+        last_turn = st.turn_number;
+        let action = match st.waiting_for.clone() {
+            WaitingFor::DeclareAttackers { .. } if st.active_player == P1 && !blocked => {
+                runner
+                    .declare_attackers(&[(bear, AttackTarget::Player(P0))])
+                    .expect("ataca");
+                continue;
+            }
+            WaitingFor::DeclareAttackers { .. } => {
+                runner.declare_attackers(&[]).expect("sem ataque");
+                continue;
+            }
+            WaitingFor::DeclareBlockers { .. } => {
+                runner
+                    .declare_blockers(&[(blocker, bear)])
+                    .expect("bloqueia");
+                blocked = true;
+                continue;
+            }
+            _ => GameAction::PassPriority,
+        };
+        runner.act(action).expect("passa");
+    }
+    assert!(blocked, "houve o bloqueio");
+    assert_eq!(p1_untaps_seen, 3, "chegou à etapa seguinte");
+    tapped_after_first_untap.expect("viu a etapa de desvirar")
+}
+
+/// CR 603.1: P0 conjura a Benthid e ganha duas Ilusões; a Ilusão que bloqueia
+/// o Urso o mantém virado na etapa de desvirar seguinte de P1.
+#[test]
+fn mesmerizing_benthid_token_keeps_the_blocked_attacker_tapped() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3", "A4"]);
+    s.with_library_top(P1, &["B1", "B2", "B3", "B4"]);
+    let benthid = s
+        .add_creature_to_hand_from_oracle(P0, "Mesmerizing Benthid", 4, 5, MESMERIZING_BENTHID)
+        .with_mana_cost(free())
+        .id();
+    let bear = s.add_creature(P1, "Urso", 2, 2).id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, benthid), "conjura");
+    resolve_stack(&mut runner);
+    let illusions: Vec<ObjectId> = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| runner.state().objects[id].name == "Illusion")
+        .collect();
+    assert_eq!(illusions.len(), 2, "duas Ilusões");
+    assert!(blocked_attacker_stays_tapped(runner, illusions[0], bear));
+}
+
+const WALL_OF_FROST: &str = "Defender\nWhenever this creature blocks a creature, that creature doesn't untap during its controller's next untap step.";
+
+/// CR 509.1a + CR 608.2k: "that creature" é a criatura bloqueada, não a
+/// parede; o efeito vale até a etapa de desvirar do controlador dela.
+#[test]
+fn wall_of_frost_keeps_the_blocked_attacker_tapped() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::End);
+    s.with_library_top(P0, &["A1", "A2", "A3", "A4"]);
+    s.with_library_top(P1, &["B1", "B2", "B3", "B4"]);
+    let wall = s
+        .add_creature_from_oracle(P0, "Wall of Frost", 0, 7, WALL_OF_FROST)
+        .id();
+    let bear = s.add_creature(P1, "Urso", 2, 2).id();
+    let runner = s.build();
+    assert!(blocked_attacker_stays_tapped(runner, wall, bear));
+}
+
+const VERTIGO_SPAWN: &str = "Defender\nWhenever this creature blocks a creature, tap that creature. That creature doesn't untap during its controller's next untap step.";
+
+/// CR 509.1a + CR 608.2k: a segunda frase da Vertigo Spawn também fala da
+/// criatura bloqueada e dura até a etapa de desvirar do controlador dela.
+#[test]
+fn vertigo_spawn_keeps_the_blocked_attacker_tapped() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::End);
+    s.with_library_top(P0, &["A1", "A2", "A3", "A4"]);
+    s.with_library_top(P1, &["B1", "B2", "B3", "B4"]);
+    let spawn = s
+        .add_creature_from_oracle(P0, "Vertigo Spawn", 0, 3, VERTIGO_SPAWN)
+        .id();
+    let bear = s.add_creature(P1, "Urso", 2, 2).id();
+    let runner = s.build();
+    assert!(blocked_attacker_stays_tapped(runner, spawn, bear));
+}
