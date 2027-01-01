@@ -471,16 +471,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 52,
-   "frase": "lacuna: Static:Unrecognized(this card is the top card of your library)",
-   "sem_frase": true,
-   "exemplo": "Static:Unrecognized(this card is the top card of your library)",
-   "cartas": [],
-   "tambem_em": [
-    "Chittering Illuminator"
-   ]
-  },
-  {
    "grupo": 53,
    "frase": "lose N life and draft a card from ~'s spellbook",
    "exemplo": "lose 1 life and draft a card from ~'s spellbook",
@@ -533,15 +523,6 @@
     "Nashi, Illusion Gadgeteer"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 59,
-   "frase": "spend this mana only to cast T that aren't from your starting deck",
-   "exemplo": "Spend this mana only to cast spells that aren't from your starting deck",
-   "cartas": [],
-   "tambem_em": [
-    "The Mystical Archive"
-   ]
   },
   {
    "grupo": 60,
