@@ -513,6 +513,14 @@ function payCostSourceId(data: Extract<WaitingFor, { type: "PayCost" }>["data"])
   if (data.resume.type === "TurnFaceUp") {
     return (data.resume.source?.object_id ?? data.resume.object_id) as ObjectId;
   }
+  // CR 116.2d: the permanent whose static ability is being ignored asks for the payment.
+  if (data.resume.type === "IgnoreStaticEffect") {
+    return data.resume.source.object_id;
+  }
+  // CR 508.1h: the attack declaration is opaque to the client, so no source is shown.
+  if (data.resume.type === "AttackDeclaration") {
+    return undefined;
+  }
   if (data.resume.type === "SpellCost") {
     return (data.resume.Spell as { object_id?: ObjectId } | undefined)?.object_id;
   }
