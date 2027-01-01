@@ -975,6 +975,42 @@ fn potential_horizon_is_tapped_only_for_the_starting_player() {
     }
 }
 
+const CHICANE: &str = "If you were the starting player, this land enters tapped.\nStart your engines!\n{T}: Add {C}.\nMax speed — At the beginning of combat on your turn, this land becomes a 2/2 Construct creature in addition to its other types until end of turn.";
+
+/// CR 103.1 + CR 702.178a: entra virada só para quem começou, e só vira criatura na velocidade
+/// máxima.
+#[test]
+fn rising_chicane_is_tapped_for_the_starter_and_races_at_max_speed() {
+    for (starting, speed) in [(P0, 4), (P1, 4), (P1, 3)] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        libraries(&mut scenario, &[P0, P1]);
+        let chicane = scenario
+            .add_land_to_hand(P0, "Rising Chicane")
+            .from_oracle_text(CHICANE)
+            .id();
+        let mut runner = scenario.build();
+        runner.state_mut().current_starting_player = starting;
+        let card_id = runner.state().objects[&chicane].card_id;
+        runner
+            .act(GameAction::PlayLand {
+                object_id: chicane,
+                card_id,
+            })
+            .expect("plays");
+        assert_eq!(runner.state().objects[&chicane].tapped, starting == P0);
+        runner.state_mut().players[0].speed = Some(speed);
+        play_until(&mut runner, at(P0, Phase::BeginCombat), |_| None);
+        let land = &runner.state().objects[&chicane];
+        assert!(land.card_types.core_types.contains(&CoreType::Land));
+        let races = land.card_types.core_types.contains(&CoreType::Creature);
+        assert_eq!(races, speed == 4);
+        if races {
+            assert_eq!((land.power, land.toughness), (Some(2), Some(2)));
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Raging River
 // ---------------------------------------------------------------------------
