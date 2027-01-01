@@ -5998,6 +5998,19 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     ))
     .or(value((), tag("cloak ")))
     .or(value((), tag("convert ")))
+    // CR 705.1: "<instruction> and flip a coin" (Desperate Gambit: "Choose a
+    // source you control and flip a coin") — the flip is an instruction of its
+    // own, and the "if you win/lose the flip" branches that follow fold onto it.
+    .or(value(
+        (),
+        (
+            tag("flip "),
+            alt((
+                value((), tag("a coin")),
+                value((), (nom_primitives::parse_number, tag(" coins"))),
+            )),
+        ),
+    ))
     // CR 701.34a + CR 608.2c: "draw a card and proliferate" is two
     // independent instructions. `proliferate` is intransitive, so it has no
     // trailing space; keep it in the bare-and splitter instead of letting the

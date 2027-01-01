@@ -497,6 +497,7 @@ fn parse_unanimous_choice_outcomes(
         VoterScope::AnOpponent
         | VoterScope::ControllerLabels
         | VoterScope::TargetPlayerByController
+        | VoterScope::ScopedPlayer
         | VoterScope::Controller => return None,
     };
     let mut branches = Vec::new();

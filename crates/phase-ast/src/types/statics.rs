@@ -7112,6 +7112,7 @@ mod tests {
             source_filter: TargetFilter::SelfRef,
             exemption: ActivationExemption::None,
             kind: None,
+            keyword: None,
         };
         assert_eq!(mode.to_string(), "CantBeActivated(all_players)");
 
@@ -7183,6 +7184,7 @@ mod tests {
                 source_filter: TargetFilter::SelfRef,
                 exemption: ActivationExemption::None,
                 kind: None,
+                keyword: None,
             }
         );
     }

@@ -1906,12 +1906,16 @@ fn activation_restriction_applies(
                     gates,
                 )
         }
-        // CR 602.5b: Per-turn activation count limit (e.g. "Activate only twice each turn").
+        // CR 602.5b: Per-turn activation count limit ("Activate no more than twice
+        // each turn"), or a limit read from the game as the ability is activated
+        // ("no more times each turn than the number of snow Swamps you control").
         ActivationRestriction::MaxTimesEachTurn { count } => {
-            key.as_ref()
+            let limit = crate::game::quantity::resolve_quantity(state, count, player, source_id);
+            let activated = key
+                .as_ref()
                 .and_then(|key| state.activated_abilities_this_turn.get(key).copied())
-                .unwrap_or(0)
-                < u32::from(*count)
+                .unwrap_or(0);
+            u32::try_from(limit).is_ok_and(|limit| activated < limit)
         }
         // CR 201.5a + CR 602.5c: the condition reads the granter stamped on the ability being activated.
         ActivationRestriction::RequiresCondition { condition } => {

@@ -1590,6 +1590,7 @@ mod tests {
                     pile_source: PileSource::Battlefield,
                     unchosen_pile_effect: None,
                     layout: Default::default(),
+                    partitioner: crate::types::ability::PilePartitioner::Subject,
                 },
             ),
         ));
@@ -1605,6 +1606,7 @@ mod tests {
                     pile_source: PileSource::Battlefield,
                     unchosen_pile_effect: Some(Box::new(fight_def())),
                     layout: Default::default(),
+                    partitioner: crate::types::ability::PilePartitioner::Subject,
                 },
             ),
         ));

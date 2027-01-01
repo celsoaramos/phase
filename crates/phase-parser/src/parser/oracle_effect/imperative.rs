@@ -34947,8 +34947,8 @@ mod tests {
     ///
     /// Reach guards: Daretti's −6 reaches the same fallback with an empty
     /// remainder, keeps its cross-zone `TargetOnly` and reports nothing;
-    /// Desperate Gambit reaches it with the new instruction "and flip a coin",
-    /// keeps `TargetOnly` and reports nothing. Clockspinning's
+    /// Desperate Gambit's "and flip a coin" is a new instruction, so its head
+    /// is a damage-source choice and reports nothing. Clockspinning's
     /// battlefield-or-exile pool is a regression pin on the special-cased
     /// "permanent or suspended card" target.
     #[test]
@@ -35100,12 +35100,30 @@ mod tests {
             &["Instant".to_string()],
             &[],
         );
+        // CR 609.7a: the coordinated "and flip a coin" no longer hides the
+        // damage-source choice, so the head is that choice, not a target.
         assert!(
             matches!(
                 gambit.abilities[0].effect.as_ref(),
-                Effect::TargetOnly { .. }
+                Effect::ChooseDamageSource { .. }
             ),
-            "Desperate Gambit must reach the TargetOnly fallback: {gambit:#?}"
+            "Desperate Gambit chooses a damage source: {gambit:#?}"
+        );
+        // CR 705.1: the one flip carries both outcomes.
+        let flip = gambit.abilities[0]
+            .sub_ability
+            .as_deref()
+            .expect("the flip follows the choice");
+        assert!(
+            matches!(
+                flip.effect.as_ref(),
+                Effect::FlipCoins {
+                    win_effect: Some(_),
+                    lose_effect: Some(_),
+                    ..
+                }
+            ) && flip.sub_ability.is_none(),
+            "Desperate Gambit flips one coin with both outcomes: {gambit:#?}"
         );
         assert!(
             target_fallback_texts(&gambit).is_empty(),

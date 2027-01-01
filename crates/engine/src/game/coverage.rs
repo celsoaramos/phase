@@ -2767,6 +2767,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::TimesCostPaidThisResolution => {
             "times the repeated optional cost was paid this resolution".into()
         }
+        QuantityRef::AbilityUseCountThisTurn { tally } => {
+            format!("times this ability was used this turn ({tally:?})")
+        }
         QuantityRef::ManaSpentToCast { scope, metric } => match metric {
             // CR 106.3: the per-color leaf names a concrete color, so render it
             // in words. The other three metrics keep their existing `{metric:?}`
@@ -13659,6 +13662,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
@@ -14388,6 +14392,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         }
         QuantityRef::ConvokedCreatureCount => ("ConvokedCreatureCount", Handled),
         QuantityRef::TimesCostPaidThisResolution => ("TimesCostPaidThisResolution", Handled),
+        QuantityRef::AbilityUseCountThisTurn { .. } => ("AbilityUseCountThisTurn", Handled),
         QuantityRef::ManaSpentToCast { .. } => ("ManaSpentToCast", Handled),
         QuantityRef::EventContextSourceCostX => ("EventContextSourceCostX", Handled),
         QuantityRef::EventContextSourceModesChosen => ("EventContextSourceModesChosen", Handled),
@@ -26107,6 +26112,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                     pile_source: PileSource::Battlefield,
                     unchosen_pile_effect: Some(payload("separate_unchosen")),
                     layout: Default::default(),
+                    partitioner: crate::types::ability::PilePartitioner::Subject,
                 },
             ),
             AbilityDefinition::new(
