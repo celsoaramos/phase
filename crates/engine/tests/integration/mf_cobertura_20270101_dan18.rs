@@ -105,6 +105,18 @@ fn activate(runner: &mut GameRunner, source: ObjectId, index: usize) -> bool {
         .is_ok()
 }
 
+fn cast(runner: &mut GameRunner, spell: ObjectId) {
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("casts");
+}
+
 fn give(runner: &mut GameRunner, player: PlayerId, mana: Vec<ManaUnit>) {
     for unit in mana {
         runner.state_mut().players[usize::from(player.0)]
@@ -214,4 +226,93 @@ fn a_copied_saheeli_ability_can_change_both_targets() {
     for id in [lamp, bell] {
         assert_eq!(runner.state().objects[&id].name, "Quiet Bear");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Obscura Confluence
+// ---------------------------------------------------------------------------
+
+const CONFLUENCE: &str = "Choose three. You may choose the same mode more than once.\n• Until end of turn, target creature loses all abilities and has base power and toughness 1/1.\n• Target creature connives. (Draw a card, then discard a card. If you discarded a nonland card, put a +1/+1 counter on that creature.)\n• Target player returns a creature card from their graveyard to their hand.";
+
+/// CR 700.2d + CR 601.2c: toda combinação de três modos pede três alvos.
+#[test]
+fn obscura_confluence_asks_one_target_for_each_mode() {
+    for first in 0..3 {
+        for second in first..3 {
+            for third in second..3 {
+                let modes = vec![first, second, third];
+                let mut scenario = GameScenario::new_n_player(3, 7);
+                scenario.at_phase(Phase::PreCombatMain);
+                libraries(&mut scenario, &[P0, P1, P2]);
+                scenario.add_creature(P1, "Quiet Wall", 0, 4);
+                scenario.add_creature(P2, "Quiet Bear", 2, 2);
+                scenario.add_creature_to_graveyard(P1, "Quiet Shade", 1, 1);
+                let spell = scenario
+                    .add_spell_to_hand_from_oracle(P0, "Obscura Confluence", false, CONFLUENCE)
+                    .id();
+                let mut runner = scenario.build();
+                cast(&mut runner, spell);
+                runner
+                    .act(GameAction::SelectModes {
+                        indices: modes.clone(),
+                    })
+                    .expect("modes");
+                let WaitingFor::TargetSelection { target_slots, .. } = &runner.state().waiting_for
+                else {
+                    panic!("{:?}", runner.state().waiting_for);
+                };
+                assert_eq!(target_slots.len(), 3, "{modes:?}");
+            }
+        }
+    }
+}
+
+/// CR 608.2c + CR 608.2d: o mesmo modo duas vezes, com um jogador em cada, devolve uma carta a
+/// cada um, escolhida por ele na resolução.
+#[test]
+fn obscura_confluence_returns_a_card_to_each_chosen_player() {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    libraries(&mut scenario, &[P0, P1, P2]);
+    let bear = scenario.add_creature(P2, "Quiet Bear", 2, 2).id();
+    let shades = [P1, P2].map(|player| {
+        ["Quiet Shade", "Quiet Ghost"]
+            .map(|name| scenario.add_creature_to_graveyard(player, name, 1, 1).id())
+    });
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Obscura Confluence", false, CONFLUENCE)
+        .id();
+    let mut runner = scenario.build();
+    cast(&mut runner, spell);
+    runner
+        .act(GameAction::SelectModes {
+            indices: vec![0, 2, 2],
+        })
+        .expect("modes");
+    for target in [
+        TargetRef::Object(bear),
+        TargetRef::Player(P1),
+        TargetRef::Player(P2),
+    ] {
+        runner
+            .act(GameAction::ChooseTarget {
+                target: Some(target),
+            })
+            .expect("a legal target");
+    }
+    settle(&mut runner, |runner| match &runner.state().waiting_for {
+        WaitingFor::EffectZoneChoice { player, cards, .. } => {
+            let own = &shades[usize::from(player.0) - 1];
+            assert!(cards.iter().all(|card| own.contains(card)));
+            Some(GameAction::SelectCards {
+                cards: vec![own[1]],
+            })
+        }
+        _ => None,
+    });
+    for [kept, returned] in shades {
+        assert_eq!(zone(&runner, kept), Zone::Graveyard);
+        assert_eq!(zone(&runner, returned), Zone::Hand);
+    }
+    assert_eq!(runner.state().objects[&bear].power, Some(1));
 }
