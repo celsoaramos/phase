@@ -2453,10 +2453,10 @@
   },
   {
    "carta": "Warp World",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 138,
-   "motivo": "inviável nesta faixa sem reescrever o núcleo do resolvedor: as instruções \"each player ...\" rodam jogador por jogador, e a carta pede quatro peças juntas: (1) cada jogador revela do topo a própria contagem (\"reveals that many cards\", o número de permanentes que ele embaralhou); (2) as revelações de todos formam um único conjunto \"revealed this way\"; (3) os artefatos, criaturas e terrenos revelados por todos entram de uma vez, cada um sob o controle do dono, e só depois os encantamentos de todos (CR 101.4 + CR 303.4f: uma Aura pode encantar criatura revelada por outro jogador, e os gatilhos de entrada veem o lote inteiro); (4) o resto vai para o fundo do grimório de cada dono na ordem que o dono escolher (CR 401.4), escolha que esse caminho não oferece. Hoje o passo (3) seria feito um jogador por vez",
-   "branch": "card/mf-cobertura-20261227-jog26"
+   "motivo": "lido e jogado: cada jogador embaralha as permanentes que possui e revela tantos cards quantos embaralhou; artefatos, criaturas e terrenos entram juntos, depois os encantamentos, e o resto vai ao fundo, cada dono ordenando os seus; teste warp_world_each_player_reveals_as_many_cards_as_permanents_they_shuffled",
+   "branch": "card/mf-cobertura-20270101-jog40"
   },
   {
    "carta": "Guardian Archon",
@@ -3064,10 +3064,10 @@
   },
   {
    "carta": "Averna, the Chaos Bloom",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 228,
-   "motivo": "\"As you cascade, you may put a land card from among the exiled cards onto the battlefield tapped\" exige um passo de escolha opcional dentro da cascata, antes da oferta de conjuração (CR 702.85a), que ainda não existe",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "motivo": "lido e jogado: depois do último card exilado e antes de decidir lançar, pode pôr um terreno exilado no campo virado; teste averna_puts_an_exiled_land_onto_the_battlefield_tapped_before_the_cast_choice",
+   "branch": "card/mf-cobertura-20270101-jog40"
   },
   {
    "carta": "Vision Charm",
@@ -3262,8 +3262,8 @@
    "carta": "Pygmy Hippo",
    "estado": "bloqueada",
    "grupo": 256,
-   "motivo": "Forçar o defensor a ativar habilidades de mana e perder a mana, e adicionar {C} igual à mana perdida não existe. (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o defensor precisa ativar uma habilidade de mana de cada terreno durante a resolução (escolhendo a habilidade e a cor em cada um) e depois perder a mana; a quantidade perdida vira {C} na próxima fase principal. Falta ao motor ativar habilidades de mana por ordem de um efeito, peça compartilhada com Drain Power (próximo bloco da faixa A)",
+   "branch": "card/mf-cobertura-20270101-jog40"
   },
   {
    "carta": "Convert to Slime",
@@ -4010,10 +4010,10 @@
   },
   {
    "carta": "Plague of Vermin",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 376,
-   "motivo": "rodadas repetidas \"Repeat this process until no one pays life\" com valor livre escolhido por jogador e o total de vida paga por cada jogador em todas as rodadas (sem quantidade correspondente no motor)",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "motivo": "lido e jogado: a partir de quem lançou, cada jogador pode pagar qualquer vida, repetindo até uma volta sem pagamento; um Rato 1/1 preto por ponto pago; teste plague_of_vermin_repeats_until_no_one_pays_and_each_player_gets_a_rat_per_life_paid",
+   "branch": "card/mf-cobertura-20270101-jog40"
   },
   {
    "carta": "Hypergenesis",
@@ -5567,9 +5567,9 @@
   },
   {
    "carta": "Thran Portal",
-   "estado": "bloqueada",
-   "motivo": "\"Mana abilities of ~ cost an additional 1 life to activate\" exige pagamento de vida dentro da ativação de habilidade de mana, inclusive no pagamento automático",
-   "branch": "card/mf-cobertura-20261228-jog29",
+   "estado": "corrigida",
+   "motivo": "lido e jogado: as habilidades de mana custam 1 de vida a mais, inclusive no pagamento automático; teste thran_portal_pays_its_life_when_it_pays_for_a_spell",
+   "branch": "card/mf-cobertura-20270101-jog40",
    "grupo": 461
   },
   {
@@ -10639,9 +10639,9 @@
   },
   {
    "carta": "Teferi, Temporal Pilgrim",
-   "estado": "bloqueada",
-   "motivo": "o −12 exige escolha do permanente pelo oponente-alvo na resolução (hoje o conjurador escolhe e mira) e \"shuffle each nonland permanent they control into its owner's library\" em massa ainda não existe",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o −12 mira o oponente, que escolhe na resolução a permanente a devolver; depois cada permanente não-terreno que ele controla vai embaralhada para o grimório do dono; teste teferi_ultimate_returns_the_opponents_choice_and_shuffles_their_other_nonland_permanents",
+   "branch": "card/mf-cobertura-20270101-jog40"
   },
   {
    "carta": "Revel in Silence",
@@ -10889,9 +10889,9 @@
   },
   {
    "carta": "Mind Funeral",
-   "estado": "bloqueada",
-   "motivo": "o motor recusa ordem arbitrária no cemitério para o resto revelado (CR 404.3)",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o oponente revela até o quarto terreno e põe tudo no cemitério, na ordem que escolher (CR 404.3); teste mind_funeral_mills_through_the_fourth_land_in_the_order_the_opponent_chooses",
+   "branch": "card/mf-cobertura-20270101-jog40"
   },
   {
    "carta": "V.A.T.S.",
