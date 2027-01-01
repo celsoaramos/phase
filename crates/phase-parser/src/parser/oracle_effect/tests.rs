@@ -112205,12 +112205,12 @@ fn life_count_slot_cells() {
 /// an `Unimplemented` branch instead of collapsing the choice.
 #[test]
 fn villainous_choice_keeps_unparsed_option_as_gap() {
-    let missy = parse_named_face(
-        "Whenever another nonartifact creature dies, return it to the battlefield under your control face down and tapped. It's a 2/2 Cyberman artifact creature.\nAt the beginning of your end step, each opponent faces a villainous choice — Each artifact creature you control deals 1 damage to that opponent, or you draw a card and chaos ensues.",
-        "Missy",
+    let nemesis = parse_named_face(
+        "Whenever another nonartifact creature dies, return it to the battlefield under your control face down and tapped. It's a 2/2 Cyberman artifact creature.\nAt the beginning of your end step, each opponent faces a villainous choice — Each artifact creature you control deals 1 damage to that opponent, or you glorp the florb.",
+        "Quiet Nemesis",
         &["Creature"],
     );
-    let execute = missy.triggers[1].execute.as_deref().expect("end step");
+    let execute = nemesis.triggers[1].execute.as_deref().expect("end step");
     let Effect::ChooseOneOf {
         chooser,
         branches,
