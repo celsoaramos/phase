@@ -1321,7 +1321,8 @@ fn reveal_effect_concealed_before_later_resolution_prompt() {
         "the reflexive's lease survives the completion boundary"
     );
 
-    // The filtered history keeps every revealed name but no hidden library id.
+    // The filtered history keeps every revealed name, and the ids too: the
+    // cards now sit in P1's graveyard, which is public (CR 404.2).
     for viewer in [P0, engine::types::player::PlayerId(9)] {
         let filtered = filter_events_for_viewer(&events, state, viewer);
         let funeral_reveal = filtered
@@ -1341,7 +1342,7 @@ fn reveal_effect_concealed_before_later_resolution_prompt() {
         assert_eq!(
             funeral_reveal,
             (
-                Vec::new(),
+                pile.clone(),
                 [
                     "Grizzly Bears",
                     "Forest",
@@ -1355,7 +1356,7 @@ fn reveal_effect_concealed_before_later_resolution_prompt() {
                 .map(String::from)
                 .to_vec()
             ),
-            "{viewer:?}: names survive, library positions do not"
+            "{viewer:?}: names and graveyard ids are public"
         );
     }
 
