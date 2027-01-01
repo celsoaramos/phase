@@ -7353,6 +7353,7 @@ mod resolution_cast_face_policy_serde_tests {
             }],
             cast_filter: None,
             duration: None,
+            enter_tapped: Default::default(),
         };
 
         // Legacy permission: a populated bare array under the field name.
@@ -7420,6 +7421,7 @@ mod resolution_cast_face_policy_serde_tests {
                     TypedFilter::default().with_type(TypeFilter::Creature),
                 )),
                 duration: Some(Box::new(Duration::UntilEndOfTurn)),
+                enter_tapped: Default::default(),
             },
         };
         let encoded = serde_json::to_value(&current_effect).unwrap();
