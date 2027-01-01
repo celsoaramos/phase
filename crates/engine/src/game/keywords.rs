@@ -1433,7 +1433,7 @@ pub(crate) fn matching_protection_quality_with_controller<'a>(
             let TargetFilter::Typed(typed) = filter else {
                 return None;
             };
-            return protection_filter_matches(&bearer, &source?, typed)
+            return protection_filter_matches(state, &bearer, &source?, typed)
                 .then_some(ProtectionMatch::Filter(typed));
         }
         // CR 702.16k: "Protection from [a player]" — the source matches if it is
@@ -1890,6 +1890,7 @@ pub(crate) fn fnv1a_64(bytes: &[u8]) -> u64 {
 /// CR 702.16a + CR 608.2h: A typed quality is a conjunction of parts read
 /// from the source, not the ability controller or other objects.
 fn protection_filter_matches(
+    state: &GameState,
     bearer: &ProtectionBearer<'_>,
     source: &ProtectionSourceRef<'_>,
     filter: &crate::types::ability::TypedFilter,
@@ -1933,7 +1934,7 @@ fn protection_filter_matches(
             } => source
                 .mana_value()
                 .is_some_and(|value| comparator.evaluate(value as i32, *threshold)),
-            _ => protection_prop_matches(prop, source),
+            _ => protection_prop_matches(state, bearer, prop, source),
         })
 }
 
@@ -2072,6 +2073,8 @@ fn protection_type_filter_matches(
 /// fails closed here; the list is exhaustive so a new `FilterProp` must be
 /// classified in both places.
 fn protection_prop_matches(
+    state: &GameState,
+    bearer: &ProtectionBearer<'_>,
     prop: &crate::types::ability::FilterProp,
     source: &ProtectionSourceRef<'_>,
 ) -> bool {
@@ -2087,11 +2090,20 @@ fn protection_prop_matches(
         }
         FilterProp::AnyOf { props } => props
             .iter()
-            .any(|inner| protection_prop_matches(inner, source)),
-        FilterProp::Not { prop } => !protection_prop_matches(prop, source),
+            .any(|inner| protection_prop_matches(state, bearer, inner, source)),
+        FilterProp::Not { prop } => !protection_prop_matches(state, bearer, prop, source),
         // CR 112.1 + CR 702.16a: "protection from [...] spells" — a spell is an
         // object on the stack; a permanent or card elsewhere of that type is not.
         FilterProp::InZone { zone } => source.zone() == Some(*zone),
+        // CR 601.2i: "permanents that were cast this turn" (Emrakul, the World Anew).
+        FilterProp::CastThisTurn { caster } => source
+            .live()
+            .and_then(|object| crate::game::filter::caster_this_turn(state, object))
+            .is_some_and(|player| match caster {
+                crate::types::ability::ControllerRef::You => player == bearer.controller(),
+                crate::types::ability::ControllerRef::Opponent => bearer.is_opponent(player),
+                _ => false,
+            }),
         // CR 202.3 + CR 702.16a: an odd/even mana value (Lavabrink Venturer,
         // after the grant substitutes its chosen quality).
         FilterProp::ManaValueParity {
@@ -2125,7 +2137,6 @@ fn protection_prop_matches(
         | FilterProp::ControllerMatches { .. }
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
-        | FilterProp::CastThisTurn { .. }
         | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }

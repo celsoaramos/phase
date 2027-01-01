@@ -2459,6 +2459,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         | QuantityRef::ChosenNumber
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
         // CR 701.65b/701.66b/701.67c: controller-scoped per-turn bend accumulator
@@ -4321,6 +4322,7 @@ fn legacy_choice_type(choice_type: &crate::types::ability::ChoiceType) -> bool {
         | crate::types::ability::ChoiceType::NonbasicLandType
         | crate::types::ability::ChoiceType::PlaneswalkerType
         | crate::types::ability::ChoiceType::RevealedNonlandCardName
+        | crate::types::ability::ChoiceType::UnnotedCreatureType { .. }
         | crate::types::ability::ChoiceType::CardPredicate { .. }
         | crate::types::ability::ChoiceType::CardPredicateGuess { .. }
         | crate::types::ability::ChoiceType::Player { .. }
@@ -7623,6 +7625,7 @@ fn rw_choice_type(choice_type: &crate::types::ability::ChoiceType) -> RwProfile 
         | crate::types::ability::ChoiceType::NonbasicLandType
         | crate::types::ability::ChoiceType::PlaneswalkerType
         | crate::types::ability::ChoiceType::RevealedNonlandCardName
+        | crate::types::ability::ChoiceType::UnnotedCreatureType { .. }
         | crate::types::ability::ChoiceType::CardPredicate { .. }
         | crate::types::ability::ChoiceType::CardPredicateGuess { .. }
         | crate::types::ability::ChoiceType::Player { .. }
@@ -7855,6 +7858,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         // pair, exactly as for the object-axis `ChosenNumber` sibling.
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount

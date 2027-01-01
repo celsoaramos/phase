@@ -1058,7 +1058,8 @@ fn declaration_offerable_with_payment_root(
     // concession), which ride its ability until it becomes the pending cast.
     let terms_state = declaration_payment_terms_state(state, pending);
     let state = terms_state.as_ref().unwrap_or(state);
-    let exile_this_way_cost = is_exile_any_number_cost(&cost);
+    let chosen_set_cost =
+        is_exile_any_number_cost(&cost) || tap_any_number_cost_filter(&cost).is_some();
     let counters_this_way_cost = is_chosen_count_remove_counter_cost(&cost);
     let split = split_declared_mana_addition_and_residual(Some(state), Some(pending), cost)?;
     if let Some(residual) = split.residual.as_ref() {
@@ -1109,12 +1110,12 @@ fn declaration_offerable_with_payment_root(
             &ctx,
         )
     });
-    // CR 601.2f: An optional exile-this-way cost can make the announced X
-    // payable. The declaration preview runs before the cards are selected, so
+    // CR 601.2f: An optional exile-this-way or tapped-this-way cost can make
+    // the cast payable. The declaration preview runs before the cards are selected, so
     // account for the greatest legal generic reduction here; otherwise the
     // prompt is incorrectly skipped and the cast fails at mana payment.
-    if exile_this_way_cost {
-        total = total.reduced_by_generic(exile_any_number_cost_reduction_capacity(
+    if chosen_set_cost {
+        total = total.reduced_by_generic(chosen_set_cost_reduction_capacity(
             state,
             player,
             pending.object_id,
@@ -9995,7 +9996,11 @@ pub(crate) fn handle_tap_creatures_for_spell_cost(
     if let Some(snapshot) = tapped_snapshot {
         pending.ability.set_cost_paid_object_recursive(snapshot);
     }
-    publish_spell_any_number_tap_set(state, &pending, mode, chosen);
+    if publish_spell_any_number_tap_set(state, &pending, mode, chosen) {
+        // CR 601.2f: "costs {1} less to cast for each creature tapped this way"
+        // (Explosive Singularity) reads the set just tapped.
+        recompute_pending_cast_cost_after_additional_cost(state, player, &mut pending);
+    }
     finish_pending_cost_or_cast(state, player, pending, events)
 }
 
@@ -10006,17 +10011,17 @@ pub(crate) fn handle_tap_creatures_for_spell_cost(
 /// `Tapped` (CR 701.26a), as the exile-cost path publishes the cards it
 /// exiles. Only the any-number spell shape publishes: a fixed tap cost names
 /// its creature through `cost_paid_object`, and activations (Crew, Saddle)
-/// read no "tapped this way" set.
+/// read no "tapped this way" set. Returns whether it published one.
 fn publish_spell_any_number_tap_set(
     state: &mut GameState,
     pending: &PendingCast,
     mode: TapCreaturesSelectionMode,
     chosen: &[ObjectId],
-) {
+) -> bool {
     if pending.activation_ability_index.is_some()
         || !matches!(mode, TapCreaturesSelectionMode::Aggregate(_))
     {
-        return;
+        return false;
     }
     state.chain_tracked_set_id = None;
     super::effects::publish_tracked_set_with_causes(
@@ -10026,6 +10031,7 @@ fn publish_spell_any_number_tap_set(
             .map(|&id| (id, Some(ThisWayCause::Tapped)))
             .collect(),
     );
+    true
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -16942,6 +16948,22 @@ pub(crate) fn is_exile_any_number_cost(cost: &AbilityCost) -> bool {
     exile_any_number_cost_parts(cost).is_some()
 }
 
+/// The filter of a spell's "tap any number of untapped creatures you control" cost: a total
+/// power every subset meets (`parse_tap_any_number_spell_cost`).
+fn tap_any_number_cost_filter(cost: &AbilityCost) -> Option<&TargetFilter> {
+    match cost {
+        AbilityCost::TapCreatures {
+            requirement,
+            filter,
+        } if *requirement
+            == crate::types::ability::TapCreaturesRequirement::total_power_at_least(0) =>
+        {
+            Some(filter)
+        }
+        _ => None,
+    }
+}
+
 /// Parts of an "exile any number" cost in either shape: the source zone and
 /// the cost filter (`None` when the typed cost carries no filter).
 fn exile_any_number_cost_parts(
@@ -18522,8 +18544,9 @@ fn counters_removed_cost_reduction_capacity(
 }
 
 /// CR 601.2f: Determine the greatest generic cost reduction available from
-/// eligible cards that may be exiled while paying an optional additional cost.
-fn exile_any_number_cost_reduction_capacity(
+/// eligible cards that may be exiled, or creatures that may be tapped, while
+/// paying an optional additional cost.
+fn chosen_set_cost_reduction_capacity(
     state: &GameState,
     player: PlayerId,
     spell_id: ObjectId,
@@ -18534,17 +18557,24 @@ fn exile_any_number_cost_reduction_capacity(
     let Some(AdditionalCost::Optional { cost, .. }) = spell.additional_cost.as_ref() else {
         return 0;
     };
-    let Some((zone, cost_filter)) = exile_any_number_cost_parts(cost) else {
+    let (eligible, paid_by) = if let Some((zone, cost_filter)) = exile_any_number_cost_parts(cost) {
+        let cards = super::casting::find_eligible_exile_for_cost_targets(
+            state,
+            player,
+            spell_id,
+            None,
+            zone,
+            cost_filter,
+        );
+        (cards, ThisWayCause::Exiled)
+    } else if let Some(filter) = tap_any_number_cost_filter(cost) {
+        let creatures = super::casting::find_eligible_tap_creatures_for_cost(
+            state, player, spell_id, None, cost, filter,
+        );
+        (creatures, ThisWayCause::Tapped)
+    } else {
         return 0;
     };
-    let eligible = super::casting::find_eligible_exile_for_cost_targets(
-        state,
-        player,
-        spell_id,
-        None,
-        zone,
-        cost_filter,
-    );
     let ctx = super::filter::FilterContext::from_source(state, spell_id);
 
     spell
@@ -18557,7 +18587,7 @@ fn exile_any_number_cost_reduction_capacity(
                 dynamic_count:
                     Some(QuantityRef::FilteredTrackedSetSize {
                         filter,
-                        caused_by: Some(ThisWayCause::Exiled),
+                        caused_by,
                         destination: None,
                     }),
                 ..
@@ -18565,6 +18595,9 @@ fn exile_any_number_cost_reduction_capacity(
             else {
                 return None;
             };
+            if caused_by.is_some_and(|cause| cause != paid_by) {
+                return None;
+            }
             if !matches!(definition.affected, Some(TargetFilter::SelfRef)) {
                 return None;
             }
@@ -24796,7 +24829,7 @@ pub(super) fn max_x_value_excluding(
     // CR 601.2f: An optional exile-this-way reduction expands the largest
     // affordable X even though the card selection happens later in the cast.
     let exile_reduction_capacity = object_id
-        .map(|spell_id| exile_any_number_cost_reduction_capacity(state, player, spell_id))
+        .map(|spell_id| chosen_set_cost_reduction_capacity(state, player, spell_id))
         .unwrap_or(0);
     let available = pool + permanent_capacity + delve_capacity + exile_reduction_capacity;
     let formula_max = available.saturating_sub(fixed_portion) / x_count;

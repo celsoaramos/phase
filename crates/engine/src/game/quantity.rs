@@ -2868,6 +2868,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
@@ -3313,6 +3314,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
@@ -3688,6 +3690,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::PlayerChosenNumber { .. }
         // CR 508.1: declaration-time attacker snapshots.
         | QuantityRef::AttackedThisTurn { .. }
@@ -4024,6 +4027,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
@@ -8503,6 +8507,18 @@ fn resolve_ref(
             .and_then(|a| a.context.boon_captured_noted_number)
             .or_else(|| player.as_ref().and_then(|p| p.noted_number))
             .unwrap_or(0),
+        QuantityRef::NotedCreatureTypes => ability
+            .into_iter()
+            .flat_map(|ability| &ability.targets)
+            .find_map(|target| match target {
+                TargetRef::Object(id) => state.objects.get(id),
+                TargetRef::Player(_) => None,
+            })
+            .map_or(0, |object| {
+                usize_to_i32_saturating(
+                    crate::game::effects::choose::noted_creature_types(object).count(),
+                )
+            }),
         // CR 101.4 + CR 608.2d: the number a PLAYER secretly chose this
         // resolution, read off `Player::chosen_attributes`. `AllPlayers { Max }`
         // / `{ Min }` fold to "the highest/lowest number" over the players who

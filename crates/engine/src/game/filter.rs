@@ -4214,6 +4214,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::ChosenNumber
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::DescendedThisTurn
         | QuantityRef::CardsCycled { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
@@ -14022,6 +14023,29 @@ fn filter_count_scope_actor_matches(
     }
 }
 
+/// CR 601.2i + CR 400.7d: who cast `object` this turn — the spell itself, or the permanent it
+/// became, which keeps the zone it was cast from while the spell's record stays in this turn's
+/// journal.
+pub(crate) fn caster_this_turn(state: &GameState, object: &GameObject) -> Option<PlayerId> {
+    if let Some(occurrence) = object.cast_occurrence {
+        return crate::game::ledger::cast_occurrence_is_current(state, occurrence, object.id)
+            .then_some(occurrence.caster);
+    }
+    (object.zone == Zone::Battlefield && object.cast_from_zone.is_some())
+        .then(|| {
+            state
+                .spells_cast_this_turn_by_player
+                .iter()
+                .find(|(_, records)| {
+                    records
+                        .iter()
+                        .any(|record| record.spell_object_id == Some(object.id))
+                })
+                .map(|(player, _)| *player)
+        })
+        .flatten()
+}
+
 /// CR 109.5: does `owner` stand in the relation `controller` names to the filter's
 /// source? The single authority for `FilterProp::Owned` on live objects and zone-change records.
 pub(crate) fn owned_axis_admits(
@@ -14232,10 +14256,8 @@ fn matches_filter_prop(
         // CR 601.2i + CR 707.10: cast provenance, not current control or origin
         // zone, identifies a cast; copies have no occurrence. The current-turn
         // journal lookup also rejects coordinates left over from earlier turns.
-        FilterProp::CastThisTurn { caster } => obj.cast_occurrence.is_some_and(|occurrence| {
-            owned_axis_admits(state, source, caster, occurrence.caster)
-                && crate::game::ledger::cast_occurrence_is_current(state, occurrence, object_id)
-        }),
+        FilterProp::CastThisTurn { caster } => caster_this_turn(state, obj)
+            .is_some_and(|player| owned_axis_admits(state, source, caster, player)),
         // CR 601.2i + CR 707.10: the position was fixed when the spell became cast, so a
         // later cast does not move it; an uncast copy has no occurrence.
         FilterProp::NthSpellCastThisTurn { n } => obj.cast_occurrence.is_some_and(|occurrence| {

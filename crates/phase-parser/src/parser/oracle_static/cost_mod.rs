@@ -205,6 +205,99 @@ pub(crate) fn parse_exhaust_as_unactivated(text: &str, lower: &str) -> Option<St
     Some(def)
 }
 
+/// "Commander creatures you own have "This creature enters with an additional +1/+1 counter on
+/// it" and "Other creatures you control enter with an additional +1/+1 counter on them.""
+/// (Master Chef) — CR 614.12: an ability a creature would have on the battlefield counts as it
+/// enters, so the first grant is this source's own word on how those creatures enter.
+pub(crate) fn parse_granted_entry_counter(
+    text: &str,
+    lower: &str,
+) -> Option<Vec<StaticDefinition>> {
+    let (rest, (subject, counter_type)) = (
+        terminated(
+            take_until::<_, _, OracleError<'_>>(" have \""),
+            tag(" have \""),
+        ),
+        nom::sequence::delimited(
+            (
+                alt((tag("this creature"), tag("~"))),
+                tag(" enters with an additional "),
+            ),
+            nom_primitives::parse_counter_type_typed,
+            tag(" counter on it\" and "),
+        ),
+    )
+        .parse(lower)
+        .ok()?;
+    let (affected, unread) = parse_type_phrase_folding(subject);
+    if !unread.trim().is_empty() {
+        return None;
+    }
+    let other = parse_static_line_multi(&format!(
+        "{} have {}",
+        &text[..subject.len()],
+        &text[text.len() - rest.len()..]
+    ));
+    if other.is_empty() {
+        return None;
+    }
+    let mut defs = vec![
+        StaticDefinition::new(StaticMode::EntersWithAdditionalCounters {
+            counter_type,
+            count: 1,
+        })
+        .affected(affected)
+        .description(text.to_string()),
+    ];
+    defs.extend(other);
+    Some(defs)
+}
+
+/// "Rather than pay the mana cost for a spell, its controller may discard a card that shares a
+/// color with that spell." (Dream Halls) — CR 118.9: an alternative cost for every player's
+/// spells. The cost is the spell's, so "that spell" is the cost's own source.
+pub(crate) fn parse_discard_for_any_spell(text: &str, lower: &str) -> Option<StaticDefinition> {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("rather than pay the mana cost for a spell, its controller may discard a card that shares a color with that spell"),
+        opt(nom::character::complete::char('.')),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let fuel = TargetFilter::Typed(TypedFilter::card().properties(vec![
+        FilterProp::Another,
+        FilterProp::SharesQuality {
+            quality: SharedQuality::Color,
+            reference: Some(Box::new(TargetFilter::SelfRef)),
+            relation: Default::default(),
+        },
+    ]));
+    Some(
+        StaticDefinition::new(StaticMode::CastWithAlternativeCost {
+            cost: AbilityCost::Discard {
+                count: QuantityExpr::Fixed { value: 1 },
+                filter: Some(fuel),
+                selection: Default::default(),
+                self_scope: Default::default(),
+            },
+            timing_permission: None,
+            frequency: CastFrequency::Unlimited,
+        })
+        // CR 118.9: wherever the spell is cast from; a zone other than a hand is named.
+        .affected(TargetFilter::Or {
+            filters: std::iter::once(TypedFilter::card())
+                .chain(
+                    [Zone::Command, Zone::Graveyard, Zone::Exile, Zone::Library].map(|zone| {
+                        TypedFilter::card().properties(vec![FilterProp::InZone { zone }])
+                    }),
+                )
+                .map(TargetFilter::Typed)
+                .collect(),
+        })
+        .description(text.to_string())
+        .active_zones(vec![Zone::Battlefield]),
+    )
+}
+
 /// "Planeswalkers you control of the chosen type have hexproof." (Deification) — CR 205.3j:
 /// the type chosen as the source entered is part of who has it.
 pub(crate) fn parse_chosen_planeswalkers_have(text: &str, lower: &str) -> Option<StaticDefinition> {

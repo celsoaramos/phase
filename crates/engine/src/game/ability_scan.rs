@@ -3385,6 +3385,7 @@ fn scan_choice_type(choice: &ChoiceType, mode: ScanMode) -> Axes<'_> {
         | ChoiceType::NonbasicLandType
         | ChoiceType::PlaneswalkerType
         | ChoiceType::RevealedNonlandCardName
+        | ChoiceType::UnnotedCreatureType { .. }
         | ChoiceType::CardPredicate { options: _ }
         | ChoiceType::CardPredicateGuess { options: _ }
         | ChoiceType::Player {
@@ -4348,6 +4349,8 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc
         }
         QuantityRef::ChosenNumber | QuantityRef::NotedNumber => Axes::NONE,
+        // CR 607.2d: read off the object targeted by the same ability.
+        QuantityRef::NotedCreatureTypes => Axes::NONE,
         // CR 101.4 + CR 608.2d: the number a player chose this resolution. Like
         // its object-axis sibling `ChosenNumber` this is a bounded one-shot
         // answer, not an accumulating projected resource — a re-choose REPLACES

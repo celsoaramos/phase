@@ -3,9 +3,9 @@ use rand::Rng;
 
 use crate::game::players;
 use crate::types::ability::{
-    ChoiceType, ChoiceValue, ChosenAttribute, ChosenSubtypeKind, ControllerRef, Effect,
-    EffectError, EffectKind, PlayerChoiceDistinctness, ResolvedAbility, SeatDirection, TargetRef,
-    TargetSelectionMode,
+    ChoiceType, ChoiceValue, ChosenAttribute, ChosenSubtypeKind, ControllerRef, CreatureTypeSource,
+    Effect, EffectError, EffectKind, PlayerChoiceDistinctness, ResolvedAbility, SeatDirection,
+    TargetRef, TargetSelectionMode,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
@@ -160,6 +160,9 @@ pub fn resolve(
             options: options.clone(),
             distinctness: crate::types::ability::NameDistinctness::Repeatable,
             characteristic: None,
+        },
+        ChoiceType::UnnotedCreatureType { .. } if !options.is_empty() => ChoiceType::CreatureType {
+            options: options.clone(),
         },
         other => other,
     };
@@ -1279,6 +1282,19 @@ pub(crate) fn compute_options(
                 types
             }
         }
+        // CR 205.3m + CR 607.2d: the types not yet noted for the source.
+        ChoiceType::UnnotedCreatureType { among } => {
+            let mut types = match among {
+                CreatureTypeSource::All => state.all_creature_types.clone(),
+                CreatureTypeSource::TriggeringObject => triggering_creature_types(state),
+            };
+            if let Some(source) = state.objects.get(&source_id) {
+                types.retain(|name| !noted_creature_types(source).any(|noted| noted == name));
+            }
+            types.sort();
+            types.dedup();
+            types
+        }
         // CR 105.1 + CR 105.4: A color choice is one of white, blue, black, red, or green.
         ChoiceType::Color { excluded } => ManaColor::ALL
             .iter()
@@ -1501,6 +1517,36 @@ pub(crate) fn compute_options(
             options.iter().map(|k| k.as_str().into_owned()).collect()
         }
     }
+}
+
+/// CR 607.2d: the creature types noted for `object`, in the order they were noted.
+pub(crate) fn noted_creature_types(
+    object: &crate::game::game_object::GameObject,
+) -> impl Iterator<Item = &String> {
+    object
+        .chosen_attributes
+        .iter()
+        .filter_map(|kept| match kept {
+            ChosenAttribute::CreatureType(name) => Some(name),
+            _ => None,
+        })
+}
+
+/// CR 205.3m + CR 608.2h: the creature types of the spell whose casting fired the
+/// resolving trigger, as it is or last was on the stack.
+fn triggering_creature_types(state: &GameState) -> Vec<String> {
+    use crate::game::targeting::{triggering_spell, TriggeringSpell};
+    let spell = match triggering_spell(state) {
+        Some(TriggeringSpell::OnStack(entry)) => state.objects.get(&entry.id),
+        Some(TriggeringSpell::Departed(record)) => Some(&*record.object),
+        Some(TriggeringSpell::Gone) | None => None,
+    };
+    spell
+        .into_iter()
+        .flat_map(|spell| &spell.card_types.subtypes)
+        .filter(|name| crate::types::text_grammar::is_creature_subtype(name))
+        .cloned()
+        .collect()
 }
 
 fn to_strings(strs: &[&str]) -> Vec<String> {

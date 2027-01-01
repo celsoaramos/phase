@@ -14453,6 +14453,7 @@ fn choice_type_reads_filter_population(
         | ChoiceType::NonbasicLandType
         | ChoiceType::PlaneswalkerType
         | ChoiceType::RevealedNonlandCardName
+        | ChoiceType::UnnotedCreatureType { .. }
         | ChoiceType::CardPredicate { .. }
         | ChoiceType::CardPredicateGuess { .. }
         | ChoiceType::Player { .. }
@@ -31650,8 +31651,18 @@ fn resolve_ability_chain_with_root_result(
                     // leaks ACROSS resolutions; this clear handles the boundary
                     // BETWEEN iterations of the same loop, so an iteration whose body
                     // doesn't reach the flip can't satisfy the gate on a prior
-                    // iteration's stale result.
-                    state.resolution_coin_flip = None;
+                    // iteration's stale result. A process repeated by its own
+                    // directive keeps the record: no gate of the loop reads the
+                    // flip, and "each flip" counts those of every pass ("Double
+                    // the life stakes with each flip", Game of Chaos).
+                    if !matches!(
+                        *condition,
+                        AbilityCondition::EffectOutcome {
+                            signal: EffectOutcomeSignal::RepeatDirectiveReached,
+                        }
+                    ) {
+                        state.resolution_coin_flip = None;
+                    }
                     // CR 705.2 + CR 608.2c: the same boundary for "each player
                     // whose coin comes up tails" — a player's flip of a prior
                     // round is not a flip of this one (Mana Clash).
@@ -32445,12 +32456,12 @@ pub(crate) fn count_top_level_resolution(state: &mut GameState, ability: &Resolv
     // (A resumed continuation or a repeated iteration re-enters at depth > 0
     // and intentionally preserves the flip it just produced; the per-iteration
     // clear inside the `WhileCondition` branch handles the intra-loop boundary.)
-    // NOTE: `run_flip_branch` resolves a flip's win/lose sub-effect at depth 0,
-    // so this clear also fires there — harmless because a `CoinFlipOutcome`
-    // gate is only ever produced for the BARE-flip "repeat this process"
-    // pattern (`strip_coin_flip_conditional` requires the body to be the
-    // repeat directive), and a bare flip has no win/lose branch to re-enter.
-    state.resolution_coin_flip = None;
+    // NOTE: `run_flip_branch` resolves a flip's win/lose sub-effect at depth 0.
+    // That branch is a part of the flipping instruction, so it keeps the record
+    // ("Double the life stakes with each flip", Game of Chaos).
+    if ability.context.coin_branch_slot_base.is_none() {
+        state.resolution_coin_flip = None;
+    }
 }
 
 /// CR 608.2c: Loop-continuation predicate for `RepeatContinuation::WhileCondition`.
@@ -39993,6 +40004,7 @@ pub(crate) fn resolved_unless_cost(
                 None,
             )
         }
+        AbilityCost::Waterbend { cost } => (waterbend_as_choices(cost), None),
         other => (other.clone(), None),
     };
     // CR 118.12 + CR 202.1: "unless you pay its mana cost" — materialize
@@ -40009,6 +40021,44 @@ pub(crate) fn resolved_unless_cost(
         &expanded,
     );
     (expanded, repeat)
+}
+
+/// CR 701.67a: "Waterbend [cost]" asked while an effect resolves, as the ways of paying it:
+/// each generic mana is paid, or an untapped artifact or creature is tapped instead.
+fn waterbend_as_choices(cost: &ManaCost) -> AbilityCost {
+    let ManaCost::Cost { shards, generic } = cost else {
+        return AbilityCost::Mana { cost: cost.clone() };
+    };
+    let helpers = TargetFilter::Or {
+        filters: [
+            TypedFilter::new(crate::types::ability::TypeFilter::Artifact),
+            TypedFilter::creature(),
+        ]
+        .map(|filter| TargetFilter::Typed(filter.controller(ControllerRef::You)))
+        .to_vec(),
+    };
+    let costs = (0..=*generic)
+        .map(|tapped| {
+            let mana = ManaCost::Cost {
+                shards: shards.clone(),
+                generic: generic - tapped,
+            };
+            let taps = (tapped > 0).then(|| AbilityCost::TapCreatures {
+                requirement: crate::types::ability::TapCreaturesRequirement::count(tapped),
+                filter: helpers.clone(),
+            });
+            let mana = (mana != ManaCost::zero() || tapped == 0)
+                .then_some(AbilityCost::Mana { cost: mana });
+            match (mana, taps) {
+                (Some(mana), Some(taps)) => AbilityCost::Composite {
+                    costs: vec![mana, taps],
+                },
+                (Some(one), None) | (None, Some(one)) => one,
+                (None, None) => unreachable!("one of the two is always owed"),
+            }
+        })
+        .collect();
+    AbilityCost::OneOf { costs }
 }
 
 /// The prompt an unless-cost puts to `payer`, with `remaining_payers` next in line.

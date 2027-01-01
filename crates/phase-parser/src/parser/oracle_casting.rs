@@ -249,6 +249,15 @@ pub fn parse_additional_cost_line(lower: &str, raw: &str) -> Option<AdditionalCo
     // "you may [cost]" → Optional wrapping
     if let Ok((opt_lower, _)) = tag::<_, _, OracleError<'_>>("you may ").parse(body_lower) {
         let opt_raw = &body_raw[body_raw.len() - opt_lower.len()..];
+        // CR 107.1c + CR 601.2b: "you may tap any number of untapped creatures you control"
+        // (Explosive Singularity).
+        if let Some(cost) = super::oracle_cost::parse_tap_any_number_spell_cost(opt_lower) {
+            return Some(AdditionalCost::Optional {
+                cost,
+                printed_additional_cost_ordinal: None,
+                repeatability: crate::types::ability::AdditionalCostRepeatability::Once,
+            });
+        }
         // CR 601.2b + CR 601.2f: "you may pay {M} any number of times" is one
         // optional additional cost the caster may pay repeatedly; each payment
         // is counted (Taste of Paradise: "… for each additional {1}{G} you
@@ -1952,8 +1961,8 @@ Trample";
     /// CR 107.1c + CR 601.2h: the mandatory "tap any number of untapped
     /// creatures you control" cost (Burn at the Stake) is a free selection —
     /// the aggregate requirement every subset meets — over the controller's
-    /// creatures. The optional "you may" form (Explosive Singularity) keeps
-    /// its own reading.
+    /// creatures. The "you may" form (Explosive Singularity) is the same cost,
+    /// optional.
     #[test]
     fn parse_additional_cost_tap_any_number_of_creatures() {
         let raw = "As an additional cost to cast this spell, tap any number of untapped creatures you control.";
@@ -1973,13 +1982,12 @@ Trample";
         assert!(filter.type_filters.contains(&TypeFilter::Creature));
 
         let optional = "As an additional cost to cast this spell, you may tap any number of untapped creatures you control.";
-        assert!(!matches!(
+        assert!(matches!(
             parse_additional_cost_line(&optional.to_lowercase(), optional),
-            Some(AdditionalCost::Required(AbilityCost::TapCreatures { .. }))
-                | Some(AdditionalCost::Optional {
-                    cost: AbilityCost::TapCreatures { .. },
-                    ..
-                })
+            Some(AdditionalCost::Optional {
+                cost: AbilityCost::TapCreatures { .. },
+                ..
+            })
         ));
     }
 

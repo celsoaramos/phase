@@ -2698,6 +2698,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::TurnsTaken => "turns taken".into(),
         QuantityRef::ChosenNumber => "chosen number".into(),
         QuantityRef::NotedNumber => "noted number".into(),
+        QuantityRef::NotedCreatureTypes => "creature types noted for the target".into(),
         QuantityRef::PlayerChosenNumber { player } => {
             format!("secretly chosen number ({})", fmt_player_scope(player))
         }
@@ -3336,6 +3337,7 @@ fn fmt_choice_type(ct: &ChoiceType) -> String {
         ChoiceType::NonbasicLandType => "nonbasic land type",
         ChoiceType::PlaneswalkerType => "planeswalker type",
         ChoiceType::RevealedNonlandCardName => "name of a nonland card revealed this way",
+        ChoiceType::UnnotedCreatureType { .. } => "creature type not yet noted",
         ChoiceType::DieResult => "result",
         ChoiceType::CardPredicate { .. } => "card predicate",
         ChoiceType::CardPredicateGuess { .. } => "card predicate guess",
@@ -13661,6 +13663,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::ZoneChangeAggregateThisTurn { .. }
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::NotedNumber
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::ChosenNumber
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
@@ -14381,6 +14384,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         // Digital-only Alchemy (no CR entry): resolved live in
         // `quantity::resolve_ref` over `Player::noted_number`.
         QuantityRef::NotedNumber => ("NotedNumber", Handled),
+        QuantityRef::NotedCreatureTypes => ("NotedCreatureTypes", Handled),
         // CR 101.4 + CR 608.2d: resolved live in `quantity::resolve_quantity`
         // over `Player::chosen_attributes` (per-candidate and aggregate scopes).
         QuantityRef::PlayerChosenNumber { .. } => ("PlayerChosenNumber", Handled),

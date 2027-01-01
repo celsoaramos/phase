@@ -3261,6 +3261,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::DescendedThisTurn
         | QuantityRef::CardsCycled { .. }
@@ -7607,7 +7608,19 @@ fn trailing_x_definition(node: Option<&AbilityDefinition>) -> Option<QuantityExp
     let lower = description.trim().trim_end_matches('.').to_lowercase();
     let (_, qty) = all_consuming(preceded(
         tag::<_, _, OracleError<'_>>("x is "),
-        super::oracle_nom::quantity::parse_quantity_ref_complete,
+        alt((
+            // CR 107.3c + CR 109.5: the activator names which opponent's hand sets the price of
+            // the same card (Bargaining Table), so the smallest is the one they name.
+            value(
+                QuantityRef::HandSize {
+                    player: crate::types::ability::PlayerScope::Opponent {
+                        aggregate: crate::types::ability::AggregateFunction::Min,
+                    },
+                },
+                tag("the number of cards in an opponent's hand"),
+            ),
+            super::oracle_nom::quantity::parse_quantity_ref_complete,
+        )),
     ))
     .parse(lower.as_str())
     .ok()?;

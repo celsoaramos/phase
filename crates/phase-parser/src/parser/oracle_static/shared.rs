@@ -2994,6 +2994,9 @@ fn parse_source_exiled_object_nom(input: &str) -> OracleResult<'_, ()> {
         alt((
             tag::<_, _, OracleError<'_>>("a card exiled with ~"),
             tag("a card exiled with it"),
+            // CR 702.167c: the cards its craft exiled (Wretched Bonemass).
+            tag("an exiled card used to craft ~"),
+            tag("an exiled card used to craft it"),
         )),
     )
     .parse(input)
@@ -4372,8 +4375,12 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
         return defs;
     }
     let lower = stripped.to_lowercase();
+    if let Some(defs) = super::cost_mod::parse_granted_entry_counter(&stripped, &lower) {
+        return defs;
+    }
     if let Some(def) = super::cost_mod::parse_keeps_last_loyalty(&stripped, &lower)
         .or_else(|| super::cost_mod::parse_chosen_planeswalkers_have(&stripped, &lower))
+        .or_else(|| super::cost_mod::parse_discard_for_any_spell(&stripped, &lower))
     {
         return vec![def];
     }

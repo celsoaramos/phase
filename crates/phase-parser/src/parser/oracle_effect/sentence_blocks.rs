@@ -63,6 +63,11 @@ use crate::types::ability::{
     SharedQuality, SubAbilityLink, TargetChoiceTiming, TargetFilter, ThisWayCause, TypeFilter,
     TypedFilter, UnlessPayModifier, ZoneChoiceCandidateSource, ZoneOwner, ZoneRef,
 };
+use crate::types::ability::{
+    CardTypeSetSource, ChoiceType, ChosenGroupId, CoinFlipRun, CreatureTypeSource,
+    DistributedZoneChoice, ObjectProperty, PerPlayerScope, PropertyAggregate, PtStat, PtValueScope,
+    TurnOrderAnchor, ZoneChoiceChooser,
+};
 use crate::types::game_state_kinds::NextSpellModifier;
 use crate::types::identifiers::TrackedSetId;
 use crate::types::keywords::Keyword;
@@ -110,6 +115,12 @@ pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefiniti
         .or_else(|| play_several_of_those(text, &lower, kind))
         .or_else(|| milled_card_by_waterbending(text, &lower, kind))
         .or_else(|| hands_exiled_for_energy(&lower, kind))
+        .or_else(|| unless_you_waterbend(text, &lower, kind))
+        .or_else(|| target_players_may_each_search(&lower, kind))
+        .or_else(|| one_spared_by_each(&lower, kind))
+        .or_else(|| doubling_coin_stakes(&lower, kind))
+        .or_else(|| note_a_creature_type(&lower, kind))
+        .or_else(|| draw_for_each_noted_type(text, &lower, kind))
     {
         return Some(block);
     }
@@ -2645,4 +2656,345 @@ fn hands_exiled_for_energy(lower: &str, kind: AbilityKind) -> Option<AbilityDefi
         draw.sub_ability = Some(Box::new(play));
     }
     Some(under_a_head(kind, exile))
+}
+
+// ---------------------------------------------------------------------------
+// Unless you waterbend
+// ---------------------------------------------------------------------------
+
+/// "Discard a card unless you waterbend {2}." (Waterbending Lesson) — CR 118.12a +
+/// CR 701.67a: the payment is mana that artifacts and creatures may help with.
+fn unless_you_waterbend(text: &str, lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        opt(tag("then ")),
+        take_until(" unless you waterbend {"),
+        delimited(
+            tag(" unless you waterbend {"),
+            nom_primitives::parse_number,
+            char('}'),
+        ),
+    ))
+    .parse(lower);
+    let (_, (then, instruction, amount)) = parsed.ok()?;
+    let start = then.map_or(0, str::len);
+    let mut taxed = parse_effect_chain(&text[start..start + instruction.len()], kind);
+    if taxed.sub_ability.is_some() || taxed.unless_pay.is_some() {
+        return None;
+    }
+    taxed.unless_pay = Some(UnlessPayModifier {
+        cost: AbilityCost::Waterbend {
+            cost: ManaCost::generic(amount),
+        },
+        payer: TargetFilter::Controller,
+    });
+    Some(under_a_head(kind, taxed))
+}
+
+// ---------------------------------------------------------------------------
+// Any number of target players searching
+// ---------------------------------------------------------------------------
+
+/// "Any number of target players may each search their library for a basic land card, put it
+/// onto the battlefield under their control, then shuffle." (Turtle Tracks) — CR 115.1d +
+/// CR 701.23a: every chosen player's own choice and own search.
+fn target_players_may_each_search(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("any number of target players may each search their library for "),
+        is_not(",."),
+        clause_joint,
+        tag("put it onto the battlefield under their control"),
+        alt((tag(", then "), tag(". then "), tag(". "))),
+        tag("shuffle"),
+    ))
+    .parse(lower);
+    let (_, (_, sought, ..)) = parsed.ok()?;
+    let group = ChosenGroupId::declared_player(0);
+    let mut search = parse_effect_chain(
+        &format!(
+            "each player may search their library for {sought}, put it onto the battlefield, then shuffle"
+        ),
+        kind,
+    );
+    if search.player_scope != Some(PlayerFilter::All) {
+        return None;
+    }
+    search.player_scope = Some(PlayerFilter::DeclaredPlayers { group });
+    search.sub_link = SubAbilityLink::SequentialSibling;
+    let mut chosen = step(
+        kind,
+        Effect::TargetOnly {
+            target: TargetFilter::Player,
+        },
+        Some(search),
+    );
+    chosen.declares_chosen_group = Some(group);
+    chosen.multi_target = Some(MultiTargetSpec {
+        min: QuantityExpr::Fixed { value: 0 },
+        max: None,
+    });
+    Some(under_a_head(kind, chosen))
+}
+
+// ---------------------------------------------------------------------------
+// One creature spared by each player
+// ---------------------------------------------------------------------------
+
+/// "Choose a creature you control, then each opponent chooses a creature they control with
+/// equal or lesser power. If you chose a creature this way, exile each creature not chosen by
+/// any player this way." (Sculpted Sunburst) — CR 608.2d: nobody's creature is a target, and
+/// each opponent's choice is measured against yours.
+fn one_spared_by_each(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("choose a creature you control"),
+        alt((tag(", then "), tag(". then "), tag(". "))),
+        tag("each opponent chooses a creature they control with equal or lesser power. "),
+        tag("if you chose a creature this way, exile each creature not chosen by any player this way"),
+    ))
+    .parse(lower);
+    parsed.ok()?;
+    let chosen = || FilterProp::InTrackedSet {
+        id: TrackedSetId(0),
+    };
+    let yours = || TypedFilter::creature().controller(ControllerRef::You);
+    let mut exile = parse_effect_chain("exile all creatures", kind);
+    let Effect::ChangeZoneAll {
+        target: TargetFilter::Typed(population),
+        ..
+    } = &mut *exile.effect
+    else {
+        return None;
+    };
+    population.properties.push(FilterProp::Not {
+        prop: Box::new(chosen()),
+    });
+    exile.condition = Some(AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::FilteredTrackedSetSize {
+                filter: Box::new(TargetFilter::Typed(yours())),
+                caused_by: None,
+                destination: None,
+            },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    });
+    exile.sub_link = SubAbilityLink::SequentialSibling;
+    // Yours is chosen first, so it is the strongest of the chosen ones from then on.
+    let weaker = TypedFilter::creature().properties(vec![FilterProp::PtComparison {
+        stat: PtStat::Power,
+        scope: PtValueScope::Current,
+        comparator: Comparator::LE,
+        value: QuantityExpr::Ref {
+            qty: QuantityRef::PropertyAggregate(
+                PropertyAggregate::new(
+                    AggregateFunction::Max,
+                    ObjectProperty::Power,
+                    CardTypeSetSource::Objects {
+                        filter: TargetFilter::Typed(
+                            TypedFilter::creature().properties(vec![chosen()]),
+                        ),
+                    },
+                )
+                .ok()?,
+            ),
+        },
+    }]);
+    let each = PerPlayerScope::AllPlayers;
+    let mut spared = step(
+        kind,
+        Effect::ChooseFromZone {
+            count: 1,
+            zone: Zone::Battlefield,
+            additional_zones: Vec::new(),
+            zone_owner: ZoneOwner::Each(each),
+            filter: Some(TargetFilter::Or {
+                filters: vec![TargetFilter::Typed(yours()), TargetFilter::Typed(weaker)],
+            }),
+            chooser: ZoneChoiceChooser::Each(DistributedZoneChoice::Scope(each)),
+            candidate_source: ZoneChoiceCandidateSource::Direct,
+            reciprocal_role: None,
+            gather_role: None,
+            up_to: false,
+            selection: Default::default(),
+            constraint: None,
+        },
+        Some(exile),
+    );
+    spared.starting_with = Some(TurnOrderAnchor::Player(ControllerRef::You));
+    Some(under_a_head(kind, spared))
+}
+
+// ---------------------------------------------------------------------------
+// Coins flipped for doubling life stakes
+// ---------------------------------------------------------------------------
+
+/// "Flip a coin. If you win the flip, you gain 1 life and target opponent loses 1 life, and
+/// you decide whether to flip again. If you lose the flip, you lose 1 life and that opponent
+/// gains 1 life, and that player decides whether to flip again. Double the life stakes with
+/// each flip." (Game of Chaos) — CR 705.2 + CR 608.2c: one process, repeated while the player
+/// each result names keeps asking for it. The stake is the printed amount doubled once for
+/// each flip after the first.
+fn doubling_coin_stakes(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let joint = || alt((tag(", and "), tag(" and "), tag(". "), tag(", ")));
+    let life = || delimited(char(' '), nom_primitives::parse_number, tag(" life"));
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("flip a coin. if you win the flip, you gain"),
+        life(),
+        joint(),
+        preceded(tag("target opponent loses"), life()),
+        joint(),
+        tag("you decide whether to flip again. if you lose the flip, you lose"),
+        life(),
+        joint(),
+        preceded(tag("that opponent gains"), life()),
+        joint(),
+        tag("that player decides whether to flip again. double the life stakes with each flip"),
+    ))
+    .parse(lower);
+    let (_, (_, stake, _, lost, _, _, own_loss, _, gained, ..)) = parsed.ok()?;
+    if [lost, own_loss, gained] != [stake; 3] {
+        return None;
+    }
+    let stake = || QuantityExpr::Multiply {
+        factor: i32::try_from(stake).unwrap_or(i32::MAX),
+        inner: Box::new(QuantityExpr::Power {
+            base: 2,
+            exponent: Box::new(QuantityExpr::Offset {
+                inner: Box::new(QuantityExpr::Ref {
+                    qty: QuantityRef::CoinFlips { result: None },
+                }),
+                offset: -1,
+            }),
+        }),
+    };
+    let gains = |player, next| {
+        step(
+            kind,
+            Effect::GainLife {
+                amount: stake(),
+                player,
+            },
+            next,
+        )
+    };
+    let loses = |player, next| {
+        step(
+            kind,
+            Effect::LoseLife {
+                amount: stake(),
+                target: Some(player),
+            },
+            next,
+        )
+    };
+    // CR 608.2d: the one who won the flip is the one asked.
+    let again = |asked| {
+        let mut again = step(
+            kind,
+            Effect::RuntimeHandled {
+                handler: RuntimeHandler::RepeatProcess,
+            },
+            None,
+        );
+        again.optional = true;
+        again.optional_player = asked;
+        again.description = Some("Flip again".to_string());
+        Some(again)
+    };
+    let (you, opponent) = (TargetFilter::Controller, TargetFilter::ParentTarget);
+    let group = ChosenGroupId::declared_player(0);
+    let asked = TargetFilter::DeclaredPlayer { group };
+    let won = gains(you.clone(), Some(loses(opponent.clone(), again(None))));
+    let lost = loses(you, Some(gains(opponent, again(Some(asked)))));
+    let flip = step(
+        kind,
+        Effect::FlipCoins {
+            flips: CoinFlipRun::Exactly {
+                count: QuantityExpr::Fixed { value: 1 },
+            },
+            win_effect: Some(Box::new(won)),
+            lose_effect: Some(Box::new(lost)),
+            flipper: TargetFilter::Controller,
+        },
+        None,
+    );
+    let mut game = parse_effect_chain("choose target opponent", kind);
+    if !matches!(*game.effect, Effect::TargetOnly { .. }) || game.sub_ability.is_some() {
+        return None;
+    }
+    game.declares_chosen_group = Some(group);
+    game.sub_ability = Some(Box::new(flip));
+    let mut process = under_a_head(kind, game);
+    process.repeat_until = Some(RepeatContinuation::WhileCondition {
+        condition: Box::new(AbilityCondition::EffectOutcome {
+            signal: EffectOutcomeSignal::RepeatDirectiveReached,
+        }),
+        max_iterations: None,
+    });
+    Some(process)
+}
+
+// ---------------------------------------------------------------------------
+// Creature types noted for an object
+// ---------------------------------------------------------------------------
+
+/// "Note one of its creature types that hasn't been noted for ~'s Journal." (the token of
+/// Volo, Itinerant Scholar) — CR 607.2d: a choice kept by the noting object itself.
+fn note_a_creature_type(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming(delimited(
+        tag("note "),
+        alt((
+            value(
+                CreatureTypeSource::TriggeringObject,
+                tag("one of its creature types"),
+            ),
+            value(CreatureTypeSource::All, tag("a creature type")),
+        )),
+        (
+            tag(" that hasn't been noted for "),
+            alt((recognize((tag("~'s "), is_not(" ,."))), tag("~"))),
+        ),
+    ))
+    .parse(lower);
+    let (_, among) = parsed.ok()?;
+    Some(step(
+        kind,
+        Effect::Choose {
+            choice_type: ChoiceType::UnnotedCreatureType { among },
+            persist: true,
+            selection: Default::default(),
+            chooser: ControllerRef::You,
+        },
+        None,
+    ))
+}
+
+/// "Draw a card for each creature type noted for target permanent you control named Volo's
+/// Journal." (Volo, Itinerant Scholar) — the notes are the target's.
+fn draw_for_each_noted_type(
+    text: &str,
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("draw a card for each creature type noted for "),
+        recognize((tag("target "), is_not(",."))),
+    ))
+    .parse(lower);
+    let (_, (head, noted)) = parsed.ok()?;
+    let (target, rest) = parse_target(&text[head.len()..head.len() + noted.len()]);
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let draw = step(
+        kind,
+        Effect::Draw {
+            count: QuantityExpr::Ref {
+                qty: QuantityRef::NotedCreatureTypes,
+            },
+            target: TargetFilter::Controller,
+        },
+        None,
+    );
+    Some(step(kind, Effect::TargetOnly { target }, Some(draw)))
 }

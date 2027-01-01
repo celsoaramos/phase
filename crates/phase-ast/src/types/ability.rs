@@ -1578,6 +1578,15 @@ pub enum PlayerChoiceDistinctness {
     DistinctFromPriorChoices,
 }
 
+/// Where the creature types a choice offers come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CreatureTypeSource {
+    /// Every creature type.
+    All,
+    /// "one of its creature types": those of the object that fired the trigger.
+    TriggeringObject,
+}
+
 /// What kind of named choice the player must make at resolution time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChoiceType {
@@ -1670,6 +1679,12 @@ pub enum ChoiceType {
     /// (Alhammarret, High Arbiter) — the names among the hands this resolution revealed; the
     /// prompt publishes them as a closed `CardName` domain.
     RevealedNonlandCardName,
+    /// CR 205.3m + CR 607.2d: "note a creature type that hasn't been noted for this
+    /// [object]" — the creature types of `among`, less the ones already noted for the
+    /// source. The notes are the source's own kept creature types, in the order made.
+    UnnotedCreatureType {
+        among: CreatureTypeSource,
+    },
     /// Choose a card predicate for resolution-scoped comparisons such as
     /// "card of the chosen kind". Unlike `Color`, this is not a persisted
     /// source choice; it classifies the card currently being revealed/checked.
@@ -2192,6 +2207,16 @@ impl Serialize for ChoiceType {
             Self::RevealedNonlandCardName => {
                 serializer.serialize_unit_variant("ChoiceType", 19, "RevealedNonlandCardName")
             }
+            Self::UnnotedCreatureType { among } => {
+                let mut variant = serializer.serialize_struct_variant(
+                    "ChoiceType",
+                    20,
+                    "UnnotedCreatureType",
+                    1,
+                )?;
+                variant.serialize_field("among", among)?;
+                variant.end()
+            }
             Self::CardPredicate { options } => {
                 let mut variant =
                     serializer.serialize_struct_variant("ChoiceType", 15, "CardPredicate", 1)?;
@@ -2319,6 +2344,9 @@ impl<'de> Deserialize<'de> for ChoiceType {
                 #[serde(default)]
                 options: Vec<String>,
             },
+            UnnotedCreatureType {
+                among: CreatureTypeSource,
+            },
             Color {
                 #[serde(default)]
                 excluded: Vec<ManaColor>,
@@ -2429,6 +2457,9 @@ impl<'de> Deserialize<'de> for ChoiceType {
             },
             ChoiceTypeRepr::Data(data) => match data {
                 ChoiceTypeData::CreatureType { options } => Ok(Self::CreatureType { options }),
+                ChoiceTypeData::UnnotedCreatureType { among } => {
+                    Ok(Self::UnnotedCreatureType { among })
+                }
                 ChoiceTypeData::CardName {
                     options,
                     distinctness,
@@ -3938,7 +3969,9 @@ impl ChoiceValue {
                 let color = value.parse::<ManaColor>().ok()?;
                 (!excluded.contains(&color)).then_some(Self::Color(color))
             }
-            ChoiceType::CreatureType { .. } => Some(Self::CreatureType(value.to_string())),
+            ChoiceType::CreatureType { .. } | ChoiceType::UnnotedCreatureType { .. } => {
+                Some(Self::CreatureType(value.to_string()))
+            }
             ChoiceType::BasicLandType => {
                 value.parse::<BasicLandType>().ok().map(Self::BasicLandType)
             }
@@ -12558,6 +12591,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::ChosenNumber
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::DescendedThisTurn
         | QuantityRef::CardsCycled { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
@@ -13545,6 +13579,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::ChosenNumber
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::DescendedThisTurn
         | QuantityRef::CardsCycled { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
@@ -16347,6 +16382,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::CoinFlips { .. }
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::NotedNumber
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::ChosenNumber
         | QuantityRef::DescendedThisTurn
         | QuantityRef::CardsCycled { .. }
@@ -18199,6 +18235,10 @@ pub enum QuantityRef {
     /// (Dragonborn Immolator / Mephit's Enthusiasm / Molten Impact). Reads
     /// 0 when nothing was noted (digital-only engine convention; no CR entry).
     NotedNumber,
+    /// CR 607.2d: how many creature types have been noted for the object this ability
+    /// targets ("for each creature type noted for target permanent …", Volo, Itinerant
+    /// Scholar).
+    NotedCreatureTypes,
     /// A number chosen as the source entered the battlefield (e.g., Talion, the Kindly Lord).
     /// Resolved from the source object's `ChosenAttribute::Number`.
     ChosenNumber,
@@ -18691,6 +18731,7 @@ impl QuantityRef {
             | QuantityRef::DamageDealtThisTurn { .. }
             | QuantityRef::ChosenNumber
             | QuantityRef::NotedNumber
+            | QuantityRef::NotedCreatureTypes
             | QuantityRef::AttackedThisTurn { .. }
             | QuantityRef::DescendedThisTurn
             | QuantityRef::CardsCycled { .. }
@@ -18877,6 +18918,7 @@ impl QuantityRef {
             | QuantityRef::ChosenNumber
             | QuantityRef::PlayerChosenNumber { .. }
             | QuantityRef::NotedNumber
+            | QuantityRef::NotedCreatureTypes
             | QuantityRef::DescendedThisTurn
             | QuantityRef::CardsCycled { .. }
             | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
@@ -19018,6 +19060,7 @@ impl QuantityRef {
             | QuantityRef::DamageDealtThisTurn { .. }
             | QuantityRef::ChosenNumber
             | QuantityRef::NotedNumber
+            | QuantityRef::NotedCreatureTypes
             | QuantityRef::AttackedThisTurn { .. }
             | QuantityRef::DescendedThisTurn
             | QuantityRef::CardsCycled { .. }
@@ -20309,7 +20352,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
         | QuantityRef::ControllerEnergy
-        | QuantityRef::BendTypesThisTurn | QuantityRef::TurnsTaken | QuantityRef::NotedNumber
+        | QuantityRef::BendTypesThisTurn | QuantityRef::TurnsTaken | QuantityRef::NotedNumber | QuantityRef::NotedCreatureTypes
         | QuantityRef::ChosenNumber | QuantityRef::DescendedThisTurn
         | QuantityRef::DungeonsCompleted | QuantityRef::CostXPaid | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount | QuantityRef::AdditionalCostPaymentCountFor { .. }
@@ -35515,6 +35558,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::DescendedThisTurn
         | QuantityRef::DungeonsCompleted
         | QuantityRef::CostXPaid
@@ -35984,6 +36028,11 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         // CR 112.1 + CR 702.16a: "spells" — the source is on the stack, read
         // from the live source ("protection from instant spells").
         FilterProp::InZone { zone: Zone::Stack } => ProtectionSourceRead::SourceIntrinsic,
+        // CR 601.2i + CR 702.16a: "permanents that were cast this turn" — the live
+        // source's own casting, told apart by who cast it relative to the bearer.
+        FilterProp::CastThisTurn {
+            caster: ControllerRef::You | ControllerRef::Opponent,
+        } => ProtectionSourceRead::SourceIntrinsic,
         // CR 205.4a: supertypes and CR 105: colors are the source's own.
         FilterProp::HasSupertype { value: _ }
         | FilterProp::NotSupertype { value: _ }
