@@ -901,3 +901,36 @@ fn illusionary_mask_hides_a_creature_until_it_fights() {
         assert_eq!(runner.state().objects[&drake].name, "Quiet Drake");
     }
 }
+
+/// CR 608.2d: "você pode escolher" — quem não escolhe nenhuma paga a mana e fica com tudo na mão.
+#[test]
+fn illusionary_mask_may_be_activated_and_then_refused() {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    libraries(&mut scenario, &[P0, P1, P2]);
+    let mask = scenario
+        .add_artifact_from_oracle(P0, "Illusionary Mask", MASK)
+        .id();
+    let drake = scenario
+        .add_creature_to_hand(P0, "Quiet Drake", 5, 5)
+        .with_mana_cost(mana(1, vec![ManaCostShard::Green]))
+        .id();
+    scenario.with_mana_pool(P0, pool(ManaType::Green, 3));
+    let mut runner = scenario.build();
+    assert!(activate(&mut runner, mask, 0));
+    let mut asked = 0;
+    settle(&mut runner, |runner| match &runner.state().waiting_for {
+        WaitingFor::ChooseXValue { .. } => Some(GameAction::ChooseX { value: 3 }),
+        WaitingFor::ManaPayment { .. } => Some(GameAction::PassPriority),
+        WaitingFor::ChooseFromZoneChoice { .. } => {
+            asked += 1;
+            Some(GameAction::SelectCards { cards: vec![] })
+        }
+        _ => None,
+    });
+    assert_eq!(asked, 1);
+    assert_eq!(zone(&runner, drake), Zone::Hand);
+    assert!(!runner.state().objects[&drake].face_down);
+    assert_eq!(runner.state().players[0].mana_pool.total(), 0);
+    assert_eq!(runner.state().battlefield.len(), 1);
+}

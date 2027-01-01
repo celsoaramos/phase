@@ -33514,6 +33514,75 @@ pub(crate) fn find_non_self_sacrifice_cost(cost: &AbilityCost) -> Option<&Sacrif
     }
 }
 
+/// CR 118.3 + CR 601.2h: whether the permanents a "{1}, Sacrifice an artifact token" cost
+/// needs are the very ones its mana would be sacrificed for (Sophia, Dogged Detective with one
+/// Treasure and nothing else). Each leg is payable alone; the whole cost isn't.
+fn sacrifice_leg_starves_mana(
+    state: &GameState,
+    player: PlayerId,
+    source_id: ObjectId,
+    cost: &AbilityCost,
+    ability_index: usize,
+    life: &ActivationLifeWindow,
+) -> bool {
+    let AbilityCost::Composite { costs } = cost else {
+        return false;
+    };
+    let Some(mana) = costs
+        .iter()
+        .find(|leg| matches!(leg, AbilityCost::Mana { cost } if !cost.is_without_paying_mana()))
+    else {
+        return false;
+    };
+    let Some(sacrifice) = find_non_self_sacrifice_cost(cost) else {
+        return false;
+    };
+    let eligible =
+        find_eligible_sacrifice_targets(state, player, source_id, None, &sacrifice.target);
+    let Some((needed, _)) = sacrifice_cost_bounds(&sacrifice.requirement, eligible.len(), None)
+    else {
+        return false;
+    };
+    let (for_mana, spare): (Vec<_>, Vec<_>) = eligible.into_iter().partition(|id| {
+        state.objects.get(id).is_some_and(|object| {
+            object.abilities.iter().any(|ability| {
+                super::mana_abilities::is_mana_ability(ability)
+                    && ability
+                        .cost
+                        .as_ref()
+                        .is_some_and(super::mana_abilities::ability_cost_sacrifices_source)
+            })
+        })
+    });
+    if spare.len() >= needed {
+        return false;
+    }
+    let held: Vec<(ObjectId, ReservedUse)> = spare
+        .into_iter()
+        .chain(for_mana)
+        .take(needed)
+        .map(|id| (id, ReservedUse::Present))
+        .collect();
+    reserved_payment_state(
+        state,
+        player,
+        &PaymentReservation {
+            life: 0,
+            objects: &held,
+        },
+    )
+    .is_some_and(|held_state| {
+        !can_pay_ability_cost_now(
+            &held_state,
+            player,
+            source_id,
+            mana,
+            Some(ability_index),
+            life,
+        )
+    })
+}
+
 /// Which battlefield-removing non-mana cost leg a composite carries. Each is a
 /// distinct CR keyword action / zone change but all remove a permanent from the
 /// battlefield (CR 701.21a Sacrifice / CR 701.13a Exile / plain bounce), so the
@@ -37231,6 +37300,7 @@ pub(crate) fn activation_verdict(
         || least_x_unpayable
         || affordability_cost.as_ref().is_some_and(|cost| {
             !can_pay_ability_cost_now(state, player, source_id, cost, Some(ability_index), &life)
+                || sacrifice_leg_starves_mana(state, player, source_id, cost, ability_index, &life)
                 || (matches!(life, ActivationLifeWindow::Current)
                     && !automatic_activation_phyrexian_life_payable_now(
                         state,
