@@ -33336,6 +33336,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::TopmostInLibrary { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
+            | FilterProp::NthSpellCastThisTurn { .. }
             | FilterProp::Named { .. }
             | FilterProp::SameName
             | FilterProp::SameNameAsParentTarget

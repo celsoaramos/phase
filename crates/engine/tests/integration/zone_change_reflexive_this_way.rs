@@ -1228,12 +1228,15 @@ fn reflexive_with_an_object_the_stack_cannot_carry_fails_closed() {
 // ---------------------------------------------------------------------------
 
 /// CR 608.2c: the gate reads the zone change the instruction just before it
-/// published. A different instruction in between ("then seek"), a cost-shaped
+/// published. A cost-shaped
 /// discard under a sacrifice, or a delayed sacrifice leaves the gate reading
 /// the wrong cards, so the reflexive is not claimed. A draw in between keeps
 /// the earlier instruction's record (Summon: Kujata is claimed), and the
 /// discard-then-draw spells below are claimed too: their reflexive chooses its
 /// own declared target, and "that card" is read only by the damage amount.
+///
+/// (MagicFinder fork, 31/12/2026: this used to pin Chomping Mastasaur, whose "then seek"
+/// now keeps the discard's record; played in `mf_cobertura_20261231_21.rs`.)
 #[test]
 fn reflexive_whose_event_is_not_the_preceding_instruction_fails_closed() {
     for (name, text) in [
@@ -1250,11 +1253,6 @@ fn reflexive_whose_event_is_not_the_preceding_instruction_fails_closed() {
         assert_eq!(unimplemented_name(&def), None, "{name}: {def:?}");
     }
     for (name, text, types) in [
-        (
-            "Chomping Mastasaur",
-            "Whenever this creature enters or attacks, discard a card, then seek a nonland card. When you discard a card this way, this creature deals damage equal to the discarded card's mana value to any target.",
-            "Creature",
-        ),
         (
             "Argentum Masticore",
             "At the beginning of your upkeep, sacrifice this creature unless you discard a card. When you discard a card this way, destroy target nonland permanent an opponent controls with mana value less than or equal to the mana value of the discarded card.",
