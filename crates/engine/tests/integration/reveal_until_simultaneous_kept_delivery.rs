@@ -1381,10 +1381,11 @@ fn reveal_effect_concealed_before_later_resolution_prompt() {
             projected.objects[&shock].name, HIDDEN_CARD_NAME,
             "{label}: Shock is concealed once the reflexive leaves the stack"
         );
+        // CR 404.2: Mind Funeral's pile is in the public graveyard.
         for &id in &pile {
-            assert_eq!(
+            assert_ne!(
                 projected.objects[&id].name, HIDDEN_CARD_NAME,
-                "{label}: Mind Funeral's pile stays concealed"
+                "{label}: Mind Funeral's pile is public in the graveyard"
             );
         }
     }
