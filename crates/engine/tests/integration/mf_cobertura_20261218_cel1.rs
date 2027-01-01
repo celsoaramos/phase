@@ -51198,3 +51198,87 @@ fn vertigo_spawn_keeps_the_blocked_attacker_tapped() {
     let runner = s.build();
     assert!(blocked_attacker_stays_tapped(runner, spawn, bear));
 }
+
+// ---------------------------------------------------------------------------
+// Harness the Storm — "Whenever you cast an instant or sorcery spell from
+// your hand, you may cast target card with the same name as that spell from
+// your graveyard. (You still pay its costs.)"
+// ---------------------------------------------------------------------------
+
+const HARNESS_THE_STORM: &str = "Whenever you cast an instant or sorcery spell from your hand, you may cast target card with the same name as that spell from your graveyard. (You still pay its costs.)";
+
+/// CR 201.2a + CR 608.2k: conjurado um Choque da mão, o alvo do gatilho só
+/// pode ser um dos Choques do cemitério, não outra mágica instantânea de lá.
+#[test]
+fn harness_the_storm_targets_only_the_card_named_like_the_spell() {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Harness the Storm", HARNESS_THE_STORM);
+    let shock = s
+        .add_spell_to_hand_from_oracle(P0, "Choque", true, "Choque deals 2 damage to any target.")
+        .with_mana_cost(free())
+        .id();
+    let old_shock = s.add_spell_to_graveyard(P0, "Choque", true).id();
+    let older_shock = s.add_spell_to_graveyard(P0, "Choque", true).id();
+    let other = s.add_spell_to_graveyard(P0, "Outra Mágica", true).id();
+    let mut runner = s.build();
+    cast_with_target(&mut runner, shock, TargetRef::Player(P1)).expect("conjura");
+    let mut legal = None;
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { selection, .. } => {
+                legal = Some(selection.current_legal_targets.clone());
+                break;
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("ação legal");
+                runner.act(action).expect("age");
+            }
+        }
+    }
+    let legal = legal.expect("o gatilho pediu o alvo");
+    assert!(legal.contains(&TargetRef::Object(old_shock)), "{legal:?}");
+    assert!(legal.contains(&TargetRef::Object(older_shock)), "{legal:?}");
+    assert!(!legal.contains(&TargetRef::Object(other)), "{legal:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Bloodbond March — "Whenever a player casts a creature spell, each player
+// returns all cards with the same name as that spell from their graveyard to
+// the battlefield."
+// ---------------------------------------------------------------------------
+
+const BLOODBOND_MARCH: &str = "Whenever a player casts a creature spell, each player returns all cards with the same name as that spell from their graveyard to the battlefield.";
+
+/// CR 201.2a + CR 608.2k: com três jogadores, conjurado um Urso, voltam os
+/// Ursos dos cemitérios de todos eles; o Lobo fica no cemitério.
+#[test]
+fn bloodbond_march_returns_only_cards_named_like_the_spell() {
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Bloodbond March", BLOODBOND_MARCH);
+    let bear = s
+        .add_creature_to_hand(P0, "Urso", 2, 2)
+        .with_mana_cost(free())
+        .id();
+    let my_bear = s.add_creature_to_graveyard(P0, "Urso", 2, 2).id();
+    let their_bear = s.add_creature_to_graveyard(P1, "Urso", 2, 2).id();
+    let third_bear = s.add_creature_to_graveyard(P2, "Urso", 2, 2).id();
+    let wolf = s.add_creature_to_graveyard(P0, "Lobo", 2, 2).id();
+    let their_wolf = s.add_creature_to_graveyard(P2, "Lobo", 2, 2).id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, bear), "conjura");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    assert!(st.battlefield.contains(&bear), "o Urso conjurado entrou");
+    for (id, who) in [(my_bear, "P0"), (their_bear, "P1"), (third_bear, "P2")] {
+        assert!(st.battlefield.contains(&id), "o Urso de {who} voltou");
+    }
+    assert!(!st.battlefield.contains(&wolf), "o Lobo de P0 ficou");
+    assert!(!st.battlefield.contains(&their_wolf), "o Lobo de P2 ficou");
+}

@@ -12591,20 +12591,48 @@ pub(crate) fn parse_same_name_suffix(input: &str) -> OracleResult<'_, FilterProp
 /// `resolve_it_pronoun`).
 /// Any other antecedent — a chosen card name, an earlier target — is owned by
 /// its own grammar and is refused here.
+///
+/// CR 201.2a + CR 608.2k: "with the same name as that spell" is the same
+/// relation in a spell-cast trigger, whose object is the spell that was cast
+/// (Harness the Storm: "target card with the same name as that spell";
+/// Bloodbond March: "all cards with the same name as that spell"). The
+/// declared target is the card being chosen, so the name must come from the
+/// triggering spell, not from the ability's own first target.
 fn parse_trigger_object_name_suffix<'a>(text: &'a str, ctx: &ParseContext) -> Option<&'a str> {
-    if !ctx.in_trigger
-        || crate::parser::oracle_effect::resolve_it_pronoun(ctx) != TargetFilter::TriggeringSource
-    {
-        return None;
+    /// The antecedent a trigger-body name suffix refers to.
+    #[derive(Clone, Copy)]
+    enum NameAntecedent {
+        /// "with that name": the trigger subject "it" names.
+        TriggerSubject,
+        /// "with the same name as that spell": the spell the trigger
+        /// condition referred to.
+        TriggeringSpell,
     }
-    let (rest, _) = (
+    let (rest, antecedent) = (
         multispace0::<_, OracleError<'_>>,
-        tag("with that name"),
+        alt((
+            value(NameAntecedent::TriggerSubject, tag("with that name")),
+            value(
+                NameAntecedent::TriggeringSpell,
+                tag("with the same name as that spell"),
+            ),
+        )),
         not(satisfy(char::is_alphanumeric)),
     )
         .parse(text)
+        .map(|(rest, (_, antecedent, _))| (rest, antecedent))
         .ok()?;
-    Some(rest)
+    let admitted = match antecedent {
+        NameAntecedent::TriggerSubject => {
+            ctx.in_trigger
+                && crate::parser::oracle_effect::resolve_it_pronoun(ctx)
+                    == TargetFilter::TriggeringSource
+        }
+        NameAntecedent::TriggeringSpell => {
+            ctx.effective_spell_anaphor_binding() == SpellAnaphorBinding::EventSource
+        }
+    };
+    admitted.then_some(rest)
 }
 
 /// CR 205: The permanent-type noun naming the "same name" referent ("that

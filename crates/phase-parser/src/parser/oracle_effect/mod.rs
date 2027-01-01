@@ -55452,11 +55452,14 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
     let mut filter = parse_card_of_the_other_type(rest, ctx)
         .or_else(|| parse_cast_type_list(rest))
         .unwrap_or_else(|| {
-            super::oracle_target::parse_type_phrase_folding_with_ctx(
-                cast_target_rest,
-                &mut ctx.clone_player_antecedents(),
-            )
-            .0
+            // CR 608.2k: "that spell" in the filter ("target card with the
+            // same name as that spell" — Harness the Storm) names the spell
+            // the enclosing trigger condition referred to, so the scoped
+            // context keeps this body's spell-anaphor binding.
+            let mut scoped = ctx.clone_player_antecedents();
+            scoped.spell_anaphor_binding = ctx.effective_spell_anaphor_binding();
+            super::oracle_target::parse_type_phrase_folding_with_ctx(cast_target_rest, &mut scoped)
+                .0
         });
     if cast_filter_has_typed_leaf(&filter) {
         apply_cast_target_suffixes(&mut filter, rest);

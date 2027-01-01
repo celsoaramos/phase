@@ -10222,3 +10222,63 @@ fn thomil_lord_of_the_pit_token_keeps_cost_and_upkeep_trigger() {
     };
     assert_eq!(trigger.mode, TriggerMode::Phase);
 }
+
+/// CR 201.2a + CR 608.2k: in a spell-cast trigger, "target card with the same
+/// name as that spell" keeps the name relation to the triggering spell.
+#[test]
+fn harness_the_storm_target_keeps_the_same_name_relation() {
+    use crate::types::ability::{FilterProp, SharedQuality, SharedQualityRelation, TargetFilter};
+    let parsed = parse(
+        "Whenever you cast an instant or sorcery spell from your hand, you may cast target card \
+         with the same name as that spell from your graveyard. (You still pay its costs.)",
+        "Harness the Storm",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    let Effect::CastFromZone { target, .. } = &*execute.effect else {
+        panic!("expected CastFromZone: {:?}", execute.effect);
+    };
+    let TargetFilter::Typed(typed) = target else {
+        panic!("expected a typed target: {target:?}");
+    };
+    assert!(
+        typed.properties.contains(&FilterProp::SharesQuality {
+            quality: SharedQuality::Name,
+            reference: Some(Box::new(TargetFilter::TriggeringSource)),
+            relation: SharedQualityRelation::Shares,
+        }),
+        "{typed:?}"
+    );
+}
+
+/// CR 201.2a + CR 608.2k: Bloodbond March's mass return keeps the name
+/// relation to the creature spell that was cast.
+#[test]
+fn bloodbond_march_returns_only_cards_named_like_that_spell() {
+    use crate::types::ability::{FilterProp, SharedQuality, SharedQualityRelation, TargetFilter};
+    let parsed = parse(
+        "Whenever a player casts a creature spell, each player returns all cards with the same \
+         name as that spell from their graveyard to the battlefield.",
+        "Bloodbond March",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    let Effect::ChangeZoneAll { target, .. } = &*execute.effect else {
+        panic!("expected ChangeZoneAll: {:?}", execute.effect);
+    };
+    let TargetFilter::Typed(typed) = target else {
+        panic!("expected a typed target: {target:?}");
+    };
+    assert!(
+        typed.properties.contains(&FilterProp::SharesQuality {
+            quality: SharedQuality::Name,
+            reference: Some(Box::new(TargetFilter::TriggeringSource)),
+            relation: SharedQualityRelation::Shares,
+        }),
+        "{typed:?}"
+    );
+}
