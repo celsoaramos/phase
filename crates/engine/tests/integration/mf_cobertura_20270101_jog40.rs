@@ -1119,3 +1119,152 @@ fn averna_parses_as_a_cascade_static() {
     assert_eq!(*enter_tapped, EtbTapState::Tapped);
     assert!(matches!(filter, TargetFilter::Typed(_)), "{filter:?}");
 }
+
+const MIND_FUNERAL: &str = "Target opponent reveals cards from the top of their library until four land cards are revealed. That player puts all cards revealed this way into their graveyard.";
+
+/// P0 casts Mind Funeral at P1 in a three-player game. `library_top_down`
+/// names P1's library from the top (`true` = a land card); returns the runner
+/// once the spell is waiting on P1, and P1's library cards top-down.
+fn cast_mind_funeral(library_top_down: &[bool]) -> (GameRunner, Vec<ObjectId>) {
+    let mut sc = GameScenario::new_n_player(3, 59);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Mind Funeral", false, MIND_FUNERAL)
+        .id();
+    let mut cards: Vec<ObjectId> = library_top_down
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(index, is_land)| {
+            if *is_land {
+                sc.add_land_to_library_top(P1, &format!("P1 Land {index}"))
+                    .id()
+            } else {
+                sc.add_creature_to_library_top(P1, &format!("P1 Bear {index}"), 2, 2)
+                    .id()
+            }
+        })
+        .collect();
+    cards.reverse();
+    let mut runner = sc.build();
+    runner.cast(spell).target_players(&[P1]).commit();
+    while matches!(runner.state().waiting_for, WaitingFor::Priority { .. })
+        && !runner.state().stack.is_empty()
+    {
+        act(&mut runner, GameAction::PassPriority);
+    }
+    (runner, cards)
+}
+
+/// CR 701.20a + CR 404.3: P1 reveals until the fourth land card, then puts
+/// every revealed card — lands and nonlands — into their graveyard, in the
+/// order P1 chooses; the card under the fourth land stays in the library.
+#[test]
+fn mind_funeral_mills_through_the_fourth_land_in_the_order_the_opponent_chooses() {
+    let (mut runner, cards) = cast_mind_funeral(&[true, false, true, true, false, true, true]);
+    let revealed = cards[..6].to_vec();
+    let WaitingFor::RevealUntilBottomOrder {
+        player,
+        cards: offered,
+        destination,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected P1's graveyard order, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(player, P1, "the owner arranges their graveyard");
+    assert_eq!(destination, Zone::Graveyard);
+    let mut offered_sorted = offered.clone();
+    offered_sorted.sort();
+    let mut revealed_sorted = revealed.clone();
+    revealed_sorted.sort();
+    assert_eq!(offered_sorted, revealed_sorted, "all six revealed cards");
+
+    // P1 wants the second Bear on top of the graveyard.
+    let mut order = vec![revealed[4]];
+    order.extend(revealed.iter().copied().filter(|id| *id != revealed[4]));
+    act(&mut runner, GameAction::SelectCards { cards: order });
+    while matches!(runner.state().waiting_for, WaitingFor::Priority { .. })
+        && !runner.state().stack.is_empty()
+    {
+        act(&mut runner, GameAction::PassPriority);
+    }
+    let state = runner.state();
+    assert!(revealed
+        .iter()
+        .all(|id| state.objects[id].zone == Zone::Graveyard));
+    assert_eq!(
+        state.objects[&cards[6]].zone,
+        Zone::Library,
+        "the seventh card is not revealed"
+    );
+    let graveyard = &state.players[1].graveyard;
+    assert_eq!(graveyard.len(), 6);
+    assert_eq!(
+        graveyard.back().copied(),
+        Some(revealed[4]),
+        "position 1 is on top"
+    );
+    assert!(state.players[0]
+        .graveyard
+        .iter()
+        .all(|id| !revealed.contains(id)));
+    assert!(state.players[2].graveyard.is_empty());
+}
+
+/// Ruling 2009-05-01: with fewer than four land cards in the library, the
+/// whole library is revealed and put into the graveyard.
+#[test]
+fn mind_funeral_with_fewer_than_four_lands_mills_the_whole_library() {
+    let (mut runner, cards) = cast_mind_funeral(&[false, true, true]);
+    let WaitingFor::RevealUntilBottomOrder { cards: offered, .. } =
+        runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected P1's graveyard order, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(offered.len(), 3);
+    act(&mut runner, GameAction::SelectCards { cards: offered });
+    while matches!(runner.state().waiting_for, WaitingFor::Priority { .. })
+        && !runner.state().stack.is_empty()
+    {
+        act(&mut runner, GameAction::PassPriority);
+    }
+    assert!(runner.state().library_of(P1).is_empty());
+    assert!(cards
+        .iter()
+        .all(|id| runner.state().objects[id].zone == Zone::Graveyard));
+}
+
+#[test]
+fn mind_funeral_parses_as_one_whole_pile_reveal_to_the_graveyard() {
+    use engine::types::ability::DigRestOrder;
+    let parsed = parse_oracle_text(
+        MIND_FUNERAL,
+        "Mind Funeral",
+        &[],
+        &["Sorcery".to_string()],
+        &[],
+    );
+    let root = parsed.abilities.first().expect("spell ability");
+    let Effect::RevealUntil {
+        kept_destination,
+        rest_destination,
+        rest_order,
+        ..
+    } = &*root.effect
+    else {
+        panic!("{:?}", root.effect);
+    };
+    assert_eq!(
+        (*kept_destination, *rest_destination),
+        (Zone::Graveyard, Zone::Graveyard)
+    );
+    assert_eq!(*rest_order, DigRestOrder::PlayerChoice);
+    assert!(root.sub_ability.is_none(), "{:?}", root.sub_ability);
+}

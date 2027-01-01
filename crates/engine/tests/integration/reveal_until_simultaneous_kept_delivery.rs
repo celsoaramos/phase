@@ -904,11 +904,9 @@ fn mind_funeral_stops_at_four_lands_revealed() {
         "Mind Funeral reveals visited prefix in library order"
     );
 
-    // CR 404.3: moving multiple cards into the same graveyard simultaneously
-    // requires an owner-ordering choice that the engine does not provide for
-    // this mass remainder move (matching sequence.rs:6017 and reviving_vapors_hand_and_rest.rs:192).
-    // Rather than delivering in arbitrary engine order, the graveyard delivery is an honest
-    // unsupported gap; the cards remain in the library.
+    // CR 701.20a + CR 404.3: the whole revealed pile goes into P1's graveyard,
+    // arranged by P1 (the driver submits the offered order); the unrevealed
+    // cards stay in the library.
     for (id, label) in [
         (miss_one, "first revealed miss"),
         (land_one, "first revealed land"),
@@ -918,20 +916,18 @@ fn mind_funeral_stops_at_four_lands_revealed() {
         (land_three, "third revealed land"),
         (miss_four, "fourth revealed miss"),
         (land_four, "fourth revealed land"),
+    ] {
+        assert_zone(&runner, id, Zone::Graveyard, label);
+    }
+    for (id, label) in [
         (filler_land, "unrevealed 5th land"),
         (filler_spell, "unrevealed filler spell"),
     ] {
         assert_zone(&runner, id, Zone::Library, label);
     }
-    assert_eq!(
-        runner.state().players[P1.0 as usize].library.len(),
-        10,
-        "all 10 cards remain in P1's library because graveyard delivery is an honest gap"
-    );
+    assert_eq!(runner.state().players[P1.0 as usize].library.len(), 2);
 
-    // CR 701.20a: Mind Funeral's partial resolution finishes when the reveal loop
-    // terminates. Both opponent (P0) and spectator (unseated) snapshots conceal the
-    // revealed cards and library positions before any additional action.
+    // CR 404.2: a graveyard is public; every viewer sees the milled pile.
     for (label, projected) in [
         ("opponent P0", filter_state_for_viewer(runner.state(), P0)),
         (
@@ -940,9 +936,9 @@ fn mind_funeral_stops_at_four_lands_revealed() {
         ),
     ] {
         for &id in &revealed_cards {
-            assert_eq!(
+            assert_ne!(
                 projected.objects[&id].name, HIDDEN_CARD_NAME,
-                "{label}: revealed card must be concealed in library after Mind Funeral finishes"
+                "{label}: a card in the graveyard is public"
             );
         }
     }
@@ -1000,37 +996,17 @@ fn mind_funeral_exhausts_library_when_fewer_than_four_lands() {
         "Mind Funeral exhausts library after revealing all available cards in library order when fewer than 4 lands exist"
     );
 
-    // CR 404.3: graveyard delivery is an honest gap, so cards remain in library.
+    // CR 701.20a + CR 609.3: the whole library was revealed, and all of it
+    // goes into P1's graveyard.
     for (id, label) in [
         (miss_one, "first miss"),
         (land_one, "first land"),
         (miss_two, "second miss"),
         (land_two, "second land"),
     ] {
-        assert_zone(&runner, id, Zone::Library, label);
+        assert_zone(&runner, id, Zone::Graveyard, label);
     }
-
-    assert_eq!(
-        runner.state().players[P1.0 as usize].library.len(),
-        4,
-        "all 4 cards remain in P1's library because graveyard delivery is an honest gap"
-    );
-
-    // CR 701.20a: Immediate opponent and spectator views conceal the exhausted library prefix.
-    for (label, projected) in [
-        ("opponent P0", filter_state_for_viewer(runner.state(), P0)),
-        (
-            "spectator",
-            filter_state_for_unseated_viewer(runner.state()),
-        ),
-    ] {
-        for &id in &revealed_cards {
-            assert_eq!(
-                projected.objects[&id].name, HIDDEN_CARD_NAME,
-                "{label}: revealed card must be concealed in library after Mind Funeral finishes"
-            );
-        }
-    }
+    assert!(runner.state().players[P1.0 as usize].library.is_empty());
 }
 
 /// No double collection (CR 603.2c): a batched "one or more" observer with no

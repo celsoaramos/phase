@@ -10776,14 +10776,14 @@ pub(super) fn apply_clause_continuation(
                 // emit the placement as a later chain instruction over the revealed set.
                 let has_intervening_instruction = target_idx + 1 < defs.len();
                 // CR 404.3: the owner may arrange cards put into their graveyard at
-                // the same time. A pile the owner orders (Mind Funeral's "That player
-                // puts all cards revealed this way into their graveyard"), or one
-                // displaced past an intervening instruction, needs an ordering prompt
-                // this instruction does not own; rather than delivering in arbitrary
-                // engine order, keep the shape honest as an unsupported gap.
-                let owner_orders_graveyard =
-                    destination == Zone::Graveyard && rest_order == DigRestOrder::PlayerChoice;
-                if has_intervening_instruction || owner_orders_graveyard {
+                // the same time. A pile folded into the reveal (Mind Funeral's "That
+                // player puts all cards revealed this way into their graveyard")
+                // carries `rest_order` to the reveal, whose whole-pile delivery asks
+                // the owner for that order. A pile displaced past an intervening
+                // instruction is a later chain instruction with no ordering prompt
+                // of its own; rather than delivering in arbitrary engine order, keep
+                // that shape honest as an unsupported gap.
+                if has_intervening_instruction {
                     if destination == Zone::Graveyard {
                         if let Effect::RevealUntil {
                             matched_disposition,

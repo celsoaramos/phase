@@ -27013,6 +27013,14 @@ pub struct LibraryTopSet {
     pub cards: Vec<ObjectId>,
 }
 
+fn reveal_order_destination_library() -> Zone {
+    Zone::Library
+}
+
+fn is_reveal_order_destination_library(zone: &Zone) -> bool {
+    *zone == Zone::Library
+}
+
 // clippy::large_enum_variant: Intentional. `WaitingFor` is stored inline in
 // `GameState`; the stack budget that matters is the `GameState` ceiling in
 // `types/game_state_size.rs`, and this enum's inline size is already inside
@@ -27583,7 +27591,8 @@ pub enum WaitingFor {
         final_cast: Option<ObjectId>,
     },
     /// CR 701.20a + CR 608.2d: In a `RevealUntil` resolution where cards are
-    /// put on the bottom of their owner's library "in any order" (`DigRestOrder::PlayerChoice`),
+    /// put into their owner's graveyard and the owner arranges them (CR 404.3),
+    /// or put on the bottom of their owner's library "in any order" (`DigRestOrder::PlayerChoice`),
     /// the controller announces the order for the revealed cards. The response is
     /// `GameAction::SelectCards { cards }` carrying a permutation of `cards`;
     /// the engine places them on the library bottom in that submitted order.
@@ -27592,6 +27601,14 @@ pub enum WaitingFor {
         player: PlayerId,
         source_id: ObjectId,
         cards: Vec<ObjectId>,
+        /// Where the ordered pile goes: the bottom of the library (CR 401.4), or
+        /// the owner's graveyard (CR 404.3), entering in the submitted order so
+        /// the last card submitted is on top.
+        #[serde(
+            default = "reveal_order_destination_library",
+            skip_serializing_if = "is_reveal_order_destination_library"
+        )]
+        destination: Zone,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         clear_markers: Vec<ObjectId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

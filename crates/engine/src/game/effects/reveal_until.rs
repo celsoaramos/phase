@@ -326,7 +326,10 @@ fn resolve_reveal(
         let clear_markers = all_revealed.clone();
         // CR 608.2d + CR 401.4: a library pile "in any order" (PlayerChoice) of
         // 2+ cards pauses for the library's owner to announce their bottom order.
-        if pile_destination == Zone::Library
+        // CR 404.3: a pile the owner puts into their graveyard (Mind Funeral's
+        // "That player puts all cards revealed this way into their graveyard")
+        // is theirs to arrange the same way; the cards come from their library.
+        if matches!(pile_destination, Zone::Library | Zone::Graveyard)
             && rest_order == DigRestOrder::PlayerChoice
             && all_revealed.len() >= 2
         {
@@ -334,6 +337,7 @@ fn resolve_reveal(
                 player: revealing_player,
                 source_id: ability.source_id,
                 cards: all_revealed,
+                destination: pile_destination,
                 clear_markers,
                 emit_reveal_until_resolved: Some(ability.source_id),
                 reveal_until_hit_snapshot: hit_snapshot.map(Box::new),
@@ -535,6 +539,7 @@ fn resolve_reveal(
             player: revealing_player,
             source_id: ability.source_id,
             cards: revealed_misses,
+            destination: Zone::Library,
             clear_markers,
             emit_reveal_until_resolved: Some(ability.source_id),
             reveal_until_hit_snapshot: hit_snapshot.map(Box::new),

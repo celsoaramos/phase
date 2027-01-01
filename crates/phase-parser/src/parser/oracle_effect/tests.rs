@@ -56009,22 +56009,28 @@ fn reveal_until_passive_count_mind_funeral() {
     );
     assert_eq!(*count, QuantityExpr::Fixed { value: 4 });
 
-    // CR 404.3: moving multiple cards into the same graveyard simultaneously
-    // requires an owner-ordering choice that the engine does not provide for
-    // this mass remainder move (matching the nearby remainder route at sequence.rs:6017
-    // and reviving_vapors_hand_and_rest.rs:192). Rather than delivering in
-    // arbitrary engine order, the remainder survives as an honest gap.
-    let rest = def
-        .sub_ability
-        .as_deref()
-        .expect("the graveyard remainder instruction follows RevealUntil");
+    // CR 701.20a + CR 404.3: the whole pile goes to the graveyard as one
+    // instruction folded into the reveal, and P1 (the owner) arranges it.
+    match &*def.effect {
+        Effect::RevealUntil {
+            kept_destination,
+            rest_destination,
+            rest_order,
+            ..
+        } => {
+            assert_eq!(*kept_destination, Zone::Graveyard);
+            assert_eq!(*rest_destination, Zone::Graveyard);
+            assert_eq!(
+                *rest_order,
+                crate::types::ability::DigRestOrder::PlayerChoice
+            );
+        }
+        other => panic!("expected RevealUntil, got {other:?}"),
+    }
     assert!(
-        matches!(
-            &*rest.effect,
-            Effect::Unimplemented { name, .. } if name == "revealed_remainder_graveyard_order"
-        ),
-        "expected revealed_remainder_graveyard_order, got {:?}",
-        rest.effect
+        def.sub_ability.is_none(),
+        "the placement is folded into the reveal, got {:?}",
+        def.sub_ability
     );
 }
 

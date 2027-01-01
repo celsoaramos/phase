@@ -556,13 +556,19 @@ export function RevealUntilBottomOrderModal({
   const hoverProps = useInspectHoverProps();
   const scrollRef = useHorizontalScroll<HTMLDivElement>({ drag: false });
   const { order, setOrder, move, canMove } = useReorderCards(data.cards);
+  // CR 404.3: the engine names the pile's destination; a graveyard pile is
+  // worded for the graveyard.
+  const copy =
+    "destination" in data && data.destination === "Graveyard"
+      ? "cardChoice.revealUntilGraveyard"
+      : "cardChoice.revealUntilBottom";
 
   if (!objects) return null;
 
   return (
     <ChoiceOverlay
-      title={t("cardChoice.revealUntilBottom.title")}
-      subtitle={t("cardChoice.revealUntilBottom.subtitle", { count: data.cards.length })}
+      title={t(`${copy}.title`)}
+      subtitle={t(`${copy}.subtitle`, { count: data.cards.length })}
       maxWidthClassName="max-w-[38rem] sm:max-w-[48rem] lg:max-w-[58rem]"
       footer={
         <ConfirmButton
@@ -612,7 +618,7 @@ export function RevealUntilBottomOrderModal({
         </Reorder.Group>
       </div>
       <p className="mt-1 shrink-0 text-center text-xs text-slate-400">
-        {t("cardChoice.revealUntilBottom.hint")}
+        {t(`${copy}.hint`)}
       </p>
     </ChoiceOverlay>
   );
