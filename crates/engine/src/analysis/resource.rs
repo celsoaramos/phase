@@ -3883,6 +3883,8 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::SpecialActionAnyTurn { .. }
         | StaticMode::ExhaustAsUnactivated
         | StaticMode::KeepsLastLoyaltyFromDamage
+        | StaticMode::ExtraPlanarDie
+        | StaticMode::SpaceSculptor
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantPayCost { .. }
@@ -3968,6 +3970,7 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::EmblemStatic
         | StaticMode::BlockRestriction { .. }
         | StaticMode::NoMaximumHandSize
+        | StaticMode::CastFromLibraryWhileSearching
         | StaticMode::MaximumHandSize { .. }
         | StaticMode::IncreaseDevotion { .. }
         | StaticMode::MayPlayAdditionalLand
@@ -8094,7 +8097,7 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::GrantsExtraVillainousChoice
         | StaticMode::ReduceActionCost { .. }
         | StaticMode::SpecialActionAnyTurn { .. }
-        | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage
+        | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantPayCost { .. }
@@ -8183,6 +8186,7 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::EmblemStatic
         | StaticMode::BlockRestriction { .. }
         | StaticMode::NoMaximumHandSize
+        | StaticMode::CastFromLibraryWhileSearching
         | StaticMode::MaximumHandSize { .. }
         | StaticMode::IncreaseDevotion { .. }
         | StaticMode::MayPlayAdditionalLand

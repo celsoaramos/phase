@@ -4060,6 +4060,9 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }

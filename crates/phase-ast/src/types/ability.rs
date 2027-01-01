@@ -1578,6 +1578,63 @@ pub enum PlayerChoiceDistinctness {
     DistinctFromPriorChoices,
 }
 
+/// How the players of a top-card contest show their cards, and what a tie does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TopCardContest {
+    /// Each player exiles the card, and the tied players do it again (Timesifter).
+    #[default]
+    ExiledUntilWon,
+    /// Each player reveals the card, which stays where it is; a tie for the greatest leaves
+    /// nobody the winner (Psychic Battle).
+    RevealedOnce,
+}
+
+impl TopCardContest {
+    pub fn is_exiled_until_won(&self) -> bool {
+        matches!(self, Self::ExiledUntilWon)
+    }
+}
+
+/// CR 702.158b: the sector designations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Sector {
+    Alpha,
+    Beta,
+    Gamma,
+}
+
+impl Sector {
+    pub const ALL: [Self; 3] = [Self::Alpha, Self::Beta, Self::Gamma];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Alpha => "Alpha sector",
+            Self::Beta => "Beta sector",
+            Self::Gamma => "Gamma sector",
+        }
+    }
+}
+
+/// CR 901.3a: a face of the planar die. It is a symbol, not a number (CR 706.7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PlanarDieFace {
+    /// The Planeswalker symbol: the roller planeswalks (CR 901.8).
+    Planeswalk,
+    /// The chaos symbol: chaos ensues (CR 901.9b).
+    Chaos,
+    /// One of the four blank faces: nothing happens (CR 901.9a).
+    Blank,
+}
+
+/// The two halves of [`Effect::OriginalSpell`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum OriginalSpellAct {
+    /// The card that was the targeted spell keeps that spell's choices.
+    Keep,
+    /// The source, whose spell was kept, becomes that spell again.
+    PutOnStack,
+}
+
 /// Where the creature types a choice offers come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CreatureTypeSource {
@@ -9296,6 +9353,12 @@ pub enum FilterProp {
     WithoutKeywordKind {
         value: KeywordKind,
     },
+    /// CR 702.158d-e: "each creature in the sector of your choice" (`sector` chosen), or the
+    /// same sector as the source (`None`) (Space Beleren).
+    InSector {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sector: Option<Sector>,
+    },
     /// CR 303.4 + CR 702.5: Matches Aura objects whose enchant ability can
     /// legally enchant the referenced target. This is a semantic predicate,
     /// not exact keyword equality: `Enchant(creature)` can satisfy "that could
@@ -10250,6 +10313,7 @@ impl FilterProp {
             | FilterProp::BlockingAlone
             | FilterProp::Tapped
             | FilterProp::Untapped
+            | FilterProp::InSector { .. }
             | FilterProp::IsSaddled
             | FilterProp::SaddledSource
             | FilterProp::CrewedThisTurn { .. }
@@ -11587,6 +11651,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -11886,6 +11951,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -12241,6 +12307,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::BlockingAlone
             | FilterProp::Tapped
             | FilterProp::Untapped
+            | FilterProp::InSector { .. }
             | FilterProp::IsSaddled
             | FilterProp::SaddledSource
             | FilterProp::CrewedThisTurn { .. }
@@ -13012,6 +13079,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -14542,6 +14610,9 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -15933,6 +16004,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -20681,6 +20753,9 @@ impl Effect {
             | Effect::Forage
             | Effect::CompletePlayerAction { .. }
             | Effect::Harness
+            | Effect::OriginalSpell { .. }
+            | Effect::RollPlanarDie { .. }
+            | Effect::AssignSector { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }
@@ -21004,6 +21079,9 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -29715,6 +29793,8 @@ pub enum Effect {
     /// does not resolve when nobody wins.
     ExileTopCardContest {
         winner_effect: Box<AbilityDefinition>,
+        #[serde(default, skip_serializing_if = "TopCardContest::is_exiled_until_won")]
+        contest: TopCardContest,
     },
     /// CR 400.11b + CR 608.2d: "You may reveal exactly two cards you own with different names
     /// from outside the game. An opponent chooses one of them. You put that card into your
@@ -32896,6 +32976,26 @@ pub enum Effect {
     /// argument-free shape. The harnessed designation (CR 701.64b) is read by
     /// the ∞ (Infinity) ability gate via `SourceIsHarnessed`.
     Harness,
+    /// CR 707.10 + CR 400.7: a spell set aside with everything chosen for it, to go back onto
+    /// the stack later ("the player puts it onto the stack as a copy of the original spell",
+    /// Ertai's Meddling).
+    OriginalSpell {
+        act: OriginalSpellAct,
+    },
+    /// CR 901.9 + CR 706.7: "Roll the planar die." (Fractured Powerstone) — `landed` is the face
+    /// kept once the other dice rolled with it are ignored (CR 706.6, Ichor Elixir); absent, the
+    /// die is still to be rolled.
+    RollPlanarDie {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        landed: Option<PlanarDieFace>,
+    },
+    /// CR 702.158c: each player in turn gives a sector designation to a creature of theirs that
+    /// has none. `creature` is the one the last answer was for; absent, nobody has answered yet.
+    /// Never printed: the state-based action of a permanent with space sculptor runs it.
+    AssignSector {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        creature: Option<ObjectId>,
+    },
     /// CR 702.163a: Collect evidence N — exile cards with total mana value N or more from graveyard.
     CollectEvidence {
         #[serde(default = "default_one")]
@@ -35830,6 +35930,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -36142,6 +36243,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -39560,6 +39662,9 @@ impl Effect {
             | Effect::Forage
             | Effect::CompletePlayerAction { .. }
             | Effect::Harness
+            | Effect::OriginalSpell { .. }
+            | Effect::RollPlanarDie { .. }
+            | Effect::AssignSector { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }
@@ -39826,6 +39931,9 @@ impl Effect {
             | Effect::Forage
             | Effect::CompletePlayerAction { .. }
             | Effect::Harness
+            | Effect::OriginalSpell { .. }
+            | Effect::RollPlanarDie { .. }
+            | Effect::AssignSector { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }
@@ -40513,6 +40621,9 @@ impl Effect {
             | Effect::Forage
             | Effect::CompletePlayerAction { .. }
             | Effect::Harness
+            | Effect::OriginalSpell { .. }
+            | Effect::RollPlanarDie { .. }
+            | Effect::AssignSector { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::ExploreAll { .. }
@@ -41097,6 +41208,9 @@ impl Effect {
             | Effect::Forage
             | Effect::CompletePlayerAction { .. }
             | Effect::Harness
+            | Effect::OriginalSpell { .. }
+            | Effect::RollPlanarDie { .. }
+            | Effect::AssignSector { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::ExploreAll { .. }
@@ -41782,6 +41896,9 @@ impl Effect {
             | Effect::GrantExtraLoyaltyActivations { .. }
             | Effect::GrantNextSpellAbility { .. }
             | Effect::Harness
+            | Effect::OriginalSpell { .. }
+            | Effect::RollPlanarDie { .. }
+            | Effect::AssignSector { .. }
             | Effect::Intensify { .. }
             | Effect::LoseAllPlayerCounters { .. }
             | Effect::LoseLife { .. }
@@ -42055,6 +42172,9 @@ impl Effect {
             | Effect::GrantExtraLoyaltyActivations { .. }
             | Effect::GrantNextSpellAbility { .. }
             | Effect::Harness
+            | Effect::OriginalSpell { .. }
+            | Effect::RollPlanarDie { .. }
+            | Effect::AssignSector { .. }
             | Effect::Heist { .. }
             | Effect::HeistExile
             | Effect::HideawayConceal { .. }
@@ -42887,6 +43007,9 @@ macro_rules! define_effect_quantity_walk {
             | Effect::Forage
             | Effect::CompletePlayerAction { .. }
             | Effect::Harness
+            | Effect::OriginalSpell { .. }
+            | Effect::RollPlanarDie { .. }
+            | Effect::AssignSector { .. }
             | Effect::CollectEvidence { .. }
             | Effect::BlightEffect { .. }
             | Effect::ExchangeLifeWithStat { .. }
@@ -42984,7 +43107,7 @@ macro_rules! define_nested_definition_walk {
                 }
             }
             // CR 608.2c: the contest winner's effect, run once for the winner.
-            Effect::ExileTopCardContest { winner_effect }
+            Effect::ExileTopCardContest { winner_effect, .. }
 | Effect::BidLife { winner_effect, .. } => {
                 f(
                     NestedDefinitionEdge::ExileTopCardContestWinner,
@@ -43264,6 +43387,9 @@ macro_rules! define_nested_definition_walk {
             | Effect::Forage
             | Effect::CompletePlayerAction { .. }
             | Effect::Harness
+            | Effect::OriginalSpell { .. }
+            | Effect::RollPlanarDie { .. }
+            | Effect::AssignSector { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }
@@ -43537,6 +43663,9 @@ impl Effect {
             | Effect::Forage
             | Effect::CompletePlayerAction { .. }
             | Effect::Harness
+            | Effect::OriginalSpell { .. }
+            | Effect::RollPlanarDie { .. }
+            | Effect::AssignSector { .. }
             | Effect::FreeCastFromZones { .. }
             | Effect::GiftDelivery { .. }
             | Effect::GrantCastingPermission { .. }
@@ -43824,6 +43953,9 @@ impl Effect {
             | Effect::Forage
             | Effect::CompletePlayerAction { .. }
             | Effect::Harness
+            | Effect::OriginalSpell { .. }
+            | Effect::RollPlanarDie { .. }
+            | Effect::AssignSector { .. }
             | Effect::FreeCastFromZones { .. }
             | Effect::GiftDelivery { .. }
             | Effect::GrantCastingPermission { .. }
@@ -44136,6 +44268,9 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::Forage => "Forage",
         Effect::CompletePlayerAction { .. } => "CompletePlayerAction",
         Effect::Harness => "Harness",
+        Effect::OriginalSpell { .. } => "OriginalSpell",
+        Effect::RollPlanarDie { .. } => "RollPlanarDie",
+        Effect::AssignSector { .. } => "AssignSector",
         Effect::CollectEvidence { .. } => "CollectEvidence",
         Effect::Endure { .. } => "Endure",
         Effect::BlightEffect { .. } => "BlightEffect",
@@ -44411,6 +44546,9 @@ pub enum EffectKind {
     Forage,
     CompletePlayerAction,
     Harness,
+    OriginalSpell,
+    RollPlanarDie,
+    AssignSector,
     CollectEvidence,
     Endure,
     BlightEffect,
@@ -44724,6 +44862,9 @@ impl From<&Effect> for EffectKind {
             Effect::Forage => EffectKind::Forage,
             Effect::CompletePlayerAction { .. } => EffectKind::CompletePlayerAction,
             Effect::Harness => EffectKind::Harness,
+            Effect::OriginalSpell { .. } => EffectKind::OriginalSpell,
+            Effect::RollPlanarDie { .. } => EffectKind::RollPlanarDie,
+            Effect::AssignSector { .. } => EffectKind::AssignSector,
             Effect::CollectEvidence { .. } => EffectKind::CollectEvidence,
             Effect::Endure { .. } => EffectKind::Endure,
             Effect::BlightEffect { .. } => EffectKind::BlightEffect,

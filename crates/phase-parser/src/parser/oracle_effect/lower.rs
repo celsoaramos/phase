@@ -4971,6 +4971,9 @@ impl ReflexiveGateParent {
             | Effect::Forage
             | Effect::CompletePlayerAction { .. }
             | Effect::Harness
+            | Effect::OriginalSpell { .. }
+            | Effect::RollPlanarDie { .. }
+            | Effect::AssignSector { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }

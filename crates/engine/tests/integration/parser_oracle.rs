@@ -811,7 +811,12 @@ fn render_net_effect_carrier_census() {
     // 254: + `Effect::OfferFromOutside` (CR 400.11b; Extrapolate the Impossible). Likewise only
     // where the choices stand: card names and a player id.
     // 255: + `Effect::AuraSwap` (CR 702.65a; Arcanum Wings). It has no field.
-    const EFFECT_VARIANT_PIN: usize = 256;
+    // 257: + `Effect::OriginalSpell` (CR 707.10; Ertai's Meddling). Its only field names which half
+    // of the instruction it is.
+    // 258: + `Effect::RollPlanarDie` (CR 901.9; Fractured Powerstone). Its only field is the face a
+    // die landed on.
+    // 259: + `Effect::AssignSector` (CR 702.158c; Space Beleren). Never printed; an object id.
+    const EFFECT_VARIANT_PIN: usize = 259;
     /// `(enum header, pinned variant count, the ONE variant the net destructures)`.
     const PAYLOAD_ENUM_PINS: &[(&str, usize, &str)] = &[
         ("pub enum CastingPermission {", 7, "ExileWithAltCost"),

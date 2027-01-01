@@ -859,6 +859,7 @@ impl EventObjectSnapshot {
             | FilterProp::Suspected
             | FilterProp::Renowned
             | FilterProp::IsRingBearer
+            | FilterProp::InSector { .. }
             | FilterProp::IsSaddled => Supported,
 
             // ---- embedded characteristics ----

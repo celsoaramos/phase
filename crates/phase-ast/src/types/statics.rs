@@ -1793,6 +1793,11 @@ pub enum StaticMode {
     /// CR 306.8 + CR 614.1a: damage that would remove every loyalty counter from an affected
     /// planeswalker removes all but one of them instead (Deification).
     KeepsLastLoyaltyFromDamage,
+    /// "If you would roll one or more planar dice, instead roll that many planar dice plus one
+    /// and ignore one." (Ichor Elixir) — CR 614.1a + CR 706.6.
+    ExtraPlanarDie,
+    /// CR 702.158a: "Space sculptor" (Space Beleren): creatures have sector designations.
+    SpaceSculptor,
     /// CR 702.142b: Modifies the per-turn activation limit for abilities matching
     /// a keyword tag. E.g., "Creatures you control can boast twice during each of
     /// your turns rather than once" → overrides `OnlyOnceEachTurn` to `MaxTimesEachTurn(2)`
@@ -2806,6 +2811,10 @@ pub enum StaticMode {
     },
     /// CR 402.2: No maximum hand size.
     NoMaximumHandSize,
+    /// "While you're searching your library, you may cast this card from your library."
+    /// (Panglacial Wurm) — CR 601.3b + CR 608.2g: a cast made in the middle of the resolution
+    /// that searches, which goes on afterwards.
+    CastFromLibraryWhileSearching,
     /// CR 402.2 + CR 514.1: Maximum hand size modification.
     /// Applied during cleanup to determine the discard threshold.
     MaximumHandSize {
@@ -3268,6 +3277,8 @@ pub enum StaticModeKind {
     SpecialActionAnyTurn,
     ExhaustAsUnactivated,
     KeepsLastLoyaltyFromDamage,
+    ExtraPlanarDie,
+    SpaceSculptor,
     ModifyActivationLimit,
     ActivateAsInstant,
     CantPayCost,
@@ -3359,6 +3370,7 @@ pub enum StaticModeKind {
     EmblemStatic,
     BlockRestriction,
     NoMaximumHandSize,
+    CastFromLibraryWhileSearching,
     MaximumHandSize,
     IncreaseDevotion,
     MayPlayAdditionalLand,
@@ -3490,6 +3502,8 @@ impl StaticMode {
             StaticMode::SpecialActionAnyTurn { .. } => StaticModeKind::SpecialActionAnyTurn,
             StaticMode::ExhaustAsUnactivated => StaticModeKind::ExhaustAsUnactivated,
             StaticMode::KeepsLastLoyaltyFromDamage => StaticModeKind::KeepsLastLoyaltyFromDamage,
+            StaticMode::ExtraPlanarDie => StaticModeKind::ExtraPlanarDie,
+            StaticMode::SpaceSculptor => StaticModeKind::SpaceSculptor,
             StaticMode::ModifyActivationLimit { .. } => StaticModeKind::ModifyActivationLimit,
             StaticMode::ActivateAsInstant { .. } => StaticModeKind::ActivateAsInstant,
             StaticMode::CantPayCost { .. } => StaticModeKind::CantPayCost,
@@ -3590,6 +3604,9 @@ impl StaticMode {
             StaticMode::EmblemStatic => StaticModeKind::EmblemStatic,
             StaticMode::BlockRestriction { .. } => StaticModeKind::BlockRestriction,
             StaticMode::NoMaximumHandSize => StaticModeKind::NoMaximumHandSize,
+            StaticMode::CastFromLibraryWhileSearching => {
+                StaticModeKind::CastFromLibraryWhileSearching
+            }
             StaticMode::MaximumHandSize { .. } => StaticModeKind::MaximumHandSize,
             StaticMode::IncreaseDevotion { .. } => StaticModeKind::IncreaseDevotion,
             StaticMode::MayPlayAdditionalLand => StaticModeKind::MayPlayAdditionalLand,
@@ -3705,6 +3722,8 @@ impl StaticMode {
             | StaticMode::SpecialActionAnyTurn { .. }
             | StaticMode::ExhaustAsUnactivated
             | StaticMode::KeepsLastLoyaltyFromDamage
+            | StaticMode::ExtraPlanarDie
+            | StaticMode::SpaceSculptor
             | StaticMode::ModifyActivationLimit { .. }
             | StaticMode::ActivateAsInstant { .. }
             | StaticMode::CantPayCost { .. }
@@ -3781,6 +3800,7 @@ impl StaticMode {
             | StaticMode::EmblemStatic
             | StaticMode::BlockRestriction { .. }
             | StaticMode::NoMaximumHandSize
+            | StaticMode::CastFromLibraryWhileSearching
             | StaticMode::MaximumHandSize { .. }
             | StaticMode::IncreaseDevotion { .. }
             | StaticMode::MayPlayAdditionalLand
@@ -4106,7 +4126,7 @@ impl Hash for StaticMode {
             // resolver, never used as a HashMap key.
             | StaticMode::ReduceActionCost { .. }
             | StaticMode::SpecialActionAnyTurn { .. }
-            | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage
+            | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor
             | StaticMode::SuppressTriggers { .. } => {}
             StaticMode::ChoosesCombatDeclaration { declaration } => declaration.hash(state),
             StaticMode::StateBasedActionDoesntApply { action } => action.hash(state),
@@ -4163,6 +4183,8 @@ impl StaticMode {
             | StaticMode::SpecialActionAnyTurn { .. }
             | StaticMode::ExhaustAsUnactivated
             | StaticMode::KeepsLastLoyaltyFromDamage
+            | StaticMode::ExtraPlanarDie
+            | StaticMode::SpaceSculptor
             | StaticMode::ModifyActivationLimit { .. }
             | StaticMode::ActivateAsInstant { .. }
             | StaticMode::CantPayCost { .. }
@@ -4239,6 +4261,7 @@ impl StaticMode {
             | StaticMode::EmblemStatic
             | StaticMode::BlockRestriction { .. }
             | StaticMode::NoMaximumHandSize
+            | StaticMode::CastFromLibraryWhileSearching
             | StaticMode::MaximumHandSize { .. }
             | StaticMode::IncreaseDevotion { .. }
             | StaticMode::MayPlayAdditionalLand
@@ -4417,6 +4440,8 @@ impl fmt::Display for StaticMode {
             ),
             StaticMode::ExhaustAsUnactivated => write!(f, "ExhaustAsUnactivated"),
             StaticMode::KeepsLastLoyaltyFromDamage => write!(f, "KeepsLastLoyaltyFromDamage"),
+            StaticMode::ExtraPlanarDie => write!(f, "ExtraPlanarDie"),
+            StaticMode::SpaceSculptor => write!(f, "SpaceSculptor"),
             StaticMode::ModifyActivationLimit { keyword, new_limit } => {
                 write!(f, "ModifyActivationLimit({keyword},{new_limit})")
             }
@@ -4828,6 +4853,9 @@ impl fmt::Display for StaticMode {
                 }
             }
             StaticMode::NoMaximumHandSize => write!(f, "NoMaximumHandSize"),
+            StaticMode::CastFromLibraryWhileSearching => {
+                write!(f, "CastFromLibraryWhileSearching")
+            }
             StaticMode::IncreaseDevotion { amount } => write!(f, "IncreaseDevotion({amount})"),
             StaticMode::MaximumHandSize { modification } => {
                 write!(f, "MaximumHandSize({modification})")
@@ -5048,6 +5076,8 @@ impl FromStr for StaticMode {
             }
             "ExhaustAsUnactivated" => StaticMode::ExhaustAsUnactivated,
             "KeepsLastLoyaltyFromDamage" => StaticMode::KeepsLastLoyaltyFromDamage,
+            "ExtraPlanarDie" => StaticMode::ExtraPlanarDie,
+            "SpaceSculptor" => StaticMode::SpaceSculptor,
             s if s.starts_with("SpecialActionAnyTurn(") => s
                 .strip_prefix("SpecialActionAnyTurn(")
                 .and_then(|inner| inner.strip_suffix(')'))
@@ -5489,6 +5519,7 @@ impl FromStr for StaticMode {
                 filter: block_only_creatures_with_flying_filter(),
             },
             "NoMaximumHandSize" => StaticMode::NoMaximumHandSize,
+            "CastFromLibraryWhileSearching" => StaticMode::CastFromLibraryWhileSearching,
             s if s.starts_with("MaximumHandSize(") => {
                 // MaximumHandSize is data-carrying; FromStr round-trip not required.
                 // Display output is for diagnostics only.

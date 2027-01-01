@@ -2137,6 +2137,8 @@ export interface GameObject {
   has_mana_ability?: boolean;
   mana_ability_index?: number;
   is_suspected?: boolean;
+  /** CR 702.158b: sector designation (Space Beleren), public. */
+  sector?: "Alpha" | "Beta" | "Gamma" | null;
   case_state?: { is_solved: boolean; solve_condition: unknown } | null;
   chosen_attributes?: ChosenAttribute[];
   class_level?: number;

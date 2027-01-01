@@ -145,6 +145,7 @@ pub(super) fn parse_exile_top_card_contest_ir(
 
     let mut clause = parsed_clause(Effect::ExileTopCardContest {
         winner_effect: Box::new(winner.value),
+        contest: Default::default(),
     });
     clause.head_text = Some(String::new());
     clause.history = winner
@@ -176,7 +177,7 @@ mod tests {
         let ir =
             parse_exile_top_card_contest_ir(text, AbilityKind::Spell, &ParseContext::default())?;
         let def = super::super::lower::lower_effect_chain_ir(&ir);
-        let Effect::ExileTopCardContest { winner_effect } = *def.effect else {
+        let Effect::ExileTopCardContest { winner_effect, .. } = *def.effect else {
             panic!("expected ExileTopCardContest, got {:?}", def.effect);
         };
         Some(*winner_effect.effect)

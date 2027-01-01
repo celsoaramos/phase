@@ -858,7 +858,7 @@ where
                 visit_nested_ability_def_scoped(outcome_template, scope, visit)?;
             }
         }
-        Effect::ExileTopCardContest { winner_effect }
+        Effect::ExileTopCardContest { winner_effect, .. }
 | Effect::BidLife { winner_effect, .. } => {
             visit_nested_ability_def_scoped(winner_effect, scope, visit)?;
         }
@@ -1245,6 +1245,9 @@ where
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }

@@ -2033,6 +2033,16 @@ pub struct GameObject {
     #[serde(default, skip_serializing_if = "is_false")]
     pub harnessed: bool,
 
+    /// CR 702.158b: this creature's sector designation. Not copiable; kept until no player
+    /// controls a permanent, or an ability of one, with space sculptor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sector: Option<crate::types::ability::Sector>,
+
+    /// CR 707.10: the spell this exiled card was, kept whole so that it can go back onto the
+    /// stack as it was (Ertai's Meddling). Public, as the spell's choices were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_spell: Option<Box<crate::types::game_state::StackEntry>>,
+
     /// CR 702.xxx: Prepared (Strixhaven) designation. Present only on a
     /// permanent whose printed-card layout is `CardLayout::Prepare(a, b)`.
     /// While prepared, its linked face-`b` copy remains in exile and the
@@ -2532,6 +2542,8 @@ fn _gameobject_partition_is_total(o: &GameObject) {
         is_suspected: _,
         monstrous: _,
         harnessed: _,
+        sector: _,
+        original_spell: _,
         prepared: _,
         prepared_copy_source: _,
         is_saddled: _,
@@ -4007,6 +4019,8 @@ impl GameObject {
             is_suspected: false,
             monstrous: false,
             harnessed: false,
+            sector: None,
+            original_spell: None,
             prepared: None,
             prepared_copy_source: None,
             is_saddled: false,
@@ -4307,6 +4321,7 @@ impl GameObject {
         self.monstrous = false;
         // CR 701.64b: Harnessed clears when a permanent leaves the battlefield.
         self.harnessed = false;
+        self.sector = None;
         self.foretold = false;
         // CR 702.xxx: Prepared (Strixhaven) is a new-object-on-entry reset, per
         // CR 400.7. A re-entering permanent has no memory of a prior prepared

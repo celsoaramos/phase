@@ -4952,6 +4952,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::GrantsExtraVote { .. }
         | StaticMode::GrantsExtraVillainousChoice
         | StaticMode::CastWithKeyword { .. }
+        | StaticMode::CastFromLibraryWhileSearching
         | StaticMode::CastWithAlternativeCost { .. }
         | StaticMode::AlternativeKeywordCost { .. }
         | StaticMode::ModifyCost { .. }
@@ -4962,6 +4963,8 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::SpecialActionAnyTurn { .. }
         | StaticMode::ExhaustAsUnactivated
         | StaticMode::KeepsLastLoyaltyFromDamage
+        | StaticMode::ExtraPlanarDie
+        | StaticMode::SpaceSculptor
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantPayCost { .. }

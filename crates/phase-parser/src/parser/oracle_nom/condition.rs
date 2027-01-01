@@ -10540,7 +10540,10 @@ fn parse_life_history_condition(input: &str) -> OracleResult<'_, StaticCondition
         // aggregate: Max } }`.
         parse_player_lost_life_this_turn,
         // "you gained life this turn" / "you gained N or more life this turn"
-        parse_you_gained_life_this_turn,
+        alt((
+            parse_you_gained_life_this_turn,
+            parse_your_team_gained_life_this_turn,
+        )),
         alt((
             parse_you_lost_life_this_turn,
             parse_you_paid_or_lost_energy_this_turn,
@@ -12072,6 +12075,27 @@ fn parse_you_gained_life_this_turn(input: &str) -> OracleResult<'_, StaticCondit
             1,
         ),
     ))
+}
+
+/// "your team gained life this turn" (Regna, the Redeemer) — CR 102.3 + CR 119.3: somebody
+/// gained life who is no opponent of yours, which without teams is you.
+fn parse_your_team_gained_life_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
+    let gained_by = |player| QuantityExpr::Ref {
+        qty: QuantityRef::LifeGainedThisTurn { player },
+    };
+    let aggregate = AggregateFunction::Sum;
+    value(
+        StaticCondition::QuantityComparison {
+            lhs: gained_by(PlayerScope::AllPlayers {
+                aggregate,
+                exclude: None,
+            }),
+            comparator: Comparator::GT,
+            rhs: gained_by(PlayerScope::Opponent { aggregate }),
+        },
+        tag("your team gained life this turn"),
+    )
+    .parse(input)
 }
 
 fn life_lost_in_window(player: PlayerScope, window: TurnWindow) -> QuantityRef {

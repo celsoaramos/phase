@@ -1223,6 +1223,9 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -1566,9 +1569,8 @@ fn collect_effects_in_effect<'a>(
                 collect_effects(outcome_template, out);
             }
         }
-        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
-            collect_effects(winner_effect, out)
-        }
+        Effect::ExileTopCardContest { winner_effect, .. }
+        | Effect::BidLife { winner_effect, .. } => collect_effects(winner_effect, out),
         Effect::SeparateIntoPiles {
             chosen_pile_effect,
             unchosen_pile_effect,

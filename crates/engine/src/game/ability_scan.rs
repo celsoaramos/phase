@@ -1533,7 +1533,8 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
                 |acc, e| acc.or(ability_definition_axes(e, mode)),
             )
         }
-        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
+        Effect::ExileTopCardContest { winner_effect, .. }
+        | Effect::BidLife { winner_effect, .. } => {
             Axes::CONSERVATIVE.or(ability_definition_axes(winner_effect, mode))
         }
         Effect::SeparateIntoPiles {
@@ -3015,7 +3016,10 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         Effect::Learn => Axes::NONE,
         Effect::Forage => Axes::NONE,
         Effect::CompletePlayerAction { .. } => Axes::NONE,
-        Effect::Harness => Axes::NONE,
+        Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. } => Axes::NONE,
         Effect::CollectEvidence { amount: _ } => Axes::NONE,
         Effect::Endure { amount, subject } => {
             let mut acc = Axes::NONE;
@@ -7028,6 +7032,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -8165,6 +8170,9 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::Forage
             | Effect::CompletePlayerAction { .. }
             | Effect::Harness
+            | Effect::OriginalSpell { .. }
+            | Effect::RollPlanarDie { .. }
+            | Effect::AssignSector { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }
@@ -9871,6 +9879,8 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::SpecialActionAnyTurn { .. }
         | StaticMode::ExhaustAsUnactivated
         | StaticMode::KeepsLastLoyaltyFromDamage
+        | StaticMode::ExtraPlanarDie
+        | StaticMode::SpaceSculptor
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantGainLife
@@ -9942,6 +9952,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::AdditionalLandDrop { .. }
         | StaticMode::EmblemStatic
         | StaticMode::NoMaximumHandSize
+        | StaticMode::CastFromLibraryWhileSearching
         | StaticMode::IncreaseDevotion { .. }
         | StaticMode::MayPlayAdditionalLand
         | StaticMode::CantWinTheGame
@@ -10705,6 +10716,9 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -11139,6 +11153,9 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
         | Effect::SetLifeTotal { .. }

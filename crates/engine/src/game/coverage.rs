@@ -143,7 +143,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // registry-keyed (SpecialAction is open value space).
             | StaticMode::ReduceActionCost { .. }
             | StaticMode::SpecialActionAnyTurn { .. }
-            | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage
+            | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor
             // CR 700.5a: runtime enforcement is `devotion::count_devotion`, which
             // adds every functioning increase applying to the counted player.
             // Not registry-keyed.
@@ -1117,6 +1117,10 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::AttackingAlone => parts.push("attacking alone".into()),
             FilterProp::BlockingAlone => parts.push("blocking alone".into()),
             FilterProp::Tapped => parts.push("tapped".into()),
+            FilterProp::InSector { sector } => parts.push(match sector {
+                Some(sector) => format!("in the {}", sector.name().to_lowercase()),
+                None => "in the same sector".into(),
+            }),
             FilterProp::IsSaddled => parts.push("saddled".into()),
             FilterProp::SaddledSource => parts.push("saddled the source".into()),
             FilterProp::CrewedThisTurn { relation } => parts.push(
@@ -5630,6 +5634,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
         | Effect::Learn
         | Effect::NoteManaSpent
         | Effect::SwitchPT { .. }
@@ -16174,6 +16181,9 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                         || effective_lower.contains("exile or sacrifice"))
             }
             StaticMode::NoMaximumHandSize => effective_lower.contains("no maximum hand size"),
+            StaticMode::CastFromLibraryWhileSearching => {
+                effective_lower.contains("while you're searching your library")
+            }
             StaticMode::MaximumHandSize { .. } => effective_lower.contains("maximum hand size is"),
             // CR 700.5a: "your devotion to … is increased by N".
             StaticMode::IncreaseDevotion { .. } => {

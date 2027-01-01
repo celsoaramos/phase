@@ -2311,6 +2311,11 @@ fn derive_views_with_authority(
             .iter()
             .filter(|keyword| keyword.is_battlefield_display_relevant())
             .cloned()
+            // CR 702.158b: a sector designation is public and decides who can block whom.
+            .chain(
+                obj.sector
+                    .map(|sector| Keyword::Unknown(sector.name().to_string())),
+            )
             .collect();
         if !badges.is_empty() {
             views.battlefield_keyword_badges.insert(obj_id, badges);

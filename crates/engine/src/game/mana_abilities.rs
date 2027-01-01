@@ -5496,8 +5496,10 @@ pub(crate) fn finish_mana_root_after_deferred_life_payment(
         // CR 116.2i + CR 118.3b: the deferred life component finished, so the
         // paid roll commits once with its locked cost.
         ManaAbilityResume::PlanarDieRoll { player, .. } => {
-            super::planechase::finish_paid_planar_die_roll(state, player, events);
-            Ok(WaitingFor::Priority { player })
+            match super::planechase::finish_paid_planar_die_roll(state, player, events) {
+                Some(_) => Ok(WaitingFor::Priority { player }),
+                None => Ok(state.waiting_for.clone()),
+            }
         }
         ManaAbilityResume::ManaAbilityManaPayment {
             pending_mana_ability,

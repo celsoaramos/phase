@@ -2671,9 +2671,8 @@ fn parse_krark_coin_flip_replacement(text: &str, lower: &str) -> Option<Replacem
 /// Deliberately does NOT match the planar-dice variant ("instead roll that many
 /// planar dice plus one", Ichor Elixir): CR 706.7 excludes the planar die from
 /// every effect that refers to a numerical die result, and the planar path in
-/// `game/planechase.rs` emits `DieRolled { result: None }` without going through
-/// `Effect::RollDie`. Leaving it unmatched keeps it an honest gap rather than a
-/// silently wrong parse.
+/// `game/planechase.rs` does not go through `Effect::RollDie`. It is read as
+/// `StaticMode::ExtraPlanarDie` instead.
 fn parse_die_roll_ignore_replacement(text: &str, lower: &str) -> Option<ReplacementDefinition> {
     let ((plus_n, rule), rest) = nom_on_lower(text, lower, |i| {
         // CR 207.2c: an optional ability word carries no rules meaning

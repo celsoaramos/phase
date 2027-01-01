@@ -1042,6 +1042,9 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -2826,6 +2829,10 @@ pub struct SpellContext {
     /// Absent on ordinary non-coin chains.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coin_branch_slot_base: Option<Vec<crate::types::game_state::ChainStep>>,
+    /// CR 608.2g: the cards of the searched library this search already offered to cast
+    /// (Panglacial Wurm), so the search that goes on after the offer doesn't repeat it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub library_casts_offered: Vec<crate::types::identifiers::ObjectId>,
     /// CR 601.2 + CR 608.2c: Presence filters the controller matched as the
     /// spell was cast. Used by effects that say "if you controlled a [filter]
     /// as you cast this spell"; the resolver checks this snapshot instead of
@@ -5441,6 +5448,9 @@ impl ResolvedAbility {
             | Effect::Forage
             | Effect::CompletePlayerAction { .. }
             | Effect::Harness
+            | Effect::OriginalSpell { .. }
+            | Effect::RollPlanarDie { .. }
+            | Effect::AssignSector { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }

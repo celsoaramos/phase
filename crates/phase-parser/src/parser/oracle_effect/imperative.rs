@@ -1653,6 +1653,9 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::Forage
             | Effect::CompletePlayerAction { .. }
             | Effect::Harness
+            | Effect::OriginalSpell { .. }
+            | Effect::RollPlanarDie { .. }
+            | Effect::AssignSector { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }
@@ -20874,6 +20877,19 @@ pub(super) fn parse_imperative_family_ast(
     .is_ok()
     {
         return Some(ImperativeFamilyAst::GainKeyword(Effect::ChaosEnsues));
+    }
+
+    // CR 901.9 + CR 706.7: "roll the planar die" (Fractured Powerstone).
+    if all_consuming(terminated(
+        tag::<_, _, OracleError<'_>>("roll the planar die"),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .is_ok()
+    {
+        return Some(ImperativeFamilyAst::GainKeyword(Effect::RollPlanarDie {
+            landed: None,
+        }));
     }
 
     // CR 103.1 + CR 101.4: "reverse the game's turn order" / "reverse the turn

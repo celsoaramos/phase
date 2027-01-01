@@ -361,6 +361,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::AttackingAlone
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -1121,6 +1122,7 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -1393,6 +1395,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::AttackingAlone
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -3643,6 +3646,7 @@ fn filter_prop_contains_input(
             | FilterProp::BlockingAlone
             | FilterProp::Tapped
             | FilterProp::Untapped
+            | FilterProp::InSector { .. }
             | FilterProp::IsSaddled
             | FilterProp::SaddledSource
             | FilterProp::CrewedThisTurn { .. }
@@ -4547,6 +4551,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -5186,6 +5191,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -8063,6 +8069,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -11544,6 +11551,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::BlockingAlone
             | FilterProp::Tapped
             | FilterProp::Untapped
+            | FilterProp::InSector { .. }
             | FilterProp::IsSaddled
             | FilterProp::SaddledSource
             | FilterProp::CrewedThisTurn { .. }
@@ -12265,6 +12273,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::AttackingAlone
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -14367,6 +14376,14 @@ fn matches_filter_prop(
         FilterProp::BlockingAlone => combat::blocking_alone(state, object_id),
         FilterProp::Tapped => obj.tapped,
         // CR 702.171b: Matches permanents with the saddled designation.
+        // CR 702.158e: no designation is in no sector, its own included.
+        FilterProp::InSector { sector } => obj.sector.is_some_and(|held| match sector {
+            Some(sector) => held == *sector,
+            None => state
+                .objects
+                .get(&source.id)
+                .is_some_and(|source| source.sector == Some(held)),
+        }),
         FilterProp::IsSaddled => obj.is_saddled,
         // CR 702.171c: Matches a creature that saddled the filter source this turn
         // (tapped to pay the source's saddle cost — recorded in `saddled_by`,
@@ -16506,7 +16523,8 @@ fn zone_change_record_matches_property(
         // declaration-time subject match folded into the trigger's `valid_card`
         // (evaluated once when attackers are declared), not a resolution
         // recheck. A departed source therefore fails closed here.
-        FilterProp::IsSaddled
+        FilterProp::InSector { .. }
+        | FilterProp::IsSaddled
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
@@ -33434,6 +33452,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::BlockingAlone
             | FilterProp::Tapped
             | FilterProp::Untapped
+            | FilterProp::InSector { .. }
             | FilterProp::IsSaddled
             | FilterProp::SaddledSource
             | FilterProp::CrewedThisTurn { .. }

@@ -3277,6 +3277,9 @@ fn optional_decline_exile_origin(
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -7233,7 +7236,7 @@ fn same_revealed_card_type_condition(
 /// target or triggering object to name — the trigger's own source is one object
 /// — so whichever of those the generic pronoun reading gave it, it reads the
 /// set the seat's choice published.
-fn bind_single_object_choice_anaphor(def: &mut AbilityDefinition) {
+pub(super) fn bind_single_object_choice_anaphor(def: &mut AbilityDefinition) {
     let mut node = def;
     loop {
         let single_choice = matches!(
@@ -7256,9 +7259,17 @@ fn bind_single_object_choice_anaphor(def: &mut AbilityDefinition) {
             return;
         };
         if sub.condition.is_none() {
-            if single_choice
-                && matches!(sub.effect.target_filter(), Some(TargetFilter::ParentTarget))
-            {
+            // A copied token's target slot can be its owner, so its model is read by itself.
+            let names_choice =
+                matches!(
+                    &*sub.effect,
+                    Effect::CopyTokenOf {
+                        target: TargetFilter::ParentTarget,
+                        source_filter: None,
+                        ..
+                    }
+                ) || matches!(sub.effect.target_filter(), Some(TargetFilter::ParentTarget));
+            if single_choice && names_choice {
                 super::rewrite_parent_targets_to_tracked_set(&mut sub.effect, false);
             } else if seat_counted_choice {
                 bind_seat_choice_plural_anaphor(&mut sub.effect);
@@ -7333,6 +7344,110 @@ fn bind_seat_choice_plural_anaphor(effect: &mut Effect) {
     };
     if let Some(rebuilt) = rebuilt {
         *effect = rebuilt;
+    }
+}
+
+/// CR 608.2c: "Look at target opponent's hand and exile those cards" (Apple of Eden, Isu Relic) —
+/// "those cards" after a hand shown whole is that whole hand, moved at once. A hand shown in part,
+/// or for a choice, keeps its own reading.
+pub(super) fn exile_whole_shown_hand(def: &mut AbilityDefinition) {
+    if !matches!(
+        &*def.effect,
+        Effect::RevealHand {
+            card_filter: TargetFilter::None,
+            count: None,
+            reveal: false,
+            ..
+        }
+    ) {
+        return;
+    }
+    let Some(sub) = def.sub_ability.as_deref_mut() else {
+        return;
+    };
+    if let Effect::ChangeZone {
+        actor,
+        origin: None | Some(Zone::Hand),
+        destination: Zone::Exile,
+        target: target @ TargetFilter::TrackedSet { .. },
+        up_to: false,
+        face_down_profile: None,
+        ..
+    } = &*sub.effect
+    {
+        *sub.effect = Effect::ChangeZoneAll {
+            actor: actor.clone(),
+            origin: Some(Zone::Hand),
+            destination: Zone::Exile,
+            target: target.clone(),
+            enters_under: None,
+            enter_tapped: Default::default(),
+            enters_attacking: false,
+            enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
+            face_down_profile: None,
+            library_position: None,
+            library_shuffle: Default::default(),
+            random_order: false,
+            host_restriction: None,
+        };
+    }
+}
+
+/// CR 400.7 + CR 603.7c: after "exile those cards … you may play those cards", "at the beginning of
+/// the next end step, return the exiled cards to their owner's hand" (Apple of Eden, Isu Relic)
+/// finds only the cards still in exile: one played from there is a new object, even when the same
+/// card is on the battlefield by then.
+pub(super) fn return_only_what_is_still_exiled(def: &mut AbilityDefinition) {
+    let mut exiled = false;
+    let mut played_from_exile = false;
+    let mut node = Some(def);
+    while let Some(current) = node {
+        match &mut *current.effect {
+            Effect::ChangeZone {
+                destination: Zone::Exile,
+                ..
+            }
+            | Effect::ChangeZoneAll {
+                destination: Zone::Exile,
+                ..
+            } => exiled = true,
+            Effect::GrantCastingPermission {
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            } => played_from_exile = exiled,
+            Effect::CreateDelayedTrigger {
+                effect,
+                uses_tracked_set: true,
+                ..
+            } if played_from_exile => {
+                if let Effect::Bounce {
+                    target: target @ TargetFilter::TrackedSet { .. },
+                    destination: None | Some(Zone::Hand),
+                    ..
+                } = &*effect.effect
+                {
+                    *effect.effect = Effect::ChangeZoneAll {
+                        actor: Default::default(),
+                        origin: Some(Zone::Exile),
+                        destination: Zone::Hand,
+                        target: target.clone(),
+                        enters_under: None,
+                        enter_tapped: Default::default(),
+                        enters_attacking: false,
+                        enter_with_counters: vec![],
+                        conditional_enter_with_counters: vec![],
+                        face_down_profile: None,
+                        library_position: None,
+                        library_shuffle: Default::default(),
+                        random_order: false,
+                        host_restriction: None,
+                    };
+                }
+            }
+            _ => {}
+        }
+        node = current.sub_ability.as_deref_mut();
     }
 }
 

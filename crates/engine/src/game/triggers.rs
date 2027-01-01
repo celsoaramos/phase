@@ -15759,6 +15759,9 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::Forage
                 | Effect::CompletePlayerAction { .. }
                 | Effect::Harness
+                | Effect::OriginalSpell { .. }
+                | Effect::RollPlanarDie { .. }
+                | Effect::AssignSector { .. }
                 | Effect::CollectEvidence { .. }
                 | Effect::Endure { .. }
                 | Effect::BlightEffect { .. }
@@ -19042,6 +19045,7 @@ fn latched_property_kind(
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -21909,6 +21913,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::Modified
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets

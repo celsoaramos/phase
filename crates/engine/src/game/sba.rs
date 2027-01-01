@@ -570,6 +570,8 @@ fn run_state_based_action_iterations(
         }
 
         if !any_performed {
+            // CR 704.5u: what every other state-based action left behind is given its sector.
+            performed |= crate::game::sectors::check_sectors_sba(state, events);
             break;
         }
         performed = true;

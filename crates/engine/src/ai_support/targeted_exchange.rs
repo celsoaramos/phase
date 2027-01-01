@@ -1714,6 +1714,7 @@ mod tests {
                 AbilityKind::Spell,
                 Effect::ExileTopCardContest {
                     winner_effect: Box::new(fight_def()),
+                    contest: Default::default(),
                 },
             ),
         ));

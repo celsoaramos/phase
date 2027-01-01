@@ -1493,6 +1493,7 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -4381,6 +4382,9 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     if let Some(def) = super::cost_mod::parse_keeps_last_loyalty(&stripped, &lower)
         .or_else(|| super::cost_mod::parse_chosen_planeswalkers_have(&stripped, &lower))
         .or_else(|| super::cost_mod::parse_discard_for_any_spell(&stripped, &lower))
+        .or_else(|| super::cost_mod::parse_cast_while_searching(&stripped, &lower))
+        .or_else(|| super::cost_mod::parse_extra_planar_die(&stripped, &lower))
+        .or_else(|| super::cost_mod::parse_space_sculptor(&stripped, &lower))
     {
         return vec![def];
     }

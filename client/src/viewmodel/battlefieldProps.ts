@@ -51,7 +51,7 @@ function groupKey(
   const tokenPreset = obj.token_image_ref?.preset_id ?? "";
   const isToken = obj.is_token ?? false;
   const isCommander = obj.is_commander ?? false;
-  const legacyKey = `${publicName(obj)}|${obj.tapped}|${obj.face_down}|${obj.flipped}|${obj.transformed}|${obj.power}|${obj.toughness}|${obj.loyalty}|${obj.damage_marked}|${obj.has_summoning_sickness}|${obj.class_level ?? ""}|${colors}|${kw}|${counters}|${tokenRules}|${tokenPreset}|${isToken}|${isCommander}`;
+  const legacyKey = `${publicName(obj)}|${obj.tapped}|${obj.face_down}|${obj.flipped}|${obj.transformed}|${obj.power}|${obj.toughness}|${obj.loyalty}|${obj.damage_marked}|${obj.has_summoning_sickness}|${obj.class_level ?? ""}|${obj.sector ?? ""}|${colors}|${kw}|${counters}|${tokenRules}|${tokenPreset}|${isToken}|${isCommander}`;
   if (!showOwnerPrintings) return legacyKey;
   const lookup = cardImageLookup(obj);
   const p = lookup.ownerPrinting;

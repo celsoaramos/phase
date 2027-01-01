@@ -6798,6 +6798,8 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
         &trigger_ids,
     );
     demote_refused_granter_names(&mut result, ir, &tracks);
+    // Last: it folds a trigger into the spell, which ends the id tracks' pairing.
+    bind_delayed_spell_text(&mut result);
 
     // The doc IR's diagnostics channel is the single source of parse warnings.
     // Assigned once, here, so it carries BOTH the parse-time diagnostics sealed by
@@ -7669,6 +7671,120 @@ fn bind_creature_paid_activation_costs(result: &mut ParsedAbilities) {
             drop_trailing_sub_ability(&mut ability.sub_ability);
         }
     }
+}
+
+/// "X can't be 0. / Target spell's controller exiles it with X delay counters on it. / At the
+/// beginning of each of that player's upkeeps, if that card is exiled, remove a delay counter
+/// from it. If the card has no delay counters on it, the player puts it onto the stack as a copy
+/// of the original spell." (Ertai's Meddling) — CR 603.7a: the last paragraph speaks of the card
+/// the spell exiled, so it is that card's while it stays exiled.
+fn bind_delayed_spell_text(result: &mut ParsedAbilities) {
+    use crate::types::ability::{ObjectScope, OriginalSpellAct};
+    use crate::types::CounterType;
+    let Some(tick) = result.triggers.iter().position(|trigger| {
+        trigger.mode == TriggerMode::Phase
+            && trigger
+                .execute
+                .as_deref()
+                .and_then(|execute| execute.effect.unimplemented_description())
+                .is_some_and(|text| {
+                    let lower = text.trim().trim_end_matches('.').to_lowercase();
+                    let read: OracleResult<'_, _> = all_consuming(tag(
+                        "if that card is exiled, remove a delay counter from it. if the card has no delay counters on it, the player puts it onto the stack as a copy of the original spell",
+                    ))
+                    .parse(lower.as_str());
+                    read.is_ok()
+                })
+    }) else {
+        return;
+    };
+    let Some(spell) = result.abilities.iter_mut().find(|ability| {
+        ability.kind == AbilityKind::Spell
+            && matches!(
+                ability.effect.as_ref(),
+                Effect::TargetOnly {
+                    target: TargetFilter::StackSpell
+                }
+            )
+    }) else {
+        return;
+    };
+    let delay = || CounterType::Generic("delay".to_string());
+    let step = |effect: Effect, next: Option<AbilityDefinition>| {
+        let mut def = AbilityDefinition::new(AbilityKind::Spell, effect);
+        def.sub_ability = next.map(Box::new);
+        def.sub_link = SubAbilityLink::SequentialSibling;
+        def
+    };
+    let mut back = step(
+        Effect::OriginalSpell {
+            act: OriginalSpellAct::PutOnStack,
+        },
+        None,
+    );
+    back.condition = Some(AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::CountersOn {
+                scope: ObjectScope::Source,
+                counter_type: Some(delay()),
+            },
+        },
+        comparator: Comparator::EQ,
+        rhs: QuantityExpr::Fixed { value: 0 },
+    });
+    let remove = step(
+        Effect::RemoveCounter {
+            counter_type: Some(delay()),
+            count: QuantityExpr::Fixed { value: 1 },
+            target: TargetFilter::SelfRef,
+            scope: EffectScope::Single,
+        },
+        Some(back),
+    );
+    let mut upkeep = result.triggers.remove(tick);
+    upkeep.valid_card = Some(TargetFilter::SelfRef);
+    upkeep.trigger_zones = vec![Zone::Exile];
+    upkeep.constraint = Some(crate::types::ability::TriggerConstraint::OnlyDuringYourTurn);
+    upkeep.execute = Some(Box::new(remove));
+    let watched = StaticDefinition::continuous()
+        .affected(TargetFilter::ParentTarget)
+        .modifications(vec![ContinuousModification::GrantTrigger {
+            trigger: Box::new(upkeep),
+        }]);
+    let mut grant = step(
+        Effect::GenericEffect {
+            static_abilities: vec![watched],
+            duration: Some(Duration::Permanent),
+            target: Some(TargetFilter::ParentTarget),
+            end_cost: None,
+        },
+        None,
+    );
+    grant.duration = Some(Duration::Permanent);
+    let keep = step(
+        Effect::OriginalSpell {
+            act: OriginalSpellAct::Keep,
+        },
+        Some(grant),
+    );
+    if let Some(exile) = spell.sub_ability.as_deref_mut() {
+        if let Effect::ChangeZone {
+            enter_with_counters,
+            ..
+        } = exile.effect.as_mut()
+        {
+            *enter_with_counters = vec![(
+                delay(),
+                QuantityExpr::Ref {
+                    qty: QuantityRef::Variable {
+                        name: "X".to_string(),
+                    },
+                },
+            )];
+            exile.sub_ability = Some(Box::new(keep));
+        }
+    }
+    spell.min_x_value = spell.min_x_value.max(1);
 }
 
 /// Remove the last node of a sub-ability chain.
@@ -13613,7 +13729,8 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
                 resolve_guards_in_ability(outcome_template, None);
             }
         }
-        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
+        Effect::ExileTopCardContest { winner_effect, .. }
+        | Effect::BidLife { winner_effect, .. } => {
             resolve_guards_in_ability(winner_effect, None);
         }
         Effect::SeparateIntoPiles {
@@ -13992,6 +14109,9 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -14877,7 +14997,7 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
                 demote_lifetimes_in_ability(outcome_template);
             }
         }
-        Effect::ExileTopCardContest { winner_effect }
+        Effect::ExileTopCardContest { winner_effect, .. }
 | Effect::BidLife { winner_effect, .. } => demote_lifetimes_in_ability(winner_effect),
         Effect::SeparateIntoPiles {
             chosen_pile_effect,
@@ -15217,6 +15337,9 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -15935,7 +16058,8 @@ fn render_effect_descriptions(effect: &mut Effect, card_name: &str) {
                 render_ability_descriptions(&mut branch.effect, card_name);
             }
         }
-        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
+        Effect::ExileTopCardContest { winner_effect, .. }
+        | Effect::BidLife { winner_effect, .. } => {
             render_ability_descriptions(winner_effect, card_name);
         }
         Effect::SeparateIntoPiles {

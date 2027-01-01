@@ -85118,6 +85118,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -85718,6 +85719,9 @@ fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -106677,26 +106681,31 @@ fn milled_shared_quality_gate_is_recognized_by_the_general_cascade() {
     );
 }
 
-/// A multi-clause process is never stamped on the root: the runtime repeats only
-/// the root instruction of a `repeat_for` chain whose following sentences are
-/// independent siblings, so stamping the count there would repeat the wrong scope.
-/// The dropped cap is surfaced as the named `repeat_process_multi_clause` gap so the
-/// card cannot count as supported while running the process once.
+/// CR 608.2c: "Repeat this process once" after several sentences runs all of them again,
+/// so the whole chain carries the loop, capped at one more pass.
 #[test]
-fn repeat_process_once_after_a_multi_clause_process_fails_closed() {
+fn repeat_process_once_after_a_multi_clause_process_repeats_all_of_it() {
     let def = parse_effect_chain(
         "Draw a card. Each opponent loses 1 life. Repeat this process once.",
         AbilityKind::Spell,
     );
     assert!(def.repeat_for.is_none(), "{def:?}");
-    let gaps: Vec<_> = collect_chain_effects(&def)
-        .into_iter()
-        .filter_map(|effect| match effect {
-            Effect::Unimplemented { name, .. } => Some(name.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(gaps, vec!["repeat_process_multi_clause"], "{def:?}");
+    assert!(
+        matches!(
+            def.repeat_until,
+            Some(RepeatContinuation::WhileCondition {
+                max_iterations: Some(1),
+                ..
+            })
+        ),
+        "{def:?}"
+    );
+    assert!(
+        !collect_chain_effects(&def)
+            .into_iter()
+            .any(|effect| matches!(effect, Effect::Unimplemented { .. })),
+        "{def:?}"
+    );
 }
 
 /// CR 608.2c + CR 118.12a: the counted repeat lands on the ROOT ability as

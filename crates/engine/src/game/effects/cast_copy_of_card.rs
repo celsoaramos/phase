@@ -52,6 +52,13 @@ pub fn resolve(
         .map(|(position, _)| position)
         .collect();
 
+    // "The card with the noted name" (Magar of the Magic Strings) is the card the ability's own
+    // source is.
+    if source_ids.is_empty() && *target_filter == TargetFilter::SelfRef {
+        source_ids.push(ability.source_id);
+        source_positions.clear();
+    }
+
     if source_ids.is_empty() && references_tracked_set(target_filter) {
         source_positions.clear();
         let ctx = FilterContext::from_ability(ability);
@@ -295,6 +302,13 @@ fn cast_one_copy(
         )
     };
     let origin_zone = origin.zone;
+    // CR 707.12: a card is copied, not the face-down permanent it may be (CR 708.2).
+    if source.face_down {
+        if let Some(card) = source.back_face.take() {
+            crate::game::printed_cards::apply_back_face_to_object(&mut source, card);
+        }
+        source.face_down = false;
+    }
     // CR 123.1 + CR 707.2 + CR 707.12: the copy has the card's copiable values;
     // stickers and their changes aren't among them. Stripped before anything
     // (the spell ability, the keyword snapshot) is derived from the clone.

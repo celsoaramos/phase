@@ -197,7 +197,9 @@ pub mod heist;
 pub mod hideaway;
 pub mod incubate;
 pub mod intensify;
+pub mod original_spell;
 pub mod perpetual;
+pub mod roll_planar_die;
 // Tests for `heist` live in a sibling file (declared here, not in `heist.rs`,
 // so `heist.rs` stays implementation-only — no inline `#[cfg(test)]` token).
 #[cfg(test)]
@@ -8585,6 +8587,9 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -8715,7 +8720,7 @@ fn batch_completion_matches(
             resolved_chain_matches(ability, query)
                 || matches!(
                     &ability.effect,
-                    Effect::ExileTopCardContest { winner_effect }
+                    Effect::ExileTopCardContest { winner_effect, .. }
                         if definition_chain_matches(winner_effect, query)
                 )
         }
@@ -9260,6 +9265,9 @@ impl MovedObjectsSource {
             | Effect::Forage
             | Effect::CompletePlayerAction { .. }
             | Effect::Harness
+            | Effect::OriginalSpell { .. }
+            | Effect::RollPlanarDie { .. }
+            | Effect::AssignSector { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }
@@ -9762,6 +9770,9 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -10139,6 +10150,9 @@ fn node_with_entry_modifications(
         | Effect::GrantExtraLoyaltyActivations { .. }
         | Effect::GrantNextSpellAbility { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
         | Effect::Heist { .. }
         | Effect::HeistExile
         | Effect::HideawayConceal { .. }
@@ -12989,6 +13003,9 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -14312,6 +14329,9 @@ fn effect_fields_read_filter_population(
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
         | Effect::CollectEvidence { .. }
         | Effect::SetDayNight { .. }
         | Effect::Intensify { .. }
@@ -15351,6 +15371,8 @@ fn static_mode_reads_filter_population(
         | StaticMode::SpecialActionAnyTurn { .. }
         | StaticMode::ExhaustAsUnactivated
         | StaticMode::KeepsLastLoyaltyFromDamage
+        | StaticMode::ExtraPlanarDie
+        | StaticMode::SpaceSculptor
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantGainLife
@@ -15424,6 +15446,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::AdditionalLandDrop { .. }
         | StaticMode::EmblemStatic
         | StaticMode::NoMaximumHandSize
+        | StaticMode::CastFromLibraryWhileSearching
         | StaticMode::IncreaseDevotion { .. }
         | StaticMode::MayPlayAdditionalLand
         | StaticMode::CantWinTheGame
@@ -19228,6 +19251,13 @@ fn resolve_legacy_effect(
             complete_player_action::resolve(state, ability, events)
         }
         Effect::Harness => harness::resolve(state, ability, events),
+        Effect::OriginalSpell { act } => original_spell::resolve(state, ability, *act, events),
+        Effect::RollPlanarDie { landed } => {
+            roll_planar_die::resolve(state, ability, *landed, events)
+        }
+        Effect::AssignSector { creature } => {
+            crate::game::sectors::resolve(state, ability, *creature, events)
+        }
         Effect::CollectEvidence { .. } => collect_evidence::resolve(state, ability, events),
         Effect::SetLifeTotal { .. } => life::resolve_set_life_total(state, ability, events),
         Effect::ExchangeLifeWithStat { .. } => exchange_life::resolve(state, ability, events),
@@ -35614,6 +35644,12 @@ fn resolve_chain_body(
     // refused only when every bounded call was refused.
     let mut bounded_move_calls = 0usize;
     let mut bounded_move_refusals = 0usize;
+
+    // CR 608.2g: a card of the searched library that may be cast while it is searched is offered
+    // first, and the search goes on after it with the rest of its instructions.
+    if let Some(offered_first) = search_library::with_cast_offered_first(state, ability) {
+        return resolve_chain_body(state, &offered_first, events, depth.max(1), payment_choice);
+    }
 
     // CR 608.2c: reaching the "repeat this process" directive (the tail child
     // of a gated clause, so only after that gate held) requests another pass;

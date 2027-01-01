@@ -1411,6 +1411,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -18012,6 +18013,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::BlockingAlone
                 | FilterProp::Tapped
                 | FilterProp::Untapped
+                | FilterProp::InSector { .. }
                 | FilterProp::IsSaddled
                 | FilterProp::SaddledSource
                 | FilterProp::CrewedThisTurn { .. }
@@ -41849,6 +41851,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }

@@ -6001,6 +6001,7 @@ mod tests {
 
         let contest = Effect::ExileTopCardContest {
             winner_effect: Box::new(conjure_ability("contest_winner", Zone::Hand)),
+            contest: Default::default(),
         };
         walk_effect(&contest, &mut names);
 

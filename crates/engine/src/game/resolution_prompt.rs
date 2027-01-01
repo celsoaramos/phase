@@ -526,6 +526,9 @@ pub(crate) fn effect_offers_choice(e: &Effect) -> bool {
         | Effect::Learn
         | Effect::Forage
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }

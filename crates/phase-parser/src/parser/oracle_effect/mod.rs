@@ -63428,7 +63428,8 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
                 rebind_event_context_amount_counts_in_ability(outcome_template, gate_qty);
             }
         }
-        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
+        Effect::ExileTopCardContest { winner_effect, .. }
+        | Effect::BidLife { winner_effect, .. } => {
             rebind_event_context_amount_counts_in_ability(winner_effect, gate_qty);
         }
         Effect::SeparateIntoPiles {
@@ -63715,6 +63716,9 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -65149,6 +65153,18 @@ fn try_parse_repeat_until_stop_conditions(
             stop_on_duplicate_exiled_names,
         },
     )
+}
+
+/// The passes a printed cap adds to the first one: "once" is one more, whose total the
+/// directive reads as `1 + 1`.
+fn more_passes(total: &QuantityExpr) -> Option<u32> {
+    match total {
+        QuantityExpr::Offset { inner, offset: 1 } => match **inner {
+            QuantityExpr::Fixed { value } => u32::try_from(value).ok(),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// Outcome of recognizing a trailing "repeat this process" directive chunk.
@@ -67644,6 +67660,10 @@ pub(crate) fn finalize_effect_chain(def: &mut AbilityDefinition) {
     sequence::rewrite_reorder_dig_backref_reveal_to_top(def);
     fold_speed_floor_sentences(def);
     rewrite_choose_tracked_set_exclusion(def);
+    // Again here: a one-object choice may take its final shape only after the chain is assembled.
+    assembly::bind_single_object_choice_anaphor(def);
+    assembly::exile_whole_shown_hand(def);
+    assembly::return_only_what_is_still_exiled(def);
     lower_random_player_recipient_to_choice(def);
     offer_player_or_their_planeswalker_as_damage_recipient(def);
     fold_additional_combat_attacker_restriction(def);
@@ -72734,15 +72754,26 @@ fn parse_effect_chain_ir_body(
                 }
                 // CR 608.2c: only a single-clause process can carry the count on
                 // its root (see `RepeatProcessOutcome::CappedRepeat`).
-                // A multi-clause process cannot (the runtime repeats only the root
-                // instruction of a `repeat_for` chain), so surface a named gap
-                // rather than silently dropping the cap (Calamity, Galloping
-                // Inferno).
+                // A multi-clause process (Calamity, Galloping Inferno) is run whole
+                // again by the loop that follows a process with a predicate, here
+                // one that always holds, as many more times as printed.
                 RepeatProcessOutcome::CappedRepeat(qty) => {
                     if let [only] = builder.clauses_mut() {
                         only.repeat_for = Some(qty);
                         // CR 608.2c: the instructions are followed in the order written. A capped repeat is the same process, so each repetition is done separately (Torment of Hailfire's ruling (2017-07-14): "Each repetition through this process is done separately.").
                         only.repeat_timing = RepeatForTiming::Sequential;
+                    } else if let Some(more) =
+                        more_passes(&qty).filter(|_| chunk_idx + 1 == chunks.len())
+                    {
+                        pending_repeat_until =
+                            Some(crate::types::ability::RepeatContinuation::WhileCondition {
+                                condition: Box::new(AbilityCondition::QuantityCheck {
+                                    lhs: QuantityExpr::Fixed { value: 1 },
+                                    comparator: Comparator::GE,
+                                    rhs: QuantityExpr::Fixed { value: 1 },
+                                }),
+                                max_iterations: Some(more),
+                            });
                     } else {
                         builder
                             .clause(

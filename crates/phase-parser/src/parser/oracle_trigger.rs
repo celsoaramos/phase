@@ -28436,6 +28436,43 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         return Some((TriggerMode::Foretell, def));
     }
 
+    // CR 601.2c + CR 603.2c: "whenever a player chooses one or more targets" (Psychic Battle)
+    // — one occurrence for each spell or ability, however many targets it has and whatever
+    // they are.
+    if all_consuming(preceded(
+        parse_trigger_keyword_prefix,
+        tag("a player chooses one or more targets"),
+    ))
+    .parse(lower)
+    .is_ok()
+    {
+        let mut def = make_base();
+        def.mode = TriggerMode::BecomesTarget;
+        def.valid_card = Some(TargetFilter::Any);
+        def.valid_subject_player = Some(TargetFilter::Player);
+        def.batched = true;
+        return Some((TriggerMode::BecomesTarget, def));
+    }
+
+    // CR 608.2c + CR 701.18b: "whenever you play a land or cast a spell this way" (Apple of
+    // Eden, Isu Relic) — the cards the same resolution set aside, which a delayed trigger
+    // keeps as it is created.
+    if all_consuming(preceded(
+        opt(parse_trigger_keyword_prefix),
+        tag("you play a land or cast a spell this way"),
+    ))
+    .parse(lower)
+    .is_ok()
+    {
+        let mut def = make_base();
+        def.mode = TriggerMode::PlayCard;
+        def.valid_target = Some(TargetFilter::Controller);
+        def.valid_card = Some(TargetFilter::TrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0),
+        });
+        return Some((TriggerMode::PlayCard, def));
+    }
+
     // CR 601.1a + CR 701.18b: "whenever you play a card" — playing a card means
     // playing it as a land OR casting it as a spell, so this fires on both
     // events. A single `PlayCard` trigger mode (Recycle, Null Profusion) covers

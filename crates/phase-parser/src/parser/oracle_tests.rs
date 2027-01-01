@@ -39477,6 +39477,7 @@ fn render_net_reaches_every_nested_description_carrier() {
 
     parsed.abilities.push(carrier(Effect::ExileTopCardContest {
         winner_effect: Box::new(ability("contest_winner")),
+        contest: Default::default(),
     }));
     tags.push("contest_winner");
 

@@ -1049,6 +1049,9 @@ fn keys_from_effect_kind(kind: EffectKind, push: &mut impl FnMut(TriggerEventKey
         | EffectKind::Forage
         | EffectKind::CompletePlayerAction
         | EffectKind::Harness
+        | EffectKind::OriginalSpell
+        | EffectKind::RollPlanarDie
+        | EffectKind::AssignSector
         | EffectKind::CollectEvidence
         | EffectKind::Endure
         | EffectKind::BlightEffect

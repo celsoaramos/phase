@@ -253,6 +253,63 @@ pub(crate) fn parse_granted_entry_counter(
     Some(defs)
 }
 
+/// "While you're searching your library, you may cast this card from your library."
+/// (Panglacial Wurm) — CR 113.6b: an ability that works only from the library.
+pub(crate) fn parse_cast_while_searching(text: &str, lower: &str) -> Option<StaticDefinition> {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("while you're searching your library, you may cast "),
+        alt((tag("this card"), tag("~"))),
+        tag(" from your library"),
+        opt(nom::character::complete::char('.')),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::CastFromLibraryWhileSearching)
+            .affected(TargetFilter::SelfRef)
+            .active_zones(vec![Zone::Library])
+            .description(text.to_string()),
+    )
+}
+
+/// "Space sculptor" (Space Beleren) — CR 702.158a. The card's own short name is the keyword's
+/// first word, so the line may arrive with it replaced.
+pub(crate) fn is_space_sculptor(lower: &str) -> bool {
+    all_consuming((
+        alt((tag::<_, _, OracleError<'_>>("space"), tag("~"))),
+        tag(" sculptor"),
+        opt(nom::character::complete::char('.')),
+    ))
+    .parse(lower.trim())
+    .is_ok()
+}
+
+/// CR 702.158a-c: the keyword as the static ability that gives creatures their sectors.
+pub(crate) fn parse_space_sculptor(text: &str, lower: &str) -> Option<StaticDefinition> {
+    is_space_sculptor(lower).then(|| {
+        StaticDefinition::new(StaticMode::SpaceSculptor)
+            .affected(TargetFilter::SelfRef)
+            .description(text.to_string())
+    })
+}
+
+/// "If you would roll one or more planar dice, instead roll that many planar dice plus one and
+/// ignore one." (Ichor Elixir) — CR 614.1a + CR 706.6.
+pub(crate) fn parse_extra_planar_die(text: &str, lower: &str) -> Option<StaticDefinition> {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("if you would roll one or more planar dice, "),
+        tag("instead roll that many planar dice plus one and ignore one"),
+        opt(nom::character::complete::char('.')),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::ExtraPlanarDie)
+            .affected(TargetFilter::Controller)
+            .description(text.to_string()),
+    )
+}
+
 /// "Rather than pay the mana cost for a spell, its controller may discard a card that shares a
 /// color with that spell." (Dream Halls) — CR 118.9: an alternative cost for every player's
 /// spells. The cost is the spell's, so "that spell" is the cost's own source.

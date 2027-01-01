@@ -1266,7 +1266,8 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
                 stamp_retained_printed_slot(outcome_template, slot, kind);
             }
         }
-        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
+        Effect::ExileTopCardContest { winner_effect, .. }
+        | Effect::BidLife { winner_effect, .. } => {
             stamp_retained_printed_slot(winner_effect, slot, kind);
         }
         Effect::SeparateIntoPiles {
@@ -1540,7 +1541,10 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
         Effect::Learn => {}
         Effect::Forage => {}
         Effect::CompletePlayerAction { .. } => {}
-        Effect::Harness => {}
+        Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. } => {}
         Effect::CollectEvidence { .. } => {}
         Effect::Endure { .. } => {}
         Effect::BlightEffect { .. } => {}

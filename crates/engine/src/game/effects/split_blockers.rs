@@ -82,11 +82,12 @@ fn opening(state: &GameState, ability: &ResolvedAbility) -> StandingSplit {
         .filter(|attacker| mine(attacker.object_id))
         .collect();
     let context = FilterContext::from_ability(ability);
-    let grounded = TargetFilter::Typed(TypedFilter::creature().properties(vec![
-        FilterProp::WithoutKeyword {
-            value: Keyword::Flying,
-        },
-    ]));
+    let grounded =
+        TargetFilter::Typed(
+            TypedFilter::creature().properties(vec![FilterProp::WithoutKeyword {
+                value: Keyword::Flying,
+            }]),
+        );
     let undivided = players::apnap_order(state)
         .into_iter()
         .filter(|player| {
@@ -122,7 +123,12 @@ fn opening(state: &GameState, ability: &ResolvedAbility) -> StandingSplit {
     }
 }
 
-fn answer(state: &mut GameState, ability: &ResolvedAbility, split: &mut StandingSplit, right: bool) {
+fn answer(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    split: &mut StandingSplit,
+    right: bool,
+) {
     if !split.undivided.is_empty() {
         let (_, creature) = split.undivided.remove(0);
         let pile = if right {
@@ -140,11 +146,11 @@ fn answer(state: &mut GameState, ability: &ResolvedAbility, split: &mut Standing
     let pile = if right { &split.right } else { &split.left };
     // CR 509.1b: flying is asked as blockers are declared; the pile is settled now, so a
     // creature that arrives later is in neither.
-    let mut filters = vec![TargetFilter::Typed(TypedFilter::creature().properties(vec![
-        FilterProp::WithKeyword {
+    let mut filters = vec![TargetFilter::Typed(TypedFilter::creature().properties(
+        vec![FilterProp::WithKeyword {
             value: Keyword::Flying,
-        },
-    ]))];
+        }],
+    ))];
     filters.extend(
         pile.iter()
             .map(|creature| TargetFilter::SpecificObject { id: *creature }),

@@ -2949,6 +2949,9 @@ fn list_slot_verb(kind: EffectKind) -> EffectKind {
         | EffectKind::Forage
         | EffectKind::CompletePlayerAction
         | EffectKind::Harness
+        | EffectKind::OriginalSpell
+        | EffectKind::RollPlanarDie
+        | EffectKind::AssignSector
         | EffectKind::CollectEvidence
         | EffectKind::Endure
         | EffectKind::BlightEffect

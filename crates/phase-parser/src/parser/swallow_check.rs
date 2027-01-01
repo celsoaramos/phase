@@ -314,7 +314,8 @@ pub(crate) fn check_swallowed_clauses(
 /// - CR 702.177a: exhaust abilities used "as though they haven't been activated" (Elvish
 ///   Refueler); CR 701.46a: the next adaptation (Biomancer's Familiar); CR 306.8: the last
 ///   loyalty counter kept (Deification); CR 122.1: the copied permanent's counters (Dominion
-///   Saboteur); CR 608.2n: the next spell back to hand (Soulfire Grand Master).
+///   Saboteur); CR 608.2n: the next spell back to hand (Soulfire Grand Master);
+/// - CR 115.7: no change of targets on a tie (Psychic Battle).
 fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
     let picks_host = || {
         evidence.any_effect(|effect| {
@@ -402,7 +403,22 @@ fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
             )
         })
     };
-    let restated: [(&str, &dyn Fn() -> bool); 13] = [
+    let contests_targets = || {
+        evidence.any_effect(|effect| {
+            matches!(
+                effect,
+                Effect::ExileTopCardContest {
+                    contest: crate::types::ability::TopCardContest::RevealedOnce,
+                    ..
+                }
+            )
+        })
+    };
+    let restated: [(&str, &dyn Fn() -> bool); 14] = [
+        (
+            "if two or more cards are tied for greatest, the target or targets remain unchanged",
+            &contests_targets,
+        ),
         (
             "you may activate exhaust abilities as though they haven't been activated",
             &reuses_exhaust,
@@ -1990,6 +2006,8 @@ fn static_mode_is_optional_permission(mode: &StaticMode) -> bool {
             }
             | StaticMode::MayPlayAdditionalLand
             | StaticMode::AdditionalLandDrop { .. }
+            // CR 608.2g: the searching player is offered the cast (Panglacial Wurm).
+            | StaticMode::CastFromLibraryWhileSearching
             | StaticMode::TopOfLibraryCastPermission { .. }
             // CR 702.170a grant + CR 702.170f permission: "The top card of your
             // library has plot" / "You may plot [filter] cards from the top of
