@@ -2193,6 +2193,10 @@ pub enum ActivationTargetFact {
     Object { id: ObjectId, lki: Box<LKISnapshot> },
 }
 
+fn turn_ordinal_is_unrecorded(ordinal: &u32) -> bool {
+    *ordinal == 0
+}
+
 /// Snapshot of a spell's characteristics at cast time for per-turn history queries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpellCastRecord {
@@ -2293,6 +2297,13 @@ pub struct SpellCastRecord {
     /// pre-cast probes and the recorded cast agree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prepared_copy_source: Option<ObjectId>,
+    /// CR 601.2i: the 1-based position of this cast among ALL spells cast this turn,
+    /// whoever cast them. The journals are per player, so the order between two
+    /// players' casts cannot be recovered from them. Written by
+    /// `ledger::record_spell_cast`; 0 = not recorded (live projections, legacy
+    /// payloads), which matches no ordinal.
+    #[serde(default, skip_serializing_if = "turn_ordinal_is_unrecorded")]
+    pub turn_ordinal: u32,
 }
 
 /// Snapshot of a land play's cast-capable origin for per-turn history queries.
@@ -2330,6 +2341,7 @@ impl Default for SpellCastRecord {
             mana_source_subtypes: Vec::new(),
             spell_object_id: None,
             prepared_copy_source: None,
+            turn_ordinal: 0,
             linked_exile: Vec::new(),
         }
     }
@@ -41360,6 +41372,11 @@ impl PostReplacementDrainStack {
     /// Every drain in this frame, outermost first. Read-only.
     pub(crate) fn drains(&self) -> impl Iterator<Item = &PostReplacementDrain> {
         self.drains.iter()
+    }
+
+    /// Mutable view of every resident drain, outermost first.
+    pub(crate) fn drains_mut(&mut self) -> impl Iterator<Item = &mut PostReplacementDrain> {
+        self.drains.iter_mut()
     }
 
     /// Is there a continuation that has not run yet?
@@ -80593,6 +80610,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             mana_source_subtypes: Vec::new(),
             spell_object_id: None,
             prepared_copy_source: None,
+            turn_ordinal: 0,
             from_outside_game: false,
         };
         let json = serde_json::to_string(&original).unwrap();

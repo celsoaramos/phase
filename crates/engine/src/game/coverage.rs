@@ -1055,6 +1055,9 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             }
             FilterProp::WasPlayed => parts.push("was played".into()),
             FilterProp::CastFromZone { zone } => parts.push(format!("cast from {zone:?}")),
+            FilterProp::NthSpellCastThisTurn { n } => {
+                parts.push(format!("spell #{n} cast this turn"))
+            }
             FilterProp::CastThisTurn { caster } => {
                 parts.push(format!("cast this turn ({})", fmt_controller(caster)))
             }

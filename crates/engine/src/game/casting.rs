@@ -1375,6 +1375,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -17856,6 +17857,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::WasPlayed
                 | FilterProp::CastFromZone { .. }
                 | FilterProp::CastThisTurn { .. }
+                | FilterProp::NthSpellCastThisTurn { .. }
                 | FilterProp::Attacking { .. }
                 | FilterProp::Blocking
                 | FilterProp::BlockingSource
@@ -41758,6 +41760,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsExiledBySource

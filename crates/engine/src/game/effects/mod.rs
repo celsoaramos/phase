@@ -15267,8 +15267,9 @@ fn static_mode_reads_filter_population(
             spell_filter.as_ref().is_some_and(has_filter)
                 || activation_source_filter.as_ref().is_some_and(has_filter)
         }
-        StaticMode::MaxUntapPerType { filter, .. }
-        | StaticMode::TargetsMustInclude { filter } => has_filter(filter),
+        StaticMode::MaxUntapPerType { filter, .. } | StaticMode::TargetsMustInclude { filter } => {
+            has_filter(filter)
+        }
         // Filter-free: nothing to read.
         StaticMode::Continuous
         | StaticMode::DamageNotRemovedDuringCleanup
