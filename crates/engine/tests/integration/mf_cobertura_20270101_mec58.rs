@@ -256,3 +256,59 @@ fn cocoon_without_pupa_counters_hatches_its_creature() {
     assert!(!runner.state().objects[&bystander].has_keyword(&Keyword::Flying));
 }
 
+// ---------------------------------------------------------------------------
+// Halls of Mist
+// ---------------------------------------------------------------------------
+
+const HALLS_OF_MIST: &str = "Cumulative upkeep {1} (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)\nCreatures that attacked during their controller's last turn can't attack.";
+
+/// Three players. P0 controls Halls of Mist; P1 (the active player) controls
+/// `veteran`, which attacked during P1's last turn, and `rookie`, which did
+/// not — though the attack history of P2's last turn lists `rookie`, a turn
+/// that was not its controller's.
+fn halls_of_mist_board() -> (GameRunner, ObjectId, ObjectId) {
+    let mut s = GameScenario::new_n_player(3, 58);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Halls of Mist", HALLS_OF_MIST);
+    let veteran = s.add_creature(P1, "Veteran", 2, 2).id();
+    let rookie = s.add_creature(P1, "Rookie", 2, 2).id();
+    let mut runner = s.build();
+    {
+        let st = runner.state_mut();
+        st.active_player = P1;
+        st.priority_player = P1;
+        st.waiting_for = WaitingFor::Priority { player: P1 };
+        // CR 508.1a: the attack history the cleanup snapshot records for each
+        // player's most recent turn.
+        st.creatures_attacked_last_turn
+            .insert(P1, [veteran].into_iter().collect());
+        st.creatures_attacked_last_turn
+            .insert(P2, [rookie].into_iter().collect());
+    }
+    runner.advance_to_combat();
+    (runner, veteran, rookie)
+}
+
+/// CR 508.1a + CR 508.1c: the creature that attacked during its controller's
+/// last turn can't be declared as an attacker.
+#[test]
+fn halls_of_mist_stops_last_turns_attacker() {
+    let (mut runner, veteran, _) = halls_of_mist_board();
+    assert!(
+        runner
+            .declare_attackers(&[(veteran, AttackTarget::Player(P0))])
+            .is_err(),
+        "Veteran attacked during P1's last turn, so it can't attack"
+    );
+}
+
+/// Control: a creature that didn't attack during its controller's last turn
+/// attacks freely, even though another player's last turn lists it.
+#[test]
+fn halls_of_mist_lets_other_creatures_attack() {
+    let (mut runner, _, rookie) = halls_of_mist_board();
+    runner
+        .declare_attackers(&[(rookie, AttackTarget::Player(P0))])
+        .expect("Rookie did not attack during P1's last turn");
+    assert!(runner.state().objects[&rookie].tapped, "Rookie attacked");
+}

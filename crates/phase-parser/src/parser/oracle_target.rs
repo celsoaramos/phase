@@ -15001,6 +15001,17 @@ pub(crate) fn parse_that_clause_suffix<'a>(
             FilterProp::AttackedThisTurn { defender: None },
         ),
         ("blocked this turn", FilterProp::BlockedThisTurn),
+        // CR 508.1a: "that attacked during their controller's last turn" (Halls
+        // of Mist) — declared as an attacker during the most recent turn of the
+        // player who controls it now; "its" is the singular agreement form.
+        (
+            "attacked during their controller's last turn",
+            FilterProp::AttackedDuringControllersLastTurn,
+        ),
+        (
+            "attacked during its controller's last turn",
+            FilterProp::AttackedDuringControllersLastTurn,
+        ),
         // CR 701.14a: "that fought this turn" (Boxing Ring).
         ("fought this turn", FilterProp::FoughtThisTurn),
         // CR 602.2: "that was activated this turn" — one of the permanent's

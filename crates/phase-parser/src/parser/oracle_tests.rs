@@ -47883,3 +47883,52 @@ fn each_opponent_dealt_combat_damage_this_game_by_a_named_creature() {
     );
     assert!(matches!(&*execute.effect, Effect::LoseLife { .. }));
 }
+
+/// CR 508.1a: Halls of Mist — "Creatures that attacked during their
+/// controller's last turn can't attack." The relative clause is the
+/// last-turn attack history of each creature's own controller
+/// (`AttackedDuringControllersLastTurn`), the same prop the source-subject
+/// condition reads (Giant Turtle); "its controller's" is the singular form.
+#[test]
+fn halls_of_mist_subject_reads_attacked_during_controllers_last_turn() {
+    const HALLS_OF_MIST: &str = "Cumulative upkeep {1} (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)\nCreatures that attacked during their controller's last turn can't attack.";
+    let r = parse_oracle_text(
+        HALLS_OF_MIST,
+        "Halls of Mist",
+        &["Cumulative upkeep".to_string()],
+        &["Enchantment".to_string()],
+        &[],
+    );
+    let expected = Some(TargetFilter::Typed(
+        TypedFilter::creature().properties(vec![FilterProp::AttackedDuringControllersLastTurn]),
+    ));
+    assert!(
+        r.statics
+            .iter()
+            .any(|s| s.mode == StaticMode::CantAttack && s.affected == expected),
+        "expected CantAttack over last-turn attackers, got {:?}",
+        r.statics
+    );
+    assert!(
+        r.abilities
+            .iter()
+            .all(|a| !matches!(&*a.effect, Effect::Unimplemented { .. })),
+        "{:?}",
+        r.abilities
+    );
+    let singular = parse_oracle_text(
+        "Each creature that attacked during its controller's last turn can't attack.",
+        "Test Enchantment",
+        &[],
+        &["Enchantment".to_string()],
+        &[],
+    );
+    assert!(
+        singular
+            .statics
+            .iter()
+            .any(|s| s.mode == StaticMode::CantAttack && s.affected == expected),
+        "{:?}",
+        singular.statics
+    );
+}
