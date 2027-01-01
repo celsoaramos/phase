@@ -417,6 +417,7 @@ pub enum InteractionManaRestriction {
         tag: String,
     },
     OnlyForXCosts,
+    OnlyForColorlessCosts,
     OnlyForSpellWithKeywordKind {
         keyword: String,
     },

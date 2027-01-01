@@ -3946,6 +3946,8 @@ export function manaRestrictionLabel(
       return t("gamePage.manaRestrictions.onlyForTaggedActivation", restriction.data);
     case "onlyForXCosts":
       return t("gamePage.manaRestrictions.onlyForXCosts");
+    case "onlyForColorlessCosts":
+      return t("gamePage.manaRestrictions.onlyForColorlessCosts");
     case "onlyForSpellWithKeywordKind":
       return t("gamePage.manaRestrictions.onlyForSpellWithKeywordKind", restriction.data);
     case "onlyForSpellWithKeywordKindFromZone":

@@ -5,7 +5,7 @@
 use engine::ai_support::legal_actions;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
-use engine::types::game_state::{GameState, WaitingFor};
+use engine::types::game_state::{CastPaymentMode, GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, PlayerManaAbilityRef};
 use engine::types::phase::Phase;
@@ -394,4 +394,189 @@ fn fixed_end_counter_redirect_asks_nothing() {
     let mut expected = library;
     expected.push(spell);
     assert_eq!(p1_library(&runner), expected);
+}
+
+// ---------------------------------------------------------------------------
+// Cultivator Drone
+// ---------------------------------------------------------------------------
+
+const CULTIVATOR_DRONE: &str = "Devoid (This card has no color.)\n{T}: Add {C}. Spend this mana only to cast a colorless spell, activate an ability of a colorless permanent, or pay a cost that contains {C}.";
+
+fn cost(shards: Vec<ManaCostShard>, generic: u32) -> ManaCost {
+    ManaCost::Cost { shards, generic }
+}
+
+/// Three players, P0 active in its first main phase with `drones` Cultivator
+/// Drones (each a {2}{U} Devoid creature) and no other mana.
+fn drone_board(drones: usize) -> (GameScenario, Vec<ObjectId>) {
+    let mut s = GameScenario::new_n_player(3, 59);
+    s.at_phase(Phase::PreCombatMain);
+    let ids = (0..drones)
+        .map(|_| {
+            s.add_creature_from_oracle(P0, "Cultivator Drone", 2, 3, CULTIVATOR_DRONE)
+                .with_mana_cost(cost(vec![ManaCostShard::Blue], 2))
+                .id()
+        })
+        .collect();
+    (s, ids)
+}
+
+fn is_colorless(runner: &GameRunner, id: ObjectId) -> bool {
+    runner.state().objects[&id].color.is_empty()
+}
+
+fn on_battlefield(runner: &GameRunner, id: ObjectId) -> bool {
+    runner.state().battlefield.contains(&id)
+}
+
+#[test]
+fn cultivator_drone_mana_casts_a_colorless_spell() {
+    let (mut s, drones) = drone_board(2);
+    let relic = s
+        .add_artifact_to_hand_from_oracle(P0, "Bone Relic", "{T}: You gain 1 life.")
+        .with_mana_cost(cost(Vec::new(), 2))
+        .id();
+    let mut runner = s.build();
+    assert!(
+        is_colorless(&runner, drones[0]),
+        "Devoid: the Drone has no color"
+    );
+    runner
+        .cast(relic)
+        .try_resolve()
+        .expect("two Drone mana pay for a colorless artifact spell");
+    assert!(on_battlefield(&runner, relic));
+}
+
+/// Control: the same mana can't pay the generic part of a colored spell with no
+/// {C} in its cost, while a Wastes' unrestricted {C} can.
+#[test]
+fn cultivator_drone_mana_cannot_pay_a_colored_spell_without_colorless_symbol() {
+    let build = |wastes: bool| {
+        let (mut s, _) = drone_board(if wastes { 0 } else { 1 });
+        if wastes {
+            s.add_land_from_oracle(P0, "Wastes", "{T}: Add {C}.");
+        }
+        s.add_basic_land(P0, ManaColor::Green);
+        let bears = s
+            .add_creature_to_hand_from_oracle(P0, "Grove Bears", 2, 2, "")
+            .with_mana_cost(cost(vec![ManaCostShard::Green], 1))
+            .id();
+        (s.build(), bears)
+    };
+    let (mut runner, bears) = build(false);
+    assert!(
+        runner.cast(bears).try_resolve().is_err(),
+        "Drone mana can't pay the {{1}} of a green spell"
+    );
+    assert!(!on_battlefield(&runner, bears));
+
+    let (mut runner, bears) = build(true);
+    runner
+        .cast(bears)
+        .try_resolve()
+        .expect("unrestricted colorless mana pays the {1}");
+    assert!(on_battlefield(&runner, bears));
+}
+
+/// CR 107.4c: a colored spell whose cost contains {C} may be paid with Drone
+/// mana in every part of that cost, its generic symbol included; the same spell
+/// costing {2}{U} may not.
+#[test]
+fn cultivator_drone_mana_pays_every_part_of_a_cost_that_contains_colorless() {
+    let build = |shards: Vec<ManaCostShard>, generic: u32| {
+        let (mut s, _) = drone_board(2);
+        s.add_basic_land(P0, ManaColor::Blue);
+        let seer = s
+            .add_creature_to_hand_from_oracle(P0, "Void Seer", 3, 3, "")
+            .with_mana_cost(cost(shards, generic))
+            .id();
+        (s.build(), seer)
+    };
+    let (mut runner, seer) = build(vec![ManaCostShard::Colorless, ManaCostShard::Blue], 1);
+    assert!(!is_colorless(&runner, seer), "the spell is blue");
+    runner
+        .cast(seer)
+        .try_resolve()
+        .expect("Drone mana pays {1}{C} of a {1}{C}{U} spell");
+    assert!(on_battlefield(&runner, seer));
+
+    let (mut runner, seer) = build(vec![ManaCostShard::Blue], 2);
+    assert!(
+        runner.cast(seer).try_resolve().is_err(),
+        "a {{2}}{{U}} spell has no {{C}}: Drone mana can't pay it"
+    );
+    assert!(!on_battlefield(&runner, seer));
+}
+
+/// CR 602.2b: Drone mana pays an ability of a colorless permanent, not an
+/// ability of a colored one.
+#[test]
+fn cultivator_drone_mana_activates_abilities_of_colorless_permanents_only() {
+    let build = |colorless: bool| {
+        let (mut s, _) = drone_board(2);
+        let source = if colorless {
+            s.add_artifact_from_oracle(P0, "Prayer Idol", "{2}: You gain 1 life.")
+                .id()
+        } else {
+            s.add_enchantment_from_oracle(P0, "Prayer Garden", "{2}: You gain 1 life.")
+                .with_color(vec![ManaColor::Green])
+                .id()
+        };
+        (s.build(), source)
+    };
+    let (mut runner, idol) = build(true);
+    let before = life(&runner, P0);
+    runner
+        .activate(idol, 0)
+        .try_resolve()
+        .expect("Drone mana pays the ability of a colorless artifact");
+    assert_eq!(life(&runner, P0), before + 1);
+    assert_eq!(life(&runner, P1), 20);
+    assert_eq!(life(&runner, P2), 20);
+
+    let (mut runner, garden) = build(false);
+    let before = life(&runner, P0);
+    assert!(
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: garden,
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            })
+            .is_err(),
+        "Drone mana can't pay the ability of a green enchantment"
+    );
+    assert_eq!(life(&runner, P0), before);
+    assert!(runner.state().stack.is_empty());
+}
+
+/// CR 106.6 + CR 107.4c: the Drone's mana carries one restriction that reads a
+/// cost paid while something resolves by its symbols: payable when it contains
+/// {C} (the card's ruling: "you may pay {1}{C}"), and not otherwise.
+#[test]
+fn cultivator_drone_mana_pays_an_effect_cost_only_when_it_contains_colorless() {
+    use engine::types::mana::{CostSymbols, PaymentContext};
+    let (s, drones) = drone_board(1);
+    let mut runner = s.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: drones[0],
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the Drone's mana ability is activated");
+    let units: Vec<_> = runner.state().players[0].mana_pool.units().collect();
+    assert_eq!(units.len(), 1, "one {{C}} in the pool");
+    assert_eq!(
+        units[0].restrictions.len(),
+        1,
+        "{:?}",
+        units[0].restrictions
+    );
+    let restriction = &units[0].restrictions[0];
+    let with_c = CostSymbols::of(&cost(vec![ManaCostShard::Colorless], 1));
+    let without_c = CostSymbols::of(&cost(Vec::new(), 2));
+    assert!(restriction.allows(&PaymentContext::Effect(with_c)));
+    assert!(!restriction.allows(&PaymentContext::Effect(without_c)));
 }

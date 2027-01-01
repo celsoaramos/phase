@@ -5132,6 +5132,11 @@ pub enum ManaSpendRestriction {
     /// "Spend this mana only on costs that include {X}."
     /// Only permits spending on spells or abilities with {X} in their cost.
     XCostOnly,
+    /// CR 106.6 + CR 107.4c: "Spend this mana only to … pay a cost that
+    /// contains {C}" (Cultivator Drone) — the cost being paid, of a spell, an
+    /// activation or a cost paid while something resolves, has a `{C}` symbol.
+    /// Lowered to `ManaRestriction::OnlyForColorlessCosts`.
+    ColorlessCostOnly,
     /// CR 106.6 + CR 107.4b: "This mana can't be spent to pay generic mana
     /// costs" (Jegantha, the Wellspring).
     NotForGenericMana,
@@ -5268,6 +5273,9 @@ impl ManaSpendRestriction {
         match self {
             // LIVE — production coverage exists via `SpellMeta.has_x_in_cost`.
             ManaSpendRestriction::XCostOnly => true,
+            // LIVE — every payment context carries the cost's `{C}` symbol fact
+            // (`SpellMeta.cost_contains_colorless`, `CostSymbols`).
+            ManaSpendRestriction::ColorlessCostOnly => true,
             // LIVE — the payment allocator keeps the mana off generic symbols.
             ManaSpendRestriction::NotForGenericMana => true,
             // CR 708.4: gate is `meta.is_face_down`, which `build_spell_meta` now

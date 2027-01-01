@@ -874,6 +874,7 @@ pub(crate) fn resolve_restrictions(
                 Some(ManaRestriction::OnlyForTaggedActivation(*tag))
             }
             ManaSpendRestriction::XCostOnly => Some(ManaRestriction::OnlyForXCosts),
+            ManaSpendRestriction::ColorlessCostOnly => Some(ManaRestriction::OnlyForColorlessCosts),
             ManaSpendRestriction::NotForGenericMana => Some(ManaRestriction::NotForGenericMana),
             ManaSpendRestriction::SpellWithKeywordKind(kind) => {
                 Some(ManaRestriction::OnlyForSpellWithKeywordKind(*kind))

@@ -10481,6 +10481,7 @@ mod tests {
             source_subtypes: &non_elemental_subtypes,
             ability_tag: None,
             granted_mana_spending: None,
+            cost_symbols: Default::default(),
             mana_color_constraint: crate::types::mana::ActivationManaColorConstraint::Unrestricted,
         };
         let mut pool_clone2 = pool.clone();
@@ -10497,6 +10498,7 @@ mod tests {
             source_subtypes: &elemental_subtypes,
             ability_tag: None,
             granted_mana_spending: None,
+            cost_symbols: Default::default(),
             mana_color_constraint: crate::types::mana::ActivationManaColorConstraint::Unrestricted,
         };
         assert!(

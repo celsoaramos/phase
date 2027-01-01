@@ -24953,6 +24953,39 @@ fn mana_spend_restriction_instant_or_sorcery() {
     );
 }
 
+// CR 106.6 + CR 107.4c: "pay a cost that contains {C}" is its own clause of a
+// disjunction, beside a colorless-spell cast clause and a colorless-permanent
+// activation clause (Cultivator Drone). A lone "pay" clause with another symbol
+// stays unparsed.
+#[test]
+fn mana_spend_restriction_cost_that_contains_colorless() {
+    use crate::parser::oracle_effect::mana::parse_mana_spend_restriction;
+    use crate::types::ability::ManaSpendRestriction;
+    use crate::types::mana::AbilityActivationScope;
+    let (restrictions, _) = parse_mana_spend_restriction(
+        "spend this mana only to cast a colorless spell, activate an ability of a colorless permanent, or pay a cost that contains {c}.",
+    )
+    .expect("the Drone's restriction parses");
+    let [ManaSpendRestriction::Any(branches)] = restrictions.as_slice() else {
+        panic!("one disjunction: {restrictions:?}");
+    };
+    assert_eq!(branches.len(), 3, "{branches:?}");
+    assert_eq!(
+        branches[1],
+        ManaSpendRestriction::SpellTypeOrAbilityActivation {
+            spell_type: "Colorless".to_string(),
+            ability: AbilityActivationScope::OfSpellType,
+        }
+    );
+    assert_eq!(branches[2], ManaSpendRestriction::ColorlessCostOnly);
+    assert!(parse_mana_spend_restriction(
+        "spend this mana only to cast a colorless spell or pay a cost that contains {u}"
+    )
+    .is_none_or(|(restrictions, _)| !restrictions
+        .iter()
+        .any(|r| matches!(r, ManaSpendRestriction::Any(_)))));
+}
+
 // CR 106.6: Tablet of Discovery (issue #1975) phrases its restricted mana as
 // "instant and sorcery spells". This must parse to the same two-type union
 // the " or " phrasing yields so the runtime matcher accepts either type.
@@ -25508,13 +25541,14 @@ fn mana_spend_restriction_disjunction_three_way_heterogeneous() {
 }
 
 #[test]
-fn mana_spend_restriction_disjunction_with_xcost_clause_gaps() {
+fn mana_spend_restriction_disjunction_with_unknown_cost_symbol_clause_gaps() {
     use crate::parser::oracle_effect::mana::parse_mana_spend_restriction;
-    // Cultivator Drone: the "pay a cost that contains {c}" clause has no
-    // self-evaluable restriction, so the whole disjunction is left as a gap.
+    // Only "{C}" has a cost-symbol restriction (Cultivator Drone); a clause
+    // naming any other symbol is unrecognized, so the whole disjunction stays
+    // a gap instead of dropping the clause.
     assert_eq!(
             parse_mana_spend_restriction(
-                "spend this mana only to cast a colorless spell, activate an ability of a colorless permanent, or pay a cost that contains {c}"
+                "spend this mana only to cast a colorless spell, activate an ability of a colorless permanent, or pay a cost that contains {u}"
             ),
             None
         );

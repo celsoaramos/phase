@@ -6205,6 +6205,7 @@ fn interaction_mana_restriction(restriction: &ManaRestriction) -> InteractionMan
             }
         }
         ManaRestriction::OnlyForXCosts => InteractionManaRestriction::OnlyForXCosts,
+        ManaRestriction::OnlyForColorlessCosts => InteractionManaRestriction::OnlyForColorlessCosts,
         ManaRestriction::OnlyForSpellWithKeywordKind(keyword) => {
             InteractionManaRestriction::OnlyForSpellWithKeywordKind {
                 keyword: interaction_keyword_kind_code(*keyword),
@@ -10661,6 +10662,7 @@ fn bound_outbound_mana_restriction(
         InteractionManaRestriction::OnlyForSpell
         | InteractionManaRestriction::OnlyForActivation
         | InteractionManaRestriction::OnlyForXCosts
+        | InteractionManaRestriction::OnlyForColorlessCosts
         | InteractionManaRestriction::OnlyForFaceDownSpell
         // CR 106.6: the payload is a fieldless enum, not a variable-length string.
         | InteractionManaRestriction::OnlyForSpellProperty { .. }

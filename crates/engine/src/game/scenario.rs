@@ -1553,7 +1553,17 @@ impl<'a> CardBuilder<'a> {
         let obj = self.obj();
         obj.mana_cost = cost.clone();
         obj.base_mana_cost = cost.clone();
-        let color = crate::game::printed_cards::derive_colors_from_mana_cost(&cost);
+        // CR 702.114a: Devoid is a characteristic-defining ability — the object
+        // is colorless whatever symbols its mana cost has.
+        let color = if obj
+            .base_keywords
+            .iter()
+            .any(|k| matches!(k, crate::types::keywords::Keyword::Devoid))
+        {
+            Vec::new()
+        } else {
+            crate::game::printed_cards::derive_colors_from_mana_cost(&cost)
+        };
         obj.color = color.clone();
         obj.base_color = color;
         self

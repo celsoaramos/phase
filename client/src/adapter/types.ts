@@ -1375,6 +1375,8 @@ export type ManaRestriction =
   | "OnlyForActivation"
   // "Spend this mana only on costs that include {X}."
   | "OnlyForXCosts"
+  // "Spend this mana only to pay a cost that contains {C}." (CR 107.4c)
+  | "OnlyForColorlessCosts"
   // "Spend this mana only on a payment satisfying any nested restriction."
   | { OnlyForAny: ManaRestriction[] }
   // "Spend this mana only on the named special action."

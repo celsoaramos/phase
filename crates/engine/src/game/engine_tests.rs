@@ -3529,7 +3529,7 @@ fn unlock_door_restricted_mana_rejected_for_effect_and_spell_payments() {
     // Accepts the matching special action.
     assert!(restriction.allows(&PaymentContext::SpecialAction(SpecialAction::UnlockDoor)));
     // Rejects generic effect-resolution payments (the pre-fix unlock path).
-    assert!(!restriction.allows(&PaymentContext::Effect));
+    assert!(!restriction.allows(&PaymentContext::Effect(Default::default())));
     // Rejects a Room spell cast (this leaf is the door half only).
     let room_spell = SpellMeta {
         types: vec!["Enchantment".to_string()],
@@ -3543,6 +3543,7 @@ fn unlock_door_restricted_mana_rejected_for_effect_and_spell_payments() {
         source_subtypes: &["Equipment".to_string()],
         ability_tag: None,
         granted_mana_spending: None,
+        cost_symbols: Default::default(),
         mana_color_constraint: crate::types::mana::ActivationManaColorConstraint::Unrestricted,
     }));
     let _ = ManaType::Red;

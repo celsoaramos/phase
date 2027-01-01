@@ -2559,6 +2559,12 @@ fn parse_disjunctive_clause(clause: &str) -> Option<ManaSpendRestriction> {
         return Some(restriction);
     }
 
+    // CR 106.6 + CR 107.4c: "pay a cost that contains {C}" — a clause about the
+    // cost being paid, not a cast or an activation (Cultivator Drone).
+    if let Some(restriction) = parse_cost_symbol_clause(clause, &clause_lower) {
+        return Some(restriction);
+    }
+
     // CR 708.4: Face-down cast clause — tried before the generic type-phrase
     // fallback so "face-down spells" isn't lowered to `SpellType("Face-down")`.
     if let Some(restriction) = parse_face_down_spell_clause(clause, &clause_lower) {
@@ -2614,6 +2620,28 @@ fn parse_disjunctive_clause(clause: &str) -> Option<ManaSpendRestriction> {
         [restriction] => Some(restriction.clone()),
         _ => None,
     }
+}
+
+/// CR 106.6 + CR 107.4c: "(to) pay a cost that contains {C}" — mana spendable on
+/// any payment (spell, activation, or a cost paid while something resolves)
+/// whose mana cost has the colorless symbol `{C}`. The generic numeral symbols
+/// are not `{C}` (CR 107.4b), so the symbol is matched literally.
+#[inline(never)]
+fn parse_cost_symbol_clause(clause: &str, clause_lower: &str) -> Option<ManaSpendRestriction> {
+    nom_on_lower(clause, clause_lower, |i| {
+        all_consuming(value(
+            ManaSpendRestriction::ColorlessCostOnly,
+            (
+                opt(tag("to ")),
+                tag("pay "),
+                alt((tag("a cost that contains "), tag("costs that contain "))),
+                tag("{c}"),
+                opt(tag(".")),
+            ),
+        ))
+        .parse(i)
+    })
+    .map(|(restriction, _)| restriction)
 }
 
 /// CR 106.6: Split a post-"to cast " remainder into top-level disjunction
