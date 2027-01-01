@@ -14504,6 +14504,11 @@ pub(crate) fn run_batch_completion(
             );
             crate::game::zone_pipeline::BatchMoveResult::Done
         }
+        // CR 702.49a + CR 903.9b: the returned commander went where its owner chose.
+        BatchCompletion::NinjutsuReturned { entry } => {
+            crate::game::keywords::enter_by_ninjutsu(state, entry, events);
+            crate::game::zone_pipeline::BatchMoveResult::Done
+        }
         // CR 701.51 + CR 616.1: the paused Attraction's entry resolved — finish
         // its open bookkeeping, then run the remaining opens of the same
         // instruction (which may themselves pause and re-defer through this

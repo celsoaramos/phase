@@ -8765,6 +8765,7 @@ fn batch_completion_matches(
         | BatchCompletion::DigPriorLookRestComplete { .. }
         | BatchCompletion::RemoveExileLinks { .. }
         | BatchCompletion::NinjutsuPlacement { .. }
+        | BatchCompletion::NinjutsuReturned { .. }
         | BatchCompletion::AttractionOpenRemainder { .. }
         | BatchCompletion::ContraptionAssembleRemainder { .. }
         | BatchCompletion::SearchFoundZoneDelivery { .. }
@@ -40156,6 +40157,11 @@ pub(crate) fn unless_payment_prompt(
     repeat: Option<u32>,
 ) -> WaitingFor {
     let mut pending = ability.clone();
+    let waterbends = ability
+        .unless_pay
+        .as_ref()
+        .is_some_and(|tax| matches!(tax.cost, AbilityCost::Waterbend { .. }));
+    pending.context.unless_waterbender = waterbends.then_some(payer);
     pending.unless_pay = None;
     // CR 118.12a + CR 608.2c: surface the object the gated effect acts on. A
     // member-driven loop rebinds each iteration's member into the first object

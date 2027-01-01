@@ -2331,8 +2331,7 @@ fn top_portion_search(lower: &str, kind: AbilityKind) -> Option<AbilityDefinitio
 
 /// "Reveal the top card of your library. Whenever you reveal a card with mana value less than
 /// the result this way, you may exile it. If you do, you may play it this turn." (Priority
-/// Boarding) — CR 706.2: "the result" is that of the roll the ability triggered on. The second
-/// "whenever" names nothing but this reveal, so it gates the exile on the revealed card.
+/// Boarding) — CR 706.2: "the result" is that of the roll the ability triggered on.
 fn revealed_below_the_result(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
     let parsed: OracleResult<'_, _> = all_consuming((
         recognize((
@@ -2360,15 +2359,21 @@ fn revealed_below_the_result(lower: &str, kind: AbilityKind) -> Option<AbilityDe
     {
         return None;
     }
-    offered.condition = Some(AbilityCondition::RevealedHasCardType {
-        card_types: Vec::new(),
-        additional_filter: Some(FilterProp::Cmc {
-            comparator: Comparator::LT,
-            value: QuantityExpr::Ref {
-                qty: QuantityRef::EventContextAmount,
+    // CR 603.12: "whenever you reveal … this way" is a reflexive trigger, on the stack by itself.
+    offered.condition = Some(AbilityCondition::And {
+        conditions: vec![
+            AbilityCondition::WhenYouDo,
+            AbilityCondition::RevealedHasCardType {
+                card_types: Vec::new(),
+                additional_filter: Some(FilterProp::Cmc {
+                    comparator: Comparator::LT,
+                    value: QuantityExpr::Ref {
+                        qty: QuantityRef::EventContextAmount,
+                    },
+                }),
+                subtype_filter: None,
             },
-        }),
-        subtype_filter: None,
+        ],
     });
     Some(block)
 }

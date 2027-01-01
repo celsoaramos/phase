@@ -1774,6 +1774,11 @@ fn the_unagi_lets_its_ward_be_paid_by_tapping() {
         for index in 0..helpers {
             scenario.add_creature(P0, &format!("Quiet Helper {index}"), 1, 1);
         }
+        scenario.add_enchantment_from_oracle(
+            P0,
+            "Quiet Tide",
+            "Whenever you waterbend, earthbend, firebend, or airbend, draw a card.",
+        );
         let bolt = scenario
             .add_spell_to_hand_from_oracle(
                 P0,
@@ -1810,5 +1815,8 @@ fn the_unagi_lets_its_ward_be_paid_by_tapping() {
             Zone::Battlefield
         };
         assert_eq!(zone(&runner, unagi), end, "{helpers} + {mana_left}");
+        // CR 701.67c: pagar o custo, como for, é fazer waterbend.
+        let drawn = names(&runner, P0, Zone::Hand).len();
+        assert_eq!(drawn, usize::from(resolves));
     }
 }

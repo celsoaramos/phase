@@ -12066,6 +12066,17 @@ pub struct DigSecondKeepPrompt {
     pub library_owner: PlayerId,
 }
 
+/// CR 702.49a: what the ninja's entry needs from the activation that returned `returned`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NinjutsuEntry {
+    pub player: PlayerId,
+    pub ninjutsu_obj_id: ObjectId,
+    pub cast_variant: CastVariantPaid,
+    pub defending_player: PlayerId,
+    pub attack_target: AttackTarget,
+    pub returned: ObjectId,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BatchCompletion {
     /// CR 701.6a + CR 608.2f: every physical victim was countered before
@@ -12458,6 +12469,10 @@ pub enum BatchCompletion {
         defending_player: PlayerId,
         attack_target: AttackTarget,
     },
+    /// CR 702.49a + CR 903.9b: the attacker a ninjutsu activation returns is a
+    /// commander whose owner may put it into the command zone instead; the ninja
+    /// enters once that is settled.
+    NinjutsuReturned { entry: NinjutsuEntry },
     /// CR 701.51 + CR 616.1: An Attraction being opened paused on a
     /// battlefield-entry replacement-ordering choice (Kismet / Frozen Aether
     /// class enter-tapped effects). Defer the paused Attraction's open
@@ -39806,6 +39821,7 @@ fn visit_batch_completion_chains<'a>(
         | BatchCompletion::DigPriorLookRestComplete { .. }
         | BatchCompletion::RemoveExileLinks { .. }
         | BatchCompletion::NinjutsuPlacement { .. }
+        | BatchCompletion::NinjutsuReturned { .. }
         | BatchCompletion::AttractionOpenRemainder { .. }
         | BatchCompletion::ContraptionAssembleRemainder { .. }
         | BatchCompletion::SearchFoundZoneDelivery { .. }
