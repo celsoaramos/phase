@@ -76942,7 +76942,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             outcomes: Vec::new(),
             pending_cast: dummy_pending(),
         }));
-        assert_eq!(variants.len(), 43);
+        assert_eq!(variants.len(), 44);
     }
 
     #[test]
