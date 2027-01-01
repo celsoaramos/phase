@@ -49,7 +49,19 @@ pub(crate) fn check_sectors_sba(state: &mut GameState, events: &mut Vec<GameEven
     let sculptors = sculptors(state);
     let Some((sculptor, controller)) = sculptors.first().copied() else {
         if !sculpting_ability_on_stack(state) {
-            for id in state.battlefield.clone() {
+            // Only the objects that hold one are written, so a board without sectors stays shared.
+            let designated: Vec<ObjectId> = state
+                .battlefield
+                .iter()
+                .copied()
+                .filter(|id| {
+                    state
+                        .objects
+                        .get(id)
+                        .is_some_and(|object| object.sector.is_some())
+                })
+                .collect();
+            for id in designated {
                 if let Some(object) = state.objects.get_mut(&id) {
                     object.sector = None;
                 }
