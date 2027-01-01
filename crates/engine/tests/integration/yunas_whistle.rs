@@ -606,10 +606,9 @@ fn exile_that_card_after_a_hit_exiles_the_hit() {
 
 const TUNNEL_VISION: &str = "Choose a card name. Target player reveals cards from the top of their library until a card with that name is revealed. If it is, that player puts the rest of the revealed cards into their graveyard and puts the card with the chosen name on top of their library. Otherwise, the player shuffles.";
 
-/// Unchanged consumer: `put_on_top` no-ops only on the exact `Dig` reason, so
-/// Tunnel Vision's `PutAtLibraryPosition { ParentTarget }` child is untouched by
-/// the new `RevealUntil` whiff reason. This outcome is pinned identically with
-/// the verdict producer reverted (see the FIRED table).
+/// CR 608.2c: when no card with the chosen name is revealed, "Otherwise, the
+/// player shuffles" is the only instruction left: the revealed cards stay in the
+/// library and nothing is put into the graveyard or chosen.
 #[test]
 fn tunnel_vision_whiff_is_unchanged_by_the_reveal_until_reason() {
     let mut scenario = GameScenario::new();
@@ -652,16 +651,10 @@ fn tunnel_vision_whiff_is_unchanged_by_the_reveal_until_reason() {
         2,
         "reach guard: the reveal whiffed"
     );
-    assert_eq!(zone(st, forest), Zone::Graveyard);
-    assert_eq!(zone(st, island), Zone::Graveyard);
-    // Pre-existing behaviour, pinned as-is: the `ParentTarget` placement is not
-    // no-op'd by a non-`Dig` reason and falls through to its generic zone
-    // choice. Identical with the reveal-until verdict producer reverted.
+    assert_eq!(zone(st, forest), Zone::Library);
+    assert_eq!(zone(st, island), Zone::Library);
     assert!(
-        matches!(
-            &st.waiting_for,
-            WaitingFor::EffectZoneChoice { cards, .. } if cards.len() == 2
-        ),
+        matches!(&st.waiting_for, WaitingFor::Priority { .. }),
         "{:?}",
         st.waiting_for
     );

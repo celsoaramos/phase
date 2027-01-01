@@ -3658,32 +3658,38 @@ fn real_cards_whose_printed_cap_no_mechanism_can_carry_are_refused() {
     );
 
     // CR 611.2a: Chiss-Goria's CAP is representable — its trailing "this turn" is
-    // the later window, exactly like Locke's leading one — but its "If you do, it
-    // has affinity for artifacts" rider is not. That rider runs during the grant's
+    // the later window, exactly like Locke's leading one — and so is its affinity
+    // rider, which the exiled cards carry before the cast (CR 601.2f). A rider only
+    // the cast spell could gain ("If you do, it has flying") is not. That rider runs during the grant's
     // own resolution, before any spell has been cast, so it would silently do
     // nothing. The card is therefore refused on a DIFFERENT, more precise gap than
     // the cap refusal above: it is the rider, not the cap, that this engine cannot
     // yet carry. Asserting the specific gap name keeps the two reasons from being
     // conflated in coverage.
+    let late_rider = CHISS_GORIA_FORGE_TYRANT.replace(
+        "If you do, it has affinity for artifacts",
+        "If you do, it has flying",
+    );
+    assert_ne!(late_rider, CHISS_GORIA_FORGE_TYRANT);
     let gaps = all_gap_names(
-        CHISS_GORIA_FORGE_TYRANT,
+        &late_rider,
         "Chiss-Goria, Forge Tyrant",
         &["Creature", "Legendary", "Artifact"],
     );
     assert!(
         gaps.iter()
             .any(|gap| gap == "cast_rider_on_lingering_grant"),
-        "Chiss-Goria (paid + trailing duration, with an \"if you do\" rider): the rider \
+        "Paid + trailing duration, with an \"if you do\" rider: the rider \
          cannot reach the spell cast through a lingering grant, so the card must be \
          refused on the rider gap rather than counted as supported. gaps = {gaps:?}"
     );
     assert!(
         !gaps.iter().any(|gap| gap == "unrepresentable_cast_cap"),
-        "Chiss-Goria's cap of one is representable; only the rider is refused. gaps = {gaps:?}"
+        "the cap of one is representable; only the rider is refused. gaps = {gaps:?}"
     );
     assert!(
         single_use_cast_grant_durations(
-            CHISS_GORIA_FORGE_TYRANT,
+            &late_rider,
             "Chiss-Goria, Forge Tyrant",
             &["Creature", "Legendary", "Artifact"],
         )
