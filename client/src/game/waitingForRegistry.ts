@@ -83,6 +83,9 @@ export const HANDLED_WAITING_FOR_TYPES: ReadonlySet<WaitingFor["type"]> =
     // Mana abilities (cost-selection prompts now route through PayCost above).
     "PayManaAbilityMana",
     "ChooseManaColor",
+    // CR 605.3 + CR 608.2c: an effect makes the player activate mana abilities
+    // (ManaSourceSelectionUI, forced variant).
+    "ForcedManaActivation",
     // Combat
     "DeclareAttackers",
     "DeclareBlockers",

@@ -93,7 +93,9 @@ pub(crate) fn collect_mana_production_colors(
         // CR 202.2c: Omnath, Locus of All — colors come from a target object
         // resolved at trigger time, not known from the card alone.
         | ManaProduction::AnyCombinationOfObjectColors { .. }
-        | ManaProduction::TriggerEventManaType => {}
+        | ManaProduction::TriggerEventManaType
+        // CR 106.4: the mana another player lost — not known from the card.
+        | ManaProduction::LostThisWay => {}
     }
 }
 

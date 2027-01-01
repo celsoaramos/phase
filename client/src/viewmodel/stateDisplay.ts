@@ -66,6 +66,7 @@ export const DECISION_BY_VARIANT: Record<WaitingFor["type"], DecisionId> = {
   OpeningHandBottomCards: "bottomCards",
   ManaPayment: "payCost",
   ManaSourceSelection: "payCost",
+  ForcedManaActivation: "payCost",
   ChooseXValue: "payCost",
   PayAmountChoice: "payCost",
   TargetSelection: "targets",

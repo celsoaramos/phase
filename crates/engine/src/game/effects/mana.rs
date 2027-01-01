@@ -1254,6 +1254,10 @@ fn resolve_mana_types_impl(
         // the bare loop out, and single-type echo falls through here.
         // Emitting one unit per *distinct* color here therefore always yields
         // exactly one mana.
+        // CR 106.4 + CR 608.2c + CR 106.5: Drain Power — "you add the mana lost
+        // this way": every unit this resolution's "loses all unspent mana"
+        // dropped, type for type; nothing when none was lost.
+        ManaProduction::LostThisWay => state.all_mana_lost_this_way(),
         ManaProduction::TriggerEventManaType => {
             use crate::types::events::GameEvent;
             match &state.current_trigger_event {

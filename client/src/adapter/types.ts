@@ -3341,6 +3341,17 @@ export type WaitingFor =
     }
   | { type: "ManaPayment"; data: { player: PlayerId; convoke_mode?: ConvokeMode } }
   | { type: "ManaSourceSelection"; data: { player: PlayerId; options: ManaSourceSelection[]; convoke_mode?: ConvokeMode } }
+  // CR 605.3 + CR 608.2c: an effect makes the player activate a mana ability of
+  // each listed permanent; `options` are the rows left to choose from.
+  | {
+      type: "ForcedManaActivation";
+      data: {
+        player: PlayerId;
+        source_id: ObjectId;
+        remaining: ObjectId[];
+        options: ManaSourceSelection[];
+      };
+    }
   | {
       type: "ChooseXValue";
       data: {

@@ -141,6 +141,7 @@ fn resolve_sigil(runner: &mut GameRunner, sigil: ObjectId, expected: [i32; 3]) {
             | WaitingFor::OpeningHandBottomCards { .. }
             | WaitingFor::ManaPayment { .. }
             | WaitingFor::ManaSourceSelection { .. }
+            | WaitingFor::ForcedManaActivation { .. }
             | WaitingFor::AssistChoosePlayer { .. }
             | WaitingFor::AssistPayment { .. }
             | WaitingFor::ChooseXValue { .. }
