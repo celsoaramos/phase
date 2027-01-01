@@ -989,7 +989,7 @@ fn handle_triggered_mode_choice(
         // the resolved mode and clear `pending_trigger_entry` so the resolver
         // may fire this entry.
         let dilemma_chooser = trigger.ability.context.mode_chooser.take();
-        if !triggers::finalize_pending_trigger_entry(state, &trigger.ability) {
+        if !triggers::finalize_pending_trigger_entry(state, &trigger.ability, events) {
             // Unexpected dangling cursor: the entry is no longer on the stack.
             // Recover per CR 608.1 (resolution selects the spell or ability on
             // top of the stack, so an entry absent from it is never selected to

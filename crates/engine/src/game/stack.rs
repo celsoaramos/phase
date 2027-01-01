@@ -306,6 +306,7 @@ fn push_to_stack_with_firing(
     }
     events.push(GameEvent::StackPushed {
         object_id: entry.id,
+        origin: ResolvedStackPushOrigin::Put,
     });
     // CR 733: journal the settled push after every source-referential stamp
     // above has been written into the entry, so the record carries the stamped
@@ -385,6 +386,7 @@ pub(crate) fn push_copy_to_stack(
     }
     events.push(GameEvent::StackPushed {
         object_id: entry.id,
+        origin: ResolvedStackPushOrigin::Copy,
     });
     // CR 733: same journal point as [`push_to_stack`]. The copy's deliberately
     // different stamping is already baked into `entry`, so this records the same
@@ -8143,7 +8145,7 @@ mod tests {
         );
         assert!(events.iter().any(|event| matches!(
             event,
-            GameEvent::StackPushed { object_id } if *object_id == copy_id
+            GameEvent::StackPushed { object_id, .. } if *object_id == copy_id
         )));
     }
 

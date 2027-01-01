@@ -2866,6 +2866,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             subjects: _,
             scope: _,
             new_target,
+            pick: _,
         } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));

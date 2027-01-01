@@ -11613,6 +11613,7 @@ mod tests {
             scope: crate::types::game_state::RetargetScope::Single,
             forced_to: None,
             new_target: None,
+            pick: crate::types::ability::RetargetPick::Chosen,
         }));
         assert!(
             ct.writes_external.stack_shape,
@@ -11630,6 +11631,7 @@ mod tests {
                     scope: crate::types::game_state::RetargetScope::Single,
                     forced_to: None,
                     new_target: None,
+                    pick: crate::types::ability::RetargetPick::Chosen,
                 }),
                 &batch()
             ),

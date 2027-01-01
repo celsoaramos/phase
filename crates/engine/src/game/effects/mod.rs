@@ -6135,7 +6135,7 @@ fn stack_pushed_object_context_from_events(
     events: &[GameEvent],
 ) -> Option<CostPaidObjectSnapshot> {
     let mut pushed = events.iter().filter_map(|event| match event {
-        GameEvent::StackPushed { object_id } => state
+        GameEvent::StackPushed { object_id, .. } => state
             .objects
             .get(object_id)
             .map(|obj| CostPaidObjectSnapshot::capture(obj, obj.snapshot_for_mana_spent())),
@@ -52785,10 +52785,19 @@ mod tests {
             "Second Copy".to_string(),
             Zone::Stack,
         );
-        let single = [GameEvent::StackPushed { object_id: first }];
+        let single = [GameEvent::StackPushed {
+            object_id: first,
+            origin: Default::default(),
+        }];
         let multiple = [
-            GameEvent::StackPushed { object_id: first },
-            GameEvent::StackPushed { object_id: second },
+            GameEvent::StackPushed {
+                object_id: first,
+                origin: Default::default(),
+            },
+            GameEvent::StackPushed {
+                object_id: second,
+                origin: Default::default(),
+            },
         ];
 
         assert_eq!(
@@ -79214,6 +79223,7 @@ mod tests {
         // "if you don't copy" rider must NOT fire.
         let made = [GameEvent::StackPushed {
             object_id: ObjectId(7),
+            origin: Default::default(),
         }];
         assert!(
             mandatory_parent_effect_performed(&copy, &made),

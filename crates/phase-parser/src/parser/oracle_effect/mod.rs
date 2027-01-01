@@ -167,7 +167,7 @@ use crate::types::ability::{
     UnloweredGuard, UntilCondition, VoteSubject, WheneverEventExpiry, ZoneChoiceCandidateSource,
     ZoneChoiceChooser, ZoneChoiceGatherRole, ZoneOwner,
 };
-use crate::types::ability::{TurnOrderAnchor, TurnWindow};
+use crate::types::ability::{RetargetPick, TurnOrderAnchor, TurnWindow};
 // Imported on its own line rather than folded into the block above: that block
 // is the busiest merge point in this file, and a one-name addition inside it
 // conflicts with every sibling branch that adds one too.
@@ -82905,6 +82905,29 @@ fn starts_with_you_may_choose_new_targets(text: &str) -> bool {
 fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effect> {
     type E<'a> = OracleError<'a>;
 
+    // CR 115.7 + CR 608.2c: "reselect its target(s) at random" (Grip of Chaos)
+    // — "its" is the spell or ability the trigger named; the game, not a
+    // player, picks each new target among its legal targets.
+    if (
+        tag::<_, _, E>("reselect its target"),
+        opt(tag("s")),
+        tag(" at random"),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(lower)
+        .is_ok()
+    {
+        return Some(Effect::ChangeTargets {
+            target: TargetFilter::TriggeringSource,
+            subjects: EffectScope::Single,
+            scope: RetargetScope::All,
+            forced_to: None,
+            new_target: None,
+            pick: RetargetPick::AtRandom,
+        });
+    }
+
     // CR 115.7a + CR 608.2c: "change the target to [target] [if able]" names
     // no spell: on a spell-cast trigger it is the triggering spell ("Whenever
     // an opponent casts a spell, if it has a single target, change the target
@@ -82935,6 +82958,7 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
             scope: RetargetScope::Single,
             forced_to: Some(forced_to),
             new_target: None,
+            pick: RetargetPick::Chosen,
         });
     }
 
@@ -82978,6 +83002,7 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
             scope,
             forced_to: None,
             new_target: None,
+            pick: RetargetPick::Chosen,
         });
     }
 
@@ -83048,6 +83073,7 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
         scope,
         forced_to,
         new_target: None,
+        pick: RetargetPick::Chosen,
     })
 }
 

@@ -20396,6 +20396,7 @@ fn apply_non_priority_pass_action(
                         let produced = if !triggers::finalize_pending_trigger_entry(
                             state,
                             &pending_trigger.ability,
+                            &mut events,
                         ) {
                             // Unexpected dangling cursor: the entry is no longer on the
                             // stack. Recover per CR 608.1 (resolution selects the

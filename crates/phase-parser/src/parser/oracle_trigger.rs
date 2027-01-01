@@ -14534,16 +14534,19 @@ fn try_extract_spell_targets_intervening_if(
     ))
 }
 
-/// CR 603.4 + CR 115.9a: "if it has a single target" on a spell-cast trigger —
-/// the triggering spell has exactly one instance of the word "target"
-/// (`FilterProp::ChosenTargetCount { .. }`, the property "with a single target" writes).
+/// CR 603.4 + CR 115.9a: "if it has a single target" on a spell-cast or
+/// stack-placement trigger — the triggering spell or ability has exactly one
+/// instance of the word "target" (`FilterProp::ChosenTargetCount { .. }`, the
+/// property "with a single target" writes). "It" is whatever the trigger
+/// named — a spell, or an ability (Grip of Chaos) — so the filter carries no
+/// type.
 fn parse_triggering_spell_single_target_intervening_if(
     input: &str,
 ) -> OracleResult<'_, TriggerCondition> {
     value(
         TriggerCondition::TriggeringSpellMatchesFilter {
             filter: TargetFilter::Typed(
-                TypedFilter::card().properties(vec![FilterProp::single_target()]),
+                TypedFilter::default().properties(vec![FilterProp::single_target()]),
             ),
         },
         tag("if it has a single target"),
@@ -28783,6 +28786,27 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
             ));
             return Some((TriggerMode::Countered, def));
         }
+    }
+
+    // CR 405.1 + CR 603.2: "Whenever a spell or ability is put onto the stack"
+    // (Grip of Chaos) — every stack push whose object the stack-object phrase
+    // admits.
+    fn parse_put_onto_stack_line(i: &str) -> OracleResult<'_, TargetFilter> {
+        all_consuming(preceded(
+            alt((tag("whenever "), tag("when "))),
+            delimited(
+                alt((tag("a "), tag("an "))),
+                crate::parser::oracle_nom::target::parse_stack_object_target,
+                (tag(" is put onto the stack"), opt(tag(","))),
+            ),
+        ))
+        .parse(i)
+    }
+    if let Ok((_, filter)) = parse_put_onto_stack_line(lower.trim_end()) {
+        let mut def = make_base();
+        def.mode = TriggerMode::PutOntoStack;
+        def.valid_card = Some(filter);
+        return Some((TriggerMode::PutOntoStack, def));
     }
 
     // CR 701.6a + CR 603.2 + CR 108.4: "Whenever a spell you've cast is

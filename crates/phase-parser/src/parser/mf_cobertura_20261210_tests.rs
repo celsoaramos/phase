@@ -9192,6 +9192,7 @@ fn choose_new_targets_for_any_number_of_stack_objects_targets_none() {
         scope,
         forced_to,
         new_target,
+        pick: crate::types::ability::RetargetPick::Chosen,
     } = &*execute.effect
     else {
         panic!("expected a retarget, got {:?}", execute.effect);

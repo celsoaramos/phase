@@ -32480,6 +32480,10 @@ pub enum Effect {
         forced_to: Option<TargetFilter>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         new_target: Option<TargetFilter>,
+        /// Who picks each new target: the chooser (the default), or the game
+        /// at random ("reselect its target at random" — Grip of Chaos).
+        #[serde(default, skip_serializing_if = "RetargetPick::is_chosen")]
+        pick: RetargetPick,
     },
     /// CR 701.40a: Manifest — put the top card of a player's library onto the
     /// battlefield face down as a 2/2 creature with no text, no name, no
@@ -36611,6 +36615,23 @@ pub enum CopyRetargetPermission {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         new_target: Option<TargetFilter>,
     },
+}
+
+/// CR 115.7: who picks the new targets of an `Effect::ChangeTargets`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RetargetPick {
+    /// The effect's chooser picks them (CR 115.7a–d).
+    #[default]
+    Chosen,
+    /// "reselect its target at random" (Grip of Chaos): no player decides;
+    /// each target becomes one picked uniformly among its legal targets.
+    AtRandom,
+}
+
+impl RetargetPick {
+    pub fn is_chosen(&self) -> bool {
+        matches!(self, Self::Chosen)
+    }
 }
 
 /// CR 115.7 + CR 707.10c: which stack objects a random target reselection
