@@ -227,3 +227,103 @@ fn two_kickers_of_a_targeted_spell_are_judged_together() {
         assert_eq!((accepted, spent), (taken, tapped), "{lands}");
     }
 }
+
+/// CR 118.3: a criatura que se sacrifica por mana não paga também o sacrifício do custo.
+#[test]
+fn a_spawn_cannot_be_both_the_mana_and_the_sacrifice() {
+    for (spawns, others, payable) in [(1, 0, false), (2, 0, true), (1, 1, true)] {
+        let mut scenario = GameScenario::new_n_player(3, 7);
+        scenario.at_phase(Phase::PreCombatMain);
+        libraries(&mut scenario, &[P0, P1, P2]);
+        let altar = scenario
+            .add_artifact_from_oracle(
+                P0,
+                "Plain Altar",
+                "{1}, Sacrifice a creature: You gain 1 life.",
+            )
+            .id();
+        for _ in 0..spawns {
+            scenario.add_creature_from_oracle(
+                P0,
+                "Plain Spawn",
+                0,
+                1,
+                "Sacrifice this creature: Add {C}.",
+            );
+        }
+        for _ in 0..others {
+            scenario.add_vanilla(P0, 1, 1);
+        }
+        let runner = scenario.build();
+        let seen = offered(
+            &runner,
+            |action| matches!(action, GameAction::ActivateAbility { source_id, .. } if *source_id == altar),
+        );
+        assert_eq!(seen.is_some(), payable, "{spawns} {others}");
+    }
+}
+
+/// CR 601.2h + CR 118.3: o único Tesouro não pode pagar o {1} e ainda ser o sacrificado; a
+/// habilidade só é oferecida quando as duas partes do custo cabem.
+#[test]
+fn sophia_is_not_offered_when_one_treasure_would_pay_twice() {
+    for (treasures, lands, payable) in [(1, 0, false), (1, 1, true), (2, 0, true), (0, 1, false)] {
+        let mut scenario = GameScenario::new_n_player(3, 7);
+        scenario.at_phase(Phase::PreCombatMain);
+        libraries(&mut scenario, &[P0, P1, P2]);
+        let sophia = scenario
+            .add_creature_from_oracle(
+                P0,
+                "Sophia, Dogged Detective",
+                3,
+                4,
+                "{1}, Sacrifice an artifact token: Put a +1/+1 counter on each Dog you control.",
+            )
+            .id();
+        let treasures: Vec<ObjectId> = (0..treasures)
+            .map(|_| {
+                scenario
+                    .add_artifact_from_oracle(
+                        P0,
+                        "Treasure",
+                        "{T}, Sacrifice this artifact: Add one mana of any color.",
+                    )
+                    .with_subtypes(vec!["Treasure"])
+                    .id()
+            })
+            .collect();
+        for _ in 0..lands {
+            scenario.add_basic_land(P0, ManaColor::Green);
+        }
+        let mut runner = scenario.build();
+        for id in &treasures {
+            runner.state_mut().objects.get_mut(id).unwrap().is_token = true;
+        }
+        let seen = offered(
+            &runner,
+            |action| matches!(action, GameAction::ActivateAbility { source_id, .. } if *source_id == sophia),
+        );
+        assert_eq!(seen.is_some(), payable, "{} {lands}", treasures.len());
+        let Some(action) = seen else {
+            continue;
+        };
+        runner.act(action).expect("payable");
+        settle(&mut runner, |runner| match &runner.state().waiting_for {
+            WaitingFor::PayCost { choices, .. } => Some(GameAction::SelectCards {
+                cards: choices[..1].to_vec(),
+            }),
+            _ => None,
+        });
+        let left = treasures
+            .iter()
+            .filter(|id| {
+                runner
+                    .state()
+                    .objects
+                    .get(id)
+                    .is_some_and(|object| object.zone == Zone::Battlefield)
+            })
+            .count();
+        assert_eq!(left, 0);
+    }
+}
