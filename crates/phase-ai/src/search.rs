@@ -5373,11 +5373,30 @@ pub(crate) fn deterministic_choice(
         // multikicker re-prompts (CR 702.33c — they arrive as real Kicker).
         let affordable_mana_cost = |extra_mana: &engine::types::mana::ManaCost| -> bool {
             // CR 601.2b: kickers already declared and not yet paid are not in the
-            // pending cost, so a repeated kicker counts them beside this one.
-            let declared = pending_cast.declared_kickers_to_pay.len();
-            let combined = (0..=declared).fold(pending_cast.cost.clone(), |total, _| {
-                engine::game::restrictions::add_mana_cost(&total, extra_mana)
-            });
+            // pending cost, so the next one is weighed beside them.
+            let declared = pending_cast
+                .declared_kickers_to_pay
+                .iter()
+                .filter_map(|variant| {
+                    let Some(engine::types::ability::AdditionalCost::Kicker { costs, .. }) =
+                        &pending_cast.additional_cost_flow
+                    else {
+                        return None;
+                    };
+                    let index = match variant {
+                        engine::types::ability::KickerVariant::First => 0,
+                        engine::types::ability::KickerVariant::Second => 1,
+                    };
+                    match costs.get(index) {
+                        Some(engine::types::ability::AbilityCost::Mana { cost }) => Some(cost),
+                        _ => None,
+                    }
+                });
+            let combined = declared
+                .chain(std::iter::once(extra_mana))
+                .fold(pending_cast.cost.clone(), |total, mana| {
+                    engine::game::restrictions::add_mana_cost(&total, mana)
+                });
             let affordable = engine::game::casting::can_pay_cost_after_auto_tap(
                 state,
                 *player,
@@ -16192,6 +16211,32 @@ mod tests {
             GameAction::DecideOptionalCost { index: 0 },
             "AI must pay a multikick when it has mana to spare"
         );
+    }
+
+    /// CR 601.2b: a spell with targets declares every multikicker before paying any, so the
+    /// kicks already declared count against the lands. Without them the AI accepted
+    /// Comet Storm's multikicker forever.
+    #[test]
+    fn ai_counts_the_multikickers_it_already_declared() {
+        let config = create_config(AiDifficulty::VeryHard, Platform::Native);
+        for (declared, index) in [(0, 0), (1, 0), (2, 1)] {
+            let mut state = multikicker_choice_state(6);
+            add_mana(&mut state, PlayerId(0), ManaType::Colorless, 8);
+            let WaitingFor::OptionalCostChoice {
+                cost, pending_cast, ..
+            } = &mut state.waiting_for
+            else {
+                unreachable!("built above");
+            };
+            pending_cast.additional_cost_flow = Some(cost.clone());
+            pending_cast.declared_kickers_to_pay =
+                vec![engine::types::ability::KickerVariant::First; declared];
+            assert_eq!(
+                deterministic_choice(&state, PlayerId(0), &config, &[], None),
+                Some(GameAction::DecideOptionalCost { index }),
+                "{declared}"
+            );
+        }
     }
 
     // --- Additional-cost Choice branch selection (issue #10442) ---

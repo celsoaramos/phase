@@ -580,6 +580,7 @@ mod mf_cobertura_20270101_dan18;
 mod mf_cobertura_20270101_dan18_descarte;
 mod mf_cobertura_20270101_dan19;
 mod mf_cobertura_20270101_dan20;
+mod mf_cobertura_20270101_dan22;
 mod mf_cobertura_20270101_jog40;
 mod mf_cobertura_20270101_jog41;
 mod mf_cobertura_20270101_mec58;
