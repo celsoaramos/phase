@@ -9030,6 +9030,44 @@ fn try_parse_impose_additional_cost_terror_line() {
     ));
 }
 
+/// CR 118.8 + CR 602.2b + CR 605.1a: "Mana abilities of <this object> cost an
+/// additional N life to activate." taxes the activations of that object's own
+/// mana abilities. Any other subject is not this shape and stays unparsed.
+#[test]
+fn static_self_mana_abilities_cost_additional_life_to_activate() {
+    for subject in ["~", "this land", "this creature"] {
+        let text = format!("Mana abilities of {subject} cost an additional 1 life to activate.");
+        let def = parse_static_line(&text).expect("self mana-ability life tax");
+        assert_eq!(def.affected, Some(TargetFilter::SelfRef), "{text}");
+        assert!(
+            matches!(
+                &def.mode,
+                StaticMode::ImposeAdditionalCost {
+                    cost: AbilityCost::PayLife {
+                        amount: QuantityExpr::Fixed { value: 1 }
+                    },
+                    spell_filter: None,
+                    action: AdditionalCostTaxAction::Activate {
+                        abilities: ActivatedAbilityClass::Mana
+                    },
+                }
+            ),
+            "{text}: {:?}",
+            def.mode
+        );
+    }
+    for text in [
+        "Activated abilities of this land cost an additional 1 life to activate.",
+        "Mana abilities of lands you control cost an additional 1 life to activate.",
+    ] {
+        let lower = text.to_lowercase();
+        assert!(
+            try_parse_impose_additional_cost(text, &lower).is_none(),
+            "{text} is not the self mana-ability tax"
+        );
+    }
+}
+
 #[test]
 fn static_opponent_spells_targeting_self_cost_additional_life_to_cast() {
     let def = parse_static_line(
@@ -9066,15 +9104,6 @@ fn static_opponent_spells_targeting_self_cost_additional_life_to_cast() {
         })
         .expect("expected Targets property on spell filter");
     assert!(matches!(filter, TargetFilter::SelfRef));
-}
-
-#[test]
-fn static_mana_abilities_cost_additional_life_to_activate_stays_gap() {
-    assert!(
-        parse_static_line("Mana abilities of this land cost an additional 1 life to activate.")
-            .is_none(),
-        "activation taxes need activation-pipeline support before coverage can claim them"
-    );
 }
 
 #[test]

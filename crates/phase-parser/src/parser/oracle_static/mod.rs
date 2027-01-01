@@ -65,14 +65,14 @@ mod prelude {
     pub(super) use crate::types::mana::{ManaColor, ManaCost, ManaType, SpecialAction};
     pub(super) use crate::types::phase::Phase;
     pub(super) use crate::types::statics::{
-        ActivationExemption, AdditionalCostTaxAction, AttackDefenderScope, BlockExceptionKind,
-        CastCostMode, CastExtraCost, CastFreeOrigin, CastFrequency, CastingProhibitionCondition,
-        CausingObject, CombatAloneAction, CombatAloneRequirement, ControlledCreatureEvent,
-        CostModifyMode, CostPaymentProhibition, CostReductionReach, CrewAction,
-        CrewContributionKind, ExileCardPool, ExileCastCost, ExileCastGrantee, ExileCastTiming,
-        GraveyardPermissionPool, HandSizeModification, PermissionCastLimit, PlayerCauseAction,
-        ProhibitionScope, RequiredDefender, SearchProhibitionSubject, StaticMode,
-        SuppressedTriggerEvent, TriggerCause, ZoneChangeQualifier,
+        ActivatedAbilityClass, ActivationExemption, AdditionalCostTaxAction, AttackDefenderScope,
+        BlockExceptionKind, CastCostMode, CastExtraCost, CastFreeOrigin, CastFrequency,
+        CastingProhibitionCondition, CausingObject, CombatAloneAction, CombatAloneRequirement,
+        ControlledCreatureEvent, CostModifyMode, CostPaymentProhibition, CostReductionReach,
+        CrewAction, CrewContributionKind, ExileCardPool, ExileCastCost, ExileCastGrantee,
+        ExileCastTiming, GraveyardPermissionPool, HandSizeModification, PermissionCastLimit,
+        PlayerCauseAction, ProhibitionScope, RequiredDefender, SearchProhibitionSubject,
+        StaticMode, SuppressedTriggerEvent, TriggerCause, ZoneChangeQualifier,
     };
     pub(super) use crate::types::zones::Zone;
 }

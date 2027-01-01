@@ -515,13 +515,31 @@ pub(crate) fn try_parse_impose_additional_cost(
             ),
         ))
         .parse(i)?;
-        let (i, action) = value(AdditionalCostTaxAction::Cast, tag(" life to cast")).parse(i)?;
+        let (i, action) = alt((
+            value(AdditionalCostTaxAction::Cast, tag(" life to cast")),
+            value(
+                AdditionalCostTaxAction::Activate {
+                    abilities: ActivatedAbilityClass::Mana,
+                },
+                tag(" life to activate"),
+            ),
+        ))
+        .parse(i)?;
         Ok((i, (life_amount, action)))
     })?;
 
     let cost = AbilityCost::PayLife {
         amount: life_amount,
     };
+
+    // CR 118.8 + CR 602.2b: "Mana abilities of <this object> cost an additional
+    // N life to activate" — an additional cost on the activations of one
+    // object's own mana abilities (Thran Portal). Only that self-scoped subject
+    // is recognized; any other subject stays unparsed rather than taxing the
+    // wrong abilities.
+    if matches!(action, AdditionalCostTaxAction::Activate { .. }) {
+        return try_parse_self_activation_life_tax(text, lower, cost);
+    }
 
     let controller = if nom_primitives::scan_contains(lower, "your opponents cast")
         || nom_primitives::scan_contains(lower, "opponents cast")
@@ -589,6 +607,41 @@ pub(crate) fn try_parse_impose_additional_cost(
             action,
         })
         .affected(affected)
+        .description(text.to_string()),
+    )
+}
+
+/// CR 118.8 + CR 602.2b + CR 605.1a: "Mana abilities of <this object> cost an
+/// additional <cost> to activate." The subject names the ability class and the
+/// object whose abilities pay the additional cost.
+fn try_parse_self_activation_life_tax(
+    text: &str,
+    lower: &str,
+    cost: AbilityCost,
+) -> Option<StaticDefinition> {
+    type VE<'a> = OracleError<'a>;
+    let (_, abilities) = terminated(
+        value(
+            ActivatedAbilityClass::Mana,
+            tag::<_, _, VE>("mana abilities of "),
+        ),
+        alt((
+            tag("~"),
+            tag("this land"),
+            tag("this creature"),
+            tag("this artifact"),
+            tag("this permanent"),
+        )),
+    )
+    .parse(lower.trim())
+    .ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::ImposeAdditionalCost {
+            cost,
+            spell_filter: None,
+            action: AdditionalCostTaxAction::Activate { abilities },
+        })
+        .affected(TargetFilter::SelfRef)
         .description(text.to_string()),
     )
 }

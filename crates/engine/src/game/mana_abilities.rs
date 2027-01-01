@@ -646,13 +646,18 @@ pub(super) fn prepare_mana_ability_excluding(
         .objects
         .get(&source_id)
         .map(|source| source.incarnation);
+    // CR 118.8 + CR 602.2b: the activation's total cost, imposed additional
+    // activation costs included — the same binding the manual path makes.
+    let activated_def =
+        super::casting::with_imposed_activation_costs(state, player, source_id, ability_def)
+            .into_owned();
     let rules_execution_node = Some(state.begin_activated_mana_journal_node(source_id));
     let pending = PendingManaAbility {
         player,
         source_id,
         ability_index,
         rules_execution_node,
-        ability_snapshot: Some(ability_def.clone()),
+        ability_snapshot: Some(activated_def.clone()),
         granted_activation_payment: super::casting::snapshot_granted_activation_payment(
             state,
             source_id,
@@ -703,7 +708,7 @@ pub(super) fn prepare_mana_ability_excluding(
     Ok(PreparedManaAbility {
         pending,
         cursor: mana_ability_cost_cursor(
-            &ability_def.cost,
+            &activated_def.cost,
             excluded_sources,
             sub_cost_demand,
             ManaAbilityCostResolutionMode::AutoResolved,
@@ -1417,6 +1422,9 @@ fn mana_ability_activation_begun(
     source_id: ObjectId,
     ability_index: usize,
     ability_def: &AbilityDefinition,
+    // The snapshot a begun activation of `ability_def` carries: its total cost
+    // includes any imposed additional activation cost (CR 118.8).
+    activated_def: &AbilityDefinition,
 ) -> bool {
     let Some(source) = state.objects.get(&source_id) else {
         return false;
@@ -1428,7 +1436,7 @@ fn mana_ability_activation_begun(
         begun.filter(|begun| begun.source_id == source_id)
     };
     let announced = suspended()
-        .filter(|begun| begun.ability_snapshot.as_ref() == Some(ability_def))
+        .filter(|begun| begun.ability_snapshot.as_ref() == Some(activated_def))
         .count();
     let instances = source.abilities.iter().filter(|held| *held == ability_def);
     (announced > 0 && announced >= instances.count())
@@ -1604,7 +1612,13 @@ fn begin_mana_ability_activation(
             "This permanent is reserved for a spell cost".into(),
         ));
     }
-    if mana_ability_activation_begun(state, source_id, ability_index, ability_def) {
+    // CR 118.8 + CR 602.2b: the total cost of this activation, with every
+    // imposed additional activation cost (Thran Portal's 1 life) joined to the
+    // ability's own cost. Bound now, at announcement, and paid as one cost.
+    let activated_def =
+        super::casting::with_imposed_activation_costs(state, player, source_id, ability_def)
+            .into_owned();
+    if mana_ability_activation_begun(state, source_id, ability_index, ability_def, &activated_def) {
         return Err(EngineError::ActionNotAllowed(
             "A mana ability can't be activated again until it has resolved (CR 605.3c)".to_string(),
         ));
@@ -1659,7 +1673,7 @@ fn begin_mana_ability_activation(
             source_id,
             ability_index: Some(ability_index),
             rules_execution_node,
-            ability_snapshot: Some(ability_def.clone()),
+            ability_snapshot: Some(activated_def),
             granted_activation_payment,
             announced_source_incarnation,
             // CR 602.2a + CR 602.5c: capture the usage key at this same
@@ -2731,7 +2745,12 @@ pub(crate) fn mana_ability_ready_without_simulation_gated(
     // payable during planning. All other components (sacrifice, pay life, discard,
     // tap) are still checked through the same existing cost-payability authority,
     // preventing them from drifting from the full-legality path.
-    if let Some(cost) = &ability_def.cost {
+    // CR 118.8 + CR 119.4: the cost judged is the activation's total cost,
+    // imposed additional costs included (a Thran Portal can't be tapped for
+    // mana by a player with less life than its tax).
+    let activated_def =
+        super::casting::with_imposed_activation_costs(state, player, source_id, ability_def);
+    if let Some(cost) = &activated_def.cost {
         match payability_mode {
             ManaPayabilityMode::Current => {
                 let purpose = gates.purpose;
@@ -2887,9 +2906,18 @@ pub fn can_activate_mana_ability_now_gated(
     // reads every other source's `Current` readiness, so a second X-announcing
     // source would simulate its own announcement and read this source's
     // readiness back, without end.
+    // CR 118.8 + CR 602.2b: the activation's total cost, imposed additional
+    // activation costs included.
+    let activated_def =
+        super::casting::with_imposed_activation_costs(state, player, source_id, ability_def);
     if mana_ability_announces_x(&ability_def.cost) {
-        return !mana_ability_activation_begun(state, source_id, ability_index, ability_def)
-            && !cost_sacrifices_reserved_source(state, source_id, &ability_def.cost);
+        return !mana_ability_activation_begun(
+            state,
+            source_id,
+            ability_index,
+            ability_def,
+            &activated_def,
+        ) && !cost_sacrifices_reserved_source(state, source_id, &ability_def.cost);
     }
     // CR 605.3a + CR 106.12 + CR 107.6: When the cheap gate already conclusively
     // decides payability (no cost, or a {T}/{Q}-only cost whose production +
@@ -2902,7 +2930,7 @@ pub fn can_activate_mana_ability_now_gated(
     // OWN source (Treasure, Gold, Lotus Petal) is conclusively decided the same
     // way, behind two state-aware guards — see
     // [`legality_simulation_is_redundant`].
-    if legality_simulation_is_redundant(state, source_id, &ability_def.cost) {
+    if legality_simulation_is_redundant(state, source_id, &activated_def.cost) {
         return true;
     }
     can_activate_mana_ability_by_simulation(state, player, source_id, ability_index, ability_def)

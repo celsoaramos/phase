@@ -9,6 +9,7 @@ use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
 use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
+use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
@@ -504,4 +505,161 @@ fn teferi_ultimate_lets_the_opponent_return_a_land_instead() {
     }
     assert_eq!(st.objects[&board.bystander].zone, Zone::Battlefield);
     assert_eq!(st.objects[&board.mine].zone, Zone::Battlefield);
+}
+
+// ── Thran Portal ────────────────────────────────────────────────────────────
+
+const THRAN_PORTAL: &str = "This land enters tapped unless you control two or fewer other lands.
+As this land enters, choose a basic land type.
+This land is the chosen type in addition to its other types.
+Mana abilities of this land cost an additional 1 life to activate.";
+
+/// P0 plays Thran Portal from hand (at most one other land, so it enters
+/// untapped) and chooses Island for it. P1 controls an ordinary Island.
+struct PortalBoard {
+    runner: GameRunner,
+    portal: ObjectId,
+    p0_island: Option<ObjectId>,
+    p1_island: ObjectId,
+}
+
+fn portal_board(extra_p0_island: bool) -> PortalBoard {
+    let mut sc = GameScenario::new_n_player(3, 46);
+    sc.at_phase(Phase::PreCombatMain);
+    let portal = sc
+        .add_land_to_hand(P0, "Thran Portal")
+        .with_subtypes(vec!["Gate"])
+        .from_oracle_text(THRAN_PORTAL)
+        .id();
+    let p0_island = extra_p0_island.then(|| sc.add_basic_land(P0, ManaColor::Blue));
+    let p1_island = sc.add_basic_land(P1, ManaColor::Blue);
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&portal].card_id;
+    act(
+        &mut runner,
+        GameAction::PlayLand {
+            object_id: portal,
+            card_id,
+        },
+    );
+    let WaitingFor::NamedChoice { options, .. } = runner.state().waiting_for.clone() else {
+        panic!("choose a basic land type: {:?}", runner.state().waiting_for);
+    };
+    assert!(options.contains(&"Island".to_string()));
+    act(
+        &mut runner,
+        GameAction::ChooseOption {
+            choice: "Island".to_string(),
+        },
+    );
+    let object = &runner.state().objects[&portal];
+    assert_eq!(object.zone, Zone::Battlefield);
+    assert!(
+        !object.tapped,
+        "two or fewer other lands: it enters untapped"
+    );
+    assert!(object.card_types.subtypes.iter().any(|t| t == "Island"));
+    PortalBoard {
+        runner,
+        portal,
+        p0_island,
+        p1_island,
+    }
+}
+
+/// The index of the mana ability `source` has.
+fn mana_ability_index(runner: &GameRunner, source: ObjectId) -> usize {
+    runner.state().objects[&source]
+        .abilities
+        .iter()
+        .position(|ability| matches!(*ability.effect, Effect::Mana { .. }))
+        .expect("the land has a mana ability")
+}
+
+fn life(runner: &GameRunner, player: PlayerId) -> i32 {
+    runner.state().players[player.0 as usize].life
+}
+
+fn blue_in_pool(runner: &GameRunner, player: PlayerId) -> usize {
+    runner.state().players[player.0 as usize]
+        .mana_pool
+        .count_color(ManaType::Blue)
+}
+
+/// CR 305.6 + CR 118.8 + CR 602.2b + CR 119.4: the chosen type gives Thran
+/// Portal the intrinsic "{T}: Add {U}", and activating it costs the tap and 1
+/// life: P0 goes to 19 and has {U}. The tax is Thran Portal's own: P0's
+/// ordinary Island still taps for free, and no other player pays anything.
+#[test]
+fn thran_portal_mana_ability_costs_an_additional_life() {
+    let mut board = portal_board(true);
+    let activate = |board: &mut PortalBoard, source: ObjectId| {
+        let index = mana_ability_index(&board.runner, source);
+        act(
+            &mut board.runner,
+            GameAction::ActivateAbility {
+                source_id: source,
+                ability_index: index,
+                payment_mode: Default::default(),
+            },
+        );
+    };
+    let portal = board.portal;
+    activate(&mut board, portal);
+    assert_eq!(life(&board.runner, P0), 19, "the mana ability cost 1 life");
+    assert_eq!(blue_in_pool(&board.runner, P0), 1);
+    assert!(board.runner.state().objects[&board.portal].tapped);
+
+    let island = board.p0_island.expect("P0 has an Island");
+    activate(&mut board, island);
+    assert_eq!(life(&board.runner, P0), 19, "the Island is not taxed");
+    assert_eq!(blue_in_pool(&board.runner, P0), 2);
+    assert_eq!(life(&board.runner, P1), 20);
+    assert_eq!(life(&board.runner, P2), 20);
+    assert!(!board.runner.state().objects[&board.p1_island].tapped);
+}
+
+/// CR 601.2g + CR 118.8: paying a spell's {U} with Thran Portal pays its
+/// additional cost too.
+#[test]
+fn thran_portal_pays_its_life_when_it_pays_for_a_spell() {
+    let mut board = portal_board(false);
+    let spell = add_blue_spell(&mut board.runner);
+    let revealed = cast_and_resolve(&mut board.runner, spell);
+    assert!(revealed.0.is_empty());
+    assert_eq!(life(&board.runner, P0), 19);
+    assert!(board.runner.state().objects[&board.portal].tapped);
+    assert_eq!(board.runner.state().objects[&spell].zone, Zone::Graveyard);
+}
+
+/// CR 118.8 + CR 605.3b: automatic payment prefers the Island that costs
+/// nothing more than its tap over Thran Portal's life.
+#[test]
+fn automatic_payment_prefers_an_untaxed_land_over_thran_portal() {
+    let mut board = portal_board(true);
+    let spell = add_blue_spell(&mut board.runner);
+    cast_and_resolve(&mut board.runner, spell);
+    assert_eq!(life(&board.runner, P0), 20, "the untaxed Island paid");
+    assert!(!board.runner.state().objects[&board.portal].tapped);
+}
+
+/// A sorcery costing {U} in P0's hand.
+fn add_blue_spell(runner: &mut GameRunner) -> ObjectId {
+    let state = runner.state_mut();
+    let card_id = engine::types::identifiers::CardId(state.next_object_id);
+    let id = engine::game::zones::create_object(
+        state,
+        card_id,
+        P0,
+        "Blue Thought".to_string(),
+        Zone::Hand,
+    );
+    let object = state.objects.get_mut(&id).unwrap();
+    object.card_types.core_types = vec![CoreType::Sorcery];
+    object.base_card_types = object.card_types.clone();
+    object.mana_cost = ManaCost::Cost {
+        shards: vec![ManaCostShard::Blue],
+        generic: 0,
+    };
+    id
 }

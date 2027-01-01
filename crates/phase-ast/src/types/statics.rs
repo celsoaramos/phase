@@ -1068,6 +1068,22 @@ pub enum AdditionalCostTaxAction {
     /// Shroud of Dusk). Read from the spell itself, only when it is cast from
     /// the command zone.
     CommanderTax,
+    /// CR 118.8 + CR 602.2b: "... cost an additional N life to activate." — an
+    /// additional cost applied to each activation of the affected object's
+    /// abilities of `abilities`' class (Thran Portal: "Mana abilities of this
+    /// land cost an additional 1 life to activate."). The cost joins the
+    /// activation's total cost; the ability itself is unchanged.
+    Activate { abilities: ActivatedAbilityClass },
+}
+
+/// CR 602.1 + CR 605.1a: which of an object's activated abilities an
+/// activation-cost effect applies to. The mana-ability activation is the one
+/// the engine folds the additional cost into (at the start of the activation);
+/// a class reaching non-mana activations needs the same fold on that path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ActivatedAbilityClass {
+    /// CR 605.1a: only activated mana abilities.
+    Mana,
 }
 
 /// CR 702.122a / CR 702.171a / CR 702.184c: How a creature's contributed power
@@ -4293,6 +4309,9 @@ impl fmt::Display for StaticMode {
             StaticMode::ImposeAdditionalCost { action, .. } => match action {
                 AdditionalCostTaxAction::Cast => write!(f, "ImposeAdditionalCastCost"),
                 AdditionalCostTaxAction::CommanderTax => write!(f, "CommanderTaxCost"),
+                AdditionalCostTaxAction::Activate { .. } => {
+                    write!(f, "ImposeAdditionalActivationCost")
+                }
             },
             StaticMode::GrantSpellAdditionalCost { .. } => write!(f, "GrantSpellAdditionalCost"),
             StaticMode::ReduceAbilityCost {

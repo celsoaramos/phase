@@ -16053,6 +16053,10 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                     effective_lower.contains("rather than pay")
                         && effective_lower.contains("from the command zone")
                 }
+                crate::types::statics::AdditionalCostTaxAction::Activate { .. } => {
+                    effective_lower.contains("cost an additional")
+                        && effective_lower.contains("to activate")
+                }
             },
             StaticMode::GrantSpellAdditionalCost { .. } => {
                 effective_lower.contains("as an additional cost to cast")
