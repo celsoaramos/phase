@@ -15635,6 +15635,120 @@ fn color_pair_descriptions() -> Vec<TargetFilter> {
         .collect()
 }
 
+/// CR 614.15 + CR 608.2c + CR 608.2d: an "instead" override that moves ONE of
+/// the cards the previous instruction announced as targets ("[if <condition>,]
+/// [you may] put one of those cards [with <quality>] onto the battlefield
+/// instead of putting it into your hand" — Back for Seconds). The previous
+/// instruction must move two or more announced targets from one zone to the
+/// destination the override names as replaced.
+///
+/// Returns the choice that replaces the previous instruction's effect and its
+/// continuation: the pick goes to the new destination, and the unpicked targets
+/// keep the replaced one (the choice forwards them as "the rest"). The quality
+/// is a description the pick must match, not a narrowing of the pool, so every
+/// announced target is offered and the unpicked ones all keep their delivery.
+/// "You may" makes the pick optional; declining delivers every card as printed.
+fn counted_instead_delivery(
+    text: &str,
+    previous: &ClauseIr,
+    kind: AbilityKind,
+    optional: bool,
+) -> Option<(Effect, AbilityDefinition)> {
+    type E<'a> = OracleError<'a>;
+    let Effect::ChangeZone {
+        origin: Some(zone),
+        destination: replaced,
+        target: TargetFilter::Typed(_),
+        ..
+    } = &previous.parsed.effect
+    else {
+        return None;
+    };
+    let fragment = previous.source.fragment().unwrap_or_default();
+    let announces_several = extract_exact_target_multi_target(fragment)
+        .or_else(|| lower::first_target_optional_count(fragment))
+        .and_then(|spec| spec.max)
+        .is_some_and(|max| matches!(max, QuantityExpr::Fixed { value } if value >= 2));
+    if !announces_several {
+        return None;
+    }
+    let lower = text.to_lowercase();
+    let (rest, _) = (
+        opt((tag::<_, _, E>("if "), take_until(", "), tag(", "))),
+        opt(tag("you may ")),
+        tag("put one of "),
+        alt((tag("those cards"), tag("them"))),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    let (rest, quality) = opt(preceded(tag::<_, _, E>(" with "), take_until(" onto ")))
+        .parse(rest)
+        .ok()?;
+    let (_, replaced_named) = all_consuming(preceded(
+        tag::<_, _, E>(" onto the battlefield instead of putting it into "),
+        terminated(
+            alt((
+                value(Zone::Hand, alt((tag("your hand"), tag("its owner's hand")))),
+                value(Zone::Graveyard, tag("your graveyard")),
+            )),
+            opt(tag(".")),
+        ),
+    ))
+    .parse(rest)
+    .ok()?;
+    if replaced_named != *replaced {
+        return None;
+    }
+    // The description the pick must match: "card with <quality>" read by the
+    // shared type-phrase reader, with nothing left over.
+    let description = match quality {
+        Some(quality) => {
+            let phrase = format!("card with {quality}");
+            let (filter, leftover) = super::oracle_target::parse_type_phrase_folding(&phrase);
+            if !leftover.trim().is_empty() {
+                return None;
+            }
+            Some(filter)
+        }
+        None => None,
+    };
+    let choice = Effect::ChooseFromZone {
+        count: 1,
+        zone: *zone,
+        additional_zones: Vec::new(),
+        zone_owner: Default::default(),
+        filter: None,
+        chooser: Default::default(),
+        candidate_source: ZoneChoiceCandidateSource::ParentTargets,
+        reciprocal_role: None,
+        gather_role: None,
+        up_to: optional,
+        selection: crate::types::ability::CardSelectionMode::Chosen,
+        constraint: description.map(|filter| ChooseFromZoneConstraint::MatchEachFilter {
+            filters: vec![filter],
+        }),
+    };
+    let mut to_battlefield = previous.parsed.effect.clone();
+    let mut keep_delivery = previous.parsed.effect.clone();
+    for (effect, destination) in [
+        (&mut to_battlefield, Zone::Battlefield),
+        (&mut keep_delivery, *replaced),
+    ] {
+        if let Effect::ChangeZone {
+            destination: slot,
+            target,
+            ..
+        } = effect
+        {
+            *slot = destination;
+            *target = TargetFilter::ParentTarget;
+        }
+    }
+    let mut delivery = AbilityDefinition::new(kind, to_battlefield);
+    delivery.sub_ability = Some(Box::new(AbilityDefinition::new(kind, keep_delivery)));
+    Some((choice, delivery))
+}
+
 /// CR 608.2c + CR 608.2d: "For each color pair, choose a card that's exactly
 /// those colors from among them" (Niv-Mizzet Reborn) — one choice among the
 /// revealed cards in which each chosen card stands for a different
@@ -77246,6 +77360,29 @@ fn parse_effect_chain_ir_body(
                 *target = exiled_caused_tracked_set();
             }
         }
+        // CR 614.15 + CR 608.2c + CR 608.2d: "you may put one of those cards
+        // with mana value 4 or less onto the battlefield instead of putting it
+        // into your hand" (Back for Seconds) replaces the delivery of ONE of the
+        // cards the previous instruction returns: the player picks up to one
+        // announced target matching the description for the new destination,
+        // and the rest keep the replaced destination.
+        let is_optional = if condition
+            .as_ref()
+            .is_some_and(AbilityCondition::is_instead_override)
+        {
+            match non_absorbed.first().and_then(|previous| {
+                counted_instead_delivery(normalized_text, previous, kind, is_optional)
+            }) {
+                Some((choice, delivery)) => {
+                    clause.effect = choice;
+                    clause.sub_ability = Some(Box::new(delivery));
+                    false
+                }
+                None => is_optional,
+            }
+        } else {
+            is_optional
+        };
         // CR 701.24c + CR 608.2c: "then shuffle(s) the rest into their library"
         // directly after a `RevealUntil` whose rest pile went into the library
         // shuffles that library — the revealing player's (Transmogrify, Blessed

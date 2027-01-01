@@ -9889,3 +9889,83 @@ fn gale_casts_a_card_of_the_other_type_from_the_graveyard() {
         "{json}"
     );
 }
+
+/// CR 614.15 + CR 608.2c + CR 608.2d: Back for Seconds' bargained rider moves
+/// ONE of the returned cards (mana value 4 or less, the player's pick) to the
+/// battlefield instead of the hand; the other cards keep their delivery.
+#[test]
+fn back_for_seconds_bargained_rider_picks_one_returned_card() {
+    use crate::types::ability::{
+        AbilityCondition, ChooseFromZoneConstraint, FilterProp, ZoneChoiceCandidateSource,
+    };
+    use crate::types::zones::Zone;
+    let parsed = parse(
+        "Bargain (You may sacrifice an artifact, enchantment, or token as you cast this spell.)\nReturn up to two target creature cards from your graveyard to your hand. If this spell was bargained, you may put one of those cards with mana value 4 or less onto the battlefield instead of putting it into your hand.",
+        "Back for Seconds",
+        &[crate::types::keywords::Keyword::Bargain],
+        &["Sorcery"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    let [spell] = parsed.abilities.as_slice() else {
+        panic!("one ability: {json}");
+    };
+    assert!(matches!(
+        &*spell.effect,
+        Effect::ChangeZone {
+            destination: Zone::Hand,
+            ..
+        }
+    ));
+    let instead = spell.sub_ability.as_ref().expect("the bargained rider");
+    assert_eq!(
+        instead.condition,
+        Some(AbilityCondition::AdditionalCostPaidInstead),
+        "{json}"
+    );
+    assert!(
+        !instead.optional,
+        "declining the pick still returns the cards"
+    );
+    let Effect::ChooseFromZone {
+        count: 1,
+        zone: Zone::Graveyard,
+        candidate_source: ZoneChoiceCandidateSource::ParentTargets,
+        up_to: true,
+        constraint: Some(ChooseFromZoneConstraint::MatchEachFilter { filters }),
+        ..
+    } = &*instead.effect
+    else {
+        panic!("a pick among the targets: {json}");
+    };
+    let [TargetFilter::Typed(description)] = filters.as_slice() else {
+        panic!("one description: {json}");
+    };
+    assert!(
+        description
+            .properties
+            .iter()
+            .any(|prop| matches!(prop, FilterProp::Cmc { .. })),
+        "{json}"
+    );
+    let to_battlefield = instead.sub_ability.as_ref().expect("the pick's move");
+    let rest = to_battlefield
+        .sub_ability
+        .as_ref()
+        .expect("the rest's move");
+    for (node, zone) in [(to_battlefield, Zone::Battlefield), (rest, Zone::Hand)] {
+        assert!(
+            matches!(
+                &*node.effect,
+                Effect::ChangeZone {
+                    origin: Some(Zone::Graveyard),
+                    destination,
+                    target: TargetFilter::ParentTarget,
+                    ..
+                } if *destination == zone
+            ),
+            "{json}"
+        );
+    }
+}

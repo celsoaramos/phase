@@ -50778,3 +50778,108 @@ fn gale_with_no_target_casts_nothing() {
         }
     );
 }
+
+const BACK_FOR_SECONDS: &str = "Bargain (You may sacrifice an artifact, enchantment, or token as you cast this spell.)\nReturn up to two target creature cards from your graveyard to your hand. If this spell was bargained, you may put one of those cards with mana value 4 or less onto the battlefield instead of putting it into your hand.";
+
+/// Which returned card Back for Seconds' bargained rider picks.
+#[derive(Clone, Copy)]
+enum SecondsPick {
+    Nothing,
+    ManaValueThree,
+    ManaValueSix,
+}
+
+/// Cast Back for Seconds on a mana value 3 and a mana value 6 creature card,
+/// bargaining (sacrificing an artifact) when `bargain`. Returns the zones of the
+/// two cards, or the engine's refusal of the pick.
+fn back_for_seconds(bargain: bool, pick: SecondsPick) -> Result<(Zone, Zone), String> {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let artifact = scenario
+        .add_creature(P0, "Artefato", 1, 1)
+        .as_artifact()
+        .id();
+    let three = scenario
+        .add_creature_to_graveyard(P0, "Criatura Três", 3, 3)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 3,
+        })
+        .id();
+    let six = scenario
+        .add_creature_to_graveyard(P0, "Criatura Seis", 6, 6)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 6,
+        })
+        .id();
+    let spell = scenario
+        .add_spell_to_hand(P0, "Back for Seconds", false)
+        .with_mana_cost(free())
+        .from_oracle_text_with_keywords(&["Bargain"], BACK_FOR_SECONDS)
+        .id();
+    let mut runner = scenario.build();
+    let cast = runner.cast(spell).target_objects(&[three, six]);
+    let cast = if bargain {
+        cast.accept_optional().sacrifice_with(&[artifact])
+    } else {
+        cast.decline_optional()
+    };
+    cast.try_resolve().map_err(|e| format!("{e:?}"))?;
+    if bargain {
+        assert_eq!(runner.state().objects[&artifact].zone, Zone::Graveyard);
+    }
+    if let WaitingFor::ChooseFromZoneChoice { cards, .. } = &runner.state().waiting_for {
+        assert!(
+            cards.contains(&three) && cards.contains(&six),
+            "both returned cards are offered: {cards:?}"
+        );
+        let chosen = match pick {
+            SecondsPick::Nothing => vec![],
+            SecondsPick::ManaValueThree => vec![three],
+            SecondsPick::ManaValueSix => vec![six],
+        };
+        runner
+            .act(GameAction::SelectCards { cards: chosen })
+            .map_err(|e| format!("{e:?}"))?;
+    } else {
+        assert!(!bargain, "a bargained cast offers the pick");
+    }
+    runner.advance_until_stack_empty();
+    let st = runner.state();
+    Ok((st.objects[&three].zone, st.objects[&six].zone))
+}
+
+/// CR 702.166b + CR 614.15: bargained, the mana value 3 card goes onto the
+/// battlefield instead of the hand; the other card still returns to the hand.
+#[test]
+fn back_for_seconds_bargained_puts_the_picked_card_onto_the_battlefield() {
+    assert_eq!(
+        back_for_seconds(true, SecondsPick::ManaValueThree),
+        Ok((Zone::Battlefield, Zone::Hand))
+    );
+}
+
+/// CR 608.2d: "you may" — declining the pick returns both cards to the hand.
+#[test]
+fn back_for_seconds_bargained_without_a_pick_returns_both() {
+    assert_eq!(
+        back_for_seconds(true, SecondsPick::Nothing),
+        Ok((Zone::Hand, Zone::Hand))
+    );
+}
+
+/// CR 202.3: a card with mana value 6 can't be the one put onto the battlefield.
+#[test]
+fn back_for_seconds_refuses_a_card_with_mana_value_above_four() {
+    assert!(back_for_seconds(true, SecondsPick::ManaValueSix).is_err());
+}
+
+/// CR 702.166b: not bargained, both cards return to the hand.
+#[test]
+fn back_for_seconds_unbargained_returns_both_to_hand() {
+    assert_eq!(
+        back_for_seconds(false, SecondsPick::Nothing),
+        Ok((Zone::Hand, Zone::Hand))
+    );
+}
