@@ -33491,6 +33491,7 @@ fn cant_be_activated_effect_standalone_targets_creature() {
                         source_filter: TargetFilter::SelfRef,
                         exemption: ActivationExemption::None,
                         kind: None,
+                        keyword: _,
                     }
                 ),
                 "expected CantBeActivated(AllPlayers), got {:?}",

@@ -1264,6 +1264,7 @@ fn r16_activation_prohibition_reached_mid_payment() {
                     source_filter: TargetFilter::Typed(TypedFilter::creature()),
                     exemption: ActivationExemption::None,
                     kind: None,
+                    keyword: None,
                 })
                 .condition(StaticCondition::QuantityComparison {
                     lhs: controller_life(),

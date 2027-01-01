@@ -44352,6 +44352,7 @@ fn cant_be_activated_static_hits(
         ref source_filter,
         ref exemption,
         ref kind,
+        ref keyword,
     } = def.mode
     else {
         return false;
@@ -44373,6 +44374,12 @@ fn cant_be_activated_static_hits(
         {
             return false;
         }
+    }
+    // CR 602.1 + CR 702.29a: The keyword axis. "Players can't cycle cards"
+    // (Stabilizer) blocks only the activated abilities a keyword stands for,
+    // read from the tag the ability carries from its keyword definition.
+    if keyword.is_some_and(|tag| activating_ability.ability_tag != Some(tag)) {
+        return false;
     }
     // CR 602.5: The permanent-axis — does the object whose ability is being
     // activated match the static's filter? `ControllerRef` is resolved against

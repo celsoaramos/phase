@@ -3725,6 +3725,13 @@ pub(crate) fn parse_static_line_inner(
         return Some(def);
     }
 
+    // --- "<subject> can't cycle cards" ---
+    // CR 602.1 + CR 702.29a: Stabilizer — the cycling abilities are prohibited
+    // for the subject via the keyword axis (`keyword = Some(Cycling)`).
+    if let Some(def) = parse_subject_cant_cycle(&tp, &text) {
+        return Some(def);
+    }
+
     // --- "~ can be attached only to {filter}" ---
     // CR 301.5 + CR 303.4 + CR 701.3a: Positive attachment restriction on an
     // Aura/Equipment — the source can only attach to a host matching the parsed
@@ -3796,6 +3803,7 @@ pub(crate) fn parse_static_line_inner(
             exemption,
             // CR 606.2: self-reference form blocks any activated ability.
             kind: None,
+            keyword: None,
         })
         .affected(TargetFilter::SelfRef)
         .description(text.to_string());

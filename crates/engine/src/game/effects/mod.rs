@@ -70687,6 +70687,7 @@ mod tests {
                         source_filter,
                         exemption: ActivationExemption::None,
                         kind: None,
+                        keyword: None,
                     })
                 })),
             ),

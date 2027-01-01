@@ -631,6 +631,8 @@ const STATIC_CONTAINS_PATTERNS: &[&str] = &[
     "can't search libraries",
     "cannot search libraries",
     "may not search libraries",
+    // CR 602.1 + CR 702.29a: Stabilizer — cycling-ability prohibition.
+    "can't cycle cards",
     // CR 603.2g + CR 603.6a + CR 700.4: Torpor Orb / Hushbringer trigger suppression.
     "don't cause abilities to trigger",
     "skip your ",

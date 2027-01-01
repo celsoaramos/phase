@@ -35360,6 +35360,7 @@ fn add_cant_be_activated_source(
             exemption: ActivationExemption::None,
             // CR 606.2: Karn/Clarion family is not kind-narrowed.
             kind: None,
+            keyword: None,
         }));
     id
 }
@@ -35505,6 +35506,7 @@ fn cant_be_activated_selfref_blocks_only_this_permanent() {
                 source_filter: TargetFilter::SelfRef,
                 exemption: ActivationExemption::None,
                 kind: None,
+                keyword: None,
             }));
         Arc::make_mut(&mut obj.abilities).push(
             crate::types::ability::AbilityDefinition::new(
@@ -36073,6 +36075,7 @@ fn pithing_needle_blocks_named_non_mana_ability_but_not_mana_ability() {
                 source_filter: TargetFilter::HasChosenName,
                 exemption: ActivationExemption::ManaAbilities,
                 kind: None,
+                keyword: None,
             }));
     }
 
@@ -36158,6 +36161,7 @@ fn cant_be_activated_bool_and_sources_drivers_agree() {
                 source_filter: TargetFilter::HasChosenName,
                 exemption: ActivationExemption::ManaAbilities,
                 kind: None,
+                keyword: None,
             }));
         needles.push(needle);
     }
@@ -54629,6 +54633,7 @@ fn plot_special_action_bypasses_activated_ability_prohibitions() {
                     source_filter: TargetFilter::HasChosenName,
                     exemption: ActivationExemption::ManaAbilities,
                     kind: None,
+                    keyword: None,
                 }));
         }
         let plot_def = state.objects[&plot_card].abilities[0].clone();

@@ -1005,3 +1005,66 @@ fn herigast_absent_creature_spells_have_no_emerge() {
     assert_eq!(fodder_zone, Zone::Battlefield);
     assert_eq!(tapped, 6);
 }
+
+// ---------------------------------------------------------------------------
+// Stabilizer
+// ---------------------------------------------------------------------------
+
+/// The activated abilities P0 is offered on `source` right now.
+fn offered_activations(runner: &GameRunner, source: ObjectId) -> usize {
+    engine::ai_support::legal_actions(runner.state())
+        .iter()
+        .filter(|action| {
+            matches!(action, GameAction::ActivateAbility { source_id, .. } if *source_id == source)
+        })
+        .count()
+}
+
+/// P0 holds "Cycler" (Cycling {2}) and controls "Pumper" ("{1}: +1/+0") and
+/// two Islands; P1 controls Stabilizer when `stabilizer`. Returns how many
+/// activations Cycler and Pumper are offered.
+fn stabilizer_offers(stabilizer: bool) -> (usize, usize) {
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new_n_player(3, 57);
+    s.at_phase(Phase::PreCombatMain);
+    if stabilizer {
+        s.add_artifact_from_oracle(P1, "Stabilizer", "Players can't cycle cards.");
+    }
+    s.add_basic_land(P0, ManaColor::Blue);
+    s.add_basic_land(P0, ManaColor::Blue);
+    let cycler = s
+        .add_creature_to_hand(P0, "Cycler", 2, 2)
+        .from_oracle_text_with_keywords(&["Cycling"], "Cycling {2}")
+        .id();
+    let pumper = s
+        .add_creature_from_oracle(
+            P0,
+            "Pumper",
+            1,
+            1,
+            "{1}: This creature gets +1/+0 until end of turn.",
+        )
+        .id();
+    let runner = s.build();
+    (
+        offered_activations(&runner, cycler),
+        offered_activations(&runner, pumper),
+    )
+}
+
+/// CR 602.1 + CR 702.29a: with Stabilizer on the battlefield, even under an
+/// opponent's control, no player can cycle; other activated abilities stay.
+#[test]
+fn stabilizer_stops_cycling_but_not_other_activations() {
+    let (cycling, pump) = stabilizer_offers(true);
+    assert_eq!(cycling, 0, "cycling is not offered");
+    assert!(pump > 0, "a non-cycling activation is still offered");
+}
+
+/// Control: without Stabilizer, Cycler can be cycled.
+#[test]
+fn stabilizer_absent_cycling_is_offered() {
+    let (cycling, pump) = stabilizer_offers(false);
+    assert!(cycling > 0);
+    assert!(pump > 0);
+}

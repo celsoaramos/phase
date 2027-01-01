@@ -14203,6 +14203,7 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
                 source_filter: TargetFilter::SelfRef,
                 exemption: Default::default(),
                 kind: None,
+                keyword: None,
             };
             Some(ContinuationAst::CounterSourceStatic {
                 source_static: Box::new(StaticDefinition::continuous().modifications(vec![

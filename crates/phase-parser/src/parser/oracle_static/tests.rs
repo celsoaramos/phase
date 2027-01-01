@@ -12253,6 +12253,7 @@ fn payment_gate_acceptance_follows_the_mode_that_owns_the_prompt() {
             source_filter: TargetFilter::SelfRef,
             exemption: ActivationExemption::None,
             kind: None,
+            keyword: None,
         },
         StaticMode::MustAttackDefender {
             defender: RequiredDefender::Fixed {
@@ -32870,6 +32871,7 @@ fn immortal_sun_line1_parses_to_loyalty_kind_cant_be_activated() {
             source_filter,
             exemption,
             kind,
+            keyword: _,
         } => {
             assert_eq!(
                 who,
@@ -33186,6 +33188,7 @@ fn cant_be_activated_second_sentence_its_names_the_enchanted_permanent() {
             source_filter: expected_affected.clone(),
             exemption: ActivationExemption::ManaAbilities,
             kind: None,
+            keyword: None,
         }
     );
     assert_eq!(cant_be_activated.affected, Some(expected_affected));
@@ -49823,4 +49826,38 @@ fn subject_phasing_locks_lower_to_their_static_modes() {
     };
     assert_eq!(typed.type_filters, vec![TypeFilter::Creature]);
     assert_eq!(typed.controller, Some(ControllerRef::You));
+}
+
+// --- CR 602.1 + CR 702.29a: Stabilizer — "Players can't cycle cards." ---
+
+#[test]
+fn players_cant_cycle_cards_prohibits_cycling_abilities_only() {
+    let def = parse_static_line("Players can't cycle cards.")
+        .expect("Stabilizer's line must parse to a CantBeActivated static");
+    assert_eq!(
+        def.mode,
+        StaticMode::CantBeActivated {
+            who: ProhibitionScope::AllPlayers,
+            source_filter: TargetFilter::Any,
+            exemption: ActivationExemption::None,
+            kind: None,
+            keyword: Some(crate::types::ability::AbilityTag::Cycling),
+        }
+    );
+    // The subject axis follows the shared subject authority.
+    let def = parse_static_line("Your opponents can't cycle cards.")
+        .expect("an opponents-scoped cycling prohibition parses");
+    assert!(matches!(
+        def.mode,
+        StaticMode::CantBeActivated {
+            who: ProhibitionScope::Opponents,
+            keyword: Some(crate::types::ability::AbilityTag::Cycling),
+            ..
+        }
+    ));
+    // Control: a different verb is not a cycling prohibition.
+    assert!(!matches!(
+        parse_static_line("Players can't cast spells.").map(|def| def.mode),
+        Some(StaticMode::CantBeActivated { .. })
+    ));
 }

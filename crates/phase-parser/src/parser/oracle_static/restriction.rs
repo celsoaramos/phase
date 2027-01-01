@@ -576,6 +576,7 @@ pub(crate) fn parse_filter_scoped_cant_be_activated(
                             // CR 606.2: "activated abilities of X" prohibitions are
                             // not kind-narrowed — they block any activated ability.
                             kind: None,
+                            keyword: None,
                         })
                         .description(text.to_string()),
                     );
@@ -621,6 +622,7 @@ pub(crate) fn parse_filter_scoped_cant_be_activated(
             // CR 606.2: "activated abilities of X" prohibitions are not
             // kind-narrowed — they block any activated ability.
             kind: None,
+            keyword: None,
         })
         .description(text.to_string()),
     )
@@ -683,6 +685,41 @@ pub(crate) fn parse_subject_cant_activate_loyalty(
             exemption: ActivationExemption::None,
             // CR 606.2: narrow the prohibition to loyalty abilities only.
             kind: Some(ActivatedAbilityKind::Loyalty),
+            keyword: None,
+        })
+        .description(text.to_string()),
+    )
+}
+
+/// CR 602.1 + CR 702.29a: Parse the subject-first prohibition on a keyword's
+/// activated ability — `"<subject> can't cycle cards"` (Stabilizer: "Players
+/// can't cycle cards."). To cycle a card is to activate its cycling ability
+/// (CR 702.29a), so the prohibition is a `CantBeActivated` narrowed to
+/// abilities tagged `AbilityTag::Cycling`; typecycling carries the same tag
+/// (CR 702.29e). The subject axis routes through the shared
+/// `strip_casting_prohibition_subject`; the prohibition reads no source, so
+/// `source_filter` is `Any`.
+pub(crate) fn parse_subject_cant_cycle(tp: &TextPair<'_>, text: &str) -> Option<StaticDefinition> {
+    let (who, predicate) = strip_casting_prohibition_subject(tp.lower)?;
+    let (tail, _) = (
+        alt((
+            tag::<_, _, OracleError<'_>>("can't cycle"),
+            tag("can\u{2019}t cycle"),
+        )),
+        opt(tag(" cards")),
+    )
+        .parse(predicate)
+        .ok()?;
+    if !tail.trim_end_matches('.').trim().is_empty() {
+        return None;
+    }
+    Some(
+        StaticDefinition::new(StaticMode::CantBeActivated {
+            who,
+            source_filter: TargetFilter::Any,
+            exemption: ActivationExemption::None,
+            kind: None,
+            keyword: Some(crate::types::ability::AbilityTag::Cycling),
         })
         .description(text.to_string()),
     )
@@ -729,6 +766,7 @@ pub(crate) fn parse_subject_cant_activate_nonmana(
             source_filter: TargetFilter::Any,
             exemption: ActivationExemption::ManaAbilities,
             kind,
+            keyword: None,
         })
         .description(text.to_string()),
     )

@@ -1429,6 +1429,12 @@ pub enum StaticMode {
     /// - `Some(Normal)` — only ordinary activated abilities (symmetric future
     ///   class). Classification routes through the single-authority
     ///   `is_loyalty_ability_cost` (CR 606.2: loyalty symbol in the cost).
+    ///
+    /// `keyword` narrows by the keyword that labels the ability (CR 602.1:
+    /// the activated ability a keyword like cycling stands for): `Some(tag)`
+    /// blocks only abilities carrying that `AbilityTag` — Stabilizer,
+    /// "Players can't cycle cards" (CR 702.29a: cycling is an activated
+    /// ability). `None` leaves the axis open.
     CantBeActivated {
         who: ProhibitionScope,
         source_filter: TargetFilter,
@@ -1436,6 +1442,8 @@ pub enum StaticMode {
         exemption: ActivationExemption,
         #[serde(default)]
         kind: Option<ActivatedAbilityKind>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        keyword: Option<AbilityTag>,
     },
     /// CR 701.23 + CR 101.2 + CR 609.3: Prohibit a library search, scoping
     /// either the searcher ("Your opponents can't search libraries.") or the
@@ -4816,6 +4824,7 @@ impl FromStr for StaticMode {
                 // CR 606.2: Legacy serialized form predates the ability-kind axis;
                 // `None` = any activated ability, preserving pre-widening behavior.
                 kind: None,
+                keyword: None,
             },
             "CastWithFlash" => StaticMode::CastWithFlash,
             "ReduceCost" => StaticMode::ModifyCost {
@@ -5439,6 +5448,7 @@ impl FromStr for StaticMode {
                             // CR 606.2: Display round-trip is diagnostic-only; the
                             // kind field is data-carrying and defaults to `None`.
                             kind: None,
+                            keyword: None,
                         });
                     }
                     return Ok(StaticMode::Other(other.to_string()));
