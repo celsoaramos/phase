@@ -2367,7 +2367,6 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     state.lands_played_this_turn = 0;
     // CR 901.9 / CR 116.2i: planar die special-action costs reset each turn.
     state.planar_die_actions_this_turn.clear();
-    state.command_control = None;
     // CR 601.2i + CR 603.4 + CR 800.4i: Latch each player's own spell count for
     // "a player cast two or more spells last turn" (werewolf transform clause)
     // from the per-player cast journal, BEFORE `spells_cast_this_turn_by_player`

@@ -44663,6 +44663,9 @@ pub(super) fn is_blocked_by_cant_be_activated(
     activating_source_id: ObjectId,
     activating_ability: &AbilityDefinition,
 ) -> bool {
+    if super::turn_control::command_bars_mana_source(state, caster, activating_source_id) {
+        return true;
+    }
     // CR 604.1: O(1) presence gate — no CantBeActivated static means no prohibition.
     if !static_kind_present(state, StaticModeKind::CantBeActivated) {
         return false;

@@ -2514,7 +2514,8 @@ impl ManaActivationGates {
 
     pub fn compute_for(state: &GameState, purpose: ManaActivationPurpose) -> Self {
         ManaActivationGates {
-            has_cant_be_activated: static_kind_present(state, StaticModeKind::CantBeActivated),
+            has_cant_be_activated: static_kind_present(state, StaticModeKind::CantBeActivated)
+                || super::turn_control::command_in_force(state),
             has_cant_activate_during: static_kind_present(
                 state,
                 StaticModeKind::CantActivateDuring,

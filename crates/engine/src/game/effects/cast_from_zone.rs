@@ -1717,6 +1717,16 @@ fn resolve_as_caster(
             )
         });
     if paid_during_resolution_cast {
+        // CR 701.18b + CR 305.3: a land the player is made to play (Word of Command).
+        if state.objects.get(&target_ids[0]).is_some_and(|card| {
+            card.command_control.is_some()
+                && card
+                    .card_types
+                    .core_types
+                    .contains(&crate::types::card_type::CoreType::Land)
+        }) {
+            return play_land_during_resolution_instruction(state, ability, target_ids[0], events);
+        }
         events.push(GameEvent::EffectResolved {
             kind: EffectKind::CastFromZone,
             source_id: ability.source_id,
@@ -1755,6 +1765,21 @@ fn resolve_as_caster(
         if paid_alternative_cost.is_some()
             && (additional_cost.is_some() || mana_spend_permission.is_some())
         {
+            return Ok(());
+        }
+        // CR 101.3: "the player plays that card if able" (Word of Command) — a spell its player
+        // can't pay for isn't played.
+        let commanded = state.objects.get(&target_ids[0]).filter(|card| {
+            card.command_control.is_some()
+                && !crate::game::casting::cast_mana_affordable(
+                    state,
+                    ability.controller,
+                    card.id,
+                    &card.mana_cost,
+                    &crate::game::casting::CastPricing::OFFER,
+                )
+        });
+        if commanded.is_some() {
             return Ok(());
         }
         // Mint before publishing the offer. The ID is cleanup authority, not a

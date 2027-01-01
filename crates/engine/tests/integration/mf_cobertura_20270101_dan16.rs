@@ -6,7 +6,7 @@ use engine::game::deck_loading::DeckEntry;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::turn_control::authorized_submitter_for_player;
 use engine::types::ability::TargetRef;
-use engine::types::actions::{GameAction, OutsideGameSelection};
+use engine::types::actions::{CastChoice, GameAction, OutsideGameSelection};
 use engine::types::card::CardFace;
 use engine::types::card_type::{CardType, CoreType};
 use engine::types::counter::CounterType;
@@ -214,16 +214,15 @@ fn guile_steals_the_spell_it_would_counter() {
             runner.act(GameAction::PassPriority).expect("passes");
         }
         cast(&mut runner, prize);
-        play_until(
-            &mut runner,
-            |runner| quiet(runner) && runner.state().priority_player == owner_of_counter,
-            |_| None,
-        );
-        eprintln!(
-            "DBGG {owner_of_counter:?} {:?} {:?}",
-            runner.state().stack,
-            runner.state().objects[&counter].abilities
-        );
+        while runner.state().priority_player != owner_of_counter {
+            runner.act(GameAction::PassPriority).expect("passes");
+            assert_eq!(
+                runner.state().stack.len(),
+                1,
+                "{:?}",
+                runner.state().priority_player
+            );
+        }
         cast(&mut runner, counter);
         let mut offered = 0;
         settle(&mut runner, |runner| match &runner.state().waiting_for {
@@ -508,7 +507,10 @@ fn hollow_warrior_taps_a_creature_to_attack_or_block() {
             attack(&mut runner, vec![(raider, AttackTarget::Player(P1))]);
             play_until(
                 &mut runner,
-                |runner| matches!(runner.state().waiting_for, WaitingFor::DeclareBlockers { player, .. } if player == P1),
+                |runner| {
+                    matches!(runner.state().waiting_for, WaitingFor::DeclareBlockers { player, .. } if player == P1)
+                        || runner.life(P1) < 20
+                },
                 |_| None,
             );
             GameAction::DeclareBlockers {
@@ -648,12 +650,13 @@ fn turtles_forever_lets_an_opponent_halve_the_four() {
                 cards: vec![turtles[1], turtles[3]],
             })
         }
-        WaitingFor::NamedChoice { options, .. } => Some(GameAction::ChooseOption {
-            choice: options.last().expect("two opponents").clone(),
-        }),
+        WaitingFor::ChooseFromZoneOpponentChooser { player, .. } => {
+            assert_eq!(*player, P0, "you say which opponent");
+            Some(GameAction::ChooseZoneOpponentChooser { opponent: P2 })
+        }
         _ => None,
     });
-    assert!(picker.is_some_and(|player| player != P0), "{picker:?}");
+    assert_eq!(picker, Some(P2));
     assert_eq!(
         names(&runner, P0, Zone::Hand),
         ["Quiet Orange", "Quiet Red"]
@@ -712,10 +715,16 @@ fn holodeck_plays_one_permanent_from_the_graveyard_each_turn() {
 const COMMAND: &str = "Look at target opponent's hand and choose a card from it. You control that player until Word of Command finishes resolving. The player plays that card if able. While doing so, the player can activate mana abilities only if they're from lands that player controls and only if mana they produce is spent to activate other mana abilities of lands the player controls and/or to play that card. If the chosen card is cast as a spell, you control the player while that spell is resolving.";
 
 /// CR 723.2 + CR 723.5: o oponente conjura a carta escolhida com a mana dele e quem decide tudo, até
-/// ela resolver, é você. Sem mana, ou se for terreno fora do turno dele, nada acontece.
+/// ela resolver, é você. Sem mana, ou se for terreno fora do turno dele, nada acontece; no turno
+/// dele o terreno entra.
 #[test]
 fn word_of_command_plays_the_opponents_card_for_them() {
-    for (land, pick) in [(true, 0), (false, 0), (true, 1)] {
+    for (land, pick, their_turn) in [
+        (true, 0, false),
+        (false, 0, false),
+        (true, 1, false),
+        (false, 1, true),
+    ] {
         let mut scenario = GameScenario::new_n_player(3, 7);
         scenario.at_phase(Phase::PreCombatMain);
         libraries(&mut scenario, &[P0, P1, P2]);
@@ -733,8 +742,19 @@ fn word_of_command_plays_the_opponents_card_for_them() {
             .id();
         let grove = scenario.add_land_to_hand(P1, "Quiet Grove").id();
         let mountain = land.then(|| scenario.add_basic_land(P1, ManaColor::Red));
+        // Só terrenos podem pagar.
+        let ember = scenario
+            .add_artifact_from_oracle(P1, "Quiet Ember", "{T}: Add {R}.")
+            .id();
         let mut runner = scenario.build();
         let card = [blaze, grove][pick];
+        let happens = land && pick == 0;
+        if their_turn {
+            play_until(&mut runner, at(P1, Phase::PreCombatMain), |_| None);
+            while runner.state().priority_player != P0 {
+                runner.act(GameAction::PassPriority).expect("passes");
+            }
+        }
         let commands = |runner: &GameRunner| authorized_submitter_for_player(runner.state(), P1);
         cast(&mut runner, command);
         let (mut aimed, mut gained) = (false, false);
@@ -755,6 +775,16 @@ fn word_of_command_plays_the_opponents_card_for_them() {
                     aimed = true;
                     aim(TargetRef::Player(P1))
                 }
+                WaitingFor::ManaPayment { player, .. } => {
+                    assert_eq!((*player, commands(runner)), (P1, P0));
+                    Some(GameAction::PassPriority)
+                }
+                WaitingFor::CastOffer { player, .. } => {
+                    assert_eq!((*player, commands(runner), happens), (P1, P0, true));
+                    Some(GameAction::GraveyardPaidCastChoice {
+                        choice: CastChoice::Cast,
+                    })
+                }
                 WaitingFor::OptionalEffectChoice { player, .. } => {
                     assert_eq!((*player, commands(runner)), (P1, P0));
                     gained = true;
@@ -764,13 +794,17 @@ fn word_of_command_plays_the_opponents_card_for_them() {
             },
         );
         assert_eq!(commands(&runner), P1, "the control is over");
-        let happens = land && pick == 0;
         assert_eq!((aimed, gained), (happens, happens));
         assert_eq!(runner.life(P1), if happens { 17 } else { 20 });
         assert_eq!(
             zone(&runner, card),
-            if happens { Zone::Graveyard } else { Zone::Hand }
+            match (happens, their_turn) {
+                (true, _) => Zone::Graveyard,
+                (_, true) => Zone::Battlefield,
+                _ => Zone::Hand,
+            }
         );
+        assert!(!runner.state().objects[&ember].tapped);
         if let Some(mountain) = mountain {
             assert_eq!(runner.state().objects[&mountain].tapped, happens);
         }

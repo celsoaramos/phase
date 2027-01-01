@@ -3376,8 +3376,8 @@ fn four_names_an_opponent_halves(
 /// "Look at target opponent's hand and choose a card from it. You control that player until ~
 /// finishes resolving. The player plays that card if able. While doing so, … If the chosen card is
 /// cast as a spell, you control the player while that spell is resolving." (Word of Command) —
-/// CR 723.2 + CR 723.5: the player casts it, for its cost and with their own mana, and every choice
-/// is yours. That the mana comes only from lands isn't enforced.
+/// CR 723.2 + CR 723.5: the player casts it, for its cost and with mana of their own lands, and every
+/// choice is yours.
 fn commanded_to_play(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
     let parsed: OracleResult<'_, _> = all_consuming((
         recognize((
@@ -3402,7 +3402,7 @@ fn commanded_to_play(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition
             caster: TargetFilter::ParentTargetOwner,
             target: TargetFilter::ParentTarget,
             without_paying_mana_cost: false,
-            mode: CardPlayMode::Play,
+            mode: crate::types::ability::CardPlayMode::Play,
             cast_transformed: false,
             alt_ability_cost: None,
             constraint: None,

@@ -2038,6 +2038,11 @@ pub struct GameObject {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sector: Option<crate::types::ability::Sector>,
 
+    /// CR 723.1: whom this object's resolution lets another player control (Word of Command and
+    /// the card it plays).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_control: Option<Box<crate::types::game_state::CommandControl>>,
+
     /// CR 707.10: the spell this exiled card was, kept whole so that it can go back onto the
     /// stack as it was (Ertai's Meddling). Public, as the spell's choices were.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2543,6 +2548,7 @@ fn _gameobject_partition_is_total(o: &GameObject) {
         monstrous: _,
         harnessed: _,
         sector: _,
+        command_control: _,
         original_spell: _,
         prepared: _,
         prepared_copy_source: _,
@@ -4020,6 +4026,7 @@ impl GameObject {
             monstrous: false,
             harnessed: false,
             sector: None,
+            command_control: None,
             original_spell: None,
             prepared: None,
             prepared_copy_source: None,

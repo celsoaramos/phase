@@ -22,12 +22,15 @@ pub fn resolve(
         });
     let owner = chosen.and_then(|card| state.objects.get(&card).map(|object| object.owner));
     if let (Some(played), Some(controlled)) = (chosen, owner) {
-        state.command_control = Some(CommandControl {
-            controller: ability.controller,
-            controlled,
-            spell: ability.source_id,
-            played,
-        });
+        for object in [ability.source_id, played] {
+            if let Some(object) = state.objects.get_mut(&object) {
+                object.command_control = Some(Box::new(CommandControl {
+                    controller: ability.controller,
+                    controlled,
+                    played,
+                }));
+            }
+        }
     }
     events.push(GameEvent::EffectResolved {
         kind: EffectKind::CommandPlayer,
@@ -35,4 +38,21 @@ pub fn resolve(
         subject: None,
     });
     Ok(())
+}
+
+/// CR 723.1: the control ends with the resolution it was for. A chosen card that wasn't cast is not
+/// being played for anyone any more.
+pub(crate) fn finish(state: &mut GameState, resolved: crate::types::identifiers::ObjectId) {
+    let Some(command) = state
+        .objects
+        .get_mut(&resolved)
+        .and_then(|object| object.command_control.take())
+    else {
+        return;
+    };
+    if let Some(played) = state.objects.get_mut(&command.played) {
+        if played.zone != crate::types::zones::Zone::Stack {
+            played.command_control = None;
+        }
+    }
 }

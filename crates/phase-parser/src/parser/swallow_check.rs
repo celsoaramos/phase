@@ -316,7 +316,9 @@ pub(crate) fn check_swallowed_clauses(
 ///   loyalty counter kept (Deification); CR 122.1: the copied permanent's counters (Dominion
 ///   Saboteur); CR 608.2n: the next spell back to hand (Soulfire Grand Master);
 /// - CR 115.7: no change of targets on a tie (Psychic Battle);
-/// - CR 706.6: the extra planar die (Ichor Elixir).
+/// - CR 706.6: the extra planar die (Ichor Elixir);
+/// - CR 614.1a: the spell exiled in the place of being countered (Guile);
+/// - CR 723.7: what a commanded player may do (Word of Command).
 fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
     let picks_host = || {
         evidence.any_effect(|effect| {
@@ -417,7 +419,22 @@ fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
     };
     let adds_planar_die =
         || evidence.any_static_mode(|mode| matches!(mode, StaticMode::ExtraPlanarDie));
-    let restated: [(&str, &dyn Fn() -> bool); 15] = [
+    let steals_countered =
+        || evidence.any_static_mode(|mode| matches!(mode, StaticMode::ExilesInsteadOfCountering));
+    let commands = || evidence.any_effect(|effect| matches!(effect, Effect::CommandPlayer));
+    let restated: [(&str, &dyn Fn() -> bool); 18] = [
+        (
+            "while doing so, the player can activate mana abilities only if they're from lands that player controls and only if mana they produce is spent to activate other mana abilities of lands the player controls and/or to play that card",
+            &commands,
+        ),
+        (
+            "if the chosen card is cast as a spell, you control the player while that spell is resolving",
+            &commands,
+        ),
+        (
+            "instead exile that spell and you may play that card without paying its mana cost",
+            &steals_countered,
+        ),
         (
             "instead roll that many planar dice plus one and ignore one",
             &adds_planar_die,
@@ -7919,7 +7936,12 @@ fn detect_condition_unless(
         return;
     }
     // CR 118.12: `StaticCondition::UnlessPay` — the payment gate itself.
-    if evidence.any::<StaticCondition>(|c| matches!(c, StaticCondition::UnlessPay { .. })) {
+    if evidence.any::<StaticCondition>(|c| {
+        matches!(
+            c,
+            StaticCondition::UnlessPay { .. } | StaticCondition::UnlessPermanentsPaid { .. }
+        )
+    }) {
         return;
     }
     // CR 608.2c: "<mass instruction> unless it's <quality>" spares those members

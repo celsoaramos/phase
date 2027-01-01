@@ -215,10 +215,44 @@ pub fn priority_seat(state: &GameState) -> PlayerId {
 /// CR 723.1 + CR 723.1a: who controls `player` while the spell now resolving does (Word of Command),
 /// as the newest control there can be.
 fn resolution_command(state: &GameState, player: PlayerId) -> Option<PlayerId> {
-    let command = state.command_control?;
     let resolving = state.resolving_stack_entry.as_ref()?.id;
-    (command.controlled == player && [command.spell, command.played].contains(&resolving))
-        .then_some(command.controller)
+    let command = state.objects.get(&resolving)?.command_control.as_deref()?;
+    (command.controlled == player).then_some(command.controller)
+}
+
+/// CR 723.7: while the commanding spell resolves, the player "can activate mana abilities only if
+/// they're from lands that player controls" (Word of Command).
+pub(super) fn command_bars_mana_source(
+    state: &GameState,
+    player: PlayerId,
+    source: crate::types::identifiers::ObjectId,
+) -> bool {
+    let Some(resolving) = state.resolving_stack_entry.as_ref().map(|entry| entry.id) else {
+        return false;
+    };
+    let commanded = state.objects.get(&resolving).is_some_and(|object| {
+        object
+            .command_control
+            .as_ref()
+            .is_some_and(|command| command.controlled == player && command.played != resolving)
+    });
+    commanded
+        && !state.objects.get(&source).is_some_and(|object| {
+            object.controller == player
+                && object
+                    .card_types
+                    .core_types
+                    .contains(&crate::types::card_type::CoreType::Land)
+        })
+}
+
+/// Whether the resolving object commands a player at all.
+pub(super) fn command_in_force(state: &GameState) -> bool {
+    state
+        .resolving_stack_entry
+        .as_ref()
+        .and_then(|entry| state.objects.get(&entry.id))
+        .is_some_and(|object| object.command_control.is_some())
 }
 
 fn effective_authority_for_player(state: &GameState, semantic_player: PlayerId) -> PlayerId {
