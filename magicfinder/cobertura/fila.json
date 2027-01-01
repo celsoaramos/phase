@@ -2063,10 +2063,10 @@
   },
   {
    "carta": "Churning Reservoir",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 75,
-   "motivo": "Condição 'if an oil counter was removed from a permanent you controlled this turn' (histórico de remoção de marcadores) não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "lido e jogado: só ativa se um marcador de óleo saiu de uma permanente sua ou uma com óleo foi ao cemitério; teste churning_reservoir_needs_an_oil_counter_to_have_gone",
+   "branch": "card/mf-cobertura-20261231-dan9"
   },
   {
    "carta": "Flickerform",
@@ -2451,10 +2451,10 @@
   },
   {
    "carta": "Warp World",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 138,
-   "motivo": "inviável nesta faixa sem reescrever o núcleo do resolvedor: as instruções \"each player ...\" rodam jogador por jogador, e a carta pede quatro peças juntas: (1) cada jogador revela do topo a própria contagem (\"reveals that many cards\", o número de permanentes que ele embaralhou); (2) as revelações de todos formam um único conjunto \"revealed this way\"; (3) os artefatos, criaturas e terrenos revelados por todos entram de uma vez, cada um sob o controle do dono, e só depois os encantamentos de todos (CR 101.4 + CR 303.4f: uma Aura pode encantar criatura revelada por outro jogador, e os gatilhos de entrada veem o lote inteiro); (4) o resto vai para o fundo do grimório de cada dono na ordem que o dono escolher (CR 401.4), escolha que esse caminho não oferece. Hoje o passo (3) seria feito um jogador por vez",
-   "branch": "card/mf-cobertura-20261227-jog26"
+   "motivo": "lido e jogado: cada jogador embaralha as permanentes que possui e revela tantos cards quantos embaralhou; artefatos, criaturas e terrenos entram juntos, depois os encantamentos, e o resto vai ao fundo, cada dono ordenando os seus; teste warp_world_each_player_reveals_as_many_cards_as_permanents_they_shuffled",
+   "branch": "card/mf-cobertura-20270101-jog40"
   },
   {
    "carta": "Guardian Archon",
@@ -3060,10 +3060,10 @@
   },
   {
    "carta": "Averna, the Chaos Bloom",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 228,
-   "motivo": "\"As you cascade, you may put a land card from among the exiled cards onto the battlefield tapped\" exige um passo de escolha opcional dentro da cascata, antes da oferta de conjuração (CR 702.85a), que ainda não existe",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "motivo": "lido e jogado: depois do último card exilado e antes de decidir lançar, pode pôr um terreno exilado no campo virado; teste averna_puts_an_exiled_land_onto_the_battlefield_tapped_before_the_cast_choice",
+   "branch": "card/mf-cobertura-20270101-jog40"
   },
   {
    "carta": "Vision Charm",
@@ -3130,10 +3130,10 @@
   },
   {
    "carta": "Dreams of Steel and Oil",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 238,
-   "motivo": "\"Exile the chosen cards\": a carta escolhida da mão revelada (RevealChoice) só passa como alvo da continuação e não entra em conjunto rastreado, e a escolha do cemitério com prompt publica um conjunto novo (o papel de juntar, ZoneChoiceGatherRole::Joins, só vale na escolha do topo e na aleatória); o exílio pegaria só a carta do cemitério. Falta a escolha com prompt levar o papel de juntar (mudança de protocolo em WaitingFor::ChooseFromZoneChoice) e a escolha da mão abrir o conjunto",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "motivo": "lido e jogado: uma escolha na mão e outra no cemitério; teste dreams_of_steel_and_oil_takes_one_from_each_zone",
+   "branch": "card/mf-cobertura-20261231-dan9"
   },
   {
    "carta": "Queen Kayla bin-Kroog",
@@ -3256,8 +3256,8 @@
    "carta": "Pygmy Hippo",
    "estado": "bloqueada",
    "grupo": 256,
-   "motivo": "Forçar o defensor a ativar habilidades de mana e perder a mana, e adicionar {C} igual à mana perdida não existe. (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o defensor precisa ativar uma habilidade de mana de cada terreno durante a resolução (escolhendo a habilidade e a cor em cada um) e depois perder a mana; a quantidade perdida vira {C} na próxima fase principal. Falta ao motor ativar habilidades de mana por ordem de um efeito, peça compartilhada com Drain Power (próximo bloco da faixa A)",
+   "branch": "card/mf-cobertura-20270101-jog40"
   },
   {
    "carta": "Convert to Slime",
@@ -3371,10 +3371,10 @@
   },
   {
    "carta": "Keen-Eared Sentry",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 273,
-   "motivo": "falta modo estático de limite de venture para oponentes; o motor já tem PerTurnCastLimit e PerTurnDrawLimit, e um terceiro irmão PerTurnVentureLimit seria proliferação: o certo é antes parametrizar esses limites por ação (lançar, comprar, venture) num só modo de limite por turno, e então ler \"can't venture into the dungeon more than once each turn\" (CR 101.2 + CR 309.5).",
-   "branch": "card/mf-cobertura-20261224-jog17"
+   "motivo": "lido e jogado: cada oponente se aventura só uma vez por turno; teste keen_eared_sentry_allows_opponents_one_venture_a_turn",
+   "branch": "card/mf-cobertura-20261231-dan9"
   },
   {
    "carta": "Prisoner's Dilemma",
@@ -3455,10 +3455,10 @@
   },
   {
    "carta": "Eye of the Storm",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 285,
-   "motivo": "Exilar cada instantânea/feitiço conjurado e copiar todas as exiladas com o encantamento não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "lido e jogado: quem conjurou conjura cópias de todas as exiladas, e cópias não disparam de novo; teste eye_of_the_storm_lets_each_caster_copy_every_exiled_card",
+   "branch": "card/mf-cobertura-20261231-dan9"
   },
   {
    "carta": "Mysterious Stranger",
@@ -3518,10 +3518,10 @@
   },
   {
    "carta": "Equipoise",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 294,
-   "motivo": "faltam três peças: escolher N permanentes do jogador alvo com N dinâmico (ChooseObjectsIntoTrackedSet e ObjectSelectionCardinality só aceitam número fixo); ler \"for each land target player controls in excess of the number you control\" como a diferença limitada a zero (Difference e ClampMin já existem, falta a frase); e \"Repeat this process for artifacts and creatures\", que não tem repetição por tipo. Hoje as duas frases viram Unimplemented e a carta não faz nada.",
-   "branch": "card/mf-cobertura-20261223-jog13"
+   "motivo": "lido e jogado: sai de fase o excesso de terrenos, artefatos e criaturas; teste equipoise_phases_out_the_excess_of_each_type",
+   "branch": "card/mf-cobertura-20261231-dan9"
   },
   {
    "carta": "Revival Experiment",
@@ -3768,10 +3768,10 @@
   },
   {
    "carta": "Silver Surfer, Cosmic Voyager",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 332,
-   "motivo": "\"entra virado\" por objeto no ChangeZoneAll pede campo novo em 717 construções literais; uma carta",
-   "branch": "card/mf-cobertura-20261225-cel48"
+   "motivo": "lido e jogado: as permanentes voltam no fim do turno, e só os terrenos virados; teste silver_surfer_returns_lands_tapped",
+   "branch": "card/mf-cobertura-20261231-dan9"
   },
   {
    "carta": "The First Tyrannic War",
@@ -3816,10 +3816,10 @@
   },
   {
    "carta": "War Historian",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 341,
-   "motivo": "a condição \"it attacked a battle this turn\" não tem representação: o registro de ataques do turno só distingue jogadores defensores, não batalhas",
-   "branch": "card/mf-cobertura-20261219-cel5"
+   "motivo": "lido e jogado: só fica indestrutível no turno em que atacou uma batalha; teste war_historian_is_indestructible_after_attacking_a_battle",
+   "branch": "card/mf-cobertura-20261231-dan9"
   },
   {
    "carta": "Arboria",
@@ -4001,10 +4001,10 @@
   },
   {
    "carta": "Plague of Vermin",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 376,
-   "motivo": "rodadas repetidas \"Repeat this process until no one pays life\" com valor livre escolhido por jogador e o total de vida paga por cada jogador em todas as rodadas (sem quantidade correspondente no motor)",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "motivo": "lido e jogado: a partir de quem lançou, cada jogador pode pagar qualquer vida, repetindo até uma volta sem pagamento; um Rato 1/1 preto por ponto pago; teste plague_of_vermin_repeats_until_no_one_pays_and_each_player_gets_a_rat_per_life_paid",
+   "branch": "card/mf-cobertura-20270101-jog40"
   },
   {
    "carta": "Hypergenesis",
@@ -4181,10 +4181,10 @@
   },
   {
    "carta": "Invasion Plans",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 406,
-   "motivo": "o trecho \"The attacking player chooses how each creature blocks each combat\" não é reconhecido pelo parser (fica sem efeito). (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "lido e jogado: o atacante escolhe os bloqueios; teste invasion_plans_hands_the_blocks_to_the_attacker",
+   "branch": "card/mf-cobertura-20261231-dan9"
   },
   {
    "carta": "The Aesir Escape Valhalla",
@@ -4251,10 +4251,10 @@
   },
   {
    "carta": "Sahir, Visitor in Darkness",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 417,
-   "motivo": "o trecho \"This ability triggers only if ~ is in the command zone or on the battlefield\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "lido e jogado: dano de 1 e perda de 1 contam juntos na mesma habilidade; teste sahir_counts_damage_and_loss_as_one_ability",
+   "branch": "card/mf-cobertura-20261231-dan9"
   },
   {
    "carta": "Quakebringer",
@@ -4401,10 +4401,10 @@
   },
   {
    "carta": "Foul Emissary",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 439,
-   "motivo": "o gatilho \"when you sacrifice this creature while casting a spell with emerge\" vira modo desconhecido",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "lido e jogado: a ficha vem só do sacrifício pelo custo de emergir; teste foul_emissary_leaves_a_horror_behind_an_emerge_spell",
+   "branch": "card/mf-cobertura-20261231-dan9"
   },
   {
    "carta": "Forger's Foundry",
@@ -4457,10 +4457,10 @@
   },
   {
    "carta": "Skophos Maze-Warden",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 448,
-   "motivo": "o gatilho só vale para habilidades de um terreno seu chamado Labyrinth of Skophos; o filtro de habilidade na pilha não tem filtro do objeto de origem, e o upstream recusa a linha de propósito para não disparar com qualquer habilidade",
-   "branch": "card/mf-cobertura-20261222-cel27"
+   "motivo": "lido e jogado: luta só com a criatura mirada pelo seu Labyrinth of Skophos; teste skophos_maze_warden_fights_what_the_labyrinth_targets",
+   "branch": "card/mf-cobertura-20261231-dan9"
   },
   {
    "carta": "Neerdiv, Devious Diver",
@@ -4506,10 +4506,10 @@
   },
   {
    "carta": "Creeping Dread",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 456,
-   "motivo": "\"Each opponent who discarded a card that shares a card type with the card you discarded loses 3 life\": o filtro de jogador \"que descartou desta forma\" (PlayerFilter::ZoneChangedThisWay) não leva filtro de carta nem relação, e não há referência a \"a carta que você descartou\" para comparar tipos; os oponentes ficam sem o recorte e a perda de vida ficaria sem sujeito",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "motivo": "lido e jogado: perde vida só quem descartou um tipo em comum com o seu; teste creeping_dread_hurts_who_matches_your_discard",
+   "branch": "card/mf-cobertura-20261231-dan9"
   },
   {
    "carta": "Scythe Specter",
@@ -4527,10 +4527,10 @@
   },
   {
    "carta": "Mages' Contest",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 459,
-   "motivo": "leilão de vida entre os jogadores: o motor não tem lances (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "lido e jogado: leilão só entre você e o controlador da mágica; teste mages_contest_counters_only_if_you_win",
+   "branch": "card/mf-cobertura-20261231-dan9"
   },
   {
    "carta": "Enthralling Hold",
@@ -5451,10 +5451,10 @@
   },
   {
    "carta": "Lost in Thought",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 375,
-   "motivo": "falta mecanismo de \"pagar para ignorar\" a restrição",
-   "branch": "card/mf-cobertura-20261224-jog15"
+   "motivo": "lido e jogado: só o controlador da criatura paga para ignorar, e só até o fim do turno; teste lost_in_thought_lets_go_for_three_cards_from_the_graveyard",
+   "branch": "card/mf-cobertura-20261231-dan9"
   },
   {
    "carta": "Shadow Kin",
@@ -5553,9 +5553,9 @@
   },
   {
    "carta": "Thran Portal",
-   "estado": "bloqueada",
-   "motivo": "\"Mana abilities of ~ cost an additional 1 life to activate\" exige pagamento de vida dentro da ativação de habilidade de mana, inclusive no pagamento automático",
-   "branch": "card/mf-cobertura-20261228-jog29",
+   "estado": "corrigida",
+   "motivo": "lido e jogado: as habilidades de mana custam 1 de vida a mais, inclusive no pagamento automático; teste thran_portal_pays_its_life_when_it_pays_for_a_spell",
+   "branch": "card/mf-cobertura-20270101-jog40",
    "grupo": 461
   },
   {
@@ -10459,9 +10459,9 @@
   },
   {
    "carta": "Evolving Door",
-   "estado": "bloqueada",
-   "motivo": "\"Count the colors of the sacrificed creature, then search your library for a creature card that's exactly that many colors plus one\": o filtro de quantidade de cores (FilterProp::ColorCount) só aceita número fixo e a busca precisaria comparar com uma quantidade lida na resolução (cores do sacrificado, pelo registro do custo, mais um); a frase \"Count the colors of X, then\" também não é lida (só \"Count the number of X. ... that number\"); é a única carta com esse formato",
-   "branch": "card/mf-cobertura-20261226-jog23"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: busca uma criatura com exatamente uma cor a mais que a sacrificada; teste evolving_door_finds_one_more_color",
+   "branch": "card/mf-cobertura-20261231-dan9"
   },
   {
    "carta": "Rosheen, Roaring Prophet",
@@ -10626,9 +10626,9 @@
   },
   {
    "carta": "Teferi, Temporal Pilgrim",
-   "estado": "bloqueada",
-   "motivo": "o −12 exige escolha do permanente pelo oponente-alvo na resolução (hoje o conjurador escolhe e mira) e \"shuffle each nonland permanent they control into its owner's library\" em massa ainda não existe",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o −12 mira o oponente, que escolhe na resolução a permanente a devolver; depois cada permanente não-terreno que ele controla vai embaralhada para o grimório do dono; teste teferi_ultimate_returns_the_opponents_choice_and_shuffles_their_other_nonland_permanents",
+   "branch": "card/mf-cobertura-20270101-jog40"
   },
   {
    "carta": "Revel in Silence",
@@ -10876,9 +10876,9 @@
   },
   {
    "carta": "Mind Funeral",
-   "estado": "bloqueada",
-   "motivo": "o motor recusa ordem arbitrária no cemitério para o resto revelado (CR 404.3)",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o oponente revela até o quarto terreno e põe tudo no cemitério, na ordem que escolher (CR 404.3); teste mind_funeral_mills_through_the_fourth_land_in_the_order_the_opponent_chooses",
+   "branch": "card/mf-cobertura-20270101-jog40"
   },
   {
    "carta": "V.A.T.S.",
@@ -11154,9 +11154,9 @@
   },
   {
    "carta": "Illicit Auction",
-   "estado": "bloqueada",
-   "motivo": "\"Each player may bid life for control of target creature ... The bidding ends if the high bid stands\": leilão de vida não existe no motor",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o maior lance leva a criatura; teste illicit_auction_gives_the_creature_to_the_high_bidder",
+   "branch": "card/mf-cobertura-20261231-dan9"
   },
   {
    "carta": "Mark of Sakiko",
@@ -11228,9 +11228,9 @@
   },
   {
    "carta": "Pain's Reward",
-   "estado": "bloqueada",
-   "motivo": "\"Each player may bid life ... The bidding ends if the high bid stands\": leilão de vida não existe no motor",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a abertura é livre, e o vencedor perde a vida e compra quatro; teste pains_reward_opens_with_any_number",
+   "branch": "card/mf-cobertura-20261231-dan9"
   },
   {
    "carta": "Coffin Queen",
@@ -12415,8 +12415,9 @@
   },
   {
    "carta": "Damping Engine",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unknown: A player who controls more permanents than each other player can't play lands or cast artifact, creature, or enchantment spells. That player may sacrifice a per"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: trava só quem tem mais permanentes, até pagar; teste damping_engine_binds_the_player_ahead_until_they_pay",
+   "branch": "card/mf-cobertura-20261231-dan9"
   },
   {
    "carta": "Jagged Poppet",
@@ -13116,8 +13117,9 @@
   },
   {
    "carta": "Volrath's Curse",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:static_structure: Enchanted creature can't attack or block, and its activated abilities can't be activated. That creature's controller may sacrifice a permanent of their choice f"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: só o controlador da criatura paga para ignorar, e só até o fim do turno; teste lost_in_thought_lets_go_for_three_cards_from_the_graveyard",
+   "branch": "card/mf-cobertura-20261231-dan9"
   },
   {
    "carta": "Remove Enchantments",
