@@ -85511,6 +85511,7 @@ fn nested_chosen_color_is_seen_at_every_depth_of_the_filter_closure() {
 fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
     match effect {
         Effect::RestartGame { exempt } => exempt.as_ref().is_some_and(filter_has_chosen_color),
+        Effect::ActivateManaAbilityOfEach { filter, .. } => filter_has_chosen_color(filter),
         Effect::BounceAll { target, .. }
         | Effect::DestroyAll { target, .. }
         | Effect::DamageAll { target, .. } => filter_has_chosen_color(target),
@@ -131575,4 +131576,67 @@ fn scoped_up_to_object_choice_is_a_resolution_time_pick() {
         single.abilities[0].effect.as_ref(),
         Effect::ChooseObjectsIntoTrackedSet { .. }
     ));
+}
+
+/// CR 605.3 + CR 608.2c: "<player> activates a mana ability of each <type> they
+/// control" names the activating player through the clause subject and keeps the
+/// permanent type printed; the engine restricts it to that player's permanents.
+#[test]
+fn activate_mana_ability_of_each_binds_subject_and_type() {
+    for (oracle, core) in [
+        (
+            "Target player activates a mana ability of each land they control.",
+            TypeFilter::Land,
+        ),
+        (
+            "Target player activates a mana ability of each artifact they control.",
+            TypeFilter::Artifact,
+        ),
+    ] {
+        let parsed = sorcery(oracle, "Sweep");
+        let Effect::ActivateManaAbilityOfEach {
+            player,
+            filter: TargetFilter::Typed(filter),
+        } = parsed.abilities[0].effect.as_ref()
+        else {
+            panic!("{oracle}: {:?}", parsed.abilities[0].effect);
+        };
+        assert_eq!(*player, TargetFilter::Player, "{oracle}");
+        assert_eq!(filter.get_primary_type(), Some(&core), "{oracle}");
+    }
+}
+
+/// CR 106.4 + CR 608.2c: "Then that player loses all unspent mana and you add the
+/// mana lost this way" — the loss names the declared player and the caster adds
+/// exactly what was lost.
+#[test]
+fn mana_lost_this_way_follows_the_unspent_loss() {
+    let parsed = sorcery(
+        "Target player activates a mana ability of each land they control. Then that player loses all unspent mana and you add the mana lost this way.",
+        "Drain Power",
+    );
+    let root = &parsed.abilities[0];
+    let lose = root.sub_ability.as_deref().expect("loss clause");
+    assert!(
+        matches!(
+            lose.effect.as_ref(),
+            Effect::LoseUnspentMana {
+                target: TargetFilter::DeclaredPlayer { .. }
+            }
+        ),
+        "{:?}",
+        lose.effect
+    );
+    let add = lose.sub_ability.as_deref().expect("add clause");
+    assert!(
+        matches!(
+            add.effect.as_ref(),
+            Effect::Mana {
+                produced: ManaProduction::LostThisWay,
+                ..
+            }
+        ),
+        "{:?}",
+        add.effect
+    );
 }

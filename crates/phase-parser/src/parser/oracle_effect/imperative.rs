@@ -1657,6 +1657,7 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
             | Effect::LoseUnspentMana { .. }
+            | Effect::ActivateManaAbilityOfEach { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -20772,6 +20773,10 @@ pub(super) fn parse_imperative_family_ast(
         return Some(ast);
     }
 
+    if let Some(effect) = try_parse_activate_mana_ability_of_each(lower, ctx) {
+        return Some(ImperativeFamilyAst::GainKeyword(effect));
+    }
+
     if let Some(ast) = parse_reassemble_contraption_imperative(text, lower, ctx) {
         return Some(ast);
     }
@@ -22920,6 +22925,34 @@ fn try_parse_lose_unspent_mana(lower: &str, ctx: &ParseContext) -> Option<Effect
         _ => TargetFilter::Controller,
     };
     Some(Effect::LoseUnspentMana { target })
+}
+
+/// CR 605.3 + CR 608.2c: "activate(s) a mana ability of each land they control"
+/// (Drain Power, Pygmy Hippo). The clause's subject names the player, exactly as
+/// for "loses all unspent mana"; the type phrase names which of their permanents.
+fn try_parse_activate_mana_ability_of_each(lower: &str, ctx: &ParseContext) -> Option<Effect> {
+    let (rest, _) = (
+        alt((tag::<_, _, OracleError<'_>>("activates "), tag("activate "))),
+        tag("a mana ability of each "),
+    )
+        .parse(lower.trim())
+        .ok()?;
+    let (_, (noun, _)) = (
+        take_until::<_, _, OracleError<'_>>(" they control"),
+        (tag(" they control"), opt(tag(".")), eof),
+    )
+        .parse(rest)
+        .ok()?;
+    let (filter, unread) = crate::parser::oracle_target::parse_type_phrase_folding(noun);
+    if !unread.trim().is_empty() || !matches!(filter, TargetFilter::Typed(_)) {
+        return None;
+    }
+    let player = match ctx.relative_player_scope {
+        Some(ControllerRef::ParentTargetController) => TargetFilter::ParentTargetController,
+        Some(ControllerRef::TriggeringPlayer) => TargetFilter::TriggeringPlayer,
+        _ => TargetFilter::Controller,
+    };
+    Some(Effect::ActivateManaAbilityOfEach { player, filter })
 }
 
 /// CR 122.1: Parse "lose(s) all counters" / "target opponent loses

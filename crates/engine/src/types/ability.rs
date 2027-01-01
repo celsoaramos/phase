@@ -1043,6 +1043,7 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
         | Effect::LoseUnspentMana { .. }
+        | Effect::ActivateManaAbilityOfEach { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
@@ -5439,6 +5440,7 @@ impl ResolvedAbility {
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
             | Effect::LoseUnspentMana { .. }
+            | Effect::ActivateManaAbilityOfEach { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }

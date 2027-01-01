@@ -6222,6 +6222,10 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // instruction. Narrow to the anaphoric amount so "loses all abilities"
     // continuations are untouched.
     .or(value((), tag("lose that much life")))
+    // CR 106.4 + CR 608.2c: "that player loses all unspent mana and you add the
+    // mana lost this way" (Drain Power) — the mana is added by another player,
+    // in an instruction of its own.
+    .or(value((), tag("you add ")))
     // CR 701.20a (issue #516): "reveal " as an imperative clause starter so
     // chains like "choose land or nonland and reveal cards from the top of
     // your library ..." split at the bare " and " and each half reaches its
@@ -13749,6 +13753,7 @@ pub(super) fn clause_is_dig_lookback_transparent(effect: &Effect) -> bool {
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
         | Effect::LoseUnspentMana { .. }
+        | Effect::ActivateManaAbilityOfEach { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }

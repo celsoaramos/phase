@@ -1122,6 +1122,21 @@ pub fn candidate_actions_broad_with_probe(
             ));
             actions
         }
+        // CR 605.3 + CR 608.2c: one candidate per mana ability (and mana) the
+        // effect lets the player activate; declining is not an option.
+        WaitingFor::ForcedManaActivation {
+            player, options, ..
+        } => options
+            .iter()
+            .cloned()
+            .map(|selection| {
+                candidate(
+                    GameAction::ActivateManaSource { selection },
+                    TacticalClass::Mana,
+                    Some(*player),
+                )
+            })
+            .collect(),
         WaitingFor::ManaSourceSelection {
             player, options, ..
         } => {

@@ -15758,6 +15758,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::SetLifeTotal { .. }
                 | Effect::ExchangeLifeWithStat { .. }
                 | Effect::LoseUnspentMana { .. }
+                | Effect::ActivateManaAbilityOfEach { .. }
                 | Effect::ExchangeStat { .. }
                 | Effect::ExchangeLifeTotals { .. }
                 | Effect::SetDayNight { .. }
@@ -21177,6 +21178,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         // The `player` payload is irrelevant to that verdict: the ledger itself is
         // resolution-scoped whichever player the scope selects.
         | QuantityRef::LifePaidThisWay { .. }
+        | QuantityRef::ManaLostThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         // CR 701.38: the vote tally is published by the resolution that ran the
         // vote block.

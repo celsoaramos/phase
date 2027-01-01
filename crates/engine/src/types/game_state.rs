@@ -16374,9 +16374,28 @@ pub enum CollectEvidenceResume {
     },
 }
 
+/// CR 119.4 + CR 106.4 + CR 608.2c: the player resources a top-level resolution
+/// spent or lost "this way", per player — life paid at its "pay any amount of
+/// life" instructions and mana lost at its "loses all unspent mana" ones.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResourcesThisWay {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub life_paid: Vec<(PlayerId, u32)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mana_lost: Vec<(PlayerId, ManaType)>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ManaAbilityResume {
     Priority,
+    /// CR 605.3 + CR 608.2c: a mana ability activated for "activates a mana
+    /// ability of each land they control" (Drain Power) paused on a prompt;
+    /// its completion carries the sweep on over `remaining`.
+    ForcedManaActivation {
+        player: PlayerId,
+        source_id: ObjectId,
+        remaining: Vec<ObjectId>,
+    },
     /// CR 116.2g + CR 702.139a + CR 605.3b + CR 616.1: A companion special
     /// action whose auto-tapped mana source paused on a replacement-aware cost
     /// move. `cost` is the final cost locked at action initiation, after
@@ -16720,6 +16739,7 @@ fn visit_mana_ability_resume_events(
         | ManaAbilityResume::OptionalEffectPayment { .. }
         | ManaAbilityResume::EffectPayCost { .. }
         | ManaAbilityResume::PhyrexianCastPayment { .. }
+        | ManaAbilityResume::ForcedManaActivation { .. }
         | ManaAbilityResume::FinalizePendingManaPayment { .. } => {}
     }
 }
@@ -16871,6 +16891,7 @@ impl ManaAbilityResume {
             | ManaAbilityResume::UnlessPayment { .. }
             | ManaAbilityResume::OptionalEffectPayment { .. }
             | ManaAbilityResume::CombatTaxPayment { .. }
+            | ManaAbilityResume::ForcedManaActivation { .. }
             | ManaAbilityResume::EffectPayCost { .. } => false,
         }
     }
@@ -16904,6 +16925,7 @@ impl ManaAbilityResume {
             | ManaAbilityResume::ManaPayment { .. }
             | ManaAbilityResume::ManaSourceSelection { .. }
             | ManaAbilityResume::UnlessPayment { .. }
+            | ManaAbilityResume::ForcedManaActivation { .. }
             | ManaAbilityResume::OptionalEffectPayment { .. } => false,
         }
     }
@@ -16938,6 +16960,7 @@ impl ManaAbilityResume {
             | ManaAbilityResume::CombatTaxPayment { .. }
             | ManaAbilityResume::EffectPayCost { .. }
             | ManaAbilityResume::PhyrexianCastPayment { .. }
+            | ManaAbilityResume::ForcedManaActivation { .. }
             | ManaAbilityResume::FinalizePendingManaPayment { .. } => false,
         }
     }
@@ -16999,7 +17022,8 @@ impl ManaAbilityResume {
             // CR 608.2d + CR 605.3a: the mana ability returns to the parked
             // optional-effect offer, which resolves like any other resolution
             // prompt.
-            ManaAbilityResume::OptionalEffectPayment { .. } => false,
+            ManaAbilityResume::ForcedManaActivation { .. }
+            | ManaAbilityResume::OptionalEffectPayment { .. } => false,
             // No outer process: the mana ability itself returns to priority.
             ManaAbilityResume::Priority => false,
         }
@@ -17345,6 +17369,7 @@ impl PendingManaAbility {
             | ManaAbilityResume::CombatTaxPayment { .. }
             | ManaAbilityResume::EffectPayCost { .. }
             | ManaAbilityResume::PhyrexianCastPayment { .. }
+            | ManaAbilityResume::ForcedManaActivation { .. }
             | ManaAbilityResume::FinalizePendingManaPayment { .. } => None,
         })
     }
@@ -27184,6 +27209,17 @@ pub enum WaitingFor {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         convoke_mode: Option<ConvokeMode>,
     },
+    /// CR 605.3 + CR 608.2c: an effect makes `player` activate a mana ability
+    /// of each of `remaining` (Drain Power: "activates a mana ability of each
+    /// land they control"); `options` are the activations they can choose now,
+    /// one row per ability and mana choice. Answered with `ActivateManaSource`
+    /// or `TapLandForMana` naming one row.
+    ForcedManaActivation {
+        player: PlayerId,
+        source_id: ObjectId,
+        remaining: Vec<ObjectId>,
+        options: Vec<crate::types::mana::ManaSourceSelection>,
+    },
     /// CR 702.132a: Assist — when casting a spell with assist whose locked total
     /// cost has a generic component, before the caster pays they MAY choose
     /// another player to help pay the generic mana. The CASTER acts on this step
@@ -31112,6 +31148,7 @@ impl WaitingFor {
             WaitingFor::OpeningHandBottomCards { .. } => "OpeningHandBottomCards",
             WaitingFor::ManaPayment { .. } => "ManaPayment",
             WaitingFor::ManaSourceSelection { .. } => "ManaSourceSelection",
+            WaitingFor::ForcedManaActivation { .. } => "ForcedManaActivation",
             WaitingFor::ChooseXValue { .. } => "ChooseXValue",
             WaitingFor::TargetSelection { .. } => "TargetSelection",
             WaitingFor::DeclareAttackers { .. } => "DeclareAttackers",
@@ -31293,6 +31330,7 @@ impl WaitingFor {
             | WaitingFor::EntryAttackTargetChoice { player, .. }
             | WaitingFor::ManaPayment { player, .. }
             | WaitingFor::ManaSourceSelection { player, .. }
+            | WaitingFor::ForcedManaActivation { player, .. }
             | WaitingFor::ChooseXValue { player, .. }
             | WaitingFor::TargetSelection { player, .. }
             | WaitingFor::DeclareAttackers { player, .. }
@@ -31690,6 +31728,7 @@ impl WaitingFor {
             | WaitingFor::OpeningHandBottomCards { .. }
             | WaitingFor::ManaPayment { .. }
             | WaitingFor::ManaSourceSelection { .. }
+            | WaitingFor::ForcedManaActivation { .. }
             | WaitingFor::AssistChoosePlayer { .. }
             | WaitingFor::AssistPayment { .. }
             | WaitingFor::ChooseXValue { .. }
@@ -31915,6 +31954,7 @@ impl WaitingFor {
             | WaitingFor::OpeningHandBottomCards { .. }
             | WaitingFor::ManaPayment { .. }
             | WaitingFor::ManaSourceSelection { .. }
+            | WaitingFor::ForcedManaActivation { .. }
             | WaitingFor::AssistChoosePlayer { .. }
             | WaitingFor::AssistPayment { .. }
             | WaitingFor::ChooseXValue { .. }
@@ -37351,14 +37391,15 @@ declare_game_state! {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub die_rolls_this_way: Option<Box<Vec<PlayerDieResult>>>,
 
-    /// CR 119.4 + CR 608.2c: the life each player paid at the current top-level
-    /// resolution's "pay any amount of life" instructions, summed per player
-    /// over every pass of a repeated process — what "for each 1 life they paid
-    /// this way" reads (Plague of Vermin). Reset where the top-level chain
-    /// starts, like `die_rolls_this_way`. Boxed and optional (8 B inline):
-    /// populated only between a payment and the end of its resolution.
+    /// CR 119.4 + CR 106.4 + CR 608.2c: the life each player paid and the mana
+    /// each player lost at the current top-level resolution — what "for each 1
+    /// life they paid this way" (Plague of Vermin), "the mana lost this way"
+    /// (Drain Power) and "the amount of mana that player lost this way" (Pygmy
+    /// Hippo) read. Reset where the top-level chain starts, like
+    /// `die_rolls_this_way`. Boxed and optional (8 B inline): populated only
+    /// between a payment or loss and the end of its resolution.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub life_paid_this_way: Option<Box<Vec<(PlayerId, u32)>>>,
+    pub resources_this_way: Option<Box<ResourcesThisWay>>,
 
     /// CR 120.1 + CR 608.2c: where the current top-level resolution's damage
     /// begins in `damage_dealt_this_turn` — the records from this index on were
@@ -39476,6 +39517,7 @@ fn visit_mana_ability_resume_chains<'a>(
         // `OptionalEffectFrame` on the resolution stack.
         | ManaAbilityResume::OptionalEffectPayment { .. }
         | ManaAbilityResume::CombatTaxPayment { .. }
+        | ManaAbilityResume::ForcedManaActivation { .. }
         | ManaAbilityResume::PhyrexianCastPayment { .. }
         | ManaAbilityResume::FinalizePendingManaPayment { .. } => Ok(()),
     }
@@ -39972,6 +40014,7 @@ fn visit_waiting_for_chains<'a>(
         | WaitingFor::OpeningHandBottomCards { .. }
         | WaitingFor::ManaPayment { .. }
         | WaitingFor::ManaSourceSelection { .. }
+        | WaitingFor::ForcedManaActivation { .. }
         | WaitingFor::AssistChoosePlayer { .. }
         | WaitingFor::AssistPayment { .. }
         | WaitingFor::DeclareAttackers { .. }
@@ -43528,6 +43571,7 @@ impl GameState {
                 | ManaAbilityResume::EffectPayCost { .. }
                 | ManaAbilityResume::OptionalEffectPayment { .. }
                 | ManaAbilityResume::PhyrexianCastPayment { .. }
+                | ManaAbilityResume::ForcedManaActivation { .. }
                 | ManaAbilityResume::FinalizePendingManaPayment { .. } => false,
             }
         }
@@ -47502,10 +47546,10 @@ impl GameState {
     /// CR 119.4 + CR 608.2c: the life `player` paid at this top-level
     /// resolution's "pay any amount of life" instructions (0 when none).
     pub fn life_paid_this_way(&self, player: PlayerId) -> u32 {
-        self.life_paid_this_way
+        self.resources_this_way
             .as_deref()
             .into_iter()
-            .flatten()
+            .flat_map(|ledger| ledger.life_paid.iter())
             .filter(|(payer, _)| *payer == player)
             .map(|(_, amount)| *amount)
             .sum()
@@ -47518,11 +47562,47 @@ impl GameState {
         if amount == 0 {
             return;
         }
-        self.life_paid_this_way
+        self.resources_this_way
             .get_or_insert_with(Box::default)
+            .life_paid
             .push((player, amount));
         self.player_actions_this_way
             .insert((player, PlayerActionKind::PaidLife));
+    }
+
+    /// CR 106.4 + CR 608.2c: the mana `player` lost at this top-level
+    /// resolution's "loses all unspent mana" instructions, in loss order.
+    pub fn mana_lost_this_way(&self, player: PlayerId) -> Vec<ManaType> {
+        self.resources_this_way
+            .as_deref()
+            .into_iter()
+            .flat_map(|ledger| ledger.mana_lost.iter())
+            .filter(|(loser, _)| *loser == player)
+            .map(|(_, mana)| *mana)
+            .collect()
+    }
+
+    /// CR 106.4 + CR 608.2c: every unit of mana lost at this top-level
+    /// resolution, whoever lost it — "you add the mana lost this way".
+    pub fn all_mana_lost_this_way(&self) -> Vec<ManaType> {
+        self.resources_this_way
+            .as_deref()
+            .into_iter()
+            .flat_map(|ledger| ledger.mana_lost.iter())
+            .map(|(_, mana)| *mana)
+            .collect()
+    }
+
+    /// CR 106.4: record the mana `player` lost at a resolution-time
+    /// "loses all unspent mana" instruction.
+    pub(crate) fn record_mana_lost_this_way(&mut self, player: PlayerId, lost: &[ManaType]) {
+        if lost.is_empty() {
+            return;
+        }
+        self.resources_this_way
+            .get_or_insert_with(Box::default)
+            .mana_lost
+            .extend(lost.iter().map(|mana| (player, *mana)));
     }
 
     /// CR 706.4: record one surviving die result and its roller.
@@ -48256,7 +48336,7 @@ impl GameState {
             player_actions_this_way: HashSet::new(),
             settled_discards_this_way: None,
             die_rolls_this_way: None,
-            life_paid_this_way: None,
+            resources_this_way: None,
             damage_this_way_from: 0,
             tracked_sets_this_way_from: 0,
             last_effect_amount: None,
@@ -52659,7 +52739,7 @@ impl GameState {
             player_actions_this_way: _,
             settled_discards_this_way: _,
             die_rolls_this_way: _,
-            life_paid_this_way: _,
+            resources_this_way: _,
             damage_this_way_from: _,
             tracked_sets_this_way_from: _,
             last_effect_amount: _,
@@ -54376,7 +54456,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         player_actions_this_way: _,
         settled_discards_this_way: _,
         die_rolls_this_way: _,
-        life_paid_this_way: _,
+        resources_this_way: _,
         // EXCLUDED from `impl PartialEq for GameState`: a resolution-scoped index into
         // the damage history, read only while a resolution runs.
         damage_this_way_from: _,
@@ -55168,7 +55248,7 @@ impl PartialEq for GameState {
             && self.player_actions_this_way == other.player_actions_this_way
             && self.settled_discards_this_way == other.settled_discards_this_way
             && self.die_rolls_this_way == other.die_rolls_this_way
-            && self.life_paid_this_way == other.life_paid_this_way
+            && self.resources_this_way == other.resources_this_way
             && self.last_effect_count == other.last_effect_count
             && self.last_effect_counts_by_player == other.last_effect_counts_by_player
             && self.current_trigger_match_count == other.current_trigger_match_count
@@ -76506,6 +76586,12 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             player: PlayerId(0),
             options: Vec::new(),
             convoke_mode: None,
+        }));
+        variants.push(Box::new(WaitingFor::ForcedManaActivation {
+            player: PlayerId(0),
+            source_id: ObjectId(1),
+            remaining: vec![ObjectId(2)],
+            options: Vec::new(),
         }));
         variants.push(Box::new(WaitingFor::DeclareAttackers {
             player: PlayerId(0),

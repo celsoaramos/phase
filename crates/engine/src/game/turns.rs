@@ -1115,9 +1115,28 @@ pub(super) fn apply_empty_mana_pool_event(
     // The rule names only mana a phase's end empties, so an effect's loss never burns.
     let burns =
         state.pending_phase_transition_progress.is_some() && crate::game::mana_burn::applies(state);
+    let events_before = events.len();
     let amount =
         crate::types::mana::apply_empty_mana_pool_decisions(state, player_id, &units, events);
     state.pending_step_end_mana_handlers.clear();
+    // CR 106.4 + CR 608.2c: an effect's loss (no phase is ending) is the mana
+    // "lost this way" for the rest of the resolution — Drain Power adds it,
+    // Pygmy Hippo counts it. Read from the units this event actually dropped,
+    // after replacements recolored or kept some.
+    if state.pending_phase_transition_progress.is_none() {
+        let lost: Vec<crate::types::mana::ManaType> = events[events_before..]
+            .iter()
+            .filter_map(|event| match event {
+                GameEvent::ManaPoolEmptied {
+                    player_id: loser,
+                    color,
+                    ..
+                } if *loser == player_id => Some(*color),
+                _ => None,
+            })
+            .collect();
+        state.record_mana_lost_this_way(player_id, &lost);
+    }
 
     if amount == 0 {
         return EmptyManaPoolApplyOutcome::Applied;

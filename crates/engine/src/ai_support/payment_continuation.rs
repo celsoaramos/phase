@@ -1451,6 +1451,7 @@ fn classify_deferred_life_root(
             | ManaAbilityResume::UnlessPayment { .. }
             | ManaAbilityResume::OptionalEffectPayment { .. }
             | ManaAbilityResume::CombatTaxPayment { .. }
+            | ManaAbilityResume::ForcedManaActivation { .. }
             | ManaAbilityResume::EffectPayCost { .. } => PaymentContinuationState::NotAffiliated,
         },
         DeferredLifeCostResume::PayAmount { .. } | DeferredLifeCostResume::TurnFaceUp { .. } => {
@@ -1560,6 +1561,7 @@ fn record_root_from_resume(
         | ManaAbilityResume::UnlessPayment { .. }
         | ManaAbilityResume::OptionalEffectPayment { .. }
         | ManaAbilityResume::CombatTaxPayment { .. }
+        | ManaAbilityResume::ForcedManaActivation { .. }
         | ManaAbilityResume::EffectPayCost { .. } => None,
     };
     merge_root(root, next)

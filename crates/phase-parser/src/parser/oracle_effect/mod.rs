@@ -15392,6 +15392,7 @@ fn rebind_controller_to_original(mut clause: ParsedEffectClause) -> ParsedEffect
         Effect::Draw { target, .. } => rebind(target),
         Effect::Mill { target, .. } => rebind(target),
         Effect::LoseUnspentMana { target } => rebind(target),
+        Effect::ActivateManaAbilityOfEach { player, .. } => rebind(player),
         Effect::DiscardCard { target, .. } => rebind(target),
         Effect::GainLife { player, .. } => rebind(player),
         // CR 119.3: `LoseLife.target` is `Option<TargetFilter>` — only rebind the
@@ -19300,6 +19301,7 @@ fn retarget_effect_to_chosen_player(effect: &mut Effect, index: u8, original_cla
         }
         Effect::Mill { target, .. } => rebind(target),
         Effect::LoseUnspentMana { target } => rebind(target),
+        Effect::ActivateManaAbilityOfEach { player, .. } => rebind(player),
         Effect::Scry { target, .. } => rebind(target),
         Effect::Surveil { target, .. } => rebind(target),
         Effect::LoseLife {
@@ -24043,6 +24045,7 @@ fn rebind_controller_to_triggering_source(mut clause: ParsedEffectClause) -> Par
         Effect::DiscardCard { target, .. } => rebind(target),
         Effect::Mill { target, .. } => rebind(target),
         Effect::LoseUnspentMana { target } => rebind(target),
+        Effect::ActivateManaAbilityOfEach { player, .. } => rebind(player),
         // CR 119.3: `LoseLife.target` is `Option<TargetFilter>` — only rebind
         // the populated `Controller` case; `None` means "the controller of
         // the resolving ability" and that semantic is preserved by leaving it.
@@ -24986,6 +24989,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
         | QuantityRef::LifePaidThisWay { .. }
+        | QuantityRef::ManaLostThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
@@ -37047,6 +37051,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::NotedNumber
             | QuantityRef::ChosenNumber
             | QuantityRef::LifePaidThisWay { .. }
+            | QuantityRef::ManaLostThisWay { .. }
             | QuantityRef::PlayerChosenNumber { .. }
             | QuantityRef::AttackedThisTurn { .. }
             | QuantityRef::DescendedThisTurn
@@ -51703,6 +51708,9 @@ fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, origin
         | Effect::Goad { target }
         | Effect::Mill { target, .. }
         | Effect::LoseUnspentMana { target }
+        // CR 605.3 + CR 608.2c: "target player activates a mana ability of each
+        // land they control" — the subject is the activating player.
+        | Effect::ActivateManaAbilityOfEach { player: target, .. }
         | Effect::Discard { target, .. }
         | Effect::Draw { target, .. }
         | Effect::Scry { target, .. }
@@ -63632,6 +63640,7 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         | Effect::LoseLife { .. }
         | Effect::ExchangeLifeWithStat { .. }
         | Effect::LoseUnspentMana { .. }
+        | Effect::ActivateManaAbilityOfEach { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetTapState { .. }
@@ -64985,7 +64994,8 @@ fn mana_production_with_count(
         | ManaProduction::ChoiceAmongExiledColors { .. }
         | ManaProduction::ChoiceAmongCombinations { .. }
         | ManaProduction::DistinctColorsAmongPermanents { .. }
-        | ManaProduction::TriggerEventManaType => None,
+        | ManaProduction::TriggerEventManaType
+        | ManaProduction::LostThisWay => None,
     }
 }
 

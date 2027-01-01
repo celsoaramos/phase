@@ -17,6 +17,10 @@
     "prohibited": "Aktywacja tej zdolności jest zabroniona",
     "costNotPayableNow": "Nie możesz teraz zapłacić tego kosztu"
   },
+  "forcedManaActivation": {
+    "title": "Aktywuj zdolność many",
+    "description": "Efekt zmusza cię do aktywowania zdolności many każdego z wymienionych tu permanentów. Wybierz, którą aktywować."
+  },
   "manaSourceSelection": {
     "title": "Wybierz źródło many",
     "description": "Ta zdolność many wymaga poświęcenia permanenta.",

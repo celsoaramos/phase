@@ -17567,6 +17567,30 @@ fn apply_non_priority_pass_action(
             triggers::resolve_tap_mana_triggers_inline(state, &mut events, events_before);
             waiting_for
         }
+        // CR 605.3 + CR 608.2c: "activates a mana ability of each land they
+        // control" — the player names which ability (and mana) of a remaining
+        // land to activate; the sweep continues until none is owed.
+        (
+            WaitingFor::ForcedManaActivation {
+                player,
+                source_id,
+                remaining,
+                options,
+            },
+            GameAction::ActivateManaSource { selection } | GameAction::TapLandForMana { selection },
+        ) => {
+            let (player, source_id, remaining, options) =
+                (*player, *source_id, remaining.clone(), options.clone());
+            super::effects::activate_mana_abilities::answer(
+                state,
+                player,
+                source_id,
+                remaining,
+                &options,
+                &selection,
+                &mut events,
+            )?
+        }
         (WaitingFor::ChooseXValue { player, .. }, GameAction::CancelCast) => {
             // CR 601.2f + CR 733.1: Caster may back out before committing to an
             // X value. Pop the stack entry placed at announcement and restore.

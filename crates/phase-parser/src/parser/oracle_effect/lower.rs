@@ -5003,6 +5003,7 @@ impl ReflexiveGateParent {
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
             | Effect::LoseUnspentMana { .. }
+            | Effect::ActivateManaAbilityOfEach { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -10131,6 +10132,7 @@ pub(super) fn rebind_decline_body_recipient(effect: &mut Effect) {
         | Effect::Discard { target, .. }
         | Effect::Mill { target, .. }
         | Effect::LoseUnspentMana { target }
+        | Effect::ActivateManaAbilityOfEach { player: target, .. }
         | Effect::DealDamage { target, .. } => rebind(target),
         Effect::Token { owner, .. } | Effect::CreateTokenCopyFromPool { owner, .. } => {
             rebind(owner)
@@ -10222,7 +10224,8 @@ pub(super) fn rebind_subject_only_body_recipient(effect: &mut Effect) {
         Effect::Draw { target, .. }
         | Effect::Discard { target, .. }
         | Effect::Mill { target, .. }
-        | Effect::LoseUnspentMana { target } => rebind(target),
+        | Effect::LoseUnspentMana { target }
+        | Effect::ActivateManaAbilityOfEach { player: target, .. } => rebind(target),
         Effect::Token { owner, .. } | Effect::CreateTokenCopyFromPool { owner, .. } => {
             rebind(owner)
         }

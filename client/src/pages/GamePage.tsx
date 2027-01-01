@@ -2465,7 +2465,8 @@ function GamePageContent({
             {waitingFor != null &&
               MANA_PAYMENT_WAITING_FOR_TYPES.has(waitingFor.type) &&
               canActForWaitingState && <ManaPaymentUI />}
-            {waitingFor?.type === "ManaSourceSelection" &&
+            {(waitingFor?.type === "ManaSourceSelection" ||
+              waitingFor?.type === "ForcedManaActivation") &&
               canActForWaitingState && <ManaSourceSelectionUI />}
             {waitingFor?.type === "ChooseXValue" &&
               canActForWaitingState && <ChooseXValueUI />}
