@@ -2669,7 +2669,7 @@ pub(crate) fn quantity_expr_missing_resolution_only_referent(
     ) -> bool {
         let ctx = QuantityContext {
             trigger_source: ability.trigger_source.clone(),
-            scoped_player: ability.scoped_player,
+            scoped_player: ability_that_player(ability),
             ..QuantityContext::new(ability.source_id)
         };
         !resolution_only_scope_referent_present(state, scope, ctx, &ability.targets, ability)
@@ -4940,6 +4940,17 @@ pub(crate) fn resolve_quantity_with_targets_and_trigger_context(
     }
 }
 
+/// CR 608.2c + CR 608.2d: the player "that player" names in `ability`'s
+/// quantities. A per-player pass binds its own player; otherwise it is the
+/// player the resolution chose last ("choose an opponent. If that player has
+/// more cards in hand than you, …": Sandstone Oracle, Slithermuse). `None`
+/// leaves the scope to its controller fallback.
+fn ability_that_player(ability: &ResolvedAbility) -> Option<PlayerId> {
+    ability
+        .scoped_player
+        .or_else(|| ability.chosen_players.last().copied())
+}
+
 /// The quantity context `resolve_quantity_with_targets` resolves `ability`'s
 /// quantities in.
 fn ability_quantity_context(ability: &ResolvedAbility) -> QuantityContext<'_> {
@@ -4951,7 +4962,7 @@ fn ability_quantity_context(ability: &ResolvedAbility) -> QuantityContext<'_> {
         stack_trigger_context: None,
         recipient: None,
         threshold_candidate: None,
-        scoped_player: ability.scoped_player,
+        scoped_player: ability_that_player(ability),
         damage_source: None,
         event_amount: None,
         spell: None,
@@ -5015,7 +5026,7 @@ pub(crate) fn resolve_quantity_with_targets_and_recipient(
             QuantityContext {
                 trigger_source: ability.trigger_source.clone(),
                 recipient: Some(recipient_id),
-                scoped_player: ability.scoped_player,
+                scoped_player: ability_that_player(ability),
                 ..QuantityContext::new(ability.source_id)
             },
             &ability.targets,
@@ -5050,7 +5061,7 @@ pub(crate) fn resolve_quantity_with_targets_and_damage_source(
             controller,
             QuantityContext {
                 trigger_source: ability.trigger_source.clone(),
-                scoped_player: ability.scoped_player,
+                scoped_player: ability_that_player(ability),
                 damage_source: Some(damage_source),
                 ..QuantityContext::new(ability.source_id)
             },
