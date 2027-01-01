@@ -13028,9 +13028,25 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
                 parsed.parse_warnings
             );
         }
-        let evidence = |text: &str| parse_named(text, "Brilliant Ultimatum", &["Sorcery"]);
-        let gated = evidence("Exile the top five cards of your library. An opponent separates those cards into two piles. If the moon is made of cheese, you may play lands and cast spells from one of those piles. If you cast a spell this way, you cast it without paying its mana cost.");
-        assert!(has_swallowed_detector(&gated, "Condition_If"));
+        // Any other "if" of the unit keeps its expectation, and so does the clause without
+        // the carrier that says the same.
+        let clause = "if you cast a spell this way, you cast it without paying its mana cost.";
+        let free = parse_named(
+            "You may cast a spell from your hand without paying its mana cost.",
+            "Brilliant Ultimatum",
+            &["Sorcery"],
+        );
+        let carried = UnitEvidence::of(&free);
+        assert!(super::restated_if_is_only_if_marker(
+            clause, &carried, &free
+        ));
+        let gated = format!("draw a card. if the moon is full, scry 1. {clause}");
+        assert!(!super::restated_if_is_only_if_marker(
+            &gated, &carried, &free
+        ));
+        let plain = parse_named("Draw a card.", "Divination", &["Sorcery"]);
+        let bare = UnitEvidence::of(&plain);
+        assert!(!super::restated_if_is_only_if_marker(clause, &bare, &plain));
     }
 
     /// CR 509.1c: "must be blocked if able" riders are represented by
