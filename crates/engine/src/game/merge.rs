@@ -1454,6 +1454,7 @@ fn is_census_publisher(effect: &Effect) -> bool {
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
         | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }

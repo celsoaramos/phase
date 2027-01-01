@@ -817,7 +817,9 @@ fn render_net_effect_carrier_census() {
     // die landed on.
     // 259: + `Effect::AssignSector` (CR 702.158c; Space Beleren). Never printed; an object id.
     // 260: + `Effect::CommandPlayer` (CR 723.1; Word of Command). It has no field.
-    const EFFECT_VARIANT_PIN: usize = 260;
+    // 261: + `Effect::MaskedCast` (CR 708.4; Illusionary Mask). Its only field names which half of
+    // the instruction it is.
+    const EFFECT_VARIANT_PIN: usize = 261;
     /// `(enum header, pinned variant count, the ONE variant the net destructures)`.
     const PAYLOAD_ENUM_PINS: &[(&str, usize, &str)] = &[
         ("pub enum CastingPermission {", 7, "ExileWithAltCost"),

@@ -617,6 +617,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
         | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::Heist { .. }
         | Effect::HeistExile
         | Effect::HideawayConceal { .. }

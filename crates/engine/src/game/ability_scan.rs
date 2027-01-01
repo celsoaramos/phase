@@ -3020,7 +3020,8 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         | Effect::OriginalSpell { .. }
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
-        | Effect::CommandPlayer => Axes::NONE,
+        | Effect::CommandPlayer
+        | Effect::MaskedCast { .. } => Axes::NONE,
         Effect::CollectEvidence { amount: _ } => Axes::NONE,
         Effect::Endure { amount, subject } => {
             let mut acc = Axes::NONE;
@@ -8179,6 +8180,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
             | Effect::CommandPlayer
+            | Effect::MaskedCast { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }
@@ -10728,6 +10730,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
         | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -11166,6 +11169,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
         | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
         | Effect::SetLifeTotal { .. }

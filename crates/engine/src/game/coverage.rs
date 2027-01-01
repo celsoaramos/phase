@@ -5638,6 +5638,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
         | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::Learn
         | Effect::NoteManaSpent
         | Effect::SwitchPT { .. }

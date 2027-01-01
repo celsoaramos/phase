@@ -1545,7 +1545,8 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
         | Effect::OriginalSpell { .. }
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
-        | Effect::CommandPlayer => {}
+        | Effect::CommandPlayer
+        | Effect::MaskedCast { .. } => {}
         Effect::CollectEvidence { .. } => {}
         Effect::Endure { .. } => {}
         Effect::BlightEffect { .. } => {}

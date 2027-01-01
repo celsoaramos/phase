@@ -1046,6 +1046,7 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
         | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -5453,6 +5454,7 @@ impl ResolvedAbility {
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
             | Effect::CommandPlayer
+            | Effect::MaskedCast { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }

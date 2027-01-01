@@ -8756,9 +8756,16 @@ pub(super) fn commit_attack_declaration(
     let required_attackers = attackers_bound_by_requirements(state, attacks);
     // CR 508.1f: Tap attackers. CR 508.1k: Creatures become attacking creatures.
     for &id in &attacker_ids {
+        // CR 702.20a: Vigilance prevents tapping on attack.
+        let taps = state
+            .objects
+            .get(&id)
+            .is_some_and(|obj| !obj.has_keyword(&Keyword::Vigilance));
+        if taps {
+            super::effects::turn_face_up::unmask(state, id, events);
+        }
         if let Some(obj) = state.objects.get_mut(&id) {
-            // CR 702.20a: Vigilance prevents tapping on attack.
-            if !obj.has_keyword(&Keyword::Vigilance) {
+            if taps {
                 obj.tapped = true;
                 events.push(GameEvent::PermanentTapped {
                     object_id: id,

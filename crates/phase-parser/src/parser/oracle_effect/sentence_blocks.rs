@@ -127,6 +127,7 @@ pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefiniti
         .or_else(|| found_lands_shared_with_an_opponent(text, &lower, kind))
         .or_else(|| something_and_chaos_ensues(text, &lower, kind))
         .or_else(|| commanded_to_play(&lower, kind))
+        .or_else(|| cast_behind_a_mask(&lower, kind))
         .or_else(|| sought_inside_and_outside(text, &lower, kind))
         .or_else(|| four_names_an_opponent_halves(text, &lower, kind))
         .or_else(|| blocked_only_in_their_sector(&lower, kind))
@@ -3419,6 +3420,27 @@ fn commanded_to_play(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition
     command.sub_link = SubAbilityLink::ContinuationStep;
     block.sub_ability = Some(Box::new(command));
     Some(block)
+}
+
+/// "You may choose a creature card in your hand whose mana cost could be paid by some amount of, or
+/// all of, the mana you spent on {X}. If you do, you may cast that card face down as a 2/2 creature
+/// spell without paying its mana cost. If the creature that spell becomes as it resolves has not
+/// been turned face up and would assign or deal damage, be dealt damage, or become tapped, instead
+/// it's turned face up and …" (Illusionary Mask) — the replacement goes with the creature the cast
+/// makes (CR 614.1a).
+fn cast_behind_a_mask(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("you may choose a creature card in your hand whose mana cost could be paid by some amount of, or all of, the mana you spent on {x}. "),
+        tag("if you do, you may cast that card face down as a 2/2 creature spell without paying its mana cost. "),
+        tag("if the creature that spell becomes as it resolves has not been turned face up and would assign or deal damage, be dealt damage, or become tapped, instead "),
+        tag("it's turned face up and assigns or deals damage, is dealt damage, or becomes tapped"),
+    ))
+    .parse(lower);
+    parsed.ok()?;
+    Some(AbilityDefinition::new(
+        kind,
+        Effect::MaskedCast { casting: false },
+    ))
 }
 
 // ---------------------------------------------------------------------------

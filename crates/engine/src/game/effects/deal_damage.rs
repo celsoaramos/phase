@@ -697,6 +697,12 @@ pub(crate) fn apply_damage_to_target(
     is_combat: bool,
     events: &mut Vec<GameEvent>,
 ) -> Result<DamageResult, EffectError> {
+    if amount > 0 {
+        super::turn_face_up::unmask(state, ctx.source_id, events);
+        if let TargetRef::Object(dealt) = target {
+            super::turn_face_up::unmask(state, dealt, events);
+        }
+    }
     let proposed = match pre_replacement_damage_gate(state, ctx, &target, amount, is_combat) {
         DamageGateOutcome::Proposed(proposed) => proposed,
         DamageGateOutcome::Gated => return Ok(DamageResult::Applied(0)),

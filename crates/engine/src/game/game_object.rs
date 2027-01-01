@@ -2038,6 +2038,12 @@ pub struct GameObject {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sector: Option<crate::types::ability::Sector>,
 
+    /// The creature card cast face down through Illusionary Mask: it is turned face up as it would
+    /// assign or deal damage, be dealt damage, or become tapped (CR 614.1a). Meaningful only while
+    /// it is face down.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub masked: bool,
+
     /// CR 723.1: whom this object's resolution lets another player control (Word of Command and
     /// the card it plays).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2548,6 +2554,7 @@ fn _gameobject_partition_is_total(o: &GameObject) {
         monstrous: _,
         harnessed: _,
         sector: _,
+        masked: _,
         command_control: _,
         original_spell: _,
         prepared: _,
@@ -4026,6 +4033,7 @@ impl GameObject {
             monstrous: false,
             harnessed: false,
             sector: None,
+            masked: false,
             command_control: None,
             original_spell: None,
             prepared: None,

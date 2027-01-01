@@ -810,3 +810,94 @@ fn word_of_command_plays_the_opponents_card_for_them() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Illusionary Mask
+// ---------------------------------------------------------------------------
+
+const MASK: &str = "{X}: You may choose a creature card in your hand whose mana cost could be paid by some amount of, or all of, the mana you spent on {X}. If you do, you may cast that card face down as a 2/2 creature spell without paying its mana cost. If the creature that spell becomes as it resolves has not been turned face up and would assign or deal damage, be dealt damage, or become tapped, instead it's turned face up and assigns or deals damage, is dealt damage, or becomes tapped. Activate only as a sorcery.";
+
+/// CR 708.4 + CR 614.1a: só as criaturas que a mana gasta pagaria podem ser escolhidas; a carta entra
+/// virada para baixo como 2/2 e se revela antes de virar, de causar ou de receber dano.
+#[test]
+fn illusionary_mask_hides_a_creature_until_it_fights() {
+    for unmasking in ["attack", "burn", "block"] {
+        let mut scenario = GameScenario::new_n_player(3, 7);
+        scenario.at_phase(Phase::PreCombatMain);
+        libraries(&mut scenario, &[P0, P1, P2]);
+        let mask = scenario
+            .add_artifact_from_oracle(P0, "Illusionary Mask", MASK)
+            .id();
+        let drake = scenario
+            .add_creature_to_hand(P0, "Quiet Drake", 5, 5)
+            .with_mana_cost(mana(1, vec![ManaCostShard::Green]))
+            .id();
+        for (name, cost) in [
+            ("Quiet Giant", mana(4, vec![ManaCostShard::Green])),
+            ("Quiet Imp", mana(0, vec![ManaCostShard::Black])),
+        ] {
+            scenario
+                .add_creature_to_hand(P0, name, 1, 1)
+                .with_mana_cost(cost);
+        }
+        let burn = scenario
+            .add_spell_to_hand_from_oracle(
+                P0,
+                "Quiet Burn",
+                true,
+                "Quiet Burn deals 2 damage to target creature.",
+            )
+            .id();
+        let raider = scenario.add_creature(P1, "Quiet Bear", 2, 2).id();
+        scenario.with_mana_pool(P0, pool(ManaType::Green, 3));
+        let mut runner = scenario.build();
+        assert!(activate(&mut runner, mask, 0));
+        settle(&mut runner, |runner| match &runner.state().waiting_for {
+            WaitingFor::ChooseXValue { .. } => Some(GameAction::ChooseX { value: 3 }),
+            WaitingFor::ManaPayment { .. } => Some(GameAction::PassPriority),
+            WaitingFor::ChooseFromZoneChoice { cards, .. } => {
+                assert_eq!(cards.as_slice(), &[drake][..]);
+                Some(GameAction::SelectCards { cards: vec![drake] })
+            }
+            _ => None,
+        });
+        let look = |runner: &GameRunner| {
+            let object = &runner.state().objects[&drake];
+            (object.zone, object.face_down, object.power)
+        };
+        assert_eq!(look(&runner), (Zone::Battlefield, true, Some(2)));
+        match unmasking {
+            "attack" => {
+                to_attack(&mut runner, P1);
+                to_attack(&mut runner, P0);
+                assert!(look(&runner).1);
+                attack(&mut runner, vec![(drake, AttackTarget::Player(P1))]);
+                assert!(runner.state().objects[&drake].tapped);
+            }
+            "burn" => cast_at(&mut runner, burn, &[TargetRef::Object(drake)]),
+            _ => {
+                to_attack(&mut runner, P1);
+                attack(&mut runner, vec![(raider, AttackTarget::Player(P0))]);
+                play_until(
+                    &mut runner,
+                    |runner| matches!(runner.state().waiting_for, WaitingFor::DeclareBlockers { player, .. } if player == P0),
+                    |_| None,
+                );
+                runner
+                    .act(GameAction::DeclareBlockers {
+                        assignments: vec![(drake, raider)],
+                    })
+                    .expect("blocks");
+                assert!(look(&runner).1, "blocking alone reveals nothing");
+                play_until(
+                    &mut runner,
+                    |runner| quiet(runner) && runner.state().phase == Phase::PostCombatMain,
+                    |_| None,
+                );
+                assert_eq!(zone(&runner, raider), Zone::Graveyard);
+            }
+        }
+        assert_eq!(look(&runner), (Zone::Battlefield, false, Some(5)));
+        assert_eq!(runner.state().objects[&drake].name, "Quiet Drake");
+    }
+}

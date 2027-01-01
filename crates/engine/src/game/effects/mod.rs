@@ -198,6 +198,7 @@ pub mod heist;
 pub mod hideaway;
 pub mod incubate;
 pub mod intensify;
+pub mod masked_cast;
 pub mod original_spell;
 pub mod perpetual;
 pub mod roll_planar_die;
@@ -8592,6 +8593,7 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
         | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -9271,6 +9273,7 @@ impl MovedObjectsSource {
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
             | Effect::CommandPlayer
+            | Effect::MaskedCast { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }
@@ -9777,6 +9780,7 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
         | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -10158,6 +10162,7 @@ fn node_with_entry_modifications(
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
         | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::Heist { .. }
         | Effect::HeistExile
         | Effect::HideawayConceal { .. }
@@ -13012,6 +13017,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
         | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -14339,6 +14345,7 @@ fn effect_fields_read_filter_population(
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
         | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::CollectEvidence { .. }
         | Effect::SetDayNight { .. }
         | Effect::Intensify { .. }
@@ -19268,6 +19275,7 @@ fn resolve_legacy_effect(
             crate::game::sectors::resolve(state, ability, *creature, events)
         }
         Effect::CommandPlayer => command_player::resolve(state, ability, events),
+        Effect::MaskedCast { casting } => masked_cast::resolve(state, ability, *casting, events),
         Effect::CollectEvidence { .. } => collect_evidence::resolve(state, ability, events),
         Effect::SetLifeTotal { .. } => life::resolve_set_life_total(state, ability, events),
         Effect::ExchangeLifeWithStat { .. } => exchange_life::resolve(state, ability, events),

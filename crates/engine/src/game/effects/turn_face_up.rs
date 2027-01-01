@@ -28,7 +28,23 @@ pub fn resolve(
     };
 
     let object_ids = crate::game::effects::resolved_battlefield_object_ids(state, ability, &target);
+    turn_up(state, ability.controller, object_ids, events);
 
+    events.push(GameEvent::EffectResolved {
+        kind: EffectKind::TurnFaceUp,
+        source_id: ability.source_id,
+        subject: None,
+    });
+    Ok(())
+}
+
+/// CR 708.7 + CR 708.8: an effect of `player` turns these objects face up, for no cost.
+pub(crate) fn turn_up(
+    state: &mut GameState,
+    player: crate::types::player::PlayerId,
+    object_ids: Vec<crate::types::identifiers::ObjectId>,
+    events: &mut Vec<GameEvent>,
+) {
     let mut restored_any = false;
     let mut turned_ids = Vec::new();
     let turn_number = state.turn_number;
@@ -72,7 +88,7 @@ pub fn resolve(
         if turned_permanent {
             super::record_player_action_this_turn(
                 state,
-                ability.controller,
+                player,
                 crate::types::events::PlayerActionKind::TurnFaceUp,
             );
         }
@@ -84,13 +100,27 @@ pub fn resolve(
     if restored_any {
         crate::game::layers::mark_layers_full(state);
     }
+}
 
-    events.push(GameEvent::EffectResolved {
-        kind: EffectKind::TurnFaceUp,
-        source_id: ability.source_id,
-        subject: None,
-    });
-    Ok(())
+/// CR 614.1a: "If the creature that spell becomes … has not been turned face up and would assign or
+/// deal damage, be dealt damage, or become tapped, instead it's turned face up and …" (Illusionary
+/// Mask) — called with the creature right before any of those happens.
+pub(crate) fn unmask(
+    state: &mut GameState,
+    object: crate::types::identifiers::ObjectId,
+    events: &mut Vec<GameEvent>,
+) {
+    let Some(player) = state
+        .objects
+        .get(&object)
+        .filter(|object| object.masked && object.face_down)
+        .filter(|object| object.zone == crate::types::zones::Zone::Battlefield)
+        .map(|object| object.controller)
+    else {
+        return;
+    };
+    turn_up(state, player, vec![object], events);
+    crate::game::layers::evaluate_layers(state);
 }
 
 #[cfg(test)]

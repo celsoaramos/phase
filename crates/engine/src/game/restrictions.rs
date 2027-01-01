@@ -1330,6 +1330,7 @@ pub(crate) fn tap_permanent_for_cost(
             "This permanent can't become tapped".to_string(),
         ));
     }
+    crate::game::effects::turn_face_up::unmask(state, id, events);
     if crate::game::object_state::resolve_and_apply_object_edit(
         state,
         id,

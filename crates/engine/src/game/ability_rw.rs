@@ -4250,6 +4250,7 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
         | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Specialize
         | Effect::SolveCase
@@ -7511,6 +7512,7 @@ fn rw_effect(
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
         | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::ChooseAndSacrificeRest { .. }
         | Effect::RememberCard { .. }
         | Effect::NoteManaSpent

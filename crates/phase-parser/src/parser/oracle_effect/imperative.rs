@@ -1657,6 +1657,7 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
             | Effect::CommandPlayer
+            | Effect::MaskedCast { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }

@@ -14614,6 +14614,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
         | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -20758,6 +20759,7 @@ impl Effect {
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
             | Effect::CommandPlayer
+            | Effect::MaskedCast { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }
@@ -21085,6 +21087,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::RollPlanarDie { .. }
         | Effect::AssignSector { .. }
         | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -33026,6 +33029,14 @@ pub enum Effect {
     /// chosen card is cast as a spell, you control the player while that spell is resolving."
     /// (Word of Command) — the player is the owner of the chosen card, this effect's object.
     CommandPlayer,
+    /// CR 708.4: "You may choose a creature card in your hand whose mana cost could be paid by some
+    /// amount of, or all of, the mana you spent on {X}. If you do, you may cast that card face down
+    /// as a 2/2 creature spell without paying its mana cost." (Illusionary Mask) — the choice
+    /// (`casting: false`), then the cast of the chosen card.
+    MaskedCast {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        casting: bool,
+    },
     /// CR 702.163a: Collect evidence N — exile cards with total mana value N or more from graveyard.
     CollectEvidence {
         #[serde(default = "default_one")]
@@ -39696,6 +39707,7 @@ impl Effect {
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
             | Effect::CommandPlayer
+            | Effect::MaskedCast { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }
@@ -39966,6 +39978,7 @@ impl Effect {
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
             | Effect::CommandPlayer
+            | Effect::MaskedCast { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }
@@ -40657,6 +40670,7 @@ impl Effect {
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
             | Effect::CommandPlayer
+            | Effect::MaskedCast { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::ExploreAll { .. }
@@ -41245,6 +41259,7 @@ impl Effect {
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
             | Effect::CommandPlayer
+            | Effect::MaskedCast { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::ExploreAll { .. }
@@ -41934,6 +41949,7 @@ impl Effect {
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
             | Effect::CommandPlayer
+            | Effect::MaskedCast { .. }
             | Effect::Intensify { .. }
             | Effect::LoseAllPlayerCounters { .. }
             | Effect::LoseLife { .. }
@@ -42211,6 +42227,7 @@ impl Effect {
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
             | Effect::CommandPlayer
+            | Effect::MaskedCast { .. }
             | Effect::Heist { .. }
             | Effect::HeistExile
             | Effect::HideawayConceal { .. }
@@ -43047,6 +43064,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
             | Effect::CommandPlayer
+            | Effect::MaskedCast { .. }
             | Effect::CollectEvidence { .. }
             | Effect::BlightEffect { .. }
             | Effect::ExchangeLifeWithStat { .. }
@@ -43428,6 +43446,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
             | Effect::CommandPlayer
+            | Effect::MaskedCast { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }
@@ -43705,6 +43724,7 @@ impl Effect {
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
             | Effect::CommandPlayer
+            | Effect::MaskedCast { .. }
             | Effect::FreeCastFromZones { .. }
             | Effect::GiftDelivery { .. }
             | Effect::GrantCastingPermission { .. }
@@ -43996,6 +44016,7 @@ impl Effect {
             | Effect::RollPlanarDie { .. }
             | Effect::AssignSector { .. }
             | Effect::CommandPlayer
+            | Effect::MaskedCast { .. }
             | Effect::FreeCastFromZones { .. }
             | Effect::GiftDelivery { .. }
             | Effect::GrantCastingPermission { .. }
@@ -44312,6 +44333,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::RollPlanarDie { .. } => "RollPlanarDie",
         Effect::AssignSector { .. } => "AssignSector",
         Effect::CommandPlayer => "CommandPlayer",
+        Effect::MaskedCast { .. } => "MaskedCast",
         Effect::CollectEvidence { .. } => "CollectEvidence",
         Effect::Endure { .. } => "Endure",
         Effect::BlightEffect { .. } => "BlightEffect",
@@ -44591,6 +44613,7 @@ pub enum EffectKind {
     RollPlanarDie,
     AssignSector,
     CommandPlayer,
+    MaskedCast,
     CollectEvidence,
     Endure,
     BlightEffect,
@@ -44908,6 +44931,7 @@ impl From<&Effect> for EffectKind {
             Effect::RollPlanarDie { .. } => EffectKind::RollPlanarDie,
             Effect::AssignSector { .. } => EffectKind::AssignSector,
             Effect::CommandPlayer => EffectKind::CommandPlayer,
+            Effect::MaskedCast { .. } => EffectKind::MaskedCast,
             Effect::CollectEvidence { .. } => EffectKind::CollectEvidence,
             Effect::Endure { .. } => EffectKind::Endure,
             Effect::BlightEffect { .. } => EffectKind::BlightEffect,

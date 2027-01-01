@@ -15763,6 +15763,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::RollPlanarDie { .. }
                 | Effect::AssignSector { .. }
                 | Effect::CommandPlayer
+                | Effect::MaskedCast { .. }
                 | Effect::CollectEvidence { .. }
                 | Effect::Endure { .. }
                 | Effect::BlightEffect { .. }
