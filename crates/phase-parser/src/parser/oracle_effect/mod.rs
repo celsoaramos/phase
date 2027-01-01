@@ -24891,6 +24891,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
@@ -36978,6 +36979,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::AdditionalCostPaymentCountFor { .. }
             | QuantityRef::ConvokedCreatureCount
             | QuantityRef::TimesCostPaidThisResolution
+            | QuantityRef::AbilityUseCountThisTurn { .. }
             | QuantityRef::ManaSpentToCast { .. }
             | QuantityRef::ColorsInCommandersColorIdentity
             | QuantityRef::CommanderCastFromCommandZoneCount { .. }
@@ -44101,6 +44103,15 @@ fn chain_reflexive_follows_player_iteration(clauses: &[ClauseIr]) -> bool {
                 })
             )
     })
+}
+
+/// CR 608.2d + CR 109.5: the player scope of the last clause of the chain when
+/// it offers each player of that scope an optional instruction, unconditioned.
+fn chain_prior_offer_scope(clauses: &[ClauseIr]) -> Option<PlayerFilter> {
+    let prev = clauses.last()?;
+    (prev.condition.is_none() && (prev.is_optional || prev.parsed.optional))
+        .then(|| prev.player_scope.clone())
+        .flatten()
 }
 
 fn chain_prior_targeted_player(clauses: &[ClauseIr]) -> bool {
@@ -58409,19 +58420,42 @@ pub(crate) fn parse_open_card_name_choice(
     alt((
         value(None, tag("any card name")),
         preceded(
-            tag("a "),
+            alt((tag("a "), tag("an "))),
             terminated(
-                opt(terminated(
-                    alt((
-                        value(TypeFilter::Non(Box::new(TypeFilter::Land)), tag("nonland")),
-                        value(TypeFilter::Creature, tag("creature")),
-                        value(TypeFilter::Land, tag("land")),
-                    )),
-                    tag(" "),
-                )),
+                opt(terminated(parse_card_name_characteristic, tag(" "))),
                 tag("card name"),
             ),
         ),
+    ))
+    .parse(input)
+}
+
+/// CR 201.4a + CR 205.2a: the characteristic of "choose a <characteristic>
+/// card name": one card type ("an artifact card name"), one negated card type
+/// ("a nonland card name"), or a list of negated card types that all hold
+/// ("a nonartifact, nonland card name" — neither an artifact nor a land, i.e.
+/// not any of them). A list that mixes a plain type in has no single
+/// `TypeFilter` and fails, leaving the choice an honest gap.
+fn parse_card_name_characteristic(input: &str) -> nom::IResult<&str, TypeFilter, OracleError<'_>> {
+    let type_word = || {
+        verify(
+            crate::types::text_grammar::parse_type_filter_word,
+            |filter| !matches!(filter, TypeFilter::Card | TypeFilter::Any),
+        )
+    };
+    alt((
+        map(
+            separated_list1(tag(", "), preceded(tag("non"), type_word())),
+            |mut negated| {
+                let inner = if negated.len() == 1 {
+                    negated.remove(0)
+                } else {
+                    TypeFilter::AnyOf(negated)
+                };
+                TypeFilter::Non(Box::new(inner))
+            },
+        ),
+        type_word(),
     ))
     .parse(input)
 }
@@ -69858,6 +69892,15 @@ fn strip_chain_leading_conditional(
             );
         }
     }
+    if let Some((condition, body)) = strip_one_of_those_players_guard(text, clauses) {
+        return (
+            Some(LeadingCondition::Ordinary(
+                Box::new(condition),
+                LeadingConditionRoute::General,
+            )),
+            body,
+        );
+    }
     if let Some((condition, body)) = strip_scoped_discard_rider(text, clauses) {
         return (
             Some(LeadingCondition::Ordinary(
@@ -69958,6 +70001,30 @@ fn has_optional_scoped_discard_antecedent(prior: &[ClauseIr]) -> bool {
                 ..
             } if selection.is_chosen())
         })
+}
+
+/// CR 608.2c + CR 109.5: "If you are one of those players, <instruction>"
+/// (Menacing Ogre: "Each player with the highest number loses that much life.
+/// If you are one of those players, …"). "Those players" are the players the
+/// clause right before named, so the gate asks whether you are among that
+/// clause's player scope. `None` when that clause names no player scope.
+fn strip_one_of_those_players_guard(
+    text: &str,
+    prior: &[ClauseIr],
+) -> Option<(AbilityCondition, String)> {
+    let filter = prior.last()?.player_scope.clone()?;
+    let (head, body) = conditions::split_leading_conditional(text)?;
+    let lower = head.to_lowercase();
+    let phrase = conditions::parse_leading_conditional_prefix(&lower)?;
+    all_consuming((
+        alt((tag::<_, _, OracleError<'_>>("you are "), tag("you're "))),
+        tag("one of "),
+        alt((tag("those players"), tag("them"))),
+        opt(tag(",")),
+    ))
+    .parse(phrase.trim())
+    .ok()?;
+    Some((AbilityCondition::ScopedPlayerMatches { filter }, body))
 }
 
 /// CR 701.9c + CR 608.2c: A discard rider whose antecedent is a coordinated
@@ -75496,6 +75563,7 @@ fn parse_effect_chain_ir_body(
             // "you may cast that card" driver to a graveyard-chosen target.
             chain_prior_chosen_target: chain_prior_chosen_target_filter,
             chain_prior_targeted_player,
+            chain_prior_offer_scope: chain_prior_offer_scope(builder.clauses()),
             chain_prior_controller_target: chain_prior_controller_target(builder.clauses()),
             prior_clause_publishes_tracked_set: builder
                 .clauses()

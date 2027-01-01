@@ -426,6 +426,9 @@ pub(crate) struct PileIr {
     history: Vec<PendingHistory>,
     source_text: String,
     effect: Effect,
+    /// CR 608.2c: the instruction after the pile choice that reads its result
+    /// ("Only creatures in the chosen piles can block this turn").
+    then: Option<AbilityDefinition>,
     actor: Option<ControllerRef>,
     in_trigger: bool,
 }
@@ -437,9 +440,15 @@ impl PileIr {
             history: Vec::new(),
             source_text: String::new(),
             effect,
+            then: None,
             actor: None,
             in_trigger: false,
         }
+    }
+
+    pub(crate) fn with_then(mut self, then: Option<AbilityDefinition>) -> Self {
+        self.then = then;
+        self
     }
 
     pub(crate) fn with_history(mut self, history: Vec<PendingHistory>) -> Self {
@@ -464,6 +473,7 @@ impl PileIr {
         let mut parsed = parsed_clause(self.effect.clone());
         parsed.head_text = Some(String::new());
         parsed.history = self.history.clone();
+        parsed.sub_ability = self.then.clone().map(Box::new);
         EffectChainIr::single_clause(
             &self.source_text,
             kind,

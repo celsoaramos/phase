@@ -373,16 +373,19 @@ pub(crate) fn is_live_object_rule_effect(modification: &ContinuousModification) 
     )
 }
 
-/// CR 611.2c + CR 509.1b: the blocking restrictions a resolved effect
-/// changes — "can't be blocked" and "can't block" — modify no characteristic, so
-/// over a broadcast population they reach creatures that enter or start to
-/// match the description after resolution (Seismic Stomp and Magmatic Chasm
-/// rulings: creatures without flying that enter later can't block).
+/// CR 611.2c + CR 508.1c + CR 509.1b: the combat restrictions a resolved
+/// effect changes — "can't attack", "can't be blocked" and "can't block" —
+/// modify no characteristic, so over a broadcast population they reach
+/// creatures that enter or start to match the description after resolution
+/// (Seismic Stomp and Magmatic Chasm rulings: creatures without flying that
+/// enter later can't block; Fight or Flight ruling: creatures that enter after
+/// the piles are made can't attack).
 fn is_live_blocking_rule(modification: &ContinuousModification) -> bool {
     matches!(
         modification,
         ContinuousModification::AddStaticMode {
-            mode: crate::types::statics::StaticMode::CantBeBlocked
+            mode: crate::types::statics::StaticMode::CantAttack
+                | crate::types::statics::StaticMode::CantBeBlocked
                 | crate::types::statics::StaticMode::CantBlock,
         }
     )

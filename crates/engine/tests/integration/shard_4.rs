@@ -562,6 +562,7 @@ mod mf_cobertura_20261231_dan6;
 mod mf_cobertura_20261231_dan7;
 mod mf_cobertura_20261231_dan8;
 mod mf_cobertura_20261231_jog38;
+mod mf_cobertura_20261231_jog39;
 mod mf_cobertura_20261231_mec56;
 mod mf_cobertura_20261231_mec57;
 mod mf_dice_rolls;

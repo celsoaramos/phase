@@ -12521,6 +12521,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
@@ -13504,6 +13505,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
@@ -16298,6 +16300,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::Devotion { .. }
@@ -18308,6 +18311,13 @@ pub enum QuantityRef {
     /// the source spell/object at announcement (CR 601.2 / 702.33 / 702.51).
     /// Used to size a reflexive "choose up to that many" modal (CR 700.2d).
     TimesCostPaidThisResolution,
+    /// CR 608.2c + CR 602.5b: how many times THIS printed ability has resolved
+    /// (`Resolved`) or been activated (`Activated`) this turn — "where X is the
+    /// number of times this ability has resolved this turn" (Bronze Cudgels).
+    /// Reads the per-ability ledgers that
+    /// `AbilityCondition::AbilityUseCountThisTurn` gates on; an ability with no
+    /// printed index reads 0.
+    AbilityUseCountThisTurn { tally: AbilityUseTally },
     /// CR 106.3 + CR 601.2h: Mana spent to cast a spell, parameterized by
     /// which cast object is being measured and which spent-mana metric is
     /// needed. Covers total amount, distinct colors, and source-qualified
@@ -18631,6 +18641,7 @@ impl QuantityRef {
             | QuantityRef::AdditionalCostPaymentCountFor { .. }
             | QuantityRef::ConvokedCreatureCount
             | QuantityRef::TimesCostPaidThisResolution
+            | QuantityRef::AbilityUseCountThisTurn { .. }
             | QuantityRef::ManaSpentToCast { .. }
             | QuantityRef::ColorsInCommandersColorIdentity
             | QuantityRef::CommanderCastFromCommandZoneCount { .. }
@@ -18820,6 +18831,7 @@ impl QuantityRef {
             | QuantityRef::AdditionalCostPaymentCountFor { .. }
             | QuantityRef::ConvokedCreatureCount
             | QuantityRef::TimesCostPaidThisResolution
+            | QuantityRef::AbilityUseCountThisTurn { .. }
             | QuantityRef::ColorsInCommandersColorIdentity
             | QuantityRef::CommanderCastFromCommandZoneCount { .. }
             | QuantityRef::CommanderManaValue { .. }
@@ -18955,6 +18967,7 @@ impl QuantityRef {
             | QuantityRef::AdditionalCostPaymentCountFor { .. }
             | QuantityRef::ConvokedCreatureCount
             | QuantityRef::TimesCostPaidThisResolution
+            | QuantityRef::AbilityUseCountThisTurn { .. }
             | QuantityRef::ManaSpentToCast { .. }
             | QuantityRef::ColorsInCommandersColorIdentity
             | QuantityRef::CommanderCastFromCommandZoneCount { .. }
@@ -20238,6 +20251,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::AdditionalCostPaymentCount | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::ConvokedCreatureCount | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ColorsInCommandersColorIdentity | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::VoteCount { .. }
         | QuantityRef::VotesReceived { .. } => ObjectScopeRead::Unscoped,
@@ -29660,6 +29674,12 @@ pub enum Effect {
         /// at random).
         #[serde(default, skip_serializing_if = "PileLayout::is_two_chosen")]
         layout: PileLayout,
+        /// CR 700.3: who puts each subject's objects into piles — the subject
+        /// itself (Make an Example) or the ability's controller ("separate all
+        /// creatures that player controls into two piles" — Fight or Flight,
+        /// Stand or Fall).
+        #[serde(default, skip_serializing_if = "PilePartitioner::is_subject")]
+        partitioner: PilePartitioner,
     },
     /// CR 613.4d: Switch a creature's power and toughness. Applied in layer 7d.
     SwitchPT {
@@ -33719,10 +33739,15 @@ pub fn extract_target_filter_from_effect(effect: &Effect) -> Option<&TargetFilte
     // broadcast recipient that must not mint a slot. When `amount` is `All`
     // (Fog, Sewers of Estark), it is an untargeted mass prevention effect that must
     // not mint a slot.
+    // CR 115.1c + CR 115.4: `TargetOnly` exists only to declare a target, so
+    // its `Any` is the "any target" pool of a printed "choose any target"
+    // (Heretic's Punishment: "Choose any target, then mill three cards"), a
+    // player-chosen slot over creatures, planeswalkers, battles and players.
     if effect.target_filter() == Some(&TargetFilter::Any)
         && !matches!(
             effect,
             Effect::DealDamage { .. }
+                | Effect::TargetOnly { .. }
                 | Effect::EachSourceDealsDamage { .. }
                 | Effect::PreventDamage {
                     recipient_scope: EffectScope::Single,
@@ -35362,6 +35387,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
+        | QuantityRef::AbilityUseCountThisTurn { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
@@ -36735,6 +36761,26 @@ pub enum PileSource {
     /// this way and pile B the rest. The order they were exiled in is all that
     /// tells the piles apart.
     ExiledThisWayInOrder { first_pile: u32 },
+    /// CR 404.1 + CR 700.3: the cards in the subject's own graveyard that match
+    /// the object filter ("Separate all creature cards in your graveyard into
+    /// two piles" — Death or Glory).
+    Graveyard,
+}
+
+/// CR 700.3: who separates a subject's objects into piles.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PilePartitioner {
+    /// Each subject separates the objects it controls or owns.
+    #[default]
+    Subject,
+    /// The ability's controller separates each subject's objects.
+    Controller,
+}
+
+impl PilePartitioner {
+    pub fn is_subject(&self) -> bool {
+        matches!(self, Self::Subject)
+    }
 }
 
 /// Default pile source is Battlefield (backward-compatible with Make an Example).
@@ -36827,6 +36873,12 @@ pub enum VoterScope {
     /// graveyard and separate them into two piles. An opponent chooses one of
     /// those piles."). Pile separation only — never a voter set.
     Controller,
+    /// CR 700.3: the one player the enclosing scope names — the
+    /// player whose turn it is in a "that player" trigger ("At the beginning of
+    /// combat on each opponent's turn, separate all creatures that player
+    /// controls into two piles" — Fight or Flight). Pile separation only —
+    /// never a voter set.
+    ScopedPlayer,
     /// CR 115.1 + CR 701.38c: the controller and the player the ability
     /// targets each make one choice ("You and target opponent each secretly
     /// choose 1, 2, or 3" — Expert-Level Safe). A choice, not a vote, so
@@ -44702,8 +44754,13 @@ pub enum ActivationRestriction {
     BeforeCombatDamage,
     OnlyOnceEachTurn,
     OnlyOnce,
+    /// CR 602.5b: "Activate no more than twice each turn" / "Activate no more
+    /// times each turn than the number of snow Swamps you control" (Withering
+    /// Wisps) — the per-turn activation limit, read as the ability is
+    /// activated. A fixed limit is `Fixed`; old card data stored it as a bare
+    /// integer, which `QuantityExpr` still reads.
     MaxTimesEachTurn {
-        count: u8,
+        count: QuantityExpr,
     },
     RequiresCondition {
         condition: Option<ParsedCondition>,

@@ -39471,6 +39471,7 @@ fn render_net_reaches_every_nested_description_carrier() {
         pile_source: crate::types::ability::PileSource::Battlefield,
         unchosen_pile_effect: Some(Box::new(ability("piles_unchosen"))),
         layout: Default::default(),
+        partitioner: crate::types::ability::PilePartitioner::Subject,
     }));
     tags.extend(["piles_chosen", "piles_unchosen"]);
 
