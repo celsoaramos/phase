@@ -316,3 +316,65 @@ fn obscura_confluence_returns_a_card_to_each_chosen_player() {
     }
     assert_eq!(runner.state().objects[&bear].power, Some(1));
 }
+
+// ---------------------------------------------------------------------------
+// Lair of the Hydra
+// ---------------------------------------------------------------------------
+
+/// CR 601.2b + CR 602.2b: com "X não pode ser 0", a habilidade só é oferecida a quem paga X = 1.
+#[test]
+fn lair_of_the_hydra_is_offered_only_when_the_least_x_is_payable() {
+    for (mana, offered) in [(1, false), (2, true)] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let lair = scenario
+            .add_land_from_oracle(
+                P0,
+                "Lair of the Hydra",
+                "{X}{G}: Until end of turn, this land becomes an X/X green Hydra creature. It's still a land. X can't be 0.",
+            )
+            .id();
+        let mut runner = scenario.build();
+        give(&mut runner, P0, pool(ManaType::Green, mana));
+        let found = engine::ai_support::legal_actions(runner.state())
+            .iter()
+            .any(|action| {
+                matches!(action, GameAction::ActivateAbility { source_id, .. } if *source_id == lair)
+            });
+        assert_eq!(found, offered);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Descarte da limpeza
+// ---------------------------------------------------------------------------
+
+/// CR 514.1: com a mão muito cheia, cada descarte possível é oferecido sem jogar o resto do turno
+/// para conferir; todos são aceitos.
+#[test]
+fn a_cleanup_discard_is_offered_without_playing_it_out() {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    libraries(&mut scenario, &[P0, P1, P2]);
+    scenario.with_cards_in_hand(P0, &["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]);
+    let mut runner = scenario.build();
+    play_until(
+        &mut runner,
+        |runner| {
+            matches!(
+                runner.state().waiting_for,
+                WaitingFor::DiscardToHandSize { .. }
+            )
+        },
+        |_| None,
+    );
+    let before = engine::game::perf_counters::snapshot().state_clone_for_legality;
+    let offers = engine::ai_support::legal_actions(runner.state());
+    let after = engine::game::perf_counters::snapshot().state_clone_for_legality;
+    assert!(offers.len() > 50);
+    assert_eq!(before, after);
+    for offer in offers {
+        let mut copy = runner.state().clone();
+        engine::game::engine::apply(&mut copy, P0, offer).expect("offered, so accepted");
+    }
+}

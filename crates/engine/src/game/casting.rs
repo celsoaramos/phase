@@ -37166,7 +37166,18 @@ pub(crate) fn activation_verdict(
     // CR 118.3: the resource-availability gate — the ONE evaluation.
     // CR 107.4f + CR 119.4: an automatic payment's Phyrexian life is also
     // judged in its payer's order, before any mana source is tapped.
+    // CR 601.2b + CR 602.2b: "X can't be 0" (Lair of the Hydra) — the least X the player may
+    // announce has to be payable too.
+    let least_x = ability_def.min_x_value;
+    let least_x_unpayable = least_x > 0
+        && affordability_cost
+            .as_ref()
+            .and_then(casting_costs::extract_x_mana_cost)
+            .is_some_and(|(mana, _)| {
+                casting_costs::max_x_value(state, player, &mana, Some(source_id)) < least_x
+            });
     let cost_not_payable = proved_unpayable
+        || least_x_unpayable
         || affordability_cost.as_ref().is_some_and(|cost| {
             !can_pay_ability_cost_now(state, player, source_id, cost, Some(ability_index), &life)
                 || (matches!(life, ActivationLifeWindow::Current)
