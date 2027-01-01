@@ -220,7 +220,13 @@ describe("partitionByType", () => {
 describe("groupByName", () => {
   it("keeps creatures in different sectors apart", () => {
     const grouped = (sectors: GameObject["sector"][]) =>
-      groupByName(sectors.map((sector, index) => makeGameObject({ id: index + 1, sector }))).length;
+      groupByName(
+        sectors.map((sector, index) => makeGameObject({ id: index + 1, sector })),
+        undefined,
+        undefined,
+        undefined,
+        false,
+      ).length;
     expect(grouped(["Alpha", "Beta"])).toBe(2);
     expect(grouped(["Gamma", "Gamma"])).toBe(1);
   });
