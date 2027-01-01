@@ -315,7 +315,8 @@ pub(crate) fn check_swallowed_clauses(
 ///   Refueler); CR 701.46a: the next adaptation (Biomancer's Familiar); CR 306.8: the last
 ///   loyalty counter kept (Deification); CR 122.1: the copied permanent's counters (Dominion
 ///   Saboteur); CR 608.2n: the next spell back to hand (Soulfire Grand Master);
-/// - CR 115.7: no change of targets on a tie (Psychic Battle).
+/// - CR 115.7: no change of targets on a tie (Psychic Battle);
+/// - CR 706.6: the extra planar die (Ichor Elixir).
 fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
     let picks_host = || {
         evidence.any_effect(|effect| {
@@ -414,7 +415,13 @@ fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
             )
         })
     };
-    let restated: [(&str, &dyn Fn() -> bool); 14] = [
+    let adds_planar_die =
+        || evidence.any_static_mode(|mode| matches!(mode, StaticMode::ExtraPlanarDie));
+    let restated: [(&str, &dyn Fn() -> bool); 15] = [
+        (
+            "instead roll that many planar dice plus one and ignore one",
+            &adds_planar_die,
+        ),
         (
             "if two or more cards are tied for greatest, the target or targets remain unchanged",
             &contests_targets,
