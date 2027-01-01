@@ -13548,6 +13548,8 @@ pub(super) fn clause_is_dig_lookback_transparent(effect: &Effect) -> bool {
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::CastCopyOfCard { .. }
@@ -13644,6 +13646,7 @@ pub(super) fn clause_is_dig_lookback_transparent(effect: &Effect) -> bool {
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
         | Effect::AssembleContraptions { .. }
@@ -13902,6 +13905,17 @@ fn parse_moved_object_entry_counters_continuation(lower: &str) -> Option<Continu
 pub(crate) fn is_moved_object_enters_modifier_clause(sentence: &str) -> bool {
     let lower = sentence.to_lowercase();
     let lower = lower.trim();
+    // "If a land enters this way, it enters tapped" (Silver Surfer, Cosmic Voyager).
+    if let Ok((body, _)) =
+        crate::parser::oracle_nom::condition::parse_conditional_entry_this_way_rider(lower)
+    {
+        return all_consuming((
+            tag::<_, _, OracleError<'_>>("it enters tapped"),
+            opt(tag(".")),
+        ))
+        .parse(body.trim())
+        .is_ok();
+    }
     if !(nom_primitives::scan_contains(lower, "enters tapped and attacking")
         || nom_primitives::scan_contains(lower, "enter tapped and attacking"))
     {

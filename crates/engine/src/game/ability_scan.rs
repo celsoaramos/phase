@@ -1535,7 +1535,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
                 |acc, e| acc.or(ability_definition_axes(e, mode)),
             )
         }
-        Effect::ExileTopCardContest { winner_effect } => {
+        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
             Axes::CONSERVATIVE.or(ability_definition_axes(winner_effect, mode))
         }
         Effect::SeparateIntoPiles {
@@ -3143,6 +3143,9 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         // Field-less self-gathering effect: no target/quantity axes to scan.
         Effect::RedistributeLifeTotals => Axes::NONE,
         Effect::ReverseTurnOrder => Axes::NONE,
+        Effect::ExchangeZones { .. }
+        | Effect::SplitBlockers { .. }
+        | Effect::OfferFromOutside { .. } => Axes::NONE,
         // CR 608.2d: a choice between branches reads what its chooser and each branch read.
         Effect::ChooseOneOf {
             chooser,
@@ -5210,6 +5213,14 @@ fn scan_parsed_condition(x: &ParsedCondition, mode: ScanMode) -> Axes<'_> {
         } => Axes::zone_count(*zone).or(scan_count_scope(&CountScope::Controller)),
         ParsedCondition::HandSizeExact { count: _ }
         | ParsedCondition::HandSizeOneOf { counts: _ } => scan_count_scope(&CountScope::Controller),
+        ParsedCondition::PermanentLostCounterThisTurn { .. } => Axes {
+            event: false,
+            sibling: SiblingReads::None,
+            projected: true,
+            source_counters: false,
+            history: HistoryReads::NONE,
+            that_player: false,
+        },
         ParsedCondition::SourceAttackedThisTurn => {
             Axes::history_of(HistoryMember::CreaturesAttackedThisTurn)
         }
@@ -6269,6 +6280,7 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
         TriggerCondition::SourceIsFaceUp => Axes::NONE,
         TriggerCondition::SourceIsFaceDown => Axes::NONE,
         TriggerCondition::SourceInZone { zone: _ } => Axes::NONE,
+        TriggerCondition::SacrificedWhileCastingEmergeSpell => Axes::NONE,
         TriggerCondition::CounterAddedThisTurn => Axes {
             event: false,
             sibling: SiblingReads::None,
@@ -6660,6 +6672,7 @@ fn scan_duration(x: &Duration, mode: ScanMode) -> Axes<'_> {
         Duration::UntilEndOfGrantedTurn { turn: _ } => Axes::NONE,
         // CR 611.2a + CR 500.8: a resolved phase identity, likewise.
         Duration::UntilEndOfAddedPhase { entry: _ } => Axes::NONE,
+        Duration::UntilEndOfCombatOnNextTurn => Axes::NONE,
         // CR 611.2b: payload-free, exactly like `UntilHostLeavesPlay` — the
         // controller it is measured against lives on the carrier.
         Duration::WhileControllingHost => Axes::NONE,
@@ -6863,6 +6876,11 @@ fn scan_static_condition(x: &StaticCondition, mode: ScanMode) -> Axes<'_> {
                 | UnlessPayScaling::PerAffectedWithRef { quantity },
             defended: _,
         } => Axes::CONSERVATIVE.or(scan_quantity_ref(quantity, mode)),
+        StaticCondition::UnlessPermanentsPaid {
+            payment: _,
+            count: _,
+            filter: _,
+        } => Axes::CONSERVATIVE,
         StaticCondition::Unrecognized { text: _ } => Axes::NONE,
         StaticCondition::DuringYourTurn => Axes::NONE,
         StaticCondition::DuringOpponentsTurn => Axes::NONE,
@@ -7150,6 +7168,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         FilterProp::TargetsOnly { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
         FilterProp::Targets { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
         FilterProp::AbilitySourceMatches { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
+        FilterProp::AttachmentMatches { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
 
         // --- Box<PlayerFilter>-bearing: recurse (OpponentLostLife/… is projected).
         FilterProp::ControllerMatches { player } => scan_player_filter(player, mode),
@@ -7601,6 +7620,8 @@ fn scan_replacement_condition(x: &ReplacementCondition, mode: ScanMode) -> Axes<
             Axes::history_of(HistoryMember::TurnNumber)
         }
         ReplacementCondition::CastFromZone { zone: _ } => Axes::NONE,
+        // CR 601.2: a fact fixed as the spell was cast, never a live read.
+        ReplacementCondition::CastRecord { condition: _ } => Axes::NONE,
         ReplacementCondition::EnteredFromZone {
             origin_constraint: _,
             cast_origin: _,
@@ -7657,6 +7678,7 @@ fn scan_replacement_condition(x: &ReplacementCondition, mode: ScanMode) -> Axes<
         ReplacementCondition::EffectCausedPlacement => Axes::NONE,
         // CR 728.1: reads only the life-loss event's own cause.
         ReplacementCondition::LifeLossFrom { .. } => Axes::NONE,
+        ReplacementCondition::LifeWouldFallTo { .. } => Axes::NONE,
         ReplacementCondition::OnlyExtraTurn => Axes::NONE,
         ReplacementCondition::TokenSubtypeMatches { subtypes: _ } => Axes::NONE,
         ReplacementCondition::TokenCoreTypeMatches { core_types: _ } => Axes::NONE,
@@ -7964,6 +7986,8 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::Populate { .. }
             | Effect::Clash
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
             | Effect::RestartGame { .. }
@@ -8066,6 +8090,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::SetSchemeInMotion { .. }
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
+            | Effect::ExchangeZones { .. }
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -9873,6 +9898,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::CantCastDuring { .. }
         | StaticMode::CantActivateDuring { .. }
         | StaticMode::PerTurnDrawLimit { .. }
+        | StaticMode::PerTurnVentureLimit { .. }
         | StaticMode::CantBeBlocked
         | StaticMode::CantBeBlockedByMoreThan { .. }
         | StaticMode::CantBeBlockedUnlessAllBlock
@@ -10511,6 +10537,8 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::ModifyAnnouncedX { .. }
@@ -10691,6 +10719,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::ChooseOneOf { .. }
         | Effect::Unimplemented { .. } => FilterReadContext::SnapshotOrEvent,
     }
@@ -10969,6 +10998,8 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::ModifyAnnouncedX { .. }
@@ -11118,6 +11149,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::ChooseOneOf { .. }
         | Effect::Unimplemented { .. } => CensusRole::Relax(RelaxReason::BoundedOrNoPopulation),
     }

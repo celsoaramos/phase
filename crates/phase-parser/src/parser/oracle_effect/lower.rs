@@ -1475,6 +1475,9 @@ pub(super) fn cast_cost_modifier_rider(clause: &ClauseIr) -> Option<CastCostModi
             // CR 608.2c: "It costs {4} less to cast this way" (Uvilda, Dean of
             // Perfection) — a pronoun subject binds to the grant only through its
             // trailing "this way".
+            // CR 601.2c: "If that spell doesn't target a creature you control, it
+            // costs {8} more to cast this way" (Mavinda, Students' Advocate).
+            let (i, exempting) = opt(parse_unless_spell_targets_gate).parse(i)?;
             let (i, (caster, pronoun)) = alt((
                 map(parse_cast_this_way_subject, |caster| (caster, false)),
                 value((PlayerRelation::All, true), tag("it costs ")),
@@ -1493,10 +1496,33 @@ pub(super) fn cast_cost_modifier_rider(clause: &ClauseIr) -> Option<CastCostModi
             // produces `Raise`/`Reduce` — but the fallible constructor is still
             // the one way this type is built, so a future axis cannot bypass it.
             let modifier = CastCostModifier::new(mode, amount).map_err(|_| oracle_err(i))?;
-            Ok((i, modifier.with_caster(caster)))
+            let modifier = modifier.with_caster(caster);
+            Ok((
+                i,
+                match exempting {
+                    Some(filter) => modifier.with_unless_targets(filter),
+                    None => modifier,
+                },
+            ))
         },
     )
     .map(|(modifier, _)| modifier)
+}
+
+/// "if that spell doesn't target <object phrase>, " — the object whose targeting
+/// exempts the spell from the cost change that follows.
+fn parse_unless_spell_targets_gate(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (rest, phrase) = delimited(
+        tag("if that spell doesn't target "),
+        take_until(", "),
+        tag(", "),
+    )
+    .parse(input)?;
+    match parse_type_phrase_folding(phrase) {
+        (TargetFilter::Any, _) => Err(oracle_err(input)),
+        (filter, remainder) if remainder.trim().is_empty() => Ok((rest, filter)),
+        _ => Err(oracle_err(input)),
+    }
 }
 
 fn parses_land_enters_tapped_rider(input: &str) -> bool {
@@ -4305,6 +4331,15 @@ pub(super) fn fold_enters_this_way_counter_rider(def: &mut AbilityDefinition) {
     let Some(mut rider) = def.sub_ability.take() else {
         return;
     };
+    let folds = rider
+        .condition
+        .as_ref()
+        .is_some_and(|condition| entry_rider_folds_into(&def.effect, condition));
+    if folds && gate_tapped_entry(&mut def.effect, &rider) {
+        def.sub_ability = rider.sub_ability.take();
+        fold_enters_this_way_counter_rider(def);
+        return;
+    }
 
     // CR 122.6: counters given as an object enters the battlefield use the
     // same entry-counter representation as counters put on a battlefield object.
@@ -4363,6 +4398,41 @@ pub(super) fn fold_enters_this_way_counter_rider(def: &mut AbilityDefinition) {
     }
 }
 
+/// CR 614.12: "If a land enters this way, it enters tapped." (Silver Surfer, Cosmic
+/// Voyager) — how some of the moved objects enter, so it gates the move's own
+/// tapped entry. Returns whether `rider` is that sentence and the move took it.
+fn gate_tapped_entry(mover: &mut Effect, rider: &AbilityDefinition) -> bool {
+    let (
+        Effect::ChangeZone {
+            enter_tapped,
+            enters_attacking: false,
+            enters_modified_if: gate @ None,
+            ..
+        },
+        Effect::Unimplemented {
+            description: Some(text),
+            ..
+        },
+        Some(AbilityCondition::ZoneChangedThisWay { filter, .. }),
+    ) = (mover, &*rider.effect, &rider.condition)
+    else {
+        return false;
+    };
+    let text = text.trim().to_lowercase();
+    let is_rider = all_consuming(terminated(
+        tag::<_, _, OracleError<'_>>("it enters tapped"),
+        opt(tag(".")),
+    ))
+    .parse(text.as_str())
+    .is_ok();
+    if !is_rider || !enter_tapped.is_unspecified() {
+        return false;
+    }
+    *enter_tapped = crate::types::zones::EtbTapState::Tapped;
+    *gate = Some(filter.clone());
+    true
+}
+
 /// Folds an entry-counter rider that directly follows a delayed "return … to
 /// the battlefield" into that delayed move. Returns whether it folded.
 fn fold_rider_into_delayed_return(def: &mut AbilityDefinition) -> bool {
@@ -4385,6 +4455,11 @@ fn fold_rider_into_delayed_return(def: &mut AbilityDefinition) -> bool {
     };
     if !entry_rider_folds_into(&delayed.effect, condition) {
         return false;
+    }
+    if gate_tapped_entry(&mut delayed.effect, sub) {
+        let mut sub = def.sub_ability.take().expect("checked above");
+        def.sub_ability = sub.sub_ability.take();
+        return true;
     }
     let Effect::PutCounter {
         counter_type,
@@ -4722,6 +4797,9 @@ impl ReflexiveGateParent {
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. }
+            | Effect::OfferFromOutside { .. }
             | Effect::SeparateIntoPiles { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
@@ -4821,6 +4899,7 @@ impl ReflexiveGateParent {
             | Effect::SetSchemeInMotion { .. }
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
+            | Effect::ExchangeZones { .. }
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions

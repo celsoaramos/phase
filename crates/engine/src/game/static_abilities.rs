@@ -1053,6 +1053,20 @@ pub(crate) fn static_ability_match_applies(
         return false;
     }
 
+    // CR 116.2d: the player it would bind — the one asked about, or the controller of
+    // the creature asked about — may be ignoring the effect this turn.
+    if def.ignore_permission.is_some() {
+        let bound = context.player_id.or_else(|| {
+            let subject = state.objects.get(&context.target_id?)?;
+            Some(subject.controller)
+        });
+        if bound.is_some_and(|player| {
+            super::ignore_static_effect::player_ignores_static_effect(state, player, obj.id, def)
+        }) {
+            return false;
+        }
+    }
+
     // CR 508.1c: Scoped attack prohibitions (Eriette, Propaganda-family flat
     // restrictions) only apply when the declared target matches `attack_defended`.
     // When no target is in context (eligibility queries), skip scoped statics so
@@ -1208,6 +1222,21 @@ pub(crate) fn combat_declaration_chooser(
                 .map(|tce| (tce.timestamp, player.id))
                 .max()
         })
+        // CR 611.3a: a permanent's "The attacking player chooses how each creature
+        // blocks each combat" (Invasion Plans) names whoever is attacking.
+        .chain(
+            super::functioning_abilities::battlefield_active_statics(state)
+                .filter(|(_, def)| {
+                    def.mode == mode
+                        && matches!(
+                            &def.affected,
+                            Some(TargetFilter::Typed(affected))
+                                if affected.controller
+                                    == Some(crate::types::ability::ControllerRef::ActivePlayer)
+                        )
+                })
+                .map(|(source, _)| (source.timestamp, state.active_player)),
+        )
         .max()
         .map(|(_, chooser)| chooser)
 }
@@ -3131,6 +3160,11 @@ fn check_static_other_by_name_exempting(
                 StaticMode::Other(s) if s == name => {}
                 _ => continue,
             }
+            // CR 305.1: one about lands with some quality binds no player as such; see
+            // `land_cant_be_played`.
+            if context.target_id.is_none() && names_lands(def) {
+                continue;
+            }
             if exempt_source == Some(source_obj.id)
                 && def.protection_does_not_remove
                     == Some(crate::types::ability::ProtectionDoesNotRemove::Source)
@@ -3148,6 +3182,17 @@ fn check_static_other_by_name_exempting(
                     })
                 })
             {
+                continue;
+            }
+            // CR 116.2d: that player may be ignoring the effect this turn.
+            if context.player_id.is_some_and(|player| {
+                super::ignore_static_effect::player_ignores_static_effect(
+                    state,
+                    player,
+                    source_obj.id,
+                    def,
+                )
+            }) {
                 continue;
             }
             if let Some(ref affected) = def.affected {
@@ -3445,6 +3490,50 @@ pub fn player_has_static_other(state: &GameState, player_id: PlayerId, name: &st
             ..Default::default()
         },
     )
+}
+
+/// Whether a static ability is about lands of some description rather than players.
+fn names_lands(definition: &StaticDefinition) -> bool {
+    matches!(
+        &definition.affected,
+        Some(TargetFilter::Typed(typed))
+            if typed.type_filters.contains(&crate::types::ability::TypeFilter::Land)
+    )
+}
+
+/// CR 101.2 + CR 305.1: whether a "players can't play lands with <quality>" ability (City in
+/// a Bottle) names this very land. One that binds a player whatever the land is
+/// [`player_has_static_other`]'s to answer.
+pub(crate) fn land_cant_be_played(
+    state: &GameState,
+    player: PlayerId,
+    land: &crate::game::game_object::GameObject,
+) -> bool {
+    if !static_kind_present(state, StaticModeKind::Other) {
+        return false;
+    }
+    let context = StaticCheckContext {
+        target_id: Some(land.id),
+        ..Default::default()
+    };
+    game_functioning_statics(state).any(|(source, definition)| {
+        let Some(affected) = &definition.affected else {
+            return false;
+        };
+        matches!(&definition.mode, StaticMode::Other(name) if name == "CantPlayLand")
+            && names_lands(definition)
+            && static_filter_matches(state, &context, affected, source.id)
+            && !super::ignore_static_effect::player_ignores_static_effect(
+                state, player, source.id, definition,
+            )
+            && static_condition_matches_context(
+                state,
+                source.id,
+                source.controller,
+                definition,
+                &context,
+            )
+    })
 }
 
 /// Check if a static ability's affected filter matches the check context.

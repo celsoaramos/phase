@@ -6653,6 +6653,16 @@ fn parse_type_phrase_folding_unbound<'a>(
         pos += chosen_offset + (remaining_chosen.len() - rest.len());
     }
 
+    // CR 201.2: "with a name originally printed in the Homelands expansion".
+    let remaining_printed = lower[pos..].trim_start();
+    let printed_offset = lower[pos..].len() - remaining_printed.len();
+    if let Ok((rest, named)) =
+        super::oracle_expansion_names::parse_name_from_expansion(remaining_printed)
+    {
+        properties.push(named);
+        pos += printed_offset + (remaining_printed.len() - rest.len());
+    }
+
     // CR 608.2d: "of their choice" / "of his or her choice" — informational qualifier
     // on opponent-choice effects. The actual choice is handled by the WaitingFor state machine.
     let remaining_choice = lower[pos..].trim_start();
@@ -8411,6 +8421,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost

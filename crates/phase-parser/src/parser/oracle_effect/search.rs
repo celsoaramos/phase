@@ -1021,6 +1021,18 @@ pub(crate) fn parse_search_filter(text: &str, ctx: &mut ParseContext) -> TargetF
         .parse(type_text)
         .map_or(type_text, |(rest, _)| rest);
 
+    // CR 701.23a: "a basic, Sphere, or Locus land card" (Monument to Perfection).
+    if let Ok((_, lands)) = all_consuming(terminated(
+        crate::parser::oracle_nom::condition::parse_land_kind_list,
+        alt((tag(" land cards"), tag(" land card"))),
+    ))
+    .parse(type_text)
+    {
+        return TargetFilter::Or {
+            filters: lands.into_iter().map(TargetFilter::Typed).collect(),
+        };
+    }
+
     if let Some(filter) = parse_search_filter_color_disjunction(type_text, ctx) {
         return filter;
     }

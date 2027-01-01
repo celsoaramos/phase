@@ -779,6 +779,7 @@ fn complete_end_combat_teardown(state: &mut GameState) {
     state.current_combat_attacker_restriction = None;
     state.current_combat_attacker_restriction_source = None;
     super::layers::prune_end_of_combat_effects(state);
+    super::layers::prune_end_of_combat_casting_permissions(state);
     super::layers::prune_controller_end_combat_step_effects(state, state.active_player);
     expire_live_replacement_definitions(state, |r| {
         matches!(r.expiry, Some(RestrictionExpiry::EndOfCombat))
@@ -2645,6 +2646,8 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
         player.life_lost_this_turn = 0;
         player.energy_paid_or_lost_this_turn = 0;
         player.descended_this_turn = false;
+        player.counters_lost_this_turn.clear();
+        player.ventures_this_turn = 0;
         // CR 603.4: Snapshot draws before reset for "if you drew a card last
         // turn" conditions, mirroring the life-lost snapshot above.
         player.cards_drawn_last_turn = player.cards_drawn_this_turn;
@@ -3156,6 +3159,7 @@ fn untap_permanents(
     for id in to_untap {
         untap_through_replacement(state, id, events);
     }
+    return_as_you_untap(state, &turn_players, events);
 
     // CR 502.3 + CR 805.4: Prune "until controller's next untap step" effects
     // AFTER the untap step has been processed, for every living turn player so
@@ -3169,6 +3173,51 @@ fn untap_permanents(
     }
     // CR 502.3 + CR 502.4: "becomes untapped" triggers also wait for priority.
     hold_turn_based_action_triggers(state, events, untap_start);
+}
+
+/// CR 502.3: "during your next untap step, as you untap your permanents, return this land to
+/// its owner's hand" (Undiscovered Paradise) — done with the untapping, without the stack.
+fn return_as_you_untap(
+    state: &mut GameState,
+    turn_players: &[PlayerId],
+    events: &mut Vec<GameEvent>,
+) {
+    let due = |state: &GameState, effect: &crate::types::game_state::TransientContinuousEffect| {
+        effect.modifications.iter().any(|modification| {
+            matches!(
+                modification,
+                crate::types::ability::ContinuousModification::AddStaticMode {
+                    mode: StaticMode::Other(name),
+                } if name == crate::types::statics::RETURNS_AS_YOU_UNTAP
+            )
+        }) && (turn_players.contains(&effect.controller)
+            || (turn_players.is_empty() && effect.controller == state.active_player))
+    };
+    let mut returning = Vec::new();
+    for effect in &state.transient_continuous_effects {
+        if let TargetFilter::SpecificObject { id } = &effect.affected {
+            if due(state, effect) && state.battlefield.contains(id) && !returning.contains(id) {
+                returning.push(*id);
+            }
+        }
+    }
+    if returning.is_empty() {
+        return;
+    }
+    let kept: Vec<_> = state
+        .transient_continuous_effects
+        .iter()
+        .map(|effect| !due(state, effect))
+        .collect();
+    let mut kept = kept.into_iter();
+    state
+        .transient_continuous_effects
+        .retain(|_| kept.next().unwrap_or(true));
+    let requests = returning
+        .into_iter()
+        .map(|id| super::zone_pipeline::ZoneMoveRequest::effect(id, crate::types::zones::Zone::Hand, id))
+        .collect();
+    let _ = super::zone_pipeline::move_objects_simultaneously(state, requests, events);
 }
 
 /// CR 805.4 + CR 805.4a: A teammate's next turn is the team's next shared turn.
@@ -4944,6 +4993,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::CantActivateDuring { .. }
         | StaticMode::PerTurnCastLimit { .. }
         | StaticMode::PerTurnDrawLimit { .. }
+        | StaticMode::PerTurnVentureLimit { .. }
         | StaticMode::SuppressTriggers { .. }
         | StaticMode::CantBeBlocked
         | StaticMode::CantBeBlockedExceptBy { .. }

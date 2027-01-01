@@ -2227,6 +2227,28 @@ fn evaluate_condition_for_granter(
         ParsedCondition::SourceAttackedThisTurn => {
             state.creatures_attacked_this_turn.contains(&source_id)
         }
+        ParsedCondition::PermanentLostCounterThisTurn {
+            counter_type,
+            loss,
+            who,
+        } => state
+            .players
+            .iter()
+            .filter(|candidate| match who {
+                crate::types::ability::PlayerRelation::Controller => candidate.id == player,
+                crate::types::ability::PlayerRelation::Opponent => {
+                    super::players::is_opponent(state, player, candidate.id)
+                }
+                crate::types::ability::PlayerRelation::All => true,
+                crate::types::ability::PlayerRelation::AttackedByTriggeringPlayer
+                | crate::types::ability::PlayerRelation::Defending => false,
+            })
+            .any(|candidate| {
+                candidate
+                    .counters_lost_this_turn
+                    .iter()
+                    .any(|(kind, how)| kind == counter_type && how == loss)
+            }),
         ParsedCondition::SourceIsCreature => state
             .objects
             .get(&source_id)

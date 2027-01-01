@@ -899,6 +899,8 @@ fn keys_from_effect_kind(kind: EffectKind, push: &mut impl FnMut(TriggerEventKey
         | EffectKind::Vote
         | EffectKind::SeparateIntoPiles
         | EffectKind::ExileTopCardContest
+        | EffectKind::BidLife
+        | EffectKind::SplitBlockers | EffectKind::OfferFromOutside
         | EffectKind::SwitchPT
         | EffectKind::CopySpell
         | EffectKind::EpicCopy
@@ -989,6 +991,7 @@ fn keys_from_effect_kind(kind: EffectKind, push: &mut impl FnMut(TriggerEventKey
         // EffectResolved-dispatching matcher. No-op here.
         | EffectKind::RedistributeLifeTotals
         | EffectKind::ReverseTurnOrder
+        | EffectKind::ExchangeZones
         | EffectKind::OpenAttractions
         | EffectKind::RollToVisitAttractions
         | EffectKind::ProcessRadCounters

@@ -586,6 +586,8 @@ const STATIC_CONTAINS_PATTERNS: &[&str] = &[
     "can't cast spells with",
     "can't cast spells of the chosen",
     "can't draw more than",
+    "can't venture into the dungeon more than",
+    "chooses how each creature blocks each combat",
     "can't draw cards",
     // CR 502.3: Smoke / Damping Field / Winter Orb class — "Players can't untap
     // more than one <type> during their untap steps." Routes to the static
@@ -1361,7 +1363,9 @@ fn is_replacement_compound_pattern(lower: &str) -> bool {
     }
     // CR 614.1c + CR 701.12h: "As ~ enters, you may exchange his text box and
     // another creature's" (Deadpool, Trading Card).
-    if super::oracle_replacement::is_as_enters_exchange_text_box(lower) {
+    if super::oracle_replacement::is_as_enters_exchange_text_box(lower)
+        || super::oracle_replacement::is_as_enters_choose_host(lower)
+    {
         return true;
     }
     // CR 614.1c + CR 613.4b: "As ~ enters, sacrifice any number of … . ~'s power

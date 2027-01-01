@@ -16261,6 +16261,8 @@ fn apply_non_priority_pass_action(
             }
             CostResume::Resolution
             | CostResume::UnlessPayment { .. }
+            | CostResume::AttackDeclaration { .. }
+            | CostResume::IgnoreStaticEffect { .. }
             | CostResume::TeamTapPayment { .. }
             | CostResume::TurnFaceUp { .. } => {
                 return Err(EngineError::InvalidAction(
@@ -16656,6 +16658,28 @@ fn apply_non_priority_pass_action(
                     ));
                 }
             },
+            CostResume::IgnoreStaticEffect { source, objects } => {
+                super::ignore_static_effect::answer_object_payment(
+                    state,
+                    *player,
+                    *source,
+                    *objects,
+                    choices,
+                    &chosen,
+                    &mut events,
+                )?
+            }
+            CostResume::AttackDeclaration { attack } => {
+                engine_combat::handle_attack_payment_selection(
+                    state,
+                    *player,
+                    choices,
+                    *count,
+                    &chosen,
+                    attack.as_ref().clone(),
+                    &mut events,
+                )?
+            }
             // CR 805.6: one hero's contribution to a collective tap-creatures
             // payment. The cost authority accumulates it and either prompts
             // the next hero or settles the session.
@@ -16714,6 +16738,24 @@ fn apply_non_priority_pass_action(
             },
             GameAction::CancelCast,
         ) => engine_casting::cancel_pending_cast(state, *player, pending_cast, &mut events)?,
+        // CR 508.1h: nothing is paid until every choice is made, so the player may
+        // still make a different declaration, unless a mana tax was already paid.
+        (
+            WaitingFor::PayCost {
+                resume: CostResume::AttackDeclaration { attack },
+                ..
+            },
+            GameAction::CancelCast,
+        ) if !attack.mana_paid => super::combat::build_declare_attackers_waiting_for(state),
+        // CR 116.2d: nothing has been paid, so the player may still think better of it.
+        (
+            WaitingFor::PayCost {
+                player,
+                resume: CostResume::IgnoreStaticEffect { .. },
+                ..
+            },
+            GameAction::CancelCast,
+        ) => WaitingFor::Priority { player: *player },
         // CR 116.2b + CR 702.37e: A turn-face-up special action is only backed out
         // before any cost component is paid. `supported_for_turn_face_up` admits
         // single-leaf costs only (Composite is rejected at the scope gate in
@@ -21219,9 +21261,10 @@ fn apply_choose_objects_selection(
             // CR 608.2c: Always allocate a fresh tracked set — a player-chosen
             // "those creatures" set is a new resolution scope. An empty
             // selection yields an empty fresh set (size 0).
-            Some(crate::types::ability::ObjectSelectionEligibility::RemovableCounter {
-                ..
-            })
+            Some(
+                crate::types::ability::ObjectSelectionEligibility::RemovableCounter { .. }
+                | crate::types::ability::ObjectSelectionEligibility::CouldHostSource,
+            )
             | None => {
                 effects::publish_fresh_tracked_set(state, ids);
             }

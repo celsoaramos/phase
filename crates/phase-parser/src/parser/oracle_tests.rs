@@ -10500,7 +10500,7 @@ fn anthem_global_with_no_abilities_qualifier_carries_has_no_abilities() {
 }
 
 #[test]
-fn lost_in_thought_ignore_effect_rider_fails_closed() {
+fn lost_in_thought_ignore_effect_rider_is_carried_by_every_static() {
     let r = parse(
         "Enchant creature\n\
          Enchanted creature can't attack or block, and its activated abilities can't be activated. \
@@ -10511,21 +10511,19 @@ fn lost_in_thought_ignore_effect_rider_fails_closed() {
         &["Aura"],
     );
 
-    assert!(
-        r.statics.is_empty(),
-        "unimplemented CR 116.2d ignore-effect rider must not export unconditional statics: {:?}",
-        r.statics
-    );
-    assert!(
-        r.abilities.iter().any(|a| {
-            matches!(
-                &*a.effect,
-                Effect::Unimplemented { name, .. } if name == "static_structure"
-            )
-        }),
-        "expected static_structure Unimplemented for ignore-effect rider, got {:?}",
-        r.abilities
-    );
+    // CR 116.2d: both halves of the sentence are ignored by the one payment.
+    assert_eq!(r.statics.len(), 2, "{:?}", r.statics);
+    for def in &r.statics {
+        let permission = def.ignore_permission.as_ref().expect("the rider");
+        assert_eq!(
+            permission.objects,
+            Some(crate::types::ability::StaticIgnoreObjects::ExileFromGraveyard { count: 3 })
+        );
+    }
+    assert!(!r
+        .abilities
+        .iter()
+        .any(|ability| matches!(&*ability.effect, Effect::Unimplemented { .. })));
 }
 
 #[test]
@@ -41223,29 +41221,43 @@ fn divergent_transformations_repeats_reveal_until_and_scoped_shuffle_per_target(
 /// CR 701.24c + CR 608.2c: a subject-elided "then shuffles the rest into their
 /// library" names a rest pile only its antecedent defines. After a hand choice
 /// (Worldpurge: the unchosen hand cards) that pile is NOT in the library, so a
-/// bare `Shuffle` would silently drop the move. It keeps the explicit
-/// `shuffle` gap until the rest-pile move is represented. (After an exile-until,
-/// Wand of Wonder's exiled misses are moved back: mf_cobertura_20261231_dan6.)
+/// bare `Shuffle` would silently drop the move: the unkept cards go there first.
 #[test]
-fn third_person_rest_shuffle_without_library_rest_pile_stays_an_explicit_gap() {
+fn third_person_rest_shuffle_puts_away_all_but_the_kept_cards() {
     let name = "Worldpurge";
     let oracle = "Return all permanents to their owners' hands. Each player chooses up to seven cards in their hand, then shuffles the rest into their library. Each player loses all unspent mana.";
     let parsed = parse(oracle, name, &[], &["Sorcery"], &[]);
     let defs = reveal_chain_defs(&parsed.abilities[0]);
     assert!(
-        defs.iter().any(|d| matches!(
-            &*d.effect,
-            Effect::Unimplemented { name, description: Some(text) }
-                if name == "shuffle" && text.contains("shuffles the rest")
-        )),
-        "{name} must keep the explicit `shuffle` gap, got {defs:?}"
-    );
-    assert!(
         !defs
             .iter()
-            .any(|d| matches!(&*d.effect, Effect::Shuffle { .. })),
-        "{name} must not claim a bare library Shuffle, got {defs:?}"
+            .any(|d| matches!(&*d.effect, Effect::Unimplemented { .. })),
+        "{name} has no gap, got {defs:?}"
     );
+    let put_away = defs
+        .iter()
+        .find(|d| {
+            matches!(
+                &*d.effect,
+                Effect::ChangeZone {
+                    origin: Some(Zone::Hand),
+                    destination: Zone::Library,
+                    ..
+                }
+            )
+        })
+        .expect("the rest goes from the hand to the library");
+    assert_eq!(put_away.player_scope, Some(PlayerFilter::All));
+    assert_eq!(
+        put_away.target_choice_timing,
+        crate::types::ability::TargetChoiceTiming::Resolution
+    );
+    assert!(matches!(
+        put_away.sub_ability.as_deref().map(|next| &*next.effect),
+        Some(Effect::Shuffle {
+            target: TargetFilter::ScopedPlayer
+        })
+    ));
 }
 
 /// Printed Oracle text of M'Odo, the Gnarled Oracle (MTGJSON AtomicCards / Scryfall).

@@ -475,6 +475,9 @@ pub enum ObjectSelectionEligibility {
     /// the pick joins that same chosen population instead of replacing it, so a
     /// later "all other ..." reads every player's choice (Fortunate Few).
     NotChosenThisWay,
+    /// CR 301.5c + CR 701.3a: only an object the ability's source "could be attached
+    /// to" (Grifter's Blade).
+    CouldHostSource,
 }
 
 #[cfg(test)]
@@ -5358,6 +5361,10 @@ pub enum Duration {
     UntilEndOfNextTurnOf {
         player: PlayerScope,
     },
+    /// CR 511.2 + CR 611.2a: "until end of combat on your next turn" (Brazen
+    /// Cannonade). Armed as that turn begins, when it becomes
+    /// [`Self::UntilEndOfCombat`].
+    UntilEndOfCombatOnNextTurn,
     /// CR 611.2a + CR 500.7: "that turn" on a granted extra turn
     /// (All in Good Time: "Schemes can't be set in motion that turn"). The
     /// window lasts as stated — the granted turn — and names it by
@@ -5514,6 +5521,7 @@ impl Duration {
             | Self::UntilEndOfNextTurnOf { .. }
             | Self::UntilEndOfGrantedTurn { .. }
             | Self::UntilEndOfAddedPhase { .. }
+            | Self::UntilEndOfCombatOnNextTurn
             | Self::UntilNextStepOf { .. }
             | Self::ForAsLongAs { .. }
             | Self::UntilSourceExilesAnotherCard
@@ -5542,6 +5550,7 @@ impl Duration {
             | Self::UntilEndOfCombat
             | Self::UntilEndOfGrantedTurn { .. }
             | Self::UntilEndOfAddedPhase { .. }
+            | Self::UntilEndOfCombatOnNextTurn
             | Self::UntilHostLeavesPlay
             | Self::WhileHostOnBattlefield
             | Self::WhileControllingHost
@@ -5577,6 +5586,7 @@ impl Duration {
             | Self::UntilOpponentBecomesMonarch
             | Self::UntilEndOfGrantedTurn { .. }
             | Self::UntilEndOfAddedPhase { .. }
+            | Self::UntilEndOfCombatOnNextTurn
             | Self::UntilEvent { .. }
             | Self::UntilObjectLeavesPlay { .. }
             | Self::Permanent => None,
@@ -5611,6 +5621,7 @@ impl Duration {
             | Self::UntilEndOfNextTurnOf { .. }
             | Self::UntilEndOfGrantedTurn { .. }
             | Self::UntilEndOfAddedPhase { .. }
+            | Self::UntilEndOfCombatOnNextTurn
             | Self::UntilNextStepOf { .. }
             | Self::ForAsLongAs { .. }
             | Self::UntilSourceExilesAnotherCard
@@ -5643,6 +5654,7 @@ impl Duration {
             | Self::UntilEndOfNextTurnOf { .. }
             | Self::UntilEndOfGrantedTurn { .. }
             | Self::UntilEndOfAddedPhase { .. }
+            | Self::UntilEndOfCombatOnNextTurn
             | Self::UntilNextStepOf { .. }
             | Self::UntilSourceExilesAnotherCard
             | Self::UntilOpponentBecomesMonarch
@@ -6094,6 +6106,11 @@ pub struct CastCostModifier {
         skip_serializing_if = "is_player_relation_all"
     )]
     caster: PlayerRelation,
+    /// CR 601.2c + CR 601.2f: the rider prices only a spell none of whose chosen
+    /// targets matches — "If that spell doesn't target a creature you control, it
+    /// costs {8} more to cast this way" (Mavinda, Students' Advocate).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unless_targets: Option<Box<TargetFilter>>,
 }
 
 impl CastCostModifier {
@@ -6105,6 +6122,7 @@ impl CastCostModifier {
                 mode,
                 amount,
                 caster: PlayerRelation::All,
+                unless_targets: None,
             }),
             CostModifyMode::Minimum => Err(CastCostModifierError::MinimumUnsupported),
         }
@@ -6116,6 +6134,7 @@ impl CastCostModifier {
             mode: CostModifyMode::Raise,
             amount,
             caster: PlayerRelation::All,
+            unless_targets: None,
         }
     }
 
@@ -6125,6 +6144,7 @@ impl CastCostModifier {
             mode: CostModifyMode::Reduce,
             amount,
             caster: PlayerRelation::All,
+            unless_targets: None,
         }
     }
 
@@ -6147,6 +6167,17 @@ impl CastCostModifier {
     /// Which casters the rider prices, relative to the granting controller.
     pub fn caster(&self) -> PlayerRelation {
         self.caster
+    }
+
+    /// CR 601.2f: exempt a spell that targets an object matching `filter`.
+    pub fn with_unless_targets(mut self, filter: TargetFilter) -> Self {
+        self.unless_targets = Some(Box::new(filter));
+        self
+    }
+
+    /// The target that exempts a spell from the rider, if it names one.
+    pub fn unless_targets(&self) -> Option<&TargetFilter> {
+        self.unless_targets.as_deref()
     }
 
     /// The same rider once its caster scope has been settled for a grantee.
@@ -6173,6 +6204,8 @@ enum CastCostModifierRepr {
         amount: ManaCost,
         #[serde(default = "player_relation_all")]
         caster: PlayerRelation,
+        #[serde(default)]
+        unless_targets: Option<Box<TargetFilter>>,
     },
     LegacyRaise(ManaCost),
 }
@@ -6182,21 +6215,26 @@ impl<'de> Deserialize<'de> for CastCostModifier {
     where
         D: Deserializer<'de>,
     {
-        let (mode, amount, caster) = match CastCostModifierRepr::deserialize(deserializer)? {
-            CastCostModifierRepr::Modern {
-                mode,
-                amount,
-                caster,
-            } => (mode, amount, caster),
-            CastCostModifierRepr::LegacyRaise(amount) => {
-                (CostModifyMode::Raise, amount, PlayerRelation::All)
-            }
-        };
+        let (mode, amount, caster, unless_targets) =
+            match CastCostModifierRepr::deserialize(deserializer)? {
+                CastCostModifierRepr::Modern {
+                    mode,
+                    amount,
+                    caster,
+                    unless_targets,
+                } => (mode, amount, caster, unless_targets),
+                CastCostModifierRepr::LegacyRaise(amount) => {
+                    (CostModifyMode::Raise, amount, PlayerRelation::All, None)
+                }
+            };
         // CR 601.2f: the same refusal `new` applies, so a deserialized grant can
         // never carry a mode the runtime has no step for.
-        Ok(Self::new(mode, amount)
-            .map_err(de::Error::custom)?
-            .with_caster(caster))
+        Ok(Self {
+            unless_targets,
+            ..Self::new(mode, amount)
+                .map_err(de::Error::custom)?
+                .with_caster(caster)
+        })
     }
 }
 
@@ -9046,6 +9084,18 @@ pub enum ObjectHistoryClaim {
     /// from with ~" (Cyclopean Tomb) — the source's own instructions put such a
     /// counter on it, and none of them has removed one since.
     MarkedBySource { counter_type: CounterType },
+    /// CR 201.2 + CR 702.47c: "with the same name as a card spliced onto that spell"
+    /// (Minamo's Meddling) — that spell is the ability's target.
+    SharesNameWithCardSplicedOntoTarget,
+    /// CR 508.1b: "attacked a battle this turn" (War Historian) — it was declared
+    /// attacking a battle, not a player or a planeswalker.
+    AttackedBattleThisTurn,
+    /// CR 702.185b: "a warped creature card you own in exile" (Close Encounter) — a card
+    /// the delayed trigger of a warp ability exiled.
+    Warped,
+    /// CR 105.2 + CR 608.2k: "that's exactly that many colors plus one" (Evolving Door)
+    /// — exactly `more` colors above those of the object the ability's cost took.
+    MoreColorsThanCostPaidObject { more: u32 },
 }
 
 /// Individual filter properties that can be combined in a Typed filter.
@@ -9539,6 +9589,12 @@ pub enum FilterProp {
     /// (CR 109.2), and a source that left its zone is read from its last known
     /// information (CR 113.7a).
     AbilitySourceMatches {
+        filter: Box<TargetFilter>,
+    },
+    /// CR 301.5 + CR 303.4: a permanent with something attached to it that matches `filter`
+    /// — "enchanted Equipment is attached to a creature, destroy that creature"
+    /// (Artificer's Hex). [`Self::HasAttachment`] asks only for the kind of attachment.
+    AttachmentMatches {
         filter: Box<TargetFilter>,
     },
     /// CR 105.2: the object shares a color with the most common color among
@@ -10116,6 +10172,7 @@ impl FilterProp {
             | FilterProp::SharesQuality { .. }
             | FilterProp::Targets { .. }
             | FilterProp::AbilitySourceMatches { .. }
+            | FilterProp::AttachmentMatches { .. }
             | FilterProp::TargetsOnly { .. }
             | FilterProp::CanEnchant { .. } => false,
             // Player-axis sub-structure: a controller quality
@@ -11583,6 +11640,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -11749,7 +11807,8 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         // CR 115.9b/9c: the stack entry's target-side filters.
         FilterProp::Targets { filter }
         | FilterProp::TargetsOnly { filter }
-        | FilterProp::AbilitySourceMatches { filter } => recurse(filter),
+        | FilterProp::AbilitySourceMatches { filter }
+        | FilterProp::AttachmentMatches { filter } => recurse(filter),
         // CR 608.2c: prop-level combinators.
         FilterProp::Not { prop } => filter_prop_contains(prop, leaf),
         FilterProp::AnyOf { props } => props.iter().any(|p| filter_prop_contains(p, leaf)),
@@ -12100,7 +12159,8 @@ pub fn filter_prop_grammar_any(
                 .is_some_and(|inner| filter_grammar_any(inner, visit)),
             FilterProp::Targets { filter }
             | FilterProp::TargetsOnly { filter }
-            | FilterProp::AbilitySourceMatches { filter } => filter_grammar_any(filter, visit),
+            | FilterProp::AbilitySourceMatches { filter }
+            | FilterProp::AttachmentMatches { filter } => filter_grammar_any(filter, visit),
             // The filter-matched host is part of the filter grammar: its inner
             // filter can itself name a target, event subject or typed quality.
             FilterProp::AttachedTo {
@@ -12825,7 +12885,8 @@ pub fn rewrite_filter_prop<C>(
         }
         FilterProp::Targets { filter }
         | FilterProp::TargetsOnly { filter }
-        | FilterProp::AbilitySourceMatches { filter } => rewrite_filter_props(
+        | FilterProp::AbilitySourceMatches { filter }
+        | FilterProp::AttachmentMatches { filter } => rewrite_filter_props(
             filter,
             rewrite_node,
             rewrite,
@@ -14262,6 +14323,8 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::Populate { .. }
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
         | Effect::RestartGame { .. }
@@ -14367,6 +14430,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::AbandonScheme
         | Effect::SetSchemeInMotion { .. }
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -15733,7 +15797,8 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         }
         FilterProp::Targets { filter }
         | FilterProp::TargetsOnly { filter }
-        | FilterProp::AbilitySourceMatches { filter } => {
+        | FilterProp::AbilitySourceMatches { filter }
+        | FilterProp::AttachmentMatches { filter } => {
             target_filter_has_unsupported_selected_ref(filter, true)
         }
         FilterProp::DifferentNameFrom { filter } => {
@@ -20413,6 +20478,8 @@ impl Effect {
             | Effect::Populate { .. }
             | Effect::Clash
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
             | Effect::RestartGame { .. }
@@ -20513,6 +20580,7 @@ impl Effect {
             | Effect::AbandonScheme
             | Effect::SetSchemeInMotion { .. }
             | Effect::ReverseTurnOrder
+            | Effect::ExchangeZones { .. }
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -20734,6 +20802,8 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::Populate { .. }
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
         | Effect::RestartGame { .. }
@@ -20834,6 +20904,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::Planeswalk
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -21530,6 +21601,15 @@ impl UnlessPayScaling {
     }
 }
 
+/// How a permanent pays an attack cost ([`StaticCondition::UnlessPermanentsPaid`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PermanentPayment {
+    /// CR 701.21a.
+    Sacrifice,
+    /// "Return … to its owner's hand."
+    ReturnToHand,
+}
+
 /// Ownership scope for a commander-control condition.
 /// CR 903.3 distinguishes "your commander" (owner-scoped) from "a commander"
 /// (controller-only).
@@ -22028,6 +22108,18 @@ pub enum StaticCondition {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         defended: Option<crate::types::triggers::AttackTargetFilter>,
     },
+    /// CR 118.12a + CR 508.1h: "unless you sacrifice two Islands" (Leviathan), "unless
+    /// you return an enchantment you control to its owner's hand" (Floodtide Serpent) —
+    /// the sibling of [`Self::UnlessPay`] whose cost is `count` permanents of the
+    /// attacking creature's controller, chosen and paid as attackers are declared.
+    ///
+    /// `layers::evaluate_condition` answers whether the restriction holds, that is,
+    /// whether that player can't pay.
+    UnlessPermanentsPaid {
+        payment: PermanentPayment,
+        count: u32,
+        filter: TargetFilter,
+    },
     /// Condition text that the parser could not yet decompose into a typed variant.
     /// Evaluated permissively (always true) so the static effect still applies.
     Unrecognized {
@@ -22336,6 +22428,7 @@ impl StaticCondition {
             | StaticCondition::OpponentPoisonAtLeast { .. }
             | StaticCondition::PlayerIsPoisoned { .. }
             | StaticCondition::UnlessPay { .. }
+            | StaticCondition::UnlessPermanentsPaid { .. }
             | StaticCondition::Unrecognized { .. }
             | StaticCondition::DuringYourTurn
             | StaticCondition::DuringOpponentsTurn
@@ -22446,7 +22539,9 @@ impl StaticCondition {
             // CR 118.12a: resolved by `WaitingFor::CombatTaxPayment` at
             // attack/block declaration; `layers::evaluate_condition` returns
             // `false` (restriction active) everywhere else.
-            StaticCondition::UnlessPay { .. } => Some(ConditionContinuation::OptionalCostPayment),
+            StaticCondition::UnlessPay { .. } | StaticCondition::UnlessPermanentsPaid { .. } => {
+                Some(ConditionContinuation::OptionalCostPayment)
+            }
             // CR 702.166a + CR 601.2f: read off `state.pending_cast` for the
             // source object; there is no pending cast outside a cast of it.
             StaticCondition::AdditionalCostPaid => Some(ConditionContinuation::PendingCast),
@@ -22773,6 +22868,7 @@ impl StaticCondition {
             | StaticCondition::OpponentPoisonAtLeast { .. }
             | StaticCondition::PlayerIsPoisoned { .. }
             | StaticCondition::UnlessPay { .. }
+            | StaticCondition::UnlessPermanentsPaid { .. }
             | StaticCondition::Unrecognized { .. }
             | StaticCondition::DuringYourTurn
             | StaticCondition::DuringOpponentsTurn
@@ -22904,6 +23000,7 @@ impl StaticCondition {
             | StaticCondition::OpponentPoisonAtLeast { .. }
             | StaticCondition::PlayerIsPoisoned { .. }
             | StaticCondition::UnlessPay { .. }
+            | StaticCondition::UnlessPermanentsPaid { .. }
             | StaticCondition::Unrecognized { .. }
             | StaticCondition::DuringYourTurn
             | StaticCondition::DuringOpponentsTurn
@@ -22972,6 +23069,15 @@ impl StaticCondition {
     }
 }
 
+/// How a permanent parted with its counters ([`ParsedCondition::PermanentLostCounterThisTurn`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CounterLoss {
+    /// CR 122.1: a counter was removed from it.
+    Removed,
+    /// CR 122.2: it was put into a graveyard with the counter on it.
+    PutIntoGraveyard,
+}
+
 // ---------------------------------------------------------------------------
 // ParsedCondition — typed restriction conditions parsed at build time
 // ---------------------------------------------------------------------------
@@ -23009,6 +23115,13 @@ pub enum ParsedCondition {
     SourceEnteredThisTurn,
     /// CR 702.142a: This creature attacked this turn (Boast activation restriction).
     SourceAttackedThisTurn,
+    /// CR 122.1: this turn, a permanent one of those players controlled parted with a
+    /// counter of this kind, in the way named (Churning Reservoir).
+    PermanentLostCounterThisTurn {
+        counter_type: CounterType,
+        loss: CounterLoss,
+        who: PlayerRelation,
+    },
     SourceIsCreature,
     /// CR 301.5 + CR 602.5b: The source is attached to an object with the
     /// required core type. Used for activation restrictions such as
@@ -23574,6 +23687,10 @@ pub const EXILE_COST_X: u32 = u32::MAX;
 /// or the ability activated, like literal `X`, but is distinct from it for
 /// parser/data clarity (mirrors [`REMOVE_COUNTER_COST_ANY_NUMBER`]).
 pub const EXILE_COST_ANY_NUMBER: u32 = u32::MAX - 1;
+/// Sentinel for "equal to the number of opponents you have" in exile costs (Araumi of the
+/// Dead Tide). CR 601.2f: the engine replaces it with the number as it reads the ability to
+/// be activated, so no payment ever sees it.
+pub const EXILE_COST_OPPONENT_COUNT: u32 = u32::MAX - 2;
 
 /// Serde adapter for `AbilityCost::Exile.count`.
 ///
@@ -23592,13 +23709,15 @@ pub mod exile_cost_count {
     use serde::de::{self, Visitor};
     use serde::{Deserializer, Serializer};
 
-    use super::{EXILE_COST_ANY_NUMBER, EXILE_COST_X};
+    use super::{EXILE_COST_ANY_NUMBER, EXILE_COST_OPPONENT_COUNT, EXILE_COST_X};
 
     pub fn serialize<S: Serializer>(count: &u32, serializer: S) -> Result<S::Ok, S::Error> {
         if *count == EXILE_COST_X {
             serializer.serialize_str("X")
         } else if *count == EXILE_COST_ANY_NUMBER {
             serializer.serialize_str("any-number")
+        } else if *count == EXILE_COST_OPPONENT_COUNT {
+            serializer.serialize_str("opponent-count")
         } else {
             serializer.serialize_u32(*count)
         }
@@ -23633,6 +23752,7 @@ pub mod exile_cost_count {
             match value {
                 "X" => Ok(EXILE_COST_X),
                 "any-number" => Ok(EXILE_COST_ANY_NUMBER),
+                "opponent-count" => Ok(EXILE_COST_OPPONENT_COUNT),
                 _ => Err(de::Error::unknown_variant(value, &["X", "any-number"])),
             }
         }
@@ -26667,6 +26787,13 @@ pub enum RevealUntilDisposition {
     /// CR 701.20b: Reveal without changing zones — cards stay in the library
     /// for a downstream per-color exile (Sanar's Vivid).
     RevealOnly,
+    /// CR 701.20a: [`Self::KeepEach`] with a second stopping condition — "until an
+    /// artifact card or X cards are revealed, whichever comes first" (Thought
+    /// Dissector). X is the one chosen for the ability (CR 107.3a).
+    KeepEachOfFirstX,
+    /// CR 401.4: [`Self::KeepEach`] with a card kept in the library staying on top of it
+    /// (Tunnel Vision).
+    KeepEachOnTop,
 }
 
 impl RevealUntilDisposition {
@@ -29503,6 +29630,40 @@ pub enum Effect {
     ExileTopCardContest {
         winner_effect: Box<AbilityDefinition>,
     },
+    /// CR 400.11b + CR 608.2d: "You may reveal exactly two cards you own with different names
+    /// from outside the game. An opponent chooses one of them. You put that card into your
+    /// hand." (Extrapolate the Impossible). `standing` is where the choices stand while one
+    /// is awaited; a printed ability has none.
+    OfferFromOutside {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        standing: Option<Box<StandingOffer>>,
+    },
+    /// CR 700.3 + CR 509.1b: "Each defending player divides all creatures without flying they
+    /// control into a "left" pile and a "right" pile. Then, for each attacking creature you
+    /// control, choose "left" or "right." That creature can't be blocked this combat except
+    /// by creatures with flying and creatures in a pile with the chosen label." (Raging
+    /// River). `standing` is where the choices stand while one is awaited; a printed ability
+    /// has none.
+    SplitBlockers {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        standing: Option<Box<StandingSplit>>,
+    },
+    /// CR 608.2d + CR 101.4: a bidding for life (Mages' Contest, Illicit Auction, Pain's
+    /// Reward). The ability's controller opens it; in turn order, each bidder may top the
+    /// high bid; it ends when the turn comes back to the high bidder, who loses that much
+    /// life. `winner_effect` is then followed with the high bidder as the acting player,
+    /// or only if that is the ability's controller ("If you win the bidding, …").
+    BidLife {
+        rivals: BidRivals,
+        /// The opening bid, or `None` for "a bid of any number".
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        opening: Option<u32>,
+        prize_for: BidPrize,
+        winner_effect: Box<AbilityDefinition>,
+        /// While the bidding goes on: where it stands.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        standing: Option<StandingBid>,
+    },
     /// CR 701.4a: Behold a [quality] — "Reveal a [quality] card from your hand or
     /// choose a [quality] permanent you control on the battlefield." The quality is
     /// a subtype/type `filter` shared by both legs (Sarkhan, Dragon Ascendant beholds
@@ -31603,6 +31764,14 @@ pub enum Effect {
     /// physical seating is unchanged. Payload-less resolving keyword action
     /// (mirrors `Effect::ChaosEnsues`). RUNTIME: reverse_turn_order::resolve.
     ReverseTurnOrder,
+    /// CR 701.12f: "Exchange your graveyard and library" (Morality Shift), "Exchange
+    /// your hand and graveyard" (Harness Infinity): the controller's cards of each
+    /// zone move to the other at once, also when one of them is empty.
+    /// RUNTIME: exchange_zones::resolve.
+    ExchangeZones {
+        first: Zone,
+        second: Zone,
+    },
     /// CR 119.7 + CR 119.8: The controller redistributes any number of players' life
     /// totals — a controller-chosen permutation of the chosen players' life
     /// totals (Reverse the Sands, The Doctor's Tomb). Field-less: "any number of
@@ -35552,6 +35721,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::PairedWith { .. }
         | FilterProp::Targets { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::TargetsOnly { .. }
         // CR 701.3a: the filter-matched host axis resolves its host set from the
         // resolving ability's parent targets, the creation snapshot, or the
@@ -35990,6 +36160,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -36707,6 +36878,54 @@ pub(super) fn default_controller_ref_you() -> ControllerRef {
 /// Portal behavior across the schema upgrade.
 fn default_voter_scope_all() -> VoterScope {
     VoterScope::AllPlayers
+}
+
+/// Who bids against the ability's controller in [`Effect::BidLife`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BidRivals {
+    /// "Each player may bid life."
+    EveryPlayer,
+    /// "You and target spell's controller bid life."
+    TargetController,
+}
+
+/// Which high bidder follows [`Effect::BidLife`]'s last instruction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BidPrize {
+    HighBidder,
+    /// "If you win the bidding, …"
+    YouAlone,
+}
+
+/// Two cards from outside the game being picked and offered ([`Effect::OfferFromOutside`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StandingOffer {
+    /// The names picked so far.
+    pub names: Vec<String>,
+    /// The opponent who chooses between them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opponent: Option<PlayerId>,
+}
+
+/// Creatures being divided into two piles, then attackers being given a side
+/// ([`Effect::SplitBlockers`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StandingSplit {
+    /// Creatures still to be put into a pile, each with the player who puts it there.
+    pub undivided: Vec<(PlayerId, ObjectId)>,
+    pub left: Vec<ObjectId>,
+    pub right: Vec<ObjectId>,
+    /// Attacking creatures still to be given a side.
+    pub unlabelled: Vec<ObjectId>,
+}
+
+/// A bidding under way ([`Effect::BidLife`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StandingBid {
+    /// The high bid and who made it; `None` until the bidding is opened.
+    pub high: Option<(PlayerId, u32)>,
+    /// The player whose answer is awaited.
+    pub asked: PlayerId,
 }
 
 /// CR 700.3: Where the objects for a pile-separation effect originate.
@@ -39093,6 +39312,8 @@ impl Effect {
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
             | Effect::EpicCopy { .. }
@@ -39189,6 +39410,7 @@ impl Effect {
             | Effect::Planeswalk
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
+            | Effect::ExchangeZones { .. }
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -39359,6 +39581,8 @@ impl Effect {
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
             | Effect::EpicCopy { .. }
@@ -39453,6 +39677,7 @@ impl Effect {
             | Effect::Planeswalk
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
+            | Effect::ExchangeZones { .. }
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -40189,6 +40414,7 @@ impl Effect {
             | Effect::ChaosEnsues
             | Effect::RedistributeLifeTotals
             | Effect::ReverseTurnOrder
+            | Effect::ExchangeZones { .. }
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
             | Effect::AssembleContraptions { .. }
@@ -40236,6 +40462,8 @@ impl Effect {
             // is a resolution-time set computation against `object_filter`.
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             // CR 701.20a: RevealFromHand implicitly targets the controller's own hand;
             // it has no discrete `target` field for the generic targeting layer.
             | Effect::RevealFromHand { .. }
@@ -40770,6 +40998,7 @@ impl Effect {
             | Effect::ChaosEnsues
             | Effect::RedistributeLifeTotals
             | Effect::ReverseTurnOrder
+            | Effect::ExchangeZones { .. }
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
             | Effect::AssembleContraptions { .. }
@@ -40806,6 +41035,8 @@ impl Effect {
             | Effect::ChooseObjectsIntoTrackedSet { .. }
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             | Effect::RevealFromHand { .. }
             | Effect::EpicCopy { .. }
             | Effect::CreateDamageReplacement { .. }
@@ -40881,6 +41112,10 @@ impl Effect {
     /// an `_ =>` arm.
     pub fn moves_card_to_or_from_library(&self) -> bool {
         match self {
+            // CR 701.12f: the two printed zones are both endpoints.
+            Effect::ExchangeZones { first, second } => {
+                [*first, *second].contains(&Zone::Library)
+            }
             // ---------- Unconditionally TRUE: a library is always an endpoint ----------
             // CR 121.1: "A player draws a card by putting the top card of their
             // library into their hand."
@@ -40903,6 +41138,8 @@ impl Effect {
             | Effect::ExileTop { .. }
             // CR 701.13a: each contender exiles the top card of their library.
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             // Exiles one explicit object AND the top `count` cards of a library.
             | Effect::ExileFaceDownPile { .. }
             // CR 701.50a: connive "draws a card, then discards".
@@ -41602,6 +41839,8 @@ impl Effect {
             | Effect::SeparateIntoPiles { .. }
             | Effect::Vote { .. }
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             | Effect::RevealFromHand { .. }
             // CR 603.7a + CR 603.3: boundary carriers. Their payload resolves
             // later as a separate ability, so it never writes this resolution's
@@ -41796,6 +42035,7 @@ impl Effect {
             | Effect::RevealTop { .. }
             | Effect::RevealUntil { .. }
             | Effect::ReverseTurnOrder
+            | Effect::ExchangeZones { .. }
             | Effect::RingTemptsYou
             | Effect::Ripple { .. }
             | Effect::RollToVisitAttractions
@@ -42461,6 +42701,8 @@ macro_rules! define_effect_quantity_walk {
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
             | Effect::Myriad
@@ -42532,6 +42774,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::SetSchemeInMotion { .. }
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
+            | Effect::ExchangeZones { .. }
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -42671,7 +42914,8 @@ macro_rules! define_nested_definition_walk {
                 }
             }
             // CR 608.2c: the contest winner's effect, run once for the winner.
-            Effect::ExileTopCardContest { winner_effect } => {
+            Effect::ExileTopCardContest { winner_effect }
+| Effect::BidLife { winner_effect, .. } => {
                 f(
                     NestedDefinitionEdge::ExileTopCardContestWinner,
                     winner_effect,
@@ -42880,6 +43124,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::SetSchemeInMotion { .. }
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
+            | Effect::ExchangeZones { .. } | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -43119,6 +43364,8 @@ impl Effect {
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
             | Effect::EpicCopy { .. }
@@ -43263,6 +43510,7 @@ impl Effect {
             | Effect::ChaosEnsues
             | Effect::RedistributeLifeTotals
             | Effect::ReverseTurnOrder
+            | Effect::ExchangeZones { .. }
             | Effect::Unimplemented { .. }
             | Effect::VentureInto { .. }
             | Effect::VentureIntoDungeon
@@ -43404,6 +43652,8 @@ impl Effect {
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
             | Effect::EpicCopy { .. }
@@ -43548,6 +43798,7 @@ impl Effect {
             | Effect::ChaosEnsues
             | Effect::RedistributeLifeTotals
             | Effect::ReverseTurnOrder
+            | Effect::ExchangeZones { .. }
             | Effect::Unimplemented { .. }
             | Effect::VentureInto { .. }
             | Effect::VentureIntoDungeon
@@ -43630,6 +43881,9 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::Populate { .. } => "Populate",
         Effect::Clash => "Clash",
         Effect::ExileTopCardContest { .. } => "ExileTopCardContest",
+        Effect::BidLife { .. } => "BidLife",
+        Effect::SplitBlockers { .. } => "SplitBlockers",
+        Effect::OfferFromOutside { .. } => "OfferFromOutside",
         Effect::Behold { .. } => "Behold",
         Effect::Vote { .. } => "Vote",
         Effect::SeparateIntoPiles { .. } => "SeparateIntoPiles",
@@ -43740,6 +43994,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::ChaosEnsues => "ChaosEnsues",
         Effect::RedistributeLifeTotals => "RedistributeLifeTotals",
         Effect::ReverseTurnOrder => "ReverseTurnOrder",
+        Effect::ExchangeZones { .. } => "ExchangeZones",
         Effect::OpenAttractions { .. } => "OpenAttractions",
         Effect::RollToVisitAttractions => "RollToVisitAttractions",
         Effect::AssembleContraptions { .. } => "AssembleContraptions",
@@ -43906,6 +44161,9 @@ pub enum EffectKind {
     Clash,
     /// CR 701.13a + CR 202.3: a top-card exile contest won by greatest mana value.
     ExileTopCardContest,
+    BidLife,
+    SplitBlockers,
+    OfferFromOutside,
     /// CR 608.2d + CR 608.2e: an opponent / the defending player guesses a
     /// committed value or proposition during resolution.
     OpponentGuess,
@@ -44013,6 +44271,7 @@ pub enum EffectKind {
     ChaosEnsues,
     RedistributeLifeTotals,
     ReverseTurnOrder,
+    ExchangeZones,
     OpenAttractions,
     RollToVisitAttractions,
     AssembleContraptions,
@@ -44191,6 +44450,9 @@ impl From<&Effect> for EffectKind {
             Effect::Populate { .. } => EffectKind::Populate,
             Effect::Clash => EffectKind::Clash,
             Effect::ExileTopCardContest { .. } => EffectKind::ExileTopCardContest,
+            Effect::BidLife { .. } => EffectKind::BidLife,
+            Effect::SplitBlockers { .. } => EffectKind::SplitBlockers,
+            Effect::OfferFromOutside { .. } => EffectKind::OfferFromOutside,
             Effect::Behold { .. } => EffectKind::Behold,
             Effect::Vote { .. } => EffectKind::Vote,
             Effect::SeparateIntoPiles { .. } => EffectKind::SeparateIntoPiles,
@@ -44305,6 +44567,7 @@ impl From<&Effect> for EffectKind {
             Effect::ChaosEnsues => EffectKind::ChaosEnsues,
             Effect::RedistributeLifeTotals => EffectKind::RedistributeLifeTotals,
             Effect::ReverseTurnOrder => EffectKind::ReverseTurnOrder,
+            Effect::ExchangeZones { .. } => EffectKind::ExchangeZones,
             Effect::OpenAttractions { .. } => EffectKind::OpenAttractions,
             Effect::RollToVisitAttractions => EffectKind::RollToVisitAttractions,
             Effect::AssembleContraptions { .. } => EffectKind::AssembleContraptions,
@@ -49253,6 +49516,10 @@ pub enum TriggerCondition {
     /// CR 122.1: "if you put a counter on a permanent this turn" — true when the controller
     /// added any counter to any permanent this turn.
     CounterAddedThisTurn,
+    /// CR 601.2h + CR 702.119a: the source was sacrificed "while casting a spell with
+    /// emerge" (Foul Emissary) — as the ability's controller cast a spell that has
+    /// emerge, whatever the sacrifice paid for.
+    SacrificedWhileCastingEmergeSpell,
 
     /// CR 603.4: "if an opponent lost life this turn" / "if that player lost life this turn"
     /// — checks whether a specific player reference lost life (this turn or last turn).
@@ -49687,6 +49954,7 @@ impl TriggerCondition {
             | TriggerCondition::SourceIsFaceDown
             | TriggerCondition::SourceInZone { .. }
             | TriggerCondition::CounterAddedThisTurn
+            | TriggerCondition::SacrificedWhileCastingEmergeSpell
             | TriggerCondition::LostLifeLastTurn
             | TriggerCondition::OpponentDealtNoncombatDamageLastTurn
             | TriggerCondition::SourceAndOthersAttackedThisCombat { .. }
@@ -49846,6 +50114,7 @@ impl TriggerCondition {
             | TriggerCondition::SourceIsFaceDown
             | TriggerCondition::SourceInZone { .. }
             | TriggerCondition::CounterAddedThisTurn
+            | TriggerCondition::SacrificedWhileCastingEmergeSpell
             | TriggerCondition::LostLifeLastTurn
             | TriggerCondition::OpponentDealtNoncombatDamageLastTurn
             | TriggerCondition::ControllerLostLifeLastTurn
@@ -50004,6 +50273,11 @@ pub enum ReplacementCondition {
     /// from your hand"; `None` for Nine-Lives Familiar's bare "if you cast
     /// it"). Evaluated against `GameObject.cast_from_zone`.
     CastFromZone { zone: Option<Zone> },
+    /// CR 601.2 + CR 614.12: a gate on how the entering permanent's own spell was
+    /// cast, in the vocabulary its triggered abilities use for the same facts —
+    /// "enters with a +1/+1 counter on it if you revealed a Dragon card or
+    /// controlled a Dragon as you cast this spell" (Scaleguard Sentinels).
+    CastRecord { condition: Box<TriggerCondition> },
     /// CR 614.1d + CR 601: Gates a replacement on how the *entering* object
     /// (the event's `affected_object_id`) arrived — NOT the replacement source.
     /// Both halves reference the entering object, which distinguishes this from
@@ -50098,6 +50372,11 @@ pub enum ReplacementCondition {
     /// Strong, the Brutish Thespian). RUNTIME-evaluated by
     /// `evaluate_replacement_condition` against `ProposedEvent::LifeLoss::cause`.
     LifeLossFrom { cause: LifeLossCause },
+    /// CR 119.3 + CR 614.1a: Replacement applies only to a life loss that would leave the
+    /// player at `at_most` life or less ("If your life total would be reduced to 0 or less,
+    /// instead …" — Enduring Angel). RUNTIME-evaluated by `evaluate_replacement_condition`
+    /// against `ProposedEvent::LifeLoss`, whose life paid as a cost is one too (CR 119.4).
+    LifeWouldFallTo { at_most: i32 },
     /// CR 500.7 + CR 614.10: Replacement applies only when the triggering
     /// event is an *extra* turn (granted by an effect, not a natural turn).
     /// Used by Stranglehold ("If a player would begin an extra turn...").
@@ -50265,6 +50544,7 @@ impl ReplacementCondition {
             | Self::CastVariantPaid { .. }
             | Self::TurnUpCostSourcePaid { .. }
             | Self::CastFromZone { .. }
+            | Self::CastRecord { .. }
             | Self::EnteredFromZone { .. }
             | Self::YouAttackedThisTurn
             | Self::OpponentDamagedThisTurn
@@ -50276,6 +50556,7 @@ impl ReplacementCondition {
             | Self::UnlessCycled
             | Self::EffectCausedPlacement
             | Self::LifeLossFrom { .. }
+            | Self::LifeWouldFallTo { .. }
             | Self::OnlyExtraTurn
             | Self::TokenSubtypeMatches { .. }
             | Self::TokenCoreTypeMatches { .. }
@@ -52192,11 +52473,39 @@ pub struct StaticDefinition {
 
 /// CR 116.2d: the printed cost a player pays, as a special action taken any
 /// time they have priority, to ignore a static ability's effect until end of
-/// turn. Any player the effect applies to may pay it for themselves.
+/// turn. The player who pays it ignores the effect, and nobody else does.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StaticIgnorePermission {
     /// CR 118.1: the mana paid to take the special action.
     pub cost: ManaCost,
+    /// A cost paid with cards or permanents instead of mana.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objects: Option<StaticIgnoreObjects>,
+    /// Who may take the action: any player by default, or "its controller" for an Aura's
+    /// enchanted creature. A static that itself binds only some players ("a player who
+    /// …") offers it to those alone ("that player").
+    #[serde(
+        default = "any_player_may_ignore",
+        skip_serializing_if = "is_any_player_may_ignore"
+    )]
+    pub payer: super::statics::ProhibitionScope,
+}
+
+fn any_player_may_ignore() -> super::statics::ProhibitionScope {
+    super::statics::ProhibitionScope::AllPlayers
+}
+
+fn is_any_player_may_ignore(payer: &super::statics::ProhibitionScope) -> bool {
+    *payer == super::statics::ProhibitionScope::AllPlayers
+}
+
+/// CR 118.12 + CR 116.2d: what a player gives up to ignore an effect until end of turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StaticIgnoreObjects {
+    /// "exile three cards from their graveyard" (Lost in Thought).
+    ExileFromGraveyard { count: u32 },
+    /// "sacrifice a permanent of their choice" (Volrath's Curse, Damping Engine).
+    SacrificePermanents { count: u32 },
 }
 
 /// CR 702.16n / CR 702.16p: Which attachments a protection-granting continuous
@@ -53852,6 +54161,7 @@ pub fn expiry_from_duration(duration: Option<&Duration>) -> ReplacementDurationE
         | Some(Duration::UntilEndOfNextTurnOf { .. })
         | Some(Duration::UntilEndOfGrantedTurn { .. })
         | Some(Duration::UntilEndOfAddedPhase { .. })
+        | Some(Duration::UntilEndOfCombatOnNextTurn)
         | Some(Duration::UntilNextStepOf { .. }) => ReplacementDurationExpiry::Unsupported,
         // CR 611.2b: the CONTROL reading, and only it. The gate this class
         // promises is `ReplacementCondition::ControllerControlsSource`, which

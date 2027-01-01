@@ -10291,6 +10291,21 @@ fn evaluate_replacement_condition(
         // CR 603.4: "if you cast it from [zone]" — applies only when the source
         // permanent was cast from the gated zone (Hand for Myojin, Exile
         // for foretell-style, etc.).
+        // CR 601.2 + CR 614.12: the facts were stamped on the spell as it was cast.
+        ReplacementCondition::CastRecord { condition } => {
+            let source_context = state
+                .objects
+                .get(&source_id)
+                .map(|source| super::triggers::trigger_source_context_for_latch(state, source));
+            super::triggers::check_trigger_condition_with_source(
+                state,
+                condition,
+                controller,
+                source_context.as_ref(),
+                None,
+                None,
+            )
+        }
         ReplacementCondition::CastFromZone { zone } => state
             .objects
             .get(&source_id)
@@ -10487,6 +10502,15 @@ fn evaluate_replacement_condition(
             event,
             ProposedEvent::LifeLoss { cause: Some(event_cause), .. } if event_cause == cause
         ),
+        ReplacementCondition::LifeWouldFallTo { at_most } => match event {
+            ProposedEvent::LifeLoss {
+                player_id, amount, ..
+            } => {
+                let life = i64::from(super::players::team_life_total(state, *player_id));
+                *amount > 0 && life - i64::from(*amount) <= i64::from(*at_most)
+            }
+            _ => false,
+        },
         ReplacementCondition::EffectCausedPlacement => {
             let cause = match event {
                 ProposedEvent::AddCounter { placement, .. } => match placement {

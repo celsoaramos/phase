@@ -954,7 +954,10 @@ pub fn resolve(
         vec![referent]
     } else if matches!(
         sacrifice_controller_scope(filter),
-        Some(ControllerRef::ParentTargetController)
+        // CR 608.2d + CR 701.21a: "that player sacrifices a creature … of their
+        // choice" is that player's own pick among what they control, whatever object
+        // an earlier instruction already chose (Speedbrood Stalker).
+        Some(ControllerRef::ParentTargetController | ControllerRef::DeclaredPlayer { .. })
     ) {
         Vec::new()
     } else if matches!(filter, TargetFilter::SelfRef) {

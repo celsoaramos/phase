@@ -1686,6 +1686,28 @@ pub(crate) fn parse_static_line_inner(
         return Some(def);
     }
 
+    // CR 101.1 + CR 509.1a: "The attacking player chooses how each creature blocks each
+    // combat." (Invasion Plans).
+    if all_consuming((
+        tag::<_, _, OracleError<'_>>(
+            "the attacking player chooses how each creature blocks each combat",
+        ),
+        opt(tag(".")),
+    ))
+    .parse(tp.lower)
+    .is_ok()
+    {
+        return Some(
+            StaticDefinition::new(StaticMode::ChoosesCombatDeclaration {
+                declaration: crate::types::statics::CombatDeclaration::Blockers,
+            })
+            .affected(TargetFilter::Typed(
+                TypedFilter::default().controller(ControllerRef::ActivePlayer),
+            ))
+            .description(text.to_string()),
+        );
+    }
+
     // CR 606.4 + CR 606.5: "<subject>' loyalty abilities you activate cost an
     // additional [+N] to activate" (Carth the Lion).
     if let Some(def) = parse_loyalty_cost_modifier_static(&tp, &text) {
@@ -4188,6 +4210,9 @@ pub(crate) fn parse_static_line_inner(
     // --- CR 101.2: Per-turn draw limit ("can't draw more than N card(s) each turn") ---
     // e.g., Spirit of the Labyrinth: "Each player can't draw more than one card each turn."
     // e.g., Narset, Parter of Veils: "Each opponent can't draw more than one card each turn."
+    if let Some(def) = parse_per_turn_venture_limit(tp.lower, &text) {
+        return Some(def);
+    }
     if let Some(def) = parse_per_turn_draw_limit(tp.lower, &text) {
         return Some(def);
     }

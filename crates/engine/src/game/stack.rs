@@ -10731,12 +10731,14 @@ mod tests {
                 amount: 1,
                 new_total: crate::types::events::LifeTotalReading::default(),
                 damage_source: Default::default(),
+                effect_source: Default::default(),
             },
             GameEvent::LifeChanged {
                 player_id: PlayerId(1),
                 amount: 1,
                 new_total: crate::types::events::LifeTotalReading::default(),
                 damage_source: Default::default(),
+                effect_source: Default::default(),
             },
         ]
         .into_iter()
@@ -12154,6 +12156,7 @@ mod tests {
                 amount,
                 new_total: crate::types::events::LifeTotalReading::default(),
                 damage_source: Default::default(),
+                effect_source: Default::default(),
             }
         }
 
@@ -12743,6 +12746,7 @@ mod tests {
                     },
                 )),
                 damage_source: Default::default(),
+                effect_source: Default::default(),
             }
         }
 

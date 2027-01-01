@@ -2069,6 +2069,7 @@ fn legacy_trigger_condition(x: &TriggerCondition) -> bool {
         | TriggerCondition::HadCounters { .. }
         | TriggerCondition::HasCounters { .. }
         | TriggerCondition::CounterAddedThisTurn
+        | TriggerCondition::SacrificedWhileCastingEmergeSpell
         | TriggerCondition::SourceIsTapped
         | TriggerCondition::SourceMatchesFilter { .. }
         | TriggerCondition::NoSpellsCastLastTurn
@@ -2268,6 +2269,7 @@ fn legacy_static_condition(x: &StaticCondition) -> bool {
         | StaticCondition::SourceMatchesFilter { .. }
         | StaticCondition::TopOfLibraryMatches { .. }
         | StaticCondition::UnlessPay { .. }
+        | StaticCondition::UnlessPermanentsPaid { .. }
         | StaticCondition::SourceAttackingAlone
         | StaticCondition::SourceIsAttacking
         | StaticCondition::SourceIsBlocking
@@ -2346,6 +2348,7 @@ fn legacy_duration(x: &Duration) -> bool {
         | Duration::UntilEndOfNextTurnOf { .. }
         | Duration::UntilEndOfGrantedTurn { .. }
         | Duration::UntilEndOfAddedPhase { .. }
+        | Duration::UntilEndOfCombatOnNextTurn
         | Duration::UntilNextStepOf { .. } => false,
         Duration::UntilObjectLeavesPlay { object, .. } => legacy_target_filter(object),
     }
@@ -2753,7 +2756,8 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         FilterProp::DifferentNameFrom { filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter }
-        | FilterProp::AbilitySourceMatches { filter } => legacy_target_filter(filter),
+        | FilterProp::AbilitySourceMatches { filter }
+        | FilterProp::AttachmentMatches { filter } => legacy_target_filter(filter),
         FilterProp::DistinctFrom { reference }
         | FilterProp::PairedWith { reference } => legacy_target_filter(reference),
         FilterProp::SharesQuality { reference, .. } => {
@@ -3106,7 +3110,8 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         FilterProp::DifferentNameFrom { filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter }
-        | FilterProp::AbilitySourceMatches { filter } => member_bound_target_filter(filter),
+        | FilterProp::AbilitySourceMatches { filter }
+        | FilterProp::AttachmentMatches { filter } => member_bound_target_filter(filter),
         FilterProp::DistinctFrom { reference }
         | FilterProp::PairedWith { reference } => member_bound_target_filter(reference),
         FilterProp::SharesQuality { reference, .. } => {
@@ -3765,6 +3770,7 @@ fn legacy_effect(x: &Effect) -> bool {
         // Payload-less keyword action (reverse turn order, CR 103.1) — no
         // tag-bearing field and reads no per-object state.
         Effect::ReverseTurnOrder => false,
+        Effect::ExchangeZones { .. } | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. } => false,
         Effect::SwapChosenLabels {
             first: _,
             second: _,
@@ -4176,7 +4182,8 @@ fn legacy_effect(x: &Effect) -> bool {
             legacy_controller_ref(starting_with)
                 || per_choice_effect.iter().any(|d| legacy_definition(d))
         }
-        Effect::ExileTopCardContest { winner_effect } => legacy_definition(winner_effect),
+        Effect::ExileTopCardContest { winner_effect }
+| Effect::BidLife { winner_effect, .. } => legacy_definition(winner_effect),
         Effect::SeparateIntoPiles {
             object_filter,
             chosen_pile_effect,
@@ -4763,6 +4770,7 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         | FilterProp::SharesQuality { .. }
         | FilterProp::Targets { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::TargetsOnly { .. }
         | FilterProp::Not { .. }
         | FilterProp::AnyOf { .. }
@@ -5447,6 +5455,7 @@ fn rw_duration(x: &Duration) -> RwProfile {
         // member-bound nor event-live.
         | Duration::UntilEndOfGrantedTurn { .. }
         | Duration::UntilEndOfAddedPhase { .. }
+        | Duration::UntilEndOfCombatOnNextTurn
         | Duration::Permanent => RwProfile::empty(),
         Duration::UntilNextTurnOf { player, .. }
         | Duration::UntilEndOfNextTurnOf { player, .. }
@@ -5728,6 +5737,7 @@ fn rw_effect(
         Effect::ChaosEnsues => (ext_write(StateKind::Other), None),
         // CR 103.1: reverse turn order writes global turn-direction state.
         Effect::ReverseTurnOrder => (ext_write(StateKind::Other), None),
+        Effect::ExchangeZones { .. } => (ext_write(StateKind::HandLibrary), None),
 
         // ---- Hand / library ----
         Effect::Draw { count, target: _ } => {
@@ -7464,6 +7474,8 @@ fn rw_effect(
         | Effect::ReturnAsAura { .. }
         | Effect::EpicCopy { .. }
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::SeparateIntoPiles { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::UnattachAll { .. }
@@ -8331,6 +8343,8 @@ fn rw_trigger_condition(x: &TriggerCondition) -> RwProfile {
         TriggerCondition::HadCounters { .. } => reads_frozen_of(StateKind::ObjectCounters),
         TriggerCondition::HasCounters { .. } => reads_src_of(StateKind::ObjectCounters),
         TriggerCondition::CounterAddedThisTurn => reads_board_of(StateKind::ObjectCounters),
+        // Settled as the source was sacrificed; nothing that resolves later writes it.
+        TriggerCondition::SacrificedWhileCastingEmergeSpell => RwProfile::empty(),
         // CR 603.3b: Mirrors `CounterAddedThisTurn` — reads the
         // `counter_added_this_turn` board ledger. This is the fail-open CR 603.3b
         // fix: it must declare a board read here, NOT land in the terminal
@@ -8563,7 +8577,9 @@ fn rw_static_condition(x: &StaticCondition) -> RwProfile {
             p
         }
         StaticCondition::Not { condition } => rw_static_condition(condition),
-        StaticCondition::UnlessPay { .. } => RwProfile::conservative(),
+        StaticCondition::UnlessPay { .. } | StaticCondition::UnlessPermanentsPaid { .. } => {
+            RwProfile::conservative()
+        }
         StaticCondition::SourceAttackingAlone
         | StaticCondition::SourceIsAttacking
         | StaticCondition::SourceIsBlocking

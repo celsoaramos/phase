@@ -5,15 +5,16 @@ use nom::branch::alt;
 use nom::bytes::complete::{tag, take_until};
 use nom::character::complete::{multispace0, one_of};
 use nom::combinator::{all_consuming, eof, opt, value};
-use nom::sequence::terminated;
+use nom::sequence::{preceded, terminated};
 use nom::Parser;
 
 use super::oracle_nom::condition as nom_condition;
+use super::oracle_nom::error::OracleResult;
 use super::oracle_nom::primitives as nom_primitives;
 use super::oracle_target::parse_type_phrase_folding;
 use crate::types::ability::{
-    Comparator, FilterProp, ParsedCondition, PlayerFilter, PlayerRelation, PlayerScope,
-    QuantityExpr, QuantityRef, StaticCondition, TargetFilter, TypeFilter, TypedFilter,
+    Comparator, CounterLoss, FilterProp, ParsedCondition, PlayerFilter, PlayerRelation,
+    PlayerScope, QuantityExpr, QuantityRef, StaticCondition, TargetFilter, TypeFilter, TypedFilter,
 };
 use crate::types::card_type::CoreType;
 use crate::types::counter::CounterMatch;
@@ -507,7 +508,7 @@ fn static_condition_to_restriction_condition(
         // CR 118.12a + CR 508.1d + CR 509.1c: an optional-cost combat tax, resolved via a
         // `WaitingFor::CombatTaxPayment` round-trip at declaration time. It is not a
         // game-state predicate and has no meaning as a cast/activation gate.
-        StaticCondition::UnlessPay { .. } => None,
+        StaticCondition::UnlessPay { .. } | StaticCondition::UnlessPermanentsPaid { .. } => None,
         // Recipient-relative: the referent is the object RECEIVING the continuous effect
         // (the enchanted/equipped creature), which only exists inside a continuous-effect
         // application. A cast/activation restriction is evaluated against the source and
@@ -865,7 +866,76 @@ fn parse_hand_condition(text: &str) -> Option<ParsedCondition> {
 ///   battlefield" (Gargoyle Flock). The shared entered-grammar spells "entered the
 ///   battlefield under your control this turn" literally, so the elided form never
 ///   reaches it.
+/// CR 122.1 + CR 122.2: "an oil counter was removed from a permanent you controlled this
+/// turn", "a permanent with an oil counter on it was put into a graveyard this turn", or
+/// either ("… or …") (Churning Reservoir). The shared grammar has no per-turn record of
+/// counters that left.
+fn parse_permanent_lost_counter(input: &str) -> OracleResult<'_, ParsedCondition> {
+    fn removed(input: &str) -> OracleResult<'_, ParsedCondition> {
+        let (rest, _) = nom_primitives::parse_article(input)?;
+        let (rest, counter_type) = nom_primitives::parse_counter_type_typed(rest)?;
+        let (rest, _) = tag(" counter was removed from a permanent ").parse(rest)?;
+        let (rest, who) = alt((
+            value(PlayerRelation::Controller, tag("you controlled")),
+            value(PlayerRelation::Opponent, tag("an opponent controlled")),
+        ))
+        .parse(rest)?;
+        Ok((
+            rest,
+            ParsedCondition::PermanentLostCounterThisTurn {
+                counter_type,
+                loss: CounterLoss::Removed,
+                who,
+            },
+        ))
+    }
+    fn died(input: &str) -> OracleResult<'_, ParsedCondition> {
+        let (rest, _) = tag("a permanent ").parse(input)?;
+        let (rest, who) = alt((
+            value(PlayerRelation::Controller, tag("you controlled ")),
+            value(PlayerRelation::All, tag("")),
+        ))
+        .parse(rest)?;
+        let (rest, _) = tag("with ").parse(rest)?;
+        let (rest, _) = nom_primitives::parse_article(rest)?;
+        let (rest, counter_type) = nom_primitives::parse_counter_type_typed(rest)?;
+        let (rest, _) = tag(" counter on it was put into a graveyard").parse(rest)?;
+        Ok((
+            rest,
+            ParsedCondition::PermanentLostCounterThisTurn {
+                counter_type,
+                loss: CounterLoss::PutIntoGraveyard,
+                who,
+            },
+        ))
+    }
+    let (rest, first) = terminated(alt((removed, died)), tag(" this turn")).parse(input)?;
+    let (rest, second) = opt(preceded(
+        tag(" or "),
+        terminated(alt((removed, died)), tag(" this turn")),
+    ))
+    .parse(rest)?;
+    Ok((
+        rest,
+        match second {
+            Some(second) => ParsedCondition::Or {
+                conditions: vec![first, second],
+            },
+            None => first,
+        },
+    ))
+}
+
 fn parse_event_condition(text: &str) -> Option<ParsedCondition> {
+    if let Ok((_, condition)) = all_consuming(terminated(
+        parse_permanent_lost_counter,
+        opt(one_of::<_, _, OracleError<'_>>(".,;")),
+    ))
+    .parse(text)
+    {
+        return Some(condition);
+    }
+
     // "you've been attacked this step"
     if let Ok((_, _)) = alt((
         terminated(

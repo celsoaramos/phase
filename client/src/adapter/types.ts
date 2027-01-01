@@ -1165,6 +1165,8 @@ export type CostResume =
   | { type: "Resolution" }
   | { type: "UnlessPayment"; UnlessPayment: { pending_effect: { source_id?: ObjectId } } }
   | { type: "ManaAbility"; ManaAbility: unknown }
+  // CR 116.2d: the cards or permanents given up to ignore a static ability's effect.
+  | { type: "IgnoreStaticEffect"; source: ObjectIncarnationRef; objects: unknown }
   | {
       type: "TurnFaceUp";
       source?: ObjectIncarnationRef;
@@ -1172,6 +1174,9 @@ export type CostResume =
       cost_source: "Morph" | "Megamorph" | "Disguise" | "ManifestManaCost";
       remaining_cost?: unknown;
     }
+  // CR 508.1h: one attacker's cost paid with permanents. The declaration it
+  // belongs to is opaque to the client.
+  | { type: "AttackDeclaration"; attack: unknown }
   // CR 805.6: one hero's step of a collective tap-creatures payment. The
   // client renders it as an ordinary any-subset prompt; the engine owns the
   // session (per-hero prompts, combined threshold).
@@ -4314,7 +4319,7 @@ export type GameEvent =
   // hit's `DamageDealt` is reported after the loss. The engine may also name a lifelink gain's
   // source (CR 120.3f + CR 702.15b), on a change with `amount > 0`; an unnamed gain is one the
   // engine did not attribute. Every other named change is a loss.
-  | { type: "LifeChanged"; data: { player_id: PlayerId; amount: number; new_total?: ReportedLife; damage_source?: ObjectId } }
+  | { type: "LifeChanged"; data: { player_id: PlayerId; amount: number; new_total?: ReportedLife; damage_source?: ObjectId; effect_source?: PlayerId } }
   | { type: "ManaAdded"; data: { player_id: PlayerId; mana_type: ManaType; source_id: ObjectId; tapped_for_mana?: boolean } }
   | { type: "PermanentTapped"; data: { object_id: ObjectId } }
   | { type: "PlayerLost"; data: { player_id: PlayerId; reasons: LossReason[] } }

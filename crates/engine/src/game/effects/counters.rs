@@ -5,10 +5,10 @@ use crate::game::game_object::GameObject;
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::game::replacement::{self, ReplacementResult};
 use crate::types::ability::{
-    AbilityCost, AbilityTag, CounterKindScope, CounterMoveSelection, CounterTransferMode,
-    DelayedTriggerCondition, DelayedTriggerKind, Duration, Effect, EffectError, EffectKind,
-    EffectScope, EventCounterReproductionCount, QuantityExpr, ResolvedAbility, TargetChoiceTiming,
-    TargetFilter, TargetRef,
+    AbilityCost, AbilityTag, CounterKindScope, CounterLoss, CounterMoveSelection,
+    CounterTransferMode, DelayedTriggerCondition, DelayedTriggerKind, Duration, Effect,
+    EffectError, EffectKind, EffectScope, EventCounterReproductionCount, QuantityExpr,
+    ResolvedAbility, TargetChoiceTiming, TargetFilter, TargetRef,
 };
 #[cfg(test)]
 use crate::types::counter::parse_counter_type;
@@ -1704,6 +1704,33 @@ pub fn apply_resolved_counter_edit(
     Ok(())
 }
 
+/// CR 122.1 + CR 122.2: the controller of a permanent remembers for the turn each kind
+/// of counter it parts with.
+pub(crate) fn record_permanent_lost_counter(
+    state: &mut GameState,
+    object_id: ObjectId,
+    kinds: &[CounterType],
+    loss: CounterLoss,
+) {
+    let Some(controller) = state
+        .objects
+        .get(&object_id)
+        .filter(|object| object.zone == Zone::Battlefield)
+        .map(|object| object.controller)
+    else {
+        return;
+    };
+    if let Some(player) = state
+        .players
+        .iter_mut()
+        .find(|player| player.id == controller)
+    {
+        for kind in kinds {
+            player.record_lost_counter(kind, loss);
+        }
+    }
+}
+
 /// CR 122.1: Apply an already-accepted counter removal, clamping to the number
 /// actually present and keeping derived counter-backed characteristics in sync.
 pub(crate) fn apply_counter_removal(
@@ -1747,6 +1774,12 @@ pub(crate) fn apply_counter_removal(
     // CR 608.2c: stamp the open instruction so removals of different
     // instructions of one resolution stay separate events.
     let instruction_lead = crate::game::zones::open_instruction_lead(state, events.len());
+    record_permanent_lost_counter(
+        state,
+        object_id,
+        std::slice::from_ref(&counter_type),
+        CounterLoss::Removed,
+    );
     events.push(GameEvent::CounterRemoved {
         object_id,
         counter_type,

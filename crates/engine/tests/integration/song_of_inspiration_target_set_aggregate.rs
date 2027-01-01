@@ -1651,6 +1651,7 @@ fn parked_declared_player_recorded_illegal_ignores_lists() {
         amount: 0,
         new_total: engine::types::events::LifeTotalReading::default(),
         damage_source: Default::default(),
+        effect_source: Default::default(),
     });
 
     let pending = PendingDieRoll {
@@ -3037,6 +3038,7 @@ fn snapshot_pause_illegal_player_contributes_nothing() {
         amount: 0,
         new_total: engine::types::events::LifeTotalReading::default(),
         damage_source: Default::default(),
+        effect_source: Default::default(),
     });
     let pending = PendingDieRoll {
         source_id: roller,

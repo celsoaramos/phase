@@ -63597,7 +63597,7 @@ mod unreadable_additional_cost_is_refused_not_free {
     use super::*;
     use crate::game::scenario::{GameScenario, P0, P1};
 
-    const CLOSE_ENCOUNTER_ORACLE: &str = "As an additional cost to cast this spell, choose a creature you control or a warped creature card you own in exile.\nClose Encounter deals damage equal to the power of the chosen creature or card to target creature.";
+    const UNREAD_COST_ORACLE: &str = "As an additional cost to cast this spell, choose a creature you control or a dancing creature card you own in exile.\nQuiet Encounter deals damage equal to the power of the chosen creature or card to target creature.";
 
     fn setup() -> (
         crate::game::scenario::GameRunner,
@@ -63612,12 +63612,12 @@ mod unreadable_additional_cost_is_refused_not_free {
         let mine = scenario.add_creature(P0, "Chosen Creature", 3, 3).id();
         let victim = scenario.add_creature(P1, "Victim", 0, 5).id();
         let spell = scenario
-            .add_spell_to_hand(P0, "Close Encounter", true)
+            .add_spell_to_hand(P0, "Quiet Encounter", true)
             .with_mana_cost(ManaCost::Cost {
                 shards: vec![ManaCostShard::Green],
                 generic: 1,
             })
-            .from_oracle_text(CLOSE_ENCOUNTER_ORACLE)
+            .from_oracle_text(UNREAD_COST_ORACLE)
             .id();
         (scenario.build(), spell, mine, victim)
     }

@@ -10,7 +10,7 @@ use nom::combinator::{
 };
 use nom::error::ParseError;
 use nom::multi::{many0, many1, many_till, separated_list0, separated_list1};
-use nom::sequence::{delimited, pair, preceded, terminated};
+use nom::sequence::{delimited, pair, preceded, separated_pair, terminated};
 use nom::Parser;
 
 use super::counter::{
@@ -1404,6 +1404,16 @@ pub(super) fn parse_delayed_player_instruction<'a>(
     Ok((remainder, (ast, actor)))
 }
 
+/// The hidden or ordered zone of cards a player exchanges whole.
+fn parse_own_card_zone(input: &str) -> OracleResult<'_, Zone> {
+    alt((
+        value(Zone::Graveyard, tag("graveyard")),
+        value(Zone::Library, tag("library")),
+        value(Zone::Hand, tag("hand")),
+    ))
+    .parse(input)
+}
+
 pub(super) fn lower_delayed_player_instruction(
     (ast, actor): (ImperativeFamilyAst, Option<TargetFilter>),
 ) -> Effect {
@@ -1464,6 +1474,9 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::Populate { .. }
             | Effect::Clash
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. }
+            | Effect::OfferFromOutside { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
             | Effect::RestartGame { .. }
@@ -1568,6 +1581,7 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::AbandonScheme
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
+            | Effect::ExchangeZones { .. }
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -3435,6 +3449,36 @@ pub(super) fn parse_targeted_action_ast(
                 up_to,
                 unless_filter: None,
                 filter: None,
+            });
+        }
+        // CR 201.2 + CR 702.47c: "discards each card with the same name as a card
+        // spliced onto that spell" (Minamo's Meddling) — the census form below.
+        if all_consuming((
+            alt((tag::<_, _, OracleError<'_>>("each card"), tag("all cards"))),
+            tag(" with the same name as a card spliced onto that spell"),
+            opt(tag(".")),
+        ))
+        .parse(after_discard)
+        .is_ok()
+        {
+            let filter = TargetFilter::Typed(TypedFilter::card().properties(vec![
+                FilterProp::History {
+                    claim: crate::types::ability::ObjectHistoryClaim::SharesNameWithCardSplicedOntoTarget,
+                },
+            ]));
+            return Some(TargetedImperativeAst::Discard {
+                count: QuantityExpr::Ref {
+                    qty: QuantityRef::ZoneCardCount {
+                        zone: ZoneRef::Hand,
+                        card_types: vec![],
+                        filter: Some(filter.clone()),
+                        scope: CountScope::ScopedPlayer,
+                    },
+                },
+                random: false,
+                up_to: false,
+                unless_filter: None,
+                filter: Some(filter),
             });
         }
         // CR 701.9a + CR 608.2c: "discards all <filter> cards" discards every card in the
@@ -20868,6 +20912,25 @@ pub(super) fn parse_imperative_family_ast(
         return Some(ImperativeFamilyAst::GainKeyword(Effect::ReverseTurnOrder));
     }
 
+    // CR 701.12f: "exchange your graveyard and library" (Morality Shift),
+    // "exchange your hand and graveyard" (Harness Infinity).
+    if let Ok((_, (first, second))) = all_consuming(terminated(
+        preceded(
+            tag::<_, _, OracleError<'_>>("exchange your "),
+            separated_pair(parse_own_card_zone, tag(" and "), parse_own_card_zone),
+        ),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    {
+        if first != second {
+            return Some(ImperativeFamilyAst::GainKeyword(Effect::ExchangeZones {
+                first,
+                second,
+            }));
+        }
+    }
+
     // CR 701.12a: "two target players exchange life totals" (Soul Conduit, Axis
     // of Mortality). The subject ("two target players") precedes the verb, so
     // `first_word` is "two"/"target"/"have" rather than a verb keyword —
@@ -21449,6 +21512,26 @@ pub(super) fn parse_imperative_family_ast(
             .or_else(|| {
                 parse_choose_ast(text, lower, ctx)
                     .map(|ast| ImperativeFamilyAst::Structured(ImperativeAst::Choose(ast)))
+            })
+            .or_else(|| {
+                // CR 608.2d: "secretly choose a creature or planeswalker that player
+                // controls" (Speedbrood Stalker) — an object choice whose answer stays
+                // in the resolving ability, which no other player is shown.
+                let ((), object) = nom_on_lower(text, lower, |input| {
+                    value((), tag("secretly choose ")).parse(input)
+                })?;
+                nom_primitives::parse_article(&object.to_lowercase()).ok()?;
+                let (target, unread) = parse_target_with_ctx(object, ctx);
+                if !terminal_punctuation_only(unread)
+                    || !matches!(target, TargetFilter::Typed(_) | TargetFilter::Or { .. })
+                    || target.denotes_player_target()
+                {
+                    return None;
+                }
+                ctx.declared_target_choice_timing = Some(TargetChoiceTiming::Resolution);
+                Some(ImperativeFamilyAst::Structured(ImperativeAst::Choose(
+                    ChooseImperativeAst::TargetOnly { target },
+                )))
             }),
 
         // ── Exact-match keyword actions ──

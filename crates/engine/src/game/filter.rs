@@ -337,6 +337,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::HasAnyAttachmentOf { .. }
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::ColorCount { .. }
         | FilterProp::CardTypeCount { .. }
@@ -1029,7 +1030,8 @@ fn filter_prop_characteristic_reads_at(
         // CR 113.7: likewise the ability's source.
         FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter }
-        | FilterProp::AbilitySourceMatches { filter } => {
+        | FilterProp::AbilitySourceMatches { filter }
+        | FilterProp::AttachmentMatches { filter } => {
             target_filter_characteristic_reads_at(filter, depth)
         }
         // CR 603.4: the shared quality names exactly which characteristic is
@@ -1367,6 +1369,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::HasAnyAttachmentOf { .. }
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::ColorCount { .. }
         | FilterProp::CardTypeCount { .. }
@@ -2018,8 +2021,31 @@ fn history_claim_holds(
     claim: &ObjectHistoryClaim,
     source: ObjectId,
     controller: Option<PlayerId>,
+    ability: Option<&ResolvedAbility>,
 ) -> bool {
     match claim {
+        // CR 608.2h: the spell may have left the stack; it keeps the record.
+        ObjectHistoryClaim::SharesNameWithCardSplicedOntoTarget => ability
+            .into_iter()
+            .flat_map(|ability| &ability.targets)
+            .filter_map(|target| match target {
+                TargetRef::Object(id) => state.objects.get(id)?.history.as_ref(),
+                TargetRef::Player(_) => None,
+            })
+            .any(|history| history.spliced_names.contains(&object.name)),
+        ObjectHistoryClaim::MoreColorsThanCostPaidObject { more } => ability
+            .and_then(|ability| ability.cost_paid_object.as_ref())
+            .is_some_and(|paid| object.color.len() == paid.lki.colors.len() + *more as usize),
+        ObjectHistoryClaim::Warped => object.casting_permissions.iter().any(|permission| {
+            matches!(
+                permission,
+                crate::types::ability::CastingPermission::WarpExile { .. }
+            )
+        }),
+        ObjectHistoryClaim::AttackedBattleThisTurn => object
+            .history
+            .as_ref()
+            .is_some_and(|history| history.attacked_battle_this_turn),
         // CR 502.3: on the battlefield, untapped, before this turn's untap step.
         ObjectHistoryClaim::StartedTurnUntapped => {
             object.zone == Zone::Battlefield
@@ -3536,7 +3562,8 @@ fn filter_prop_contains_input(
             }
             FilterProp::Targets { filter }
             | FilterProp::TargetsOnly { filter }
-            | FilterProp::AbilitySourceMatches { filter } => filter_contains_input(
+            | FilterProp::AbilitySourceMatches { filter }
+            | FilterProp::AttachmentMatches { filter } => filter_contains_input(
                 filter,
                 predicate,
                 raw_reference,
@@ -4614,6 +4641,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -5250,6 +5278,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -8120,6 +8149,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -11586,6 +11616,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::Transformed
             | FilterProp::TargetsOnly { .. }
             | FilterProp::AbilitySourceMatches { .. }
+            | FilterProp::AttachmentMatches { .. }
             | FilterProp::Targets { .. }
             | FilterProp::CouldBeTargetedByTriggeringSpell
             | FilterProp::HasXInManaCost
@@ -12295,6 +12326,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         // CR 201.2: Source-/target-relative name predicates require
         // resolution context the spell-history scan doesn't currently plumb
@@ -15286,9 +15318,14 @@ fn matches_filter_prop(
             .get(&object_id)
             .is_some_and(|object| state.attacked_during_last_turn_of(object.controller, object_id)),
         FilterProp::BlockedThisTurn => state.creatures_blocked_this_turn.contains(&object_id),
-        FilterProp::History { claim } => {
-            history_claim_holds(state, obj, claim, source.id, source.controller)
-        }
+        FilterProp::History { claim } => history_claim_holds(
+            state,
+            obj,
+            claim,
+            source.id,
+            source.controller,
+            source.ability,
+        ),
         // CR 701.14a + CR 400.7: fought this turn, keyed by exact incarnation.
         FilterProp::FoughtThisTurn => state
             .creatures_fought_this_turn
@@ -15394,6 +15431,15 @@ fn matches_filter_prop(
         // itself; that case is answered by `matches_stack_entry_filter`. An
         // object (a card, a permanent, a spell) never matches.
         FilterProp::AbilitySourceMatches { .. } => false,
+        // CR 301.5 + CR 303.4: something attached to it matches (Artificer's Hex).
+        FilterProp::AttachmentMatches { filter } => {
+            let context = match source.ability {
+                Some(ability) => FilterContext::from_ability(ability),
+                None => FilterContext::from_source(state, source.id),
+            };
+            phased_in_attachments(state, obj)
+                .any(|attachment| matches_target_filter(state, attachment.id, filter, &context))
+        }
         // CR 105.2: shares a color with the most common color among all
         // permanents, ties included (Barrin's Unmaking, Tsabo's Assassin).
         FilterProp::SharesColorWithMostCommonColor => {
@@ -15912,6 +15958,44 @@ fn zone_change_record_matches_property(
                         )
                     })
                 }
+                // CR 608.2c: "a card that shares a card type with the card you
+                // discarded" (Creeping Dread) — the discards of this resolution, each
+                // read as it was discarded.
+                Some(TargetFilter::TrackedSetFiltered {
+                    filter,
+                    caused_by: Some(crate::types::ability::ThisWayCause::Discarded),
+                    ..
+                }) => state.settled_discards_this_way.as_ref().is_some_and(|discards| {
+                    let values =
+                        record_shared_quality_values(record, quality, &state.all_creature_types);
+                    // CR 109.5: "you" stays the instruction's controller while it is
+                    // carried out for each opponent in turn.
+                    let context = match source.ability {
+                        Some(ability) => FilterContext::from_ability_with_controller(
+                            ability,
+                            ability.original_controller.unwrap_or(ability.controller),
+                        ),
+                        None => FilterContext::from_source(state, source.id),
+                    };
+                    discards
+                        .iter()
+                        .filter_map(|discard| discard.public_departure.as_deref())
+                        .filter(|other| {
+                            matches_target_filter_on_zone_change_record(
+                                state, other, filter, &context,
+                            )
+                        })
+                        .any(|other| {
+                            quality_sets_overlap(
+                                &values,
+                                &record_shared_quality_values(
+                                    other,
+                                    quality,
+                                    &state.all_creature_types,
+                                ),
+                            )
+                        })
+                }),
                 Some(_) => return false,
             };
             match relation {
@@ -16401,6 +16485,7 @@ fn zone_change_record_matches_property(
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         // CR 107.3 + CR 202.1: X-in-cost is a spell-cast-time predicate; it has no
         // meaning for a zone-change record (the object has already left the stack
@@ -33396,6 +33481,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::Transformed
             | FilterProp::TargetsOnly { .. }
             | FilterProp::AbilitySourceMatches { .. }
+            | FilterProp::AttachmentMatches { .. }
             | FilterProp::Targets { .. }
             | FilterProp::CouldBeTargetedByTriggeringSpell
             | FilterProp::HasXInManaCost

@@ -446,6 +446,7 @@ fn fill_runtime_fields(
                 // added phase, so "that combat" installs no prohibition here
                 // (fail-closed) rather than one with the wrong window.
                 Some(Duration::UntilEndOfAddedPhase { .. }) => return false,
+                Some(Duration::UntilEndOfCombatOnNextTurn) => return false,
                 _ => {}
             }
         }

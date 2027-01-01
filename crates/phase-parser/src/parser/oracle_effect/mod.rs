@@ -16,6 +16,7 @@ pub(crate) mod mf_pay_x_cap;
 mod multi_target_list;
 mod per_opponent_choice;
 mod search;
+pub(crate) mod sentence_blocks;
 pub(crate) mod sequence;
 mod split_targets;
 pub(crate) mod subject;
@@ -9178,6 +9179,7 @@ fn cast_this_way_rider_duration(duration: Duration) -> Option<Duration> {
         | Duration::UntilEndOfNextTurnOf { .. }
         | Duration::UntilEndOfGrantedTurn { .. }
         | Duration::UntilEndOfAddedPhase { .. }
+        | Duration::UntilEndOfCombatOnNextTurn
         | Duration::UntilHostLeavesPlay
         | Duration::WhileHostOnBattlefield
         | Duration::WhileControllingHost
@@ -63499,7 +63501,7 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
                 rebind_event_context_amount_counts_in_ability(outcome_template, gate_qty);
             }
         }
-        Effect::ExileTopCardContest { winner_effect } => {
+        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
             rebind_event_context_amount_counts_in_ability(winner_effect, gate_qty);
         }
         Effect::SeparateIntoPiles {
@@ -63721,6 +63723,9 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
+        | Effect::SplitBlockers { .. }
+        | Effect::OfferFromOutside { .. }
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
         | Effect::AssembleContraptions { .. }
@@ -71009,6 +71014,16 @@ fn parse_effect_chain_ir_body(
     if let Some(ir) = parse_exile_top_each_library_with_collection_counter_ir(text, kind, ctx) {
         return ir;
     }
+    if let Some(bidding) = sentence_blocks::try_parse_bidding(text, kind) {
+        return EffectChainIr::single_clause(
+            text,
+            kind,
+            clause_from_pile_def(bidding),
+            None,
+            ctx.actor.clone(),
+            ctx.in_trigger,
+        );
+    }
     if let Some(ir) = top_card_contest::parse_exile_top_card_contest_ir(text, kind, ctx) {
         return ir;
     }
@@ -71759,6 +71774,13 @@ fn parse_effect_chain_ir_body(
                 [4, 3].into_iter().find_map(|count| {
                     let joined = join_pile_chunks(&chunks, chunk_idx, normalized_text, count)?;
                     let def = split_targets::try_parse(&joined, kind)?;
+                    Some((Box::new(clause_from_pile_def(def)), chunk_idx + count - 1))
+                })
+            })
+            .or_else(|| {
+                (1..=8).rev().find_map(|count| {
+                    let joined = join_pile_chunks(&chunks, chunk_idx, normalized_text, count)?;
+                    let def = sentence_blocks::try_parse(&joined, kind)?;
                     Some((Box::new(clause_from_pile_def(def)), chunk_idx + count - 1))
                 })
             })

@@ -93,6 +93,7 @@ pub mod become_blocked;
 pub mod become_copy;
 pub mod become_monarch;
 pub mod behold;
+pub mod bid_life;
 pub mod blight;
 pub mod bolster;
 pub mod bounce;
@@ -156,6 +157,7 @@ pub mod exile_resolving_spell;
 pub mod horde_play_card;
 pub mod physical_contest;
 pub mod put_chosen_counter;
+pub mod split_blockers;
 // Tests for `epic` live in a sibling file (declared here, not in `epic.rs`, so
 // `epic.rs` stays implementation-only).
 #[cfg(test)]
@@ -168,6 +170,7 @@ pub mod cloak;
 pub mod exchange_life;
 pub mod exchange_life_totals;
 pub mod exchange_stat;
+pub mod exchange_zones;
 pub mod exile_face_down_pile;
 pub mod exile_from_top_until;
 pub mod exile_top;
@@ -215,6 +218,7 @@ pub mod monstrosity;
 pub mod myriad;
 pub mod note_mana_spent;
 pub mod note_number;
+pub mod offer_from_outside;
 pub mod open_booster_pack;
 pub mod opponent_guess;
 pub mod overload;
@@ -8421,6 +8425,8 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::ProliferateTarget { .. }
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
         | Effect::RestartGame { .. }
@@ -8522,6 +8528,7 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::Planeswalk
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -9078,6 +9085,9 @@ impl MovedObjectsSource {
             | Effect::Populate { .. }
             | Effect::Clash
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. }
+            | Effect::OfferFromOutside { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
             | Effect::RestartGame { .. }
@@ -9184,6 +9194,7 @@ impl MovedObjectsSource {
             | Effect::SetSchemeInMotion { .. }
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
+            | Effect::ExchangeZones { .. }
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -9576,6 +9587,9 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::Populate { .. }
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. }
+        | Effect::OfferFromOutside { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
         | Effect::RestartGame { .. }
@@ -9681,6 +9695,7 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::SetSchemeInMotion { .. }
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -10098,6 +10113,9 @@ fn node_with_entry_modifications(
         | Effect::ExileResolvingSpellInsteadOfGraveyard { .. }
         | Effect::ExileTop { .. }
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. }
+        | Effect::OfferFromOutside { .. }
         | Effect::Exploit { .. }
         | Effect::Explore
         | Effect::ExploreAll { .. }
@@ -10191,6 +10209,7 @@ fn node_with_entry_modifications(
         | Effect::RevealTop { .. }
         | Effect::RevealUntil { .. }
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RingTemptsYou
         | Effect::Ripple { .. }
         | Effect::RollDie { .. }
@@ -12497,7 +12516,10 @@ pub(crate) fn lower_target_scoped_duration(
 /// gated action may have moved, so it reads as governed.
 fn duration_outlives_declined_gate(duration: &Duration) -> bool {
     match duration {
-        Duration::UntilEndOfTurn | Duration::UntilEndOfCombat | Duration::Permanent => true,
+        Duration::UntilEndOfTurn
+        | Duration::UntilEndOfCombat
+        | Duration::UntilEndOfCombatOnNextTurn
+        | Duration::Permanent => true,
         // CR 611.2a + CR 500.7: the granted-turn window names the grant's own
         // turn identity, nothing the gated action produced — and the bind
         // prelude fails closed when the grant itself was declined, so this is
@@ -12802,6 +12824,8 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::EpicCopy { .. }
@@ -12899,6 +12923,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::SetSchemeInMotion { .. }
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -14233,6 +14258,8 @@ fn effect_fields_read_filter_population(
         | Effect::Populate { .. }
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::EndTheTurn
         | Effect::EndCombatPhase
         | Effect::EpicCopy { .. }
@@ -14259,6 +14286,7 @@ fn effect_fields_read_filter_population(
         | Effect::Planeswalk
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -14322,6 +14350,7 @@ fn duration_reads_filter_population(
         | Duration::UntilEndOfNextTurnOf { .. }
         | Duration::UntilEndOfGrantedTurn { .. }
         | Duration::UntilEndOfAddedPhase { .. }
+        | Duration::UntilEndOfCombatOnNextTurn
         | Duration::UntilHostLeavesPlay
         | Duration::WhileHostOnBattlefield
         | Duration::WhileControllingHost
@@ -14556,6 +14585,7 @@ fn static_condition_reads_filter_population(
         | StaticCondition::PlayerAttackedPlayer { .. }
         | StaticCondition::OpponentPoisonAtLeast { .. }
         | StaticCondition::UnlessPay { .. }
+        | StaticCondition::UnlessPermanentsPaid { .. }
         | StaticCondition::Unrecognized { .. }
         | StaticCondition::DuringYourTurn
         | StaticCondition::DuringYourEndStep
@@ -15064,6 +15094,7 @@ fn trigger_condition_reads_filter_population(
         | TriggerCondition::SourceIsFaceDown
         | TriggerCondition::SourceInZone { .. }
         | TriggerCondition::CounterAddedThisTurn
+        | TriggerCondition::SacrificedWhileCastingEmergeSpell
         | TriggerCondition::LostLifeLastTurn
         | TriggerCondition::OpponentDealtNoncombatDamageLastTurn
         | TriggerCondition::ControllerLostLifeLastTurn
@@ -15160,6 +15191,7 @@ fn replacement_condition_reads_filter_population(
         | ReplacementCondition::CastVariantPaid { .. }
         | ReplacementCondition::TurnUpCostSourcePaid { .. }
         | ReplacementCondition::CastFromZone { .. }
+        | ReplacementCondition::CastRecord { .. }
         | ReplacementCondition::EnteredFromZone { .. }
         | ReplacementCondition::YouAttackedThisTurn
         | ReplacementCondition::OpponentDamagedThisTurn
@@ -15170,6 +15202,7 @@ fn replacement_condition_reads_filter_population(
         | ReplacementCondition::UnlessCycled
         | ReplacementCondition::EffectCausedPlacement
         | ReplacementCondition::LifeLossFrom { .. }
+        | ReplacementCondition::LifeWouldFallTo { .. }
         | ReplacementCondition::OnlyExtraTurn
         | ReplacementCondition::TokenSubtypeMatches { .. }
         | ReplacementCondition::TokenCoreTypeMatches { .. }
@@ -15346,6 +15379,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::CantCastDuring { .. }
         | StaticMode::CantActivateDuring { .. }
         | StaticMode::PerTurnDrawLimit { .. }
+        | StaticMode::PerTurnVentureLimit { .. }
         | StaticMode::CantBeBlocked
         | StaticMode::CantBeBlockedByMoreThan { .. }
         | StaticMode::CantBeBlockedUnlessAllBlock
@@ -15827,6 +15861,7 @@ fn parsed_condition_reads_filter_population(
         | ParsedCondition::SourceHasNoCounter { .. }
         | ParsedCondition::SourceEnteredThisTurn
         | ParsedCondition::SourceAttackedThisTurn
+        | ParsedCondition::PermanentLostCounterThisTurn { .. }
         | ParsedCondition::SourceIsCreature
         | ParsedCondition::SourceAttachedTo { .. }
         | ParsedCondition::SourceUntappedAttachedTo { .. }
@@ -18889,6 +18924,9 @@ fn resolve_legacy_effect(
         | Effect::ApplyPostReplacementDamage { .. } => {
             unreachable!("multi-event damage dispatch precedes the legacy adapter")
         }
+        Effect::BidLife { .. } => bid_life::resolve(state, ability, events),
+        Effect::SplitBlockers { .. } => split_blockers::resolve(state, ability, events),
+        Effect::OfferFromOutside { .. } => offer_from_outside::resolve(state, ability, events),
         Effect::ExileTopCardContest { .. } => {
             exile_top_card_contest::resolve(state, ability, events)
         }
@@ -19205,6 +19243,7 @@ fn resolve_legacy_effect(
         Effect::SetSchemeInMotion { .. } => set_scheme_in_motion::resolve(state, ability, events),
         Effect::ChaosEnsues => chaos_ensues::resolve(state, ability, events),
         Effect::ReverseTurnOrder => reverse_turn_order::resolve(state, ability, events),
+        Effect::ExchangeZones { .. } => exchange_zones::resolve(state, ability, events),
         Effect::OpenAttractions { .. } | Effect::RollToVisitAttractions => {
             attractions::resolve(state, ability, events)
         }
@@ -27432,6 +27471,33 @@ fn amount_channel(effect: &Effect) -> Option<AmountChannel> {
     Some(AmountChannel { events, zero })
 }
 
+/// CR 120.4a: whether `ability`'s damage beyond lethal goes to the creature's controller.
+fn sends_excess_to_controller(ability: &ResolvedAbility) -> bool {
+    matches!(
+        ability.effect,
+        Effect::DealDamage {
+            excess: Some(crate::types::ability::ExcessRecipient::TargetController { .. }),
+            ..
+        }
+    )
+}
+
+/// CR 120.4a: excess sent to the creature's controller is no longer excess on the creature;
+/// the share that player was dealt is what was excess (Megatron, Destructive Force).
+fn redirected_excess<'a>(
+    ability: &ResolvedAbility,
+    dealt: impl Iterator<Item = (&'a TargetRef, u32)>,
+) -> i32 {
+    use crate::game::arithmetic::{sum_saturating_i32, u32_to_i32_saturating};
+    sum_saturating_i32(
+        dealt
+            .filter(|(target, _)| {
+                matches!(target, TargetRef::Player(_)) && !ability.targets.contains(target)
+            })
+            .map(|(_, amount)| u32_to_i32_saturating(amount)),
+    )
+}
+
 fn owned_damage_amounts(
     state: &GameState,
     ability: &ResolvedAbility,
@@ -27454,6 +27520,12 @@ fn owned_damage_amounts(
     {
         return (None, None);
     }
+    let excess = if sends_excess_to_controller(ability) {
+        let dealt = records.iter().map(|record| (&record.target, record.amount));
+        Some(redirected_excess(ability, dealt)).filter(|excess| *excess > 0)
+    } else {
+        excess
+    };
     (
         (amount > 0 || channel.zero == ZeroSemantics::MeasuredResult).then_some(amount),
         excess,
@@ -27681,6 +27753,13 @@ fn previous_effect_excess_amount_from_events(
 ) -> Option<i32> {
     use crate::game::arithmetic::{sum_saturating_i32, u32_to_i32_saturating};
     let excess: i32 = match &ability.effect {
+        Effect::DealDamage { .. } if sends_excess_to_controller(ability) => redirected_excess(
+            ability,
+            events.iter().filter_map(|event| match event {
+                GameEvent::DamageDealt { target, amount, .. } => Some((target, *amount)),
+                _ => None,
+            }),
+        ),
         Effect::DealDamage { .. } | Effect::DamageAll { .. } | Effect::DamageEachPlayer { .. } => {
             let excess = events.iter().filter_map(|event| match event {
                 GameEvent::DamageDealt { excess, .. } => Some(u32_to_i32_saturating(*excess)),
@@ -28538,6 +28617,42 @@ fn tail_reads_zone_change_ledger(tail: &ResolvedAbility) -> bool {
             .as_ref()
             .is_some_and(condition_depends_on_zone_change_this_way)
     })
+}
+
+/// CR 608.2c + CR 608.2f: "each opponent who discarded a card that shares a card type with
+/// the card you discarded" (Creeping Dread) compares one seat's discard with another's, so
+/// the tail reads the whole batch once every seat's card has left.
+fn tail_compares_settled_discards(tail: &ResolvedAbility) -> bool {
+    let mut compares = false;
+    tail.effect.for_each_quantity_expr(&mut |expr| {
+        compares |= expr.any_ref(&mut |quantity| {
+            let QuantityRef::FilteredTrackedSetSize {
+                filter,
+                caused_by: Some(crate::types::ability::ThisWayCause::Discarded),
+                ..
+            } = quantity
+            else {
+                return false;
+            };
+            let TargetFilter::Typed(typed) = filter.as_ref() else {
+                return false;
+            };
+            typed.properties.iter().any(|property| {
+                matches!(
+                    property,
+                    FilterProp::SharesQuality { reference: Some(reference), .. }
+                        if matches!(
+                            reference.as_ref(),
+                            TargetFilter::TrackedSetFiltered {
+                                caused_by: Some(crate::types::ability::ThisWayCause::Discarded),
+                                ..
+                            }
+                        )
+                )
+            })
+        });
+    });
+    compares
 }
 
 /// CR 608.2c + CR 608.2i: does a detached tail read the clause's "that many"
@@ -32264,10 +32379,41 @@ fn reset_top_level_resolution_state(state: &mut GameState) {
     state.tracked_sets_this_way_from = state.next_tracked_set_id;
 }
 
+/// CR 603.2: "Whenever X and whenever Y, …" is one ability with two trigger events
+/// (Sahir, Visitor in Darkness; Victor, Valgavoth's Seneschal), kept as consecutive
+/// definitions with the same instructions. "This ability has resolved" counts them
+/// together, under the first.
+fn resolution_tally_index(state: &GameState, ability: &ResolvedAbility, index: usize) -> usize {
+    if ability.trigger_source.is_none() {
+        return index;
+    }
+    let Some(object) = state.objects.get(&ability.source_id) else {
+        return index;
+    };
+    let instructions: Vec<_> = object
+        .trigger_definitions
+        .iter_all()
+        .map(|entry| entry.definition.execute.as_deref())
+        .collect();
+    let Some(own) = instructions.get(index).copied().flatten() else {
+        return index;
+    };
+    if !own.reads_ability_use_count(crate::types::ability::AbilityUseTally::Resolved) {
+        return index;
+    }
+    let twins = instructions[..index]
+        .iter()
+        .rev()
+        .take_while(|other| **other == Some(own))
+        .count();
+    index - twins
+}
+
 /// The per-resolution counters `resolve_ability_chain` keeps for a top-level
 /// chain before its first instruction.
 pub(crate) fn count_top_level_resolution(state: &mut GameState, ability: &ResolvedAbility) {
     if let Some(idx) = ability.ability_index {
+        let idx = resolution_tally_index(state, ability, idx);
         let count = state
             .ability_resolutions_this_turn
             .entry((ability.source_id, idx))
@@ -33675,9 +33821,10 @@ fn resolve_chain_body(
         // results that only the per-seat route publishes.
         if (after_scope.is_none()
             || scoped_template.optional
-            || after_scope
-                .as_deref()
-                .is_some_and(|tail| tail.player_scope.is_none() && !tail_reads_effect_count(tail)))
+            || after_scope.as_deref().is_some_and(|tail| {
+                (tail.player_scope.is_none() && !tail_reads_effect_count(tail))
+                    || tail_compares_settled_discards(tail)
+            }))
             && scoped_discard::should_collect_player_scope_choices(&scoped_template)
         {
             progress = scoped_discard::start_player_scope_choices(
@@ -42393,7 +42540,10 @@ pub(crate) fn ability_use_count_this_turn(
     Some(match tally {
         AbilityUseTally::Resolved => state
             .ability_resolutions_this_turn
-            .get(&(ability.source_id, idx))
+            .get(&(
+                ability.source_id,
+                resolution_tally_index(state, ability, idx),
+            ))
             .copied()
             .unwrap_or(0),
         // CR 602.5c + CR 608.2b: the activation budget is per
@@ -51436,6 +51586,7 @@ mod tests {
             amount: -1,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         });
         assert!(ability_with_event_context_targets(&state, &ability)
             .targets
@@ -76992,6 +77143,7 @@ mod tests {
                 amount: -1,
                 new_total: crate::types::events::LifeTotalReading::default(),
                 damage_source: Default::default(),
+                effect_source: Default::default(),
             });
             assert!(state.players[0].hand.is_empty());
             state
@@ -89371,6 +89523,7 @@ mod saturating_amount_tests {
             amount,
             new_total: LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         }
     }
 

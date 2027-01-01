@@ -2671,7 +2671,7 @@ pub(crate) fn quantity_expr_missing_resolution_only_referent(
     ) -> bool {
         let ctx = QuantityContext {
             trigger_source: ability.trigger_source.clone(),
-            scoped_player: ability.scoped_player,
+            scoped_player: ability_that_player(ability),
             ..QuantityContext::new(ability.source_id)
         };
         !resolution_only_scope_referent_present(state, scope, ctx, &ability.targets, ability)
@@ -3105,6 +3105,7 @@ pub(crate) fn static_condition_uses_unspent_mana(condition: &StaticCondition) ->
         | StaticCondition::AnyPlayerAttackedYouLastTurn { .. }
         | StaticCondition::OpponentPoisonAtLeast { .. }
         | StaticCondition::UnlessPay { .. }
+        | StaticCondition::UnlessPermanentsPaid { .. }
         | StaticCondition::Unrecognized { .. }
         | StaticCondition::DuringYourTurn
         | StaticCondition::DuringOpponentsTurn
@@ -4954,6 +4955,17 @@ pub(crate) fn resolve_quantity_with_targets_and_trigger_context(
     }
 }
 
+/// CR 608.2c + CR 608.2d: the player "that player" names in `ability`'s
+/// quantities. A per-player pass binds its own player; otherwise it is the
+/// player the resolution chose last ("choose an opponent. If that player has
+/// more cards in hand than you, …": Sandstone Oracle, Slithermuse). `None`
+/// leaves the scope to its controller fallback.
+fn ability_that_player(ability: &ResolvedAbility) -> Option<PlayerId> {
+    ability
+        .scoped_player
+        .or_else(|| ability.chosen_players.last().copied())
+}
+
 /// The quantity context `resolve_quantity_with_targets` resolves `ability`'s
 /// quantities in.
 fn ability_quantity_context(ability: &ResolvedAbility) -> QuantityContext<'_> {
@@ -4965,7 +4977,7 @@ fn ability_quantity_context(ability: &ResolvedAbility) -> QuantityContext<'_> {
         stack_trigger_context: None,
         recipient: None,
         threshold_candidate: None,
-        scoped_player: ability.scoped_player,
+        scoped_player: ability_that_player(ability),
         damage_source: None,
         event_amount: None,
         spell: None,
@@ -5029,7 +5041,7 @@ pub(crate) fn resolve_quantity_with_targets_and_recipient(
             QuantityContext {
                 trigger_source: ability.trigger_source.clone(),
                 recipient: Some(recipient_id),
-                scoped_player: ability.scoped_player,
+                scoped_player: ability_that_player(ability),
                 ..QuantityContext::new(ability.source_id)
             },
             &ability.targets,
@@ -5064,7 +5076,7 @@ pub(crate) fn resolve_quantity_with_targets_and_damage_source(
             controller,
             QuantityContext {
                 trigger_source: ability.trigger_source.clone(),
-                scoped_player: ability.scoped_player,
+                scoped_player: ability_that_player(ability),
                 damage_source: Some(damage_source),
                 ..QuantityContext::new(ability.source_id)
             },
@@ -8857,10 +8869,16 @@ fn resolve_ref(
                 .filter(|_| ctx.entering.is_none())
                 .map(|source| read(&source.source_read(state).additional_cost_payments()))
                 .or_else(|| {
-                    state
+                    // CR 601.2b: while the spell is still being cast its payments
+                    // are announced on the cast's ability context alone, and a
+                    // target count reads them there (Primitive Justice).
+                    let stamped = state
                         .objects
                         .get(&ctx.self_object())
-                        .map(|object| read(&object.additional_cost_payments))
+                        .map_or(0, |object| read(&object.additional_cost_payments));
+                    let announced = ability
+                        .map_or(0, |ability| read(&ability.context.additional_cost_payments));
+                    Some(stamped.max(announced))
                 })
                 .unwrap_or(0)
         }

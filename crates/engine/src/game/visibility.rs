@@ -5972,6 +5972,8 @@ fn redact_waiting_for_payment(
             CostResume::Spell { .. }
             | CostResume::SpellCost { .. }
             | CostResume::Resolution
+            | CostResume::AttackDeclaration { .. }
+            | CostResume::IgnoreStaticEffect { .. }
             | CostResume::TurnFaceUp { .. } => {}
             CostResume::TeamTapPayment { ability, .. } => {
                 redact_ability_payment(ability, hidden_ids);

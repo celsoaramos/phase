@@ -32786,13 +32786,25 @@ fn static_ignore_this_effect_special_action_fails_closed() {
         "head activation lock should still parse, got {supported_head:?}"
     );
 
+    // CR 116.2d: the permission rides every restriction it lets that player ignore
+    // (Lost in Thought).
     let defs = parse_static_line_multi(
         "Enchanted creature can't attack or block, and its activated abilities can't be activated. \
          Its controller may exile three cards from their graveyard for that player to ignore this effect until end of turn.",
     );
+    assert_eq!(defs.len(), supported_head.len(), "{defs:?}");
+    assert!(
+        defs.iter().all(|def| def.ignore_permission.is_some()),
+        "no restriction may lose the permission, got {defs:?}"
+    );
+
+    let defs = parse_static_line_multi(
+        "Enchanted creature can't attack or block, and its activated abilities can't be activated. \
+         Its controller may hum a tune for that player to ignore this effect until end of turn.",
+    );
     assert!(
         defs.is_empty(),
-        "unimplemented ignore-this-effect special action must fail closed, got {defs:?}"
+        "an ignore-this-effect payment nothing reads must fail closed, got {defs:?}"
     );
 }
 
@@ -49544,8 +49556,8 @@ fn must_be_blocked_requirement_reads_blocker_minimum_and_repeated_subject() {
 
 /// CR 116.2d: "<static>. Any player may pay {N} for that player to ignore this
 /// effect until end of turn." carries the opt-out on the static it follows.
-/// Control: a non-mana opt-out (Lost in Thought's "exile three cards from their
-/// graveyard") still fails closed rather than dropping its sentence.
+/// A payer and a price of its own (Lost in Thought) are carried on both halves of the
+/// line. Control: an opt-out with an unread price still fails closed.
 #[test]
 fn static_any_player_may_pay_to_ignore_this_effect_carries_the_permission() {
     let defs = parse_static_line_multi(
@@ -49563,12 +49575,31 @@ fn static_any_player_may_pay_to_ignore_this_effect_carries_the_permission() {
         def.ignore_permission,
         Some(crate::types::ability::StaticIgnorePermission {
             cost: crate::types::mana::ManaCost::generic(2),
+            objects: None,
+            payer: crate::types::statics::ProhibitionScope::AllPlayers,
         })
     );
 
-    let control = parse_static_line_multi(
+    let locked = parse_static_line_multi(
         "Enchanted creature can't attack or block, and its activated abilities can't be activated. \
          Its controller may exile three cards from their graveyard for that player to ignore this effect until end of turn.",
+    );
+    assert_eq!(locked.len(), 2, "{locked:?}");
+    for def in &locked {
+        assert_eq!(
+            def.ignore_permission,
+            Some(crate::types::ability::StaticIgnorePermission {
+                cost: crate::types::mana::ManaCost::NoCost,
+                objects: Some(
+                    crate::types::ability::StaticIgnoreObjects::ExileFromGraveyard { count: 3 }
+                ),
+                payer: crate::types::statics::ProhibitionScope::EnchantedCreatureController,
+            })
+        );
+    }
+
+    let control = parse_static_line_multi(
+        "Players can't search libraries. Any player may discard a card for that player to ignore this effect until end of turn.",
     );
     assert!(control.is_empty(), "{control:?}");
     let bare = parse_static_line_multi("Players can't search libraries.");

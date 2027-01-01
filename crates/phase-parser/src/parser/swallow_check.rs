@@ -229,7 +229,6 @@ pub(crate) fn check_swallowed_clauses(
         }
 
         let lower_owned = fragment.to_ascii_lowercase();
-        let cleaned = strip_parens(&lower_owned);
 
         // Typed evidence probe over this item's definitions: the tree the detectors
         // interrogate for "is a carrier for semantic S present?". Replaces the
@@ -237,6 +236,7 @@ pub(crate) fn check_swallowed_clauses(
         // marker is unsound (it can name a type that does not exist, or silently match
         // a LONGER type's name and discharge an unrelated rule's fact).
         let evidence = UnitEvidence::of(&scoped);
+        let cleaned = strip_restated_clauses(strip_parens(&lower_owned), &evidence);
 
         let mut found = Vec::new();
         detect_replacement(&cleaned, fragment, &scoped, &evidence, &mut found);
@@ -252,8 +252,12 @@ pub(crate) fn check_swallowed_clauses(
         // markers here (as `detect_combat_history_relation` always read this
         // text); every other detector, and the probes inside
         // `detect_dynamic_qty`, keep reading `cleaned`.
-        let name_normalized = strip_parens(
-            &super::oracle_util::normalize_card_name_refs(fragment, card_name).to_ascii_lowercase(),
+        let name_normalized = strip_restated_clauses(
+            strip_parens(
+                &super::oracle_util::normalize_card_name_refs(fragment, card_name)
+                    .to_ascii_lowercase(),
+            ),
+            &evidence,
         );
         detect_dynamic_qty(
             &cleaned,
@@ -286,6 +290,121 @@ pub(crate) fn check_swallowed_clauses(
         stamp_provenance(&mut found, &unit);
         diagnostics.append(&mut found);
     }
+}
+
+/// Clauses whose whole meaning one typed carrier states, removed before any detector reads
+/// the unit: a word in them ("if", "twice") is no expectation of its own. Each is matched in
+/// full and only beside its carrier, so a carrier lost still reports.
+///
+/// - CR 301.5b + CR 614.12a: "if you do, it enters attached to that creature" (Grifter's
+///   Blade) — the host picked among those that could carry it as it enters;
+/// - CR 606.3: "twice this turn rather than only once" (Urza Assembles the Titans) — the
+///   raised cap on loyalty activations;
+/// - CR 707.12: "for each copy, the player may cast the copy …" (Eye of the Storm) — the
+///   copies cast one by one;
+/// - CR 608.2d: the rules of a bidding, which are all its ability says (Illicit Auction);
+/// - CR 118.11: "exile that many cards from the top of your library instead" (Ashiok, Wicked
+///   Manipulator) — the static that pays life with the library;
+/// - CR 601.2f: "if you do, it has affinity for artifacts" (Chiss-Goria, Forge Tyrant) — the
+///   keyword the cards have while they may be cast;
+/// - CR 120.4a: "if excess damage would be dealt …, instead that damage is dealt to that
+///   creature's controller" (Megatron, Destructive Force) — the damage's excess recipient;
+/// - CR 400.11b + CR 700.3: a pair offered from outside the game (Extrapolate the
+///   Impossible) and blockers split in two (Raging River).
+fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
+    let picks_host = || {
+        evidence.any_effect(|effect| {
+            matches!(
+                effect,
+                Effect::ChooseObjectsIntoTrackedSet {
+                    eligibility: Some(
+                        crate::types::ability::ObjectSelectionEligibility::CouldHostSource
+                    ),
+                    ..
+                }
+            )
+        })
+    };
+    let raised_cap = || {
+        evidence.any::<ContinuousModification>(|modification| {
+            matches!(
+                modification,
+                ContinuousModification::GrantStaticAbility { definition }
+                    if matches!(definition.mode, StaticMode::ModifyActivationLimit { .. })
+            )
+        })
+    };
+    let bids = || evidence.any_effect(|effect| matches!(effect, Effect::BidLife { .. }));
+    let casts_copies =
+        || evidence.any_effect(|effect| matches!(effect, Effect::CastCopyOfCard { .. }));
+    let pays_with_library = || {
+        evidence.any_static_mode(|mode| {
+            matches!(mode, StaticMode::Other(name)
+                if name == crate::types::statics::LIFE_PAYMENTS_EXILE_LIBRARY)
+        })
+    };
+    let gives_affinity = || {
+        evidence.any::<ContinuousModification>(|modification| {
+            matches!(
+                modification,
+                ContinuousModification::AddKeyword {
+                    keyword: crate::types::keywords::Keyword::Affinity(_)
+                }
+            )
+        })
+    };
+    let spills_over = || {
+        evidence.any_effect(|effect| {
+            matches!(
+                effect,
+                Effect::DealDamage {
+                    excess: Some(crate::types::ability::ExcessRecipient::TargetController { .. }),
+                    ..
+                }
+            )
+        })
+    };
+    let offers_pair =
+        || evidence.any_effect(|effect| matches!(effect, Effect::OfferFromOutside { .. }));
+    let splits_blockers =
+        || evidence.any_effect(|effect| matches!(effect, Effect::SplitBlockers { .. }));
+    let restated: [(&str, &dyn Fn() -> bool); 8] = [
+        (
+            "exile that many cards from the top of your library instead",
+            &pays_with_library,
+        ),
+        ("if you do, it has affinity for artifacts", &gives_affinity),
+        (
+            "if excess damage would be dealt to that creature this way, instead that damage is dealt to that creature's controller",
+            &spills_over,
+        ),
+        ("you may reveal exactly two cards", &offers_pair),
+        (
+            "for each attacking creature you control, choose",
+            &splits_blockers,
+        ),
+        (
+            "if you do, it enters attached to that creature",
+            &picks_host,
+        ),
+        ("twice this turn rather than only once", &raised_cap),
+        (
+            "for each copy, the player may cast the copy without paying its mana cost",
+            &casts_copies,
+        ),
+    ];
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains(" bid life") && bids() {
+        return String::new();
+    }
+    let mut cleaned = cleaned;
+    for (clause, carried) in restated {
+        // allow-noncombinator: swallow detector marker scan on classified text
+        if cleaned.contains(clause) && carried() {
+            cleaned = cleaned.replace(clause, "");
+        }
+    }
+    cleaned
 }
 
 /// CR 603.2: true when this line's "enters with" is the TRIGGER's event filter
@@ -8283,6 +8402,7 @@ fn detect_duration_this_turn(
             x,
             ParsedCondition::SourceEnteredThisTurn
                 | ParsedCondition::SourceAttackedThisTurn
+                | ParsedCondition::PermanentLostCounterThisTurn { .. }
                 | ParsedCondition::OpponentSearchedLibraryThisTurn
                 | ParsedCondition::YouAttackedThisTurn
                 | ParsedCondition::YouAttackedSourceControllerThisTurn
@@ -8478,6 +8598,7 @@ fn detect_duration_this_turn(
             m,
             StaticMode::PerTurnCastLimit { .. }
                 | StaticMode::PerTurnDrawLimit { .. }
+                | StaticMode::PerTurnVentureLimit { .. }
                 | StaticMode::ExileCastPermission { .. }
         )
     }) {
@@ -13061,9 +13182,6 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
                 parsed.parse_warnings
             );
         }
-        // Text-scoped: beside a restated "if", a bare "if" of its own still reports.
-        let gated = parse_named("You and target player exchange control of the creature you each control with the greatest mana value. Then exchange control of artifacts the same way. If two or more permanents a player controls are tied for greatest, their controller chooses one of them. If the moon is made of cheese, you gain 2 life.", "Juxtapose", &["Sorcery"]);
-        assert!(has_swallowed_detector(&gated, "Condition_If"));
         // Any other "if" of the unit keeps its expectation, and so does the clause without
         // the carrier that says the same.
         let clause = "if you cast a spell this way, you cast it without paying its mana cost.";
@@ -13083,6 +13201,9 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         let plain = parse_named("Draw a card.", "Divination", &["Sorcery"]);
         let bare = UnitEvidence::of(&plain);
         assert!(!super::restated_if_is_only_if_marker(clause, &bare, &plain));
+        // Text-scoped: beside a restated "if", a bare "if" of its own still reports.
+        let gated = parse_named("You and target player exchange control of the creature you each control with the greatest mana value. Then exchange control of artifacts the same way. If two or more permanents a player controls are tied for greatest, their controller chooses one of them. If the moon is made of cheese, you gain 2 life.", "Juxtapose", &["Sorcery"]);
+        assert!(has_swallowed_detector(&gated, "Condition_If"));
     }
 
     /// CR 509.1c: "must be blocked if able" riders are represented by

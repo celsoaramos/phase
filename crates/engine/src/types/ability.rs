@@ -860,6 +860,8 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::EpicCopy { .. }
@@ -964,6 +966,7 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::SetSchemeInMotion { .. }
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -2828,6 +2831,13 @@ pub struct SpellContext {
         skip_serializing_if = "crate::types::game_state::LazyBoxedVec::is_empty"
     )]
     pub controller_controlled_as_cast: crate::types::game_state::LazyBoxedVec<TargetFilter>,
+    /// CR 702.47c: the names of the cards spliced onto the spell while it was being
+    /// cast; recorded on the spell object once it is.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::types::game_state::LazyBoxedVec::is_empty"
+    )]
+    pub spliced_names: crate::types::game_state::LazyBoxedVec<String>,
     /// CR 702: Keyword origin carried from the parsed/synthesized definition
     /// into runtime resolution for keyword-specific events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5251,6 +5261,9 @@ impl ResolvedAbility {
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. }
+            | Effect::OfferFromOutside { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
             | Effect::CreateCardCopyByName { .. }
@@ -5351,6 +5364,7 @@ impl ResolvedAbility {
             | Effect::SetSchemeInMotion { .. }
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
+            | Effect::ExchangeZones { .. }
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions

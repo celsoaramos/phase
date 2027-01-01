@@ -178,6 +178,9 @@ fn parse_replacement_line_inner(
     // … . If you do, it enters with twice that many +1/+1 counters on it.")
     // reads both sentences into one replacement, so it dispatches above the
     // enters-with gate below.
+    if let Some(def) = parse_as_enters_choose_host(&norm_lower, &text) {
+        return Some(def);
+    }
     if let Some(def) = parse_as_enters_exchange_text_box(&norm_lower, &text) {
         return Some(def);
     }
@@ -1691,6 +1694,68 @@ fn parse_as_enters_exile_from_graveyards(
             .execute(continuation)
             .valid_card(TargetFilter::SelfRef)
             // CR 614.1c: battlefield-entry-scoped (see destination-gate note above).
+            .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string()),
+    )
+}
+
+/// Classifier probe for [`parse_as_enters_choose_host`].
+pub(crate) fn is_as_enters_choose_host(lower: &str) -> bool {
+    parse_as_enters_choose_host(lower, lower).is_some()
+}
+
+/// CR 301.5b + CR 614.12a: "As this Equipment enters, choose a creature you control it
+/// could be attached to. If you do, it enters attached to that creature." (Grifter's
+/// Blade) — the host is chosen, not targeted, as the Equipment enters; with no such
+/// creature it enters unattached.
+fn parse_as_enters_choose_host(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (_, host) = all_consuming(delimited(
+        (
+            tag::<_, _, OracleError<'_>>("as "),
+            alt((tag("~"), tag("this equipment"))),
+            tag(" enters, choose "),
+        ),
+        take_until(" it could be attached to"),
+        (
+            tag(" it could be attached to. if you do, it enters attached to that creature"),
+            opt(char('.')),
+        ),
+    ))
+    .parse(norm_lower.trim())
+    .ok()?;
+    let (filter, unread) = parse_type_phrase_folding(host);
+    if !matches!(filter, TargetFilter::Typed(_)) || !unread.trim().is_empty() {
+        return None;
+    }
+    let execute = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::ChooseObjectsIntoTrackedSet {
+            chooser: TargetFilter::Controller,
+            filter,
+            min: 1,
+            max: Some(1),
+            cardinality: Some(ObjectSelectionCardinality::Exactly { count: 1 }),
+            eligibility: Some(crate::types::ability::ObjectSelectionEligibility::CouldHostSource),
+            constraint: None,
+        },
+    )
+    .sub_ability(AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::Attach {
+            attachment: TargetFilter::SelfRef,
+            target: TargetFilter::TrackedSet {
+                id: TrackedSetId(0),
+            },
+            selection: Default::default(),
+        },
+    ));
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(execute)
+            .valid_card(TargetFilter::SelfRef)
             .destination_zone(Zone::Battlefield)
             .description(original_text.to_string()),
     )
@@ -5665,7 +5730,8 @@ fn parse_enters_tapped_if_controls(
         return None;
     }
 
-    let condition = parse_if_controls_count_condition(norm_lower)?;
+    let condition = parse_if_controls_count_condition(norm_lower)
+        .or_else(|| parse_leading_state_condition(norm_lower))?;
 
     Some(
         ReplacementDefinition::new(ReplacementEvent::Moved)
@@ -5777,6 +5843,25 @@ fn parse_if_controls_count_condition(norm_lower: &str) -> Option<ReplacementCond
     let filter = inject_controller(filter, ControllerRef::You);
 
     Some(ReplacementCondition::IfControlsMatching { minimum, filter })
+}
+
+/// CR 614.1c: "If you were the starting player, this land enters tapped." (Desert Cenote,
+/// Potential Horizon, Rising Chicane) — any condition the shared grammar reads whole.
+fn parse_leading_state_condition(norm_lower: &str) -> Option<ReplacementCondition> {
+    let (_, condition) = all_consuming(delimited(
+        tag::<_, _, OracleError<'_>>("if "),
+        super::oracle_nom::condition::parse_inner_condition,
+        (
+            tag(", ~ "),
+            alt((tag("enters tapped"), tag("enters the battlefield tapped"))),
+            opt(char('.')),
+        ),
+    ))
+    .parse(norm_lower.trim())
+    .ok()?;
+    Some(ReplacementCondition::OnlyIfStatic {
+        condition: Box::new(condition),
+    })
 }
 
 /// Extract check land condition: "unless you control a [LandType] or a [LandType]"
@@ -8175,6 +8260,13 @@ fn extract_enters_with_only_if_suffix(payload_sentence: &str) -> EntersWithGate 
         return EntersWithGate::Absent;
     };
     let condition_text = condition_text.trim().trim_end_matches('.');
+    // CR 601.2: "if you revealed a Dragon card or controlled a Dragon as you cast
+    // this spell" (Scaleguard Sentinels).
+    if let Some(condition) = super::oracle_trigger::parse_cast_time_snapshot_gate(condition_text) {
+        return EntersWithGate::Parsed(ReplacementCondition::CastRecord {
+            condition: Box::new(condition),
+        });
+    }
     let Ok((rest, condition)) = parse_inner_condition(condition_text) else {
         return EntersWithGate::Unparsed;
     };
@@ -10067,6 +10159,7 @@ fn replacement_condition_from_static(
         | StaticCondition::OpponentPoisonAtLeast { .. }
         | StaticCondition::PlayerIsPoisoned { .. }
         | StaticCondition::UnlessPay { .. }
+        | StaticCondition::UnlessPermanentsPaid { .. }
         | StaticCondition::DuringYourTurn
         | StaticCondition::DuringYourEndStep
         | StaticCondition::DuringOpponentsEndStep
@@ -11975,6 +12068,7 @@ fn parse_graveyard_redirect_replacement(
         | Some(Duration::UntilEndOfNextTurnOf { .. })
         | Some(Duration::UntilEndOfGrantedTurn { .. })
         | Some(Duration::UntilEndOfAddedPhase { .. })
+        | Some(Duration::UntilEndOfCombatOnNextTurn)
         | Some(Duration::UntilNextStepOf { .. }) => return None,
         // CR 604.2 + CR 611.2b: these end on an event or a condition rather
         // than a turn window, so `expiry: None` is the CORRECT answer, not an
@@ -15171,7 +15265,12 @@ fn parse_damage_source_subject(subject: &str) -> Option<TargetFilter> {
     } else if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("you control").parse(tail) {
         filter = filter.controller(ControllerRef::You);
         tail = rest.trim();
-    } else if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("an opponent controls").parse(tail) {
+    } else if let Ok((rest, _)) = alt((
+        tag::<_, _, OracleError<'_>>("an opponent controls"),
+        tag("your opponents control"),
+    ))
+    .parse(tail)
+    {
         filter = filter.controller(ControllerRef::Opponent);
         tail = rest.trim();
     }
@@ -19615,6 +19714,7 @@ fn stated_clause_expiry(clause_lower: &str, window_anchor: &str) -> StatedClause
         | Some(Duration::UntilEndOfNextTurnOf { .. })
         | Some(Duration::UntilEndOfGrantedTurn { .. })
         | Some(Duration::UntilEndOfAddedPhase { .. })
+        | Some(Duration::UntilEndOfCombatOnNextTurn)
         | Some(Duration::UntilNextStepOf { .. }) => StatedClauseExpiry::Unsupported,
         // Not turn windows: these end on an event or a condition, so `None` is the
         // CORRECT answer, not an unmapped one — the battlefield-exit prune in
@@ -21425,6 +21525,18 @@ pub(crate) fn rewrite_triggering_source_to_post_replacement_damage_source(
             *f = TargetFilter::PostReplacementDamageSource;
         }
     });
+    // "each commander creature you control deals damage … to that creature"
+    // (Judgment of Alexander) names its recipient outside the target slot.
+    if let Effect::EachSourceDealsDamage {
+        recipient:
+            crate::types::ability::EachDamageRecipient::Shared(
+                recipient @ TargetFilter::TriggeringSource,
+            ),
+        ..
+    } = &mut *def.effect
+    {
+        *recipient = TargetFilter::PostReplacementDamageSource;
+    }
     if let Some(sub) = def.sub_ability.as_mut() {
         rewrite_triggering_source_to_post_replacement_damage_source(sub);
     }
@@ -21461,6 +21573,9 @@ fn parse_event_substitution_replacement(
     // (Exquisite Archangel, The Golden Throne) — the loss is replaced by the
     // effect after "instead".
     if let Some(def) = parse_you_would_lose_the_game_instead(norm_lower, original_text) {
+        return Some(def);
+    }
+    if let Some(def) = parse_life_would_fall_instead(norm_lower, original_text) {
         return Some(def);
     }
 
@@ -21510,6 +21625,63 @@ fn parse_you_would_lose_the_game_instead(
         Ok((i, ()))
     })?;
     game_loss_instead_definition(rest, original_text)
+}
+
+/// CR 119.3 + CR 614.1a: "If your life total would be reduced to 0 or less, instead transform
+/// this creature and your life total becomes 3. Then if this creature didn't transform this
+/// way, you lose the game." (Enduring Angel)
+///
+/// Damage is still dealt; it is the loss of life it would cause that is replaced (CR 120.3a).
+/// The face the permanent transforms from is the one with this ability, so the permanent is
+/// transformed afterwards exactly when it transformed this way (CR 701.27g).
+fn parse_life_would_fall_instead(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (_, (at_most, becomes)) = all_consuming((
+        delimited(
+            tag::<_, _, OracleError<'_>>("if your life total would be reduced to "),
+            nom_primitives::parse_number,
+            tag(" or less, instead transform ~ and your life total becomes "),
+        ),
+        terminated(
+            nom_primitives::parse_number,
+            (
+                tag(". then if ~ didn't transform this way, you lose the game"),
+                opt(tag(".")),
+            ),
+        ),
+    ))
+    .parse(norm_lower.trim())
+    .ok()?;
+    let mut execute = super::oracle_effect::parse_effect_chain(
+        &format!("transform ~. your life total becomes {becomes}"),
+        AbilityKind::Spell,
+    );
+    let mut loss =
+        super::oracle_effect::parse_effect_chain("you lose the game", AbilityKind::Spell);
+    if !matches!(*execute.effect, Effect::Transform { .. })
+        || !matches!(*loss.effect, Effect::LoseTheGame { .. })
+    {
+        return None;
+    }
+    loss.condition = Some(AbilityCondition::Not {
+        condition: Box::new(AbilityCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(
+                TypedFilter::permanent().properties(vec![FilterProp::Transformed]),
+            ),
+        }),
+    });
+    loss.sub_link = crate::types::ability::SubAbilityLink::SequentialSibling;
+    execute.sub_ability.as_deref_mut()?.sub_ability = Some(Box::new(loss));
+    let mut def = ReplacementDefinition::new(ReplacementEvent::LoseLife)
+        .execute(execute)
+        .condition(ReplacementCondition::LifeWouldFallTo {
+            at_most: i32::try_from(at_most).ok()?,
+        })
+        .description(original_text.to_string());
+    def.valid_player = Some(ReplacementPlayerScope::You);
+    Some(def)
 }
 
 /// CR 104.3 + CR 614.1a + CR 614.6: the "you would lose the game … instead
@@ -41646,14 +41818,15 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                 .is_some_and(|other| ability_chain_has(other, pred))
     }
 
-    /// CR 614.1c: Scaleguard Sentinels' enters-with gate cannot be carried, so
+    /// CR 614.1c: an enters-with gate that cannot be carried (Scaleguard Sentinels' second
+    /// line with a gate no card prints; its own is read) leaves
     /// the line is owned by an `Effect::unimplemented` and never reaches the
     /// effect-first route, whose `AddPendingETBCounters` reading is inert on the
     /// creature's own resolution.
     #[test]
     fn enters_with_gate_failure_is_owned_by_the_line() {
         let parsed = parse_oracle_text(
-            "As an additional cost to cast this spell, you may reveal a Dragon card from your hand.\nThis creature enters with a +1/+1 counter on it if you revealed a Dragon card or controlled a Dragon as you cast this spell.",
+            "As an additional cost to cast this spell, you may reveal a Dragon card from your hand.\nThis creature enters with a +1/+1 counter on it if you hummed a tune as you cast this spell.",
             "Scaleguard Sentinels",
             &[],
             &["Creature".to_string()],
@@ -41669,7 +41842,9 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         assert_eq!(gaps.len(), 1, "{:?}", parsed.abilities);
         assert_eq!(
             gaps[0].description.as_deref(),
-            Some("~ enters with a +1/+1 counter on it if you revealed a Dragon card or controlled a Dragon as you cast this spell.")
+            Some(
+                "~ enters with a +1/+1 counter on it if you hummed a tune as you cast this spell."
+            )
         );
         assert!(
             parsed.abilities.iter().all(|a| !ability_chain_has(a, &|e| {

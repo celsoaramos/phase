@@ -313,7 +313,8 @@ fn filter_prop_deps(prop: &FilterProp) -> RetargetDeps {
         FilterProp::DifferentNameFrom { filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter }
-        | FilterProp::AbilitySourceMatches { filter } => retarget_dependencies(filter),
+        | FilterProp::AbilitySourceMatches { filter }
+        | FilterProp::AttachmentMatches { filter } => retarget_dependencies(filter),
         FilterProp::DistinctFrom { reference } | FilterProp::PairedWith { reference } => {
             retarget_dependencies(reference)
         }

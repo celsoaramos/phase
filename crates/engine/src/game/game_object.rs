@@ -936,6 +936,12 @@ pub struct ObjectHistory {
     /// counter on it and have not removed one since, with that kind.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub marked_by: Vec<(ObjectIncarnationRef, CounterType)>,
+    /// CR 702.47c: the names of the cards spliced onto it as it was last cast.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spliced_names: Vec<String>,
+    /// CR 508.1b: whether it was declared attacking a battle this turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub attacked_battle_this_turn: bool,
 }
 
 impl ObjectHistory {
@@ -952,7 +958,13 @@ impl ObjectHistory {
     #[allow(clippy::type_complexity)]
     pub(crate) fn position(
         &self,
-    ) -> (bool, [bool; 3], u32, &[(ObjectIncarnationRef, CounterType)]) {
+    ) -> (
+        bool,
+        [bool; 3],
+        u32,
+        &[(ObjectIncarnationRef, CounterType)],
+        bool,
+    ) {
         (
             self.tapped_as_turn_began,
             [
@@ -962,6 +974,7 @@ impl ObjectHistory {
             ],
             self.regenerated,
             &self.marked_by,
+            self.attacked_battle_this_turn,
         )
     }
 }
@@ -975,6 +988,7 @@ impl GameObject {
             let history = self.history.get_or_insert_default();
             history.tapped_as_turn_began = tapped;
             history.regenerated = 0;
+            history.attacked_battle_this_turn = false;
             if **history == ObjectHistory::default() {
                 self.history = None;
             }
