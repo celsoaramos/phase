@@ -1115,6 +1115,34 @@ pub(super) fn exiled_batch_random_bottom_cleanup() -> Effect {
     }
 }
 
+/// CR 608.2c + CR 401.4: every card of the chain's reveal that is still in a
+/// library goes on the bottom of it (Warp World: "then puts all cards revealed
+/// this way that weren't put onto the battlefield on the bottom of their
+/// library"). The library origin is what "weren't put onto the battlefield"
+/// leaves: the cards the earlier instructions moved are no longer there. Unless
+/// the text says "in a random order" (CR 400.5), each owner arranges the cards
+/// put into their library (CR 401.4).
+pub(super) fn revealed_cards_left_in_library_to_bottom(random_order: bool) -> Effect {
+    Effect::ChangeZoneAll {
+        actor: LibraryInstructionActor::Controller,
+        origin: Some(Zone::Library),
+        destination: Zone::Library,
+        target: TargetFilter::TrackedSet {
+            id: TrackedSetId(0),
+        },
+        enters_under: None,
+        enter_tapped: EtbTapState::Unspecified,
+        enters_attacking: false,
+        enter_with_counters: vec![],
+        conditional_enter_with_counters: vec![],
+        face_down_profile: None,
+        library_position: Some(LibraryPosition::Bottom),
+        library_shuffle: Default::default(),
+        random_order,
+        host_restriction: None,
+    }
+}
+
 /// CR 608.2c + CR 401.4: After a linked-exile `CastFromZone` admitted by
 /// [`is_linked_exile_cast_bottom_cleanup`], choose the form of the trailing
 /// "put the rest / put the exiled cards … on the bottom" clause by the cast's

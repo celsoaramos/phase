@@ -507,10 +507,16 @@ fn second_keep_prompt(
 
 /// CR 401.5: the top `count` cards of `owner`'s library, top first. If the
 /// library has fewer cards than required, as many as there are.
+///
+/// CR 108.2 + CR 111.1 + CR 111.7: a token shuffled into a library during the
+/// resolution is not a card and waits there for the state-based action that
+/// ends it, so it is passed over (Warp World's ruling: tokens count toward the
+/// cards revealed but are ignored while revealing them).
 fn top_of_library(state: &GameState, owner: PlayerId, count: usize) -> Vec<ObjectId> {
     state
         .library_of(owner)
         .iter()
+        .filter(|id| !state.objects.get(id).is_some_and(|object| object.is_token))
         .take(count)
         .copied()
         .collect()

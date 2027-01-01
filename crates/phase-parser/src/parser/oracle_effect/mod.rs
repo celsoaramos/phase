@@ -32549,6 +32549,15 @@ fn refine_put_at_library_position(
             }
             return placement_target_set;
         }
+        // CR 608.2c + CR 401.4: the revealed cards the library still holds after
+        // the instructions that moved the others, all of them, on the bottom of
+        // their owners' libraries (Warp World).
+        if let Ok((_, random_order)) =
+            sequence::parse_revealed_not_put_library_bottom(text.to_lowercase().trim())
+        {
+            clause.effect = lower::revealed_cards_left_in_library_to_bottom(random_order);
+            return placement_target_set;
+        }
         let lower_put = text.to_lowercase();
         // CR 608.2c + CR 400.7j: "exiles cards … until they exile a <filter>
         // card, then puts the rest on the bottom of their library in a random
@@ -61607,15 +61616,36 @@ fn replace_type_filters(filter: &mut TargetFilter, replacement: &[TypeFilter]) -
             typed.type_filters = replacement.to_vec();
             true
         }
-        TargetFilter::TrackedSetFiltered { filter, .. } => {
-            let TargetFilter::Typed(typed) = filter.as_mut() else {
-                return false;
-            };
-            typed.type_filters = replacement.to_vec();
-            true
-        }
+        TargetFilter::TrackedSetFiltered { filter, .. } => match filter.as_mut() {
+            TargetFilter::Typed(typed) => {
+                typed.type_filters = replacement.to_vec();
+                true
+            }
+            // CR 608.2c: a card-type list ("all artifact, creature, and land cards
+            // revealed this way" — Warp World) is a disjunction of bare types; the
+            // repeated action names the stated type in its place.
+            TargetFilter::Or { filters } if filters.iter().all(is_bare_type_alternative) => {
+                *filter.as_mut() = TargetFilter::Typed(TypedFilter {
+                    type_filters: replacement.to_vec(),
+                    ..TypedFilter::default()
+                });
+                true
+            }
+            _ => false,
+        },
         _ => false,
     }
+}
+
+/// A member of a card-type list: types alone, with no property or controller.
+fn is_bare_type_alternative(filter: &TargetFilter) -> bool {
+    matches!(
+        filter,
+        TargetFilter::Typed(typed)
+            if !typed.type_filters.is_empty()
+                && typed.properties.is_empty()
+                && typed.controller.is_none()
+    )
 }
 
 /// CR 608.2 + CR 107.2: Rewrite target-scoped `QuantityRef` variants to their

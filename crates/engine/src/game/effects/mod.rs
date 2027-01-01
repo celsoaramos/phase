@@ -29204,6 +29204,30 @@ fn pin_resolution_exile_batch(ability: &mut ResolvedAbility, batch: &[ObjectInca
     }
 }
 
+/// CR 608.2c + CR 701.24d: "Each player shuffles all permanents they own into
+/// their library, then reveals that many cards" (Warp World). The owners'
+/// terminal shuffle runs as its own fan-out over the moved cards' owners
+/// between the move that counted each player's cards and the "that many"
+/// consumer. A shuffle counts nothing, so the completed fan-out hands that
+/// per-player table on to the consumer, which then installs its own result.
+fn is_owner_shuffle_count_bridge(ability: &ResolvedAbility) -> bool {
+    matches!(
+        ability.player_scope,
+        Some(PlayerFilter::TrackedSetPossessor {
+            caused_by: Some(ThisWayCause::OwnerLibraryShuffleSubject),
+            ..
+        })
+    ) && matches!(
+        ability.effect,
+        Effect::Shuffle {
+            target: TargetFilter::ScopedPlayer,
+        }
+    ) && ability
+        .sub_ability
+        .as_deref()
+        .is_some_and(|sub| effect_consumes_event_context_amount(&sub.effect))
+}
+
 fn effect_consumes_event_context_amount(effect: &Effect) -> bool {
     let mut consumes = false;
     effect.for_each_quantity_expr(&mut |quantity| {
@@ -33854,6 +33878,10 @@ fn resolve_chain_body(
         // fallback that follows. Every other non-moving node keeps the
         // ordinary reset (a linked-exile permission reader, CR 406.6).
         let ledger_before_fan_out = state.last_zone_changed_ids.clone();
+        // CR 608.2c + CR 701.24d: see `is_owner_shuffle_count_bridge`.
+        let bridged_counts_by_player = is_owner_shuffle_count_bridge(ability)
+            .then(|| state.last_effect_counts_by_player.clone())
+            .filter(|counts| !counts.is_empty());
         // CR 608.2f (F1): a gated bare-token fan-out resolves as one
         // simultaneous action (one compound event, one pipeline run), so a
         // consumed one-shot converts every seat. Declined shapes — and any
@@ -34113,6 +34141,9 @@ fn resolve_chain_body(
         );
         finish_player_scope_reveal_if_complete(state, events);
         if !paused {
+            if let Some(counts) = bridged_counts_by_player {
+                state.last_effect_counts_by_player = counts;
+            }
             // CR 608.2e: this `player_scope` clause has completed. Clear its
             // frozen values before running any following instruction; if the
             // tail is another `player_scope` clause, that recursive entry will

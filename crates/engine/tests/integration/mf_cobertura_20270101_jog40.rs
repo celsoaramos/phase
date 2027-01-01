@@ -1,0 +1,384 @@
+//! Cobertura 01/01, faixa A (jogadores e escolhas), bloco 40: cartas da fila
+//! jogadas pelo motor com o texto Oracle verbatim.
+
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::parser::oracle::parse_oracle_text;
+use engine::types::ability::{Effect, TargetFilter};
+use engine::types::actions::GameAction;
+use engine::types::counter::CounterType;
+use engine::types::events::GameEvent;
+use engine::types::game_state::{CastPaymentMode, WaitingFor};
+use engine::types::identifiers::ObjectId;
+use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
+use engine::types::zones::Zone;
+use engine::types::CoreType;
+
+const P2: PlayerId = PlayerId(2);
+
+fn act(runner: &mut GameRunner, action: GameAction) -> Vec<GameEvent> {
+    let waiting = runner.state().waiting_for.clone();
+    runner
+        .act(action.clone())
+        .unwrap_or_else(|err| panic!("{action:?} at {waiting:?} failed: {err:?}"))
+        .events
+}
+
+/// The cards each player revealed, in the order of the reveal events.
+#[derive(Debug, Default)]
+struct Revealed(Vec<(PlayerId, Vec<ObjectId>)>);
+
+impl Revealed {
+    fn by(&self, player: PlayerId) -> Vec<ObjectId> {
+        self.0
+            .iter()
+            .filter(|(who, _)| *who == player)
+            .flat_map(|(_, ids)| ids.iter().copied())
+            .collect()
+    }
+}
+
+/// Casts a spell P0 holds and passes priority until the stack is empty.
+/// Returns the cards revealed while it resolved.
+fn cast_and_resolve(runner: &mut GameRunner, spell: ObjectId) -> Revealed {
+    let mut revealed = Revealed::default();
+    let mut record = |events: Vec<GameEvent>| {
+        for event in events {
+            if let GameEvent::CardsRevealed {
+                player, card_ids, ..
+            } = event
+            {
+                revealed.0.push((player, card_ids));
+            }
+        }
+    };
+    let card_id = runner.state().objects[&spell].card_id;
+    record(act(
+        runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    ));
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return revealed,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            // CR 401.4: each owner orders the leftover cards going to the bottom
+            // of their own library.
+            WaitingFor::EffectZoneChoice {
+                player,
+                cards,
+                mass_library_order: Some(batch),
+                ..
+            } => {
+                assert_eq!(batch.owner, player, "the cards' owner orders them");
+                assert!(cards
+                    .iter()
+                    .all(|id| runner.state().objects[id].owner == player));
+                GameAction::SelectCards { cards }
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        record(act(runner, action));
+    }
+    panic!("the spell did not finish resolving");
+}
+
+fn owned_on_battlefield(runner: &GameRunner, owner: PlayerId) -> Vec<ObjectId> {
+    let state = runner.state();
+    let mut ids: Vec<ObjectId> = state
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| state.objects[id].owner == owner)
+        .collect();
+    ids.sort();
+    ids
+}
+
+fn names(runner: &GameRunner, ids: &[ObjectId]) -> Vec<String> {
+    let mut names: Vec<String> = ids
+        .iter()
+        .map(|id| runner.state().objects[id].name.clone())
+        .collect();
+    names.sort();
+    names
+}
+
+fn library(runner: &GameRunner, player: PlayerId) -> Vec<ObjectId> {
+    runner.state().players[player.0 as usize]
+        .library
+        .iter()
+        .copied()
+        .collect()
+}
+
+// ── Warp World ──────────────────────────────────────────────────────────────
+
+const WARP_WORLD: &str = "Each player shuffles all permanents they own into their library, then reveals that many cards from the top of their library. Each player puts all artifact, creature, and land cards revealed this way onto the battlefield, then does the same for enchantment cards, then puts all cards revealed this way that weren't put onto the battlefield on the bottom of their library.";
+
+/// CR 701.24a + CR 608.2c + CR 111.8: each player shuffles every permanent they
+/// own into their library and reveals that many cards: P0 shuffles three cards
+/// and a token, so P0 reveals four cards, the whole library (the three cards and
+/// the Plains that was already there); the token counts but is no card. P2
+/// shuffles one land into a library of three Plains and reveals one card, so
+/// exactly one land comes back. Everything put onto the battlefield is a new
+/// object under its owner's control (CR 110.2a + CR 400.7): untapped, no
+/// counters.
+#[test]
+fn warp_world_each_player_reveals_as_many_cards_as_permanents_they_shuffled() {
+    let mut sc = GameScenario::new_n_player(3, 40);
+    sc.at_phase(Phase::PreCombatMain);
+    let bears = sc
+        .add_creature(P0, "Grizzly Bears", 2, 2)
+        .with_plus_counters(1)
+        .id();
+    sc.add_land(P0, "Forest");
+    sc.add_artifact_from_oracle(P0, "Brass Idol", "");
+    let token = sc.add_creature(P0, "Soldier", 1, 1).id();
+    sc.add_land_to_library_top(P0, "Plains");
+    sc.add_creature(P1, "Hill Giant", 3, 3);
+    sc.add_land(P2, "Swamp");
+    for _ in 0..3 {
+        sc.add_land_to_library_top(P2, "Plains");
+    }
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Warp World", false, WARP_WORLD)
+        .id();
+    let mut runner = sc.build();
+    runner.state_mut().objects.get_mut(&token).unwrap().is_token = true;
+    runner.state_mut().objects.get_mut(&bears).unwrap().tapped = true;
+
+    let revealed = cast_and_resolve(&mut runner, spell);
+
+    assert_eq!(
+        [P0, P1, P2].map(|player| revealed.by(player).len()),
+        [4, 1, 1],
+        "each player reveals as many cards as permanents they shuffled"
+    );
+    let state = runner.state();
+    // P0: the four cards of the library, all permanents, are back.
+    let p0 = owned_on_battlefield(&runner, P0);
+    assert_eq!(
+        names(&runner, &p0),
+        ["Brass Idol", "Forest", "Grizzly Bears", "Plains"],
+        "P0 reveals four cards: three shuffled cards and the token counted"
+    );
+    assert!(library(&runner, P0).is_empty());
+    assert!(!state.objects.contains_key(&token) || state.objects[&token].zone != Zone::Battlefield);
+    for id in &p0 {
+        let object = &state.objects[id];
+        assert_eq!(object.controller, P0, "{}", object.name);
+        assert!(!object.tapped, "{} enters untapped", object.name);
+        assert!(object.counters.get(&CounterType::Plus1Plus1).is_none());
+    }
+    // P1: one creature shuffled, one card revealed, and it is the creature.
+    let p1 = owned_on_battlefield(&runner, P1);
+    assert_eq!(names(&runner, &p1), ["Hill Giant"]);
+    assert_eq!(state.objects[&p1[0]].controller, P1);
+    // P2: one land shuffled into four cards, one card revealed.
+    let p2 = owned_on_battlefield(&runner, P2);
+    assert_eq!(p2.len(), 1, "P2 reveals one card, not P0's count");
+    assert_eq!(state.objects[&p2[0]].controller, P2);
+    assert!(state.objects[&p2[0]]
+        .card_types
+        .core_types
+        .contains(&CoreType::Land));
+    assert_eq!(library(&runner, P2).len(), 3);
+    assert_eq!(state.objects[&spell].zone, Zone::Graveyard);
+}
+
+/// CR 608.2c + CR 603.6a: the enchantment cards are put onto the battlefield
+/// after the artifact, creature, and land cards, so an enchantment that
+/// triggers on a creature entering does not see the creatures put onto the
+/// battlefield before it. Each player's enchantments wait for every player's
+/// creatures.
+#[test]
+fn warp_world_puts_enchantments_onto_the_battlefield_after_the_creatures() {
+    let mut sc = GameScenario::new_n_player(3, 40);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_enchantment_from_oracle(
+        P1,
+        "Soul Warden's Hymn",
+        "Whenever a creature enters, you gain 1 life.",
+    );
+    sc.add_creature(P1, "Hill Giant", 3, 3);
+    sc.add_creature(P2, "Grizzly Bears", 2, 2);
+    sc.add_creature(P0, "Gray Ogre", 2, 2);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Warp World", false, WARP_WORLD)
+        .id();
+    let mut runner = sc.build();
+
+    cast_and_resolve(&mut runner, spell);
+
+    assert_eq!(
+        names(&runner, &owned_on_battlefield(&runner, P1)),
+        ["Hill Giant", "Soul Warden's Hymn"]
+    );
+    assert_eq!(
+        names(&runner, &owned_on_battlefield(&runner, P2)),
+        ["Grizzly Bears"]
+    );
+    assert_eq!(
+        names(&runner, &owned_on_battlefield(&runner, P0)),
+        ["Gray Ogre"]
+    );
+    assert_eq!(
+        runner.life(P1),
+        20,
+        "the enchantment entered after the creatures"
+    );
+}
+
+/// CR 608.2c + CR 401.4: a revealed card that is not put onto the battlefield
+/// goes on the bottom of its owner's library. Each opponent owns one creature
+/// and has three instants in their library, so each reveals one card of four:
+/// a revealed instant ends at the bottom, a revealed creature is on the
+/// battlefield.
+#[test]
+fn warp_world_puts_the_other_revealed_cards_on_the_bottom() {
+    let mut sc = GameScenario::new_n_player(3, 40);
+    sc.at_phase(Phase::PreCombatMain);
+    for player in [P1, P2] {
+        sc.add_creature(player, "Hill Giant", 3, 3);
+        for _ in 0..3 {
+            sc.add_spell_to_library_top(player, "Shock", true);
+        }
+    }
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Warp World", false, WARP_WORLD)
+        .id();
+    let mut runner = sc.build();
+
+    let revealed = cast_and_resolve(&mut runner, spell);
+
+    let mut bottomed = 0;
+    for player in [P1, P2] {
+        let shown = revealed.by(player);
+        assert_eq!(shown.len(), 1, "{player:?}");
+        let battlefield = owned_on_battlefield(&runner, player);
+        let library = library(&runner, player);
+        assert_eq!(battlefield.len() + library.len(), 4, "{player:?}");
+        let card = &runner.state().objects[&shown[0]];
+        if card.name == "Shock" {
+            assert_eq!(
+                library.last(),
+                Some(&shown[0]),
+                "{player:?}: the revealed instant is the bottom card"
+            );
+            assert!(battlefield.is_empty());
+            bottomed += 1;
+        } else {
+            assert_eq!(names(&runner, &battlefield), ["Hill Giant"]);
+            assert!(library
+                .iter()
+                .all(|id| runner.state().objects[id].name == "Shock"));
+        }
+    }
+    assert!(bottomed > 0, "this seed reveals an instant for some player");
+}
+
+/// CR 608.2c + CR 401.4: every clause is read, and the leftover cards go to
+/// the bottom as one move of the cards revealed this way.
+#[test]
+fn warp_world_parses_every_clause_and_the_bottom_remainder() {
+    let parsed = parse_oracle_text(WARP_WORLD, "Warp World", &[], &["Sorcery".to_string()], &[]);
+    let mut nodes = Vec::new();
+    let mut current = parsed.abilities.first();
+    while let Some(node) = current {
+        nodes.push(node);
+        current = node.sub_ability.as_deref();
+    }
+    assert!(nodes
+        .iter()
+        .any(|node| matches!(node.effect.as_ref(), Effect::Shuffle { .. })));
+    assert!(
+        matches!(
+            nodes.last().map(|node| node.effect.as_ref()),
+            Some(Effect::ChangeZoneAll {
+                destination: Zone::Library,
+                target: TargetFilter::TrackedSet { .. },
+                random_order: false,
+                ..
+            })
+        ),
+        "the remainder goes to the library bottom: {:?}",
+        nodes.last()
+    );
+    assert!(
+        nodes
+            .iter()
+            .all(|node| !matches!(node.effect.as_ref(), Effect::Unimplemented { .. })),
+        "{nodes:?}"
+    );
+}
+
+// ── Clear the Land ──────────────────────────────────────────────────────────
+
+const CLEAR_THE_LAND: &str = "Each player reveals the top five cards of their library, puts all land cards revealed this way onto the battlefield tapped, and exiles the rest.";
+
+/// CR 608.2c + CR 110.2a: each player reveals their own top five, puts the
+/// lands among them onto the battlefield tapped under their control, and
+/// exiles the rest of the cards THEY revealed; a card below the top five and
+/// every other player's cards stay where they are.
+#[test]
+fn clear_the_land_each_player_keeps_their_own_lands_and_exiles_their_other_revealed_cards() {
+    let mut sc = GameScenario::new_n_player(3, 41);
+    sc.at_phase(Phase::PreCombatMain);
+    // Bottom first: the sixth card stays in the library.
+    sc.add_land_to_library_top(P0, "Deep Plains");
+    for name in ["Forest", "Shock", "Island", "Shock", "Mountain"] {
+        if name == "Shock" {
+            sc.add_spell_to_library_top(P0, name, true);
+        } else {
+            sc.add_land_to_library_top(P0, name);
+        }
+    }
+    for _ in 0..5 {
+        sc.add_spell_to_library_top(P1, "Shock", true);
+    }
+    for _ in 0..2 {
+        sc.add_land_to_library_top(P2, "Swamp");
+    }
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Clear the Land", false, CLEAR_THE_LAND)
+        .id();
+    let mut runner = sc.build();
+
+    let revealed = cast_and_resolve(&mut runner, spell);
+
+    assert_eq!(revealed.by(P0).len(), 5);
+    assert_eq!(revealed.by(P1).len(), 5);
+    assert_eq!(revealed.by(P2).len(), 2);
+    let state = runner.state();
+    assert_eq!(
+        names(&runner, &owned_on_battlefield(&runner, P0)),
+        ["Forest", "Island", "Mountain"]
+    );
+    for id in owned_on_battlefield(&runner, P0) {
+        assert!(state.objects[&id].tapped, "lands enter tapped");
+        assert_eq!(state.objects[&id].controller, P0);
+    }
+    assert_eq!(names(&runner, &library(&runner, P0)), ["Deep Plains"]);
+    assert!(owned_on_battlefield(&runner, P1).is_empty());
+    assert!(library(&runner, P1).is_empty());
+    let exiled = |owner: PlayerId| {
+        state
+            .exile
+            .iter()
+            .filter(|id| state.objects[id].owner == owner)
+            .count()
+    };
+    assert_eq!(exiled(P0), 2, "P0's two revealed instants");
+    assert_eq!(exiled(P1), 5, "P1 revealed no land");
+    assert_eq!(exiled(P2), 0, "P2 revealed only lands");
+    for id in owned_on_battlefield(&runner, P2) {
+        assert_eq!(state.objects[&id].controller, P2);
+        assert!(state.objects[&id].tapped);
+    }
+    assert_eq!(owned_on_battlefield(&runner, P2).len(), 2);
+}

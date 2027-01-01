@@ -5917,27 +5917,29 @@ pub(super) fn parse_search_and_creation_ast(
     }
     // CR 701.20e: "look at that many cards from the top of your library" — variable-count dig
     // where "that many" references the result of a previous effect (e.g., damage dealt).
-    if let Some((reveal, _)) = nom_on_lower(text, lower, |input| {
-        alt((
-            value(
-                false,
-                tag("look at that many cards from the top of your library"),
-            ),
-            value(
-                true,
-                tag("reveal that many cards from the top of your library"),
-            ),
-        ))
+    // CR 401.1 + CR 608.2c: the library is read through the same owner table as the
+    // fixed-count form, so a player-scoped "reveals that many cards from the top of their
+    // library" (Warp World) reveals from each scoped player's own library.
+    if let Some((reveal, owner)) = nom_on_lower(text, lower, |input| {
+        terminated(
+            alt((value(false, tag("look at")), value(true, tag("reveal")))),
+            tag(" that many cards from the top of "),
+        )
         .parse(input)
     }) {
-        let count = QuantityExpr::Ref {
-            qty: QuantityRef::EventContextAmount,
-        };
-        return Some(SearchCreationImperativeAst::Dig {
-            count,
-            reveal,
-            player: TargetFilter::Controller,
-        });
+        let owner_lower = &lower[lower.len() - owner.len()..];
+        if let Some(player) =
+            parse_dig_library_owner(owner_lower, ctx, DigOwnerPhrase::AtOwnerBoundary)
+        {
+            let count = QuantityExpr::Ref {
+                qty: QuantityRef::EventContextAmount,
+            };
+            return Some(SearchCreationImperativeAst::Dig {
+                count,
+                reveal,
+                player,
+            });
+        }
     }
     if let Some((_, _)) = nom_on_lower(text, lower, |input| value((), tag("create ")).parse(input))
     {
