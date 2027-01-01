@@ -77,6 +77,7 @@ use crate::types::statics::StaticMode;
 use crate::types::zones::Zone;
 
 pub mod abandon_scheme;
+pub mod activate_mana_abilities;
 pub mod adapt;
 pub mod add_restriction;
 pub mod add_target_replacement;
@@ -8171,6 +8172,10 @@ fn waits_for_resolution_choice(waiting_for: &WaitingFor) -> bool {
             | WaitingFor::ChooseFromZoneOpponentChooser { .. }
             | WaitingFor::ChooseOneOfBranch { .. }
             | WaitingFor::ChooseManaColor { .. }
+            // CR 605.3 + CR 608.2c: "activates a mana ability of each land they
+            // control" asks which ability of each land; the rest of the
+            // resolution waits for the sweep.
+            | WaitingFor::ForcedManaActivation { .. }
             | WaitingFor::ManifestDreadChoice { .. }
             | WaitingFor::DiscardChoice { .. }
             | WaitingFor::EffectZoneChoice { .. }
@@ -8608,6 +8613,7 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
         | Effect::LoseUnspentMana { .. }
+        | Effect::ActivateManaAbilityOfEach { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
@@ -9291,6 +9297,7 @@ impl MovedObjectsSource {
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
             | Effect::LoseUnspentMana { .. }
+            | Effect::ActivateManaAbilityOfEach { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -9800,6 +9807,7 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
         | Effect::LoseUnspentMana { .. }
+        | Effect::ActivateManaAbilityOfEach { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
@@ -10134,6 +10142,7 @@ fn node_with_entry_modifications(
         | Effect::ExchangeLifeTotals { .. }
         | Effect::ExchangeLifeWithStat { .. }
         | Effect::LoseUnspentMana { .. }
+        | Effect::ActivateManaAbilityOfEach { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExileFaceDownPile { .. }
         | Effect::ExileFromTopUntil { .. }
@@ -13042,6 +13051,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
         | Effect::LoseUnspentMana { .. }
+        | Effect::ActivateManaAbilityOfEach { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
@@ -13755,7 +13765,8 @@ fn effect_fields_read_filter_population(
                 | ManaProduction::ChoiceAmongExiledColors { .. }
                 | ManaProduction::ChoiceAmongCombinations { .. }
                 | ManaProduction::AnyInCommandersColorIdentity { .. }
-                | ManaProduction::TriggerEventManaType => false,
+                | ManaProduction::TriggerEventManaType
+                | ManaProduction::LostThisWay => false,
             };
             produced_reads
                 || grants.iter().any(|grant| match grant {
@@ -14273,6 +14284,9 @@ fn effect_fields_read_filter_population(
         Effect::SetLifeTotal { target, .. } => has_filter(target),
         Effect::ExchangeLifeWithStat { player, .. }
         | Effect::LoseUnspentMana { target: player } => has_filter(player),
+        Effect::ActivateManaAbilityOfEach { player, filter } => {
+            has_filter(player) || has_filter(filter)
+        }
         Effect::ExchangeStat { target, other, .. } => has_filter(target) || has_filter(other),
         Effect::ExchangeLifeTotals { player_a, player_b } => {
             has_filter(player_a) || has_filter(player_b)
@@ -19313,6 +19327,9 @@ fn resolve_legacy_effect(
         Effect::SetLifeTotal { .. } => life::resolve_set_life_total(state, ability, events),
         Effect::ExchangeLifeWithStat { .. } => exchange_life::resolve(state, ability, events),
         Effect::LoseUnspentMana { .. } => lose_unspent_mana::resolve(state, ability, events),
+        Effect::ActivateManaAbilityOfEach { .. } => {
+            activate_mana_abilities::resolve(state, ability, events)
+        }
         Effect::ExchangeStat { .. } => exchange_stat::resolve(state, ability, events),
         Effect::ExchangeLifeTotals { .. } => exchange_life_totals::resolve(state, ability, events),
         Effect::RedistributeLifeTotals => redistribute_life_totals::resolve(state, ability, events),
@@ -31774,7 +31791,7 @@ fn resolve_ability_chain_with_root_result(
                     // "each player whose coin comes up tails" and "until no one
                     // pays life" — a player's flip or payment of a prior round is
                     // not one of this round (Mana Clash, Plague of Vermin). The
-                    // amounts paid stay in `life_paid_this_way`: "they paid this
+                    // amounts paid stay in `resources_this_way`: "they paid this
                     // way" sums every round.
                     state
                         .player_actions_this_way
@@ -32504,9 +32521,9 @@ fn reset_top_level_resolution_state(state: &mut GameState) {
     state.repeated_process = None;
     state.settled_discards_this_way = None;
     state.die_rolls_this_way = None;
-    // CR 119.4 + CR 608.2c: "life they paid this way" reads only the payments
-    // of this resolution.
-    state.life_paid_this_way = None;
+    // CR 119.4 + CR 106.4 + CR 608.2c: "life they paid this way" and "the mana
+    // lost this way" read only this resolution's payments and losses.
+    state.resources_this_way = None;
     // CR 120.1 + CR 608.2c: "dealt damage this way" reads only the damage this
     // resolution deals.
     state.damage_this_way_from = state.damage_dealt_this_turn.len();

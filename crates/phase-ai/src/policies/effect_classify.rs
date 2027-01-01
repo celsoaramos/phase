@@ -590,6 +590,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::EpicCopy { .. }
         | Effect::ExchangeLifeWithStat { .. }
         | Effect::LoseUnspentMana { .. }
+        | Effect::ActivateManaAbilityOfEach { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExileFromTopUntil { .. }
         | Effect::ExileHaunting { .. }

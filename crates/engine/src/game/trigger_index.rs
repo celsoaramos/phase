@@ -1109,6 +1109,7 @@ fn keys_from_effect_kind(kind: EffectKind, push: &mut impl FnMut(TriggerEventKey
         | EffectKind::CastCopyOfCard
         | EffectKind::ExchangeLifeWithStat
         | EffectKind::LoseUnspentMana
+        | EffectKind::ActivateManaAbilityOfEach { .. }
         | EffectKind::ExchangeStat
         | EffectKind::ExchangeLifeTotals
         // Heist/HeistExile have no production EffectResolved-dispatching matcher.

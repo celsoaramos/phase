@@ -5260,6 +5260,15 @@ fn resume_mana_ability_root_payment(
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
     match resume {
+        // CR 605.3 + CR 608.2c: a forced activation's prompt settled; the sweep
+        // goes on over the lands still owed.
+        ManaAbilityResume::ForcedManaActivation {
+            player,
+            source_id,
+            remaining,
+        } => super::effects::activate_mana_abilities::resume_after_activation(
+            state, player, source_id, remaining, events,
+        ),
         // CR 118.12 + CR 605.3b: the paused root resumes a choice its fresh
         // entry already gated.
         ManaAbilityResume::EffectPayCost {
@@ -5454,6 +5463,15 @@ pub(crate) fn finish_mana_root_after_deferred_life_payment(
 ) -> Result<WaitingFor, EngineError> {
     match resume {
         ManaAbilityResume::Priority => Ok(WaitingFor::Priority { player }),
+        // CR 605.3 + CR 608.2c: the forced sweep goes on once this activation's
+        // life payment settled.
+        ManaAbilityResume::ForcedManaActivation {
+            player,
+            source_id,
+            remaining,
+        } => super::effects::activate_mana_abilities::resume_after_activation(
+            state, player, source_id, remaining, events,
+        ),
         ManaAbilityResume::ManaPayment {
             outer_player,
             convoke_mode,
@@ -7456,6 +7474,19 @@ pub(crate) fn resume_waiting_for(
     match resume {
         ManaAbilityResume::Priority => WaitingFor::Priority {
             player: mana_source_controller,
+        },
+        // The sweep's own marker: a forced-activation prompt with no rows tells
+        // `activate_mana_abilities` the activation completed, and it recomputes
+        // what is still owed.
+        ManaAbilityResume::ForcedManaActivation {
+            player,
+            source_id,
+            remaining,
+        } => WaitingFor::ForcedManaActivation {
+            player,
+            source_id,
+            remaining,
+            options: Vec::new(),
         },
         ManaAbilityResume::ManaPayment {
             outer_player,

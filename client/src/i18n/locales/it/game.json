@@ -17,6 +17,10 @@
     "prohibited": "L'attivazione di questa abilità è proibita",
     "costNotPayableNow": "Non puoi pagare questo costo in questo momento"
   },
+  "forcedManaActivation": {
+    "title": "Attiva un'abilità di mana",
+    "description": "Un effetto ti obbliga ad attivare un'abilità di mana di ciascun permanente elencato qui. Scegli quale attivare."
+  },
   "manaSourceSelection": {
     "title": "Scegli una fonte di mana",
     "description": "Questa abilità di mana richiede di sacrificare un permanente.",

@@ -275,22 +275,24 @@ fn authority_matrix() -> Value {
             }],
             "composition_policy": "set when the process starts, taken when it ends."
         }));
-    // The compressed P0 snapshot also predates the life paid "this way" by each
-    // player over a repeated process (Plague of Vermin): each pass's payment adds
-    // to the payer's total, and the record resets with the top-level resolution.
+    // The compressed P0 snapshot also predates the resources spent "this way"
+    // during one top-level resolution: the life each player paid over a repeated
+    // process (Plague of Vermin), where each pass's payment adds to the payer's
+    // total, and the unspent mana an effect made each player lose (Drain Power),
+    // which a later instruction adds. The record resets with the resolution.
     matrix["fields"]
         .as_array_mut()
         .expect("CR733 authority matrix must contain a fields array")
         .push(serde_json::json!({
-            "field": "life_paid_this_way",
+            "field": "resources_this_way",
             "classification": "proposed_authority",
             "final_authority": "crate::game::ledger::apply_resolved_ledger_edit (P2, new)",
             "command_family": "Ledgers and once-per-* facts",
             "command_scopes": [{
                 "family": "Ledgers and once-per-* facts",
-                "scope": "the life each player paid during the current repeated process."
+                "scope": "the life each player paid and the unspent mana each player lost during the current top-level resolution."
             }],
-            "composition_policy": "keyed per player; each payment adds to its payer's total, reset per top-level resolution."
+            "composition_policy": "keyed per player; each payment adds to its payer's total and each loss appends the mana lost, reset per top-level resolution."
         }));
     // The compressed P0 snapshot also predates the restart of a game (CR 727).
     // The restarting effect records the restart as it ends the game, and the

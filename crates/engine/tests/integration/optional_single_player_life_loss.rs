@@ -94,6 +94,7 @@ fn prompt(waiting: &WaitingFor) -> Prompt<'_> {
         | OpeningHandBottomCards { .. }
         | ManaPayment { .. }
         | ManaSourceSelection { .. }
+        | ForcedManaActivation { .. }
         | AssistChoosePlayer { .. }
         | AssistPayment { .. }
         | ChooseXValue { .. }

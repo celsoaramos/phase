@@ -305,6 +305,7 @@ fn human_response_model(waiting_for: &WaitingFor, semantic_owner: PlayerId) -> H
         WaitingFor::BetweenGamesSideboard { .. } => HumanResponseModel::SideboardPartition,
         WaitingFor::ManaPayment { .. }
         | WaitingFor::ManaSourceSelection { .. }
+        | WaitingFor::ForcedManaActivation { .. }
         | WaitingFor::ManaAbilityManaPayment { .. } => HumanResponseModel::DirectChoices,
         WaitingFor::LoopShortcut { .. } => HumanResponseModel::LoopShortcut,
         WaitingFor::Priority { .. }
@@ -417,6 +418,7 @@ fn classify_waiting_for(waiting_for: &WaitingFor) -> WaitingClassification {
         ),
         WaitingFor::ManaPayment { .. }
         | WaitingFor::ManaSourceSelection { .. }
+        | WaitingFor::ForcedManaActivation { .. }
         | WaitingFor::ManaAbilityManaPayment { .. }
         | WaitingFor::AssistPayment { .. }
         | WaitingFor::DefilerPayment { .. }
@@ -2758,6 +2760,20 @@ fn direct_choice_projection(
                 .collect::<Vec<_>>();
             actions.push(GameAction::BackToManaPayment);
             actions
+        }
+        // CR 605.3 + CR 608.2c: each row is one mana ability (and mana) of a land
+        // the effect makes the player activate; there is no declining.
+        WaitingFor::ForcedManaActivation {
+            player, options, ..
+        } => {
+            if *player != semantic_owner {
+                return Err(InteractionReasonCode::InvalidAuthorityState);
+            }
+            options
+                .iter()
+                .cloned()
+                .map(|selection| GameAction::ActivateManaSource { selection })
+                .collect()
         }
         // CR 605.3a + CR 733.1: the window's moves are the mana activations and
         // withdrawing the pending activation.
@@ -5660,6 +5676,7 @@ fn selection_projection(
         | WaitingFor::EntryAttackTargetChoice { .. }
         | WaitingFor::ManaPayment { .. }
         | WaitingFor::ManaSourceSelection { .. }
+        | WaitingFor::ForcedManaActivation { .. }
         | WaitingFor::ManaAbilityManaPayment { .. }
         | WaitingFor::AssistChoosePlayer { .. }
         | WaitingFor::AssistPayment { .. }

@@ -803,7 +803,8 @@ fn manual_selection_for_option(
             | ManaProduction::NotedType { .. }
             | ManaProduction::ChoiceAmongCombinations { .. }
             | ManaProduction::DistinctColorsAmongPermanents { .. }
-            | ManaProduction::TriggerEventManaType => None,
+            | ManaProduction::TriggerEventManaType
+            | ManaProduction::LostThisWay => None,
         }?;
         Some(match count {
             QuantityExpr::Fixed { value } => ManaSourceQuantity::Fixed((*value).max(0) as u32),
@@ -2756,6 +2757,9 @@ pub fn display_land_mana_pips(
             // trigger; outside a trigger context there is no pre-resolution
             // pip to display, so contribute nothing.
             ManaProduction::TriggerEventManaType => {}
+            // CR 106.4 + CR 608.2c: the mana lost at a resolution exists only
+            // inside it — no pre-resolution pip.
+            ManaProduction::LostThisWay => {}
         }
     }
 
@@ -3905,7 +3909,8 @@ pub(crate) fn single_color_production_count(produced: &ManaProduction) -> Option
         | ManaProduction::ChoiceAmongExiledColors { .. }
         | ManaProduction::ChoiceAmongCombinations { .. }
         | ManaProduction::DistinctColorsAmongPermanents { .. }
-        | ManaProduction::TriggerEventManaType => None,
+        | ManaProduction::TriggerEventManaType
+        | ManaProduction::LostThisWay => None,
     }
 }
 
@@ -5465,6 +5470,9 @@ pub fn mana_options_from_production(
         // there is no trigger context — this variant has no pre-resolution
         // option set and contributes nothing to mana-source analysis.
         ManaProduction::TriggerEventManaType => Vec::new(),
+        // CR 106.4 + CR 608.2c: "the mana lost this way" is defined only while
+        // the resolution that lost it runs; a mana source never produces it.
+        ManaProduction::LostThisWay => Vec::new(),
     }
 }
 

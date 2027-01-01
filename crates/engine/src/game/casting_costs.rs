@@ -24555,7 +24555,8 @@ pub(crate) fn production_override_for_option(
         // time (`noted_mana_type_for`), not chosen per auto-tap option — no
         // override needed, and CR 106.5 governs the no-noted-type case.
         | crate::types::ability::ManaProduction::NotedType { .. }
-        | crate::types::ability::ManaProduction::TriggerEventManaType => None,
+        | crate::types::ability::ManaProduction::TriggerEventManaType
+        | ManaProduction::LostThisWay => None,
     }
 }
 

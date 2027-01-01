@@ -1309,6 +1309,7 @@ const PARTITION_FIXTURES: Record<
   OpeningHandBottomCards: NO_TARGET_REF_LEGAL_SET,
   ManaPayment: NO_TARGET_REF_LEGAL_SET,
   ManaSourceSelection: NO_TARGET_REF_LEGAL_SET,
+  ForcedManaActivation: NO_TARGET_REF_LEGAL_SET,
   ChooseXValue: NO_TARGET_REF_LEGAL_SET,
   PayAmountChoice: NO_TARGET_REF_LEGAL_SET,
   GameOver: NO_TARGET_REF_LEGAL_SET,

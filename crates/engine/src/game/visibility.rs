@@ -160,6 +160,7 @@ fn redact_paid_cast_cleanup_authority(waiting_for: &mut WaitingFor) {
         | WaitingFor::OpeningHandBottomCards { .. }
         | WaitingFor::ManaPayment { .. }
         | WaitingFor::ManaSourceSelection { .. }
+        | WaitingFor::ForcedManaActivation { .. }
         | WaitingFor::AssistChoosePlayer { .. }
         | WaitingFor::AssistPayment { .. }
         | WaitingFor::ChooseXValue { .. }
@@ -5826,7 +5827,8 @@ fn redact_mana_ability_resume_payment(
         }
         // Keep this complete rather than using a catch-all: a new resume must decide
         // whether it retains an ability. None of these holds one.
-        ManaAbilityResume::Priority
+        ManaAbilityResume::ForcedManaActivation { .. }
+        | ManaAbilityResume::Priority
         | ManaAbilityResume::CompanionToHand { .. }
         | ManaAbilityResume::PlanarDieRoll { .. }
         | ManaAbilityResume::TurnFaceUp { .. }

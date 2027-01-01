@@ -4744,6 +4744,11 @@ pub enum ManaProduction {
     /// `state.current_trigger_event` at resolution time; emits no mana if the
     /// current trigger event is absent or not a `ManaAdded` event (CR 106.5).
     TriggerEventManaType,
+    /// CR 106.4 + CR 608.2c: Produce the mana lost at this resolution's "loses
+    /// all unspent mana" instruction, unit for unit and type for type — "you
+    /// add the mana lost this way" (Drain Power). Produces nothing when no
+    /// mana was lost (CR 106.5).
+    LostThisWay,
 }
 
 macro_rules! define_mana_production_quantity_walk {
@@ -4781,7 +4786,8 @@ macro_rules! define_mana_production_quantity_walk {
             | ManaProduction::ChoiceAmongExiledColors { .. }
             | ManaProduction::ChoiceAmongCombinations { .. }
             | ManaProduction::DistinctColorsAmongPermanents { .. }
-            | ManaProduction::TriggerEventManaType => {}
+            | ManaProduction::TriggerEventManaType
+            | ManaProduction::LostThisWay => {}
         }
     }
     };
@@ -4913,6 +4919,7 @@ impl<'de> serde::Deserialize<'de> for ManaProduction {
                         contribution: ManaContribution,
                     },
                     TriggerEventManaType,
+                    LostThisWay,
                 }
                 let helper: ManaProductionHelper =
                     serde_json::from_value(value).map_err(serde::de::Error::custom)?;
@@ -5021,6 +5028,7 @@ impl<'de> serde::Deserialize<'de> for ManaProduction {
                     ManaProductionHelper::TriggerEventManaType => {
                         ManaProduction::TriggerEventManaType
                     }
+                    ManaProductionHelper::LostThisWay => ManaProduction::LostThisWay,
                 })
             }
             _ => Err(serde::de::Error::custom(
@@ -12681,6 +12689,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
         | QuantityRef::LifePaidThisWay { .. }
+        | QuantityRef::ManaLostThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::NotedCreatureTypes
@@ -13672,6 +13681,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
         | QuantityRef::LifePaidThisWay { .. }
+        | QuantityRef::ManaLostThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::NotedCreatureTypes
@@ -14650,6 +14660,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::Seek { .. }
         | Effect::ExchangeLifeWithStat { .. }
         | Effect::LoseUnspentMana { .. }
+        | Effect::ActivateManaAbilityOfEach { .. }
         | Effect::ExchangeStat { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
@@ -16385,6 +16396,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
         | QuantityRef::CardsDiscardedThisTurn { player }
         | QuantityRef::LifePaidThisWay { player }
+        | QuantityRef::ManaLostThisWay { player }
         | QuantityRef::PlayerChosenNumber { player }
         | QuantityRef::PlayerActionsThisTurn { player, .. }
         | QuantityRef::LandsPlayedThisTurn { player, .. } => {
@@ -18219,6 +18231,11 @@ pub enum QuantityRef {
     /// reads "you". Resolution-scoped: a payment made in another resolution
     /// is not "this way".
     LifePaidThisWay { player: PlayerScope },
+    /// CR 106.4 + CR 608.2c: Amount of mana `player` lost at this resolution's
+    /// "loses all unspent mana" instruction — "the amount of mana that player
+    /// lost this way" (Pygmy Hippo). Resolution-scoped, like
+    /// `LifePaidThisWay`.
+    ManaLostThisWay { player: PlayerScope },
     /// CR 121.1: Number of cards drawn this turn, scoped by `player`.
     /// Mirrors `LifeGainedThisTurn` / `LifeLost` so conditions like
     /// "you've drawn two or more cards this turn" and "an opponent has drawn
@@ -18778,6 +18795,7 @@ impl QuantityRef {
             | QuantityRef::BattlefieldEntriesThisTurn { player, .. }
             | QuantityRef::LandsPlayedThisTurn { player, .. }
             | QuantityRef::LifePaidThisWay { player }
+            | QuantityRef::ManaLostThisWay { player }
             | QuantityRef::PlayerChosenNumber { player }
             | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
             | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
@@ -19050,6 +19068,7 @@ impl QuantityRef {
             | QuantityRef::TurnsTaken
             | QuantityRef::ChosenNumber
             | QuantityRef::LifePaidThisWay { .. }
+            | QuantityRef::ManaLostThisWay { .. }
             | QuantityRef::PlayerChosenNumber { .. }
             | QuantityRef::NotedNumber
             | QuantityRef::NotedCreatureTypes
@@ -19111,6 +19130,7 @@ impl QuantityRef {
             | QuantityRef::BattlefieldEntriesThisTurn { player, .. }
             | QuantityRef::LandsPlayedThisTurn { player, .. }
             | QuantityRef::LifePaidThisWay { player }
+            | QuantityRef::ManaLostThisWay { player }
             | QuantityRef::PlayerChosenNumber { player }
             | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
             | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
@@ -20459,6 +20479,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::LifePaidThisWay { .. }
+        | QuantityRef::ManaLostThisWay { .. }
         | QuantityRef::LandsPlayedThisTurn { .. } | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
         | QuantityRef::AbilitiesActivatedThisTurn { .. } | QuantityRef::CardsDiscardedThisTurn { .. }
@@ -20840,6 +20861,7 @@ impl Effect {
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
             | Effect::LoseUnspentMana { .. }
+            | Effect::ActivateManaAbilityOfEach { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -21170,6 +21192,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
         | Effect::LoseUnspentMana { .. }
+        | Effect::ActivateManaAbilityOfEach { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
@@ -33273,6 +33296,16 @@ pub enum Effect {
         #[serde(default = "default_target_filter_controller")]
         target: TargetFilter,
     },
+    /// CR 605.3 + CR 608.2c: `player` activates a mana ability of each
+    /// permanent matching `filter` they control ("target player activates a
+    /// mana ability of each land they control" — Drain Power, Pygmy Hippo). The
+    /// player chooses the ability, and the mana it makes, for each permanent
+    /// that has one they can activate; a permanent with none is skipped.
+    ActivateManaAbilityOfEach {
+        #[serde(default = "default_target_filter_controller")]
+        player: TargetFilter,
+        filter: TargetFilter,
+    },
     /// CR 701.12a: Exchange a player's life total with the source permanent's
     /// power or toughness. The player's life total becomes the stat's current
     /// value (CR 119.5 gain/lose-to-reach), and the source gains an indefinite
@@ -35752,6 +35785,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::CombatDamageTakenSinceLastTurn { player }
         | QuantityRef::LandsPlayedThisTurn { player, .. }
         | QuantityRef::LifePaidThisWay { player }
+        | QuantityRef::ManaLostThisWay { player }
         | QuantityRef::PlayerChosenNumber { player }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
         | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
@@ -39900,6 +39934,7 @@ impl Effect {
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
             | Effect::LoseUnspentMana { .. }
+            | Effect::ActivateManaAbilityOfEach { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -40173,6 +40208,7 @@ impl Effect {
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
             | Effect::LoseUnspentMana { .. }
+            | Effect::ActivateManaAbilityOfEach { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -40421,6 +40457,7 @@ impl Effect {
             | Effect::ExileFaceDownPile { player, .. }
             | Effect::ExchangeLifeWithStat { player, .. }
             | Effect::LoseUnspentMana { target: player }
+            | Effect::ActivateManaAbilityOfEach { player, .. }
             | Effect::ExileFromTopUntil { player, .. }
             // CR 119.3: `GainLife.player` is a TargetFilter. `extract_target_filter_from_effect`
             // drops context-refs (Controller) via `.filter(|t| !t.is_context_ref())`, so the
@@ -41148,6 +41185,7 @@ impl Effect {
             | Effect::ExileFaceDownPile { player, .. }
             | Effect::ExchangeLifeWithStat { player, .. }
             | Effect::LoseUnspentMana { target: player }
+            | Effect::ActivateManaAbilityOfEach { player, .. }
             | Effect::ExileFromTopUntil { player, .. }
             | Effect::GainLife { player, .. }
             | Effect::Discover { player, .. }
@@ -42117,6 +42155,7 @@ impl Effect {
             | Effect::ExchangeLifeTotals { .. }
             | Effect::ExchangeLifeWithStat { .. }
             | Effect::LoseUnspentMana { .. }
+            | Effect::ActivateManaAbilityOfEach { .. }
             | Effect::ExchangeStat { .. }
             | Effect::Exploit { .. }
             | Effect::ExtraTurn { .. }
@@ -42386,6 +42425,7 @@ impl Effect {
             | Effect::ExchangeLifeTotals { .. }
             | Effect::ExchangeLifeWithStat { .. }
             | Effect::LoseUnspentMana { .. }
+            | Effect::ActivateManaAbilityOfEach { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExileFaceDownPile { .. }
             | Effect::ExileFromTopUntil { .. }
@@ -43274,6 +43314,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::BlightEffect { .. }
             | Effect::ExchangeLifeWithStat { .. }
             | Effect::LoseUnspentMana { .. }
+            | Effect::ActivateManaAbilityOfEach { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -43661,6 +43702,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
             | Effect::LoseUnspentMana { .. }
+            | Effect::ActivateManaAbilityOfEach { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -43922,6 +43964,7 @@ impl Effect {
             | Effect::ExchangeControl { .. }
             | Effect::ExchangeLifeWithStat { .. }
             | Effect::LoseUnspentMana { .. }
+            | Effect::ActivateManaAbilityOfEach { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::ExileFromTopUntil { .. }
@@ -44216,6 +44259,7 @@ impl Effect {
             | Effect::ExchangeControl { .. }
             | Effect::ExchangeLifeWithStat { .. }
             | Effect::LoseUnspentMana { .. }
+            | Effect::ActivateManaAbilityOfEach { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::ExileFromTopUntil { .. }
@@ -44555,6 +44599,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::SetLifeTotal { .. } => "SetLifeTotal",
         Effect::ExchangeLifeWithStat { .. } => "ExchangeLifeWithStat",
         Effect::LoseUnspentMana { .. } => "LoseUnspentMana",
+        Effect::ActivateManaAbilityOfEach { .. } => "ActivateManaAbilityOfEach",
         Effect::ExchangeStat { .. } => "ExchangeStat",
         Effect::ExchangeLifeTotals { .. } => "ExchangeLifeTotals",
         Effect::SetDayNight { .. } => "SetDayNight",
@@ -44838,6 +44883,7 @@ pub enum EffectKind {
     SetLifeTotal,
     ExchangeLifeWithStat,
     LoseUnspentMana,
+    ActivateManaAbilityOfEach,
     ExchangeStat,
     ExchangeLifeTotals,
     SetDayNight,
@@ -45158,6 +45204,7 @@ impl From<&Effect> for EffectKind {
             Effect::SetLifeTotal { .. } => EffectKind::SetLifeTotal,
             Effect::ExchangeLifeWithStat { .. } => EffectKind::ExchangeLifeWithStat,
             Effect::LoseUnspentMana { .. } => EffectKind::LoseUnspentMana,
+            Effect::ActivateManaAbilityOfEach { .. } => EffectKind::ActivateManaAbilityOfEach,
             Effect::ExchangeStat { .. } => EffectKind::ExchangeStat,
             Effect::ExchangeLifeTotals { .. } => EffectKind::ExchangeLifeTotals,
             Effect::SetDayNight { .. } => EffectKind::SetDayNight,

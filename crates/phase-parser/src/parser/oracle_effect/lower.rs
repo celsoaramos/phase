@@ -5124,6 +5124,7 @@ impl ReflexiveGateParent {
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
             | Effect::LoseUnspentMana { .. }
+            | Effect::ActivateManaAbilityOfEach { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -10252,6 +10253,7 @@ pub(super) fn rebind_decline_body_recipient(effect: &mut Effect) {
         | Effect::Discard { target, .. }
         | Effect::Mill { target, .. }
         | Effect::LoseUnspentMana { target }
+        | Effect::ActivateManaAbilityOfEach { player: target, .. }
         | Effect::DealDamage { target, .. } => rebind(target),
         Effect::Token { owner, .. } | Effect::CreateTokenCopyFromPool { owner, .. } => {
             rebind(owner)
@@ -10343,7 +10345,8 @@ pub(super) fn rebind_subject_only_body_recipient(effect: &mut Effect) {
         Effect::Draw { target, .. }
         | Effect::Discard { target, .. }
         | Effect::Mill { target, .. }
-        | Effect::LoseUnspentMana { target } => rebind(target),
+        | Effect::LoseUnspentMana { target }
+        | Effect::ActivateManaAbilityOfEach { player: target, .. } => rebind(target),
         Effect::Token { owner, .. } | Effect::CreateTokenCopyFromPool { owner, .. } => {
             rebind(owner)
         }
@@ -12861,9 +12864,15 @@ pub(crate) fn strip_temporal_prefix(text: &str) -> (&str, Option<DelayedTriggerC
             // the next main phase this turn" (Vivien's Stampede) fires ONCE, at
             // whichever main phase begins first, and lapses at cleanup. It was
             // read as a recurring "at the beginning of every phase" trigger.
+            // "Your next main phase this turn" names the same one-shot (Pygmy
+            // Hippo): only the active player's creatures attack (CR 508.1).
             value(
                 next_main_phase_this_turn_condition(),
-                tag("at the beginning of the next main phase this turn, "),
+                (
+                    tag("at the beginning of "),
+                    alt((tag("the "), tag("your "))),
+                    tag("next main phase this turn, "),
+                ),
             ),
             // CR 511.2 + CR 603.7a: bare "at end of combat, …" prefix — the
             // companion of the existing suffix arm in `strip_temporal_suffix`.

@@ -2590,6 +2590,16 @@ fn snapshot_quantity_ref(
     if matches!(qty, QuantityRef::EventContextAmount) {
         return first_instruction_amount;
     }
+    // CR 603.7a + CR 608.2h: "the amount of mana that player lost this way"
+    // (Pygmy Hippo) names the loss of the creating resolution, whose ledger is
+    // cleared when that resolution ends; freeze the count at creation.
+    if matches!(qty, QuantityRef::ManaLostThisWay { .. }) {
+        return Some(crate::game::quantity::resolve_quantity_with_targets(
+            state,
+            &QuantityExpr::Ref { qty: qty.clone() },
+            ability,
+        ));
+    }
     // CR 603.7c + CR 400.7: CountersOn { Source } uses ability.source_id,
     // not targets — handle it before the target_object_id extraction which
     // early-returns None when targets is empty (common for dies triggers).

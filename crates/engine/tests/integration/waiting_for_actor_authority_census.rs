@@ -884,9 +884,14 @@ fn every_waiting_for_arm_declares_its_acting_authority() {
     // once it is known added `DieRollAdjustment`. It names the `player` who
     // controls the effect, classified as `ActingAuthority::One(player)`. Not
     // actorless: it cannot advance without that player's choice.
-    if declared.len() != 156 {
+    // 156 -> 157 is adjudicated: CR 605.3 + CR 608.2c effects that make a player
+    // activate a mana ability of each of several permanents (Drain Power, Pygmy
+    // Hippo) added `ForcedManaActivation`. It names the activating `player`,
+    // classified as `ActingAuthority::One(player)`. Not actorless: it cannot
+    // advance without that player's choice of mana ability.
+    if declared.len() != 157 {
         failures.push(format!(
-            "PIN declared.len()={} != 156.\n\
+            "PIN declared.len()={} != 157.\n\
              \n\
              Adding a `WaitingFor` variant IS the counted event this gate exists to make loud. \
              Repair it by ADJUDICATING, not by bumping the number:\n\
