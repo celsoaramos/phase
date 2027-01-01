@@ -5407,9 +5407,9 @@ mod tests {
                 count: CostObjectCount::default(),
                 constraint: None,
             },
-            AbilityCost::CollectEvidence { .. } => {
-                AbilityCost::CollectEvidence { amount: 1.into() }
-            }
+            AbilityCost::CollectEvidence { .. } => AbilityCost::CollectEvidence {
+                amount: crate::types::ability::EvidenceAmount::Fixed(1),
+            },
             AbilityCost::ExileWithAggregate { .. } => AbilityCost::ExileWithAggregate {
                 filter: TargetFilter::Any,
                 function: crate::types::ability::AggregateFunction::Sum,
@@ -5541,7 +5541,9 @@ mod tests {
                 count: CostObjectCount::default(),
                 constraint: None,
             },
-            AbilityCost::CollectEvidence { amount: 0.into() },
+            AbilityCost::CollectEvidence {
+                amount: crate::types::ability::EvidenceAmount::Fixed(0),
+            },
             AbilityCost::ExileWithAggregate {
                 filter: TargetFilter::Any,
                 function: crate::types::ability::AggregateFunction::Sum,

@@ -1519,7 +1519,7 @@ mod tests {
         // CollectEvidence / ExileWithAggregate / Behold are structurally
         // distinct from a self-resource exile — the gate must not fire.
         assert!(!self_cost_in_scope(&AbilityCost::CollectEvidence {
-            amount: 3.into()
+            amount: engine::types::ability::EvidenceAmount::Fixed(3)
         }));
         assert!(!self_cost_in_scope(&AbilityCost::Exile {
             count: 1,
@@ -1537,7 +1537,9 @@ mod tests {
         assert!(!self_cost_in_scope(&AbilityCost::Composite {
             costs: vec![
                 AbilityCost::Tap,
-                AbilityCost::CollectEvidence { amount: 2.into() },
+                AbilityCost::CollectEvidence {
+                    amount: engine::types::ability::EvidenceAmount::Fixed(2)
+                },
             ],
         }));
         // Selective, not blanket: a graveyard/hand exile IS in scope.
@@ -1558,7 +1560,9 @@ mod tests {
             &[CoreType::Creature],
             activated(
                 gain_life(1),
-                AbilityCost::CollectEvidence { amount: 3.into() },
+                AbilityCost::CollectEvidence {
+                    amount: engine::types::ability::EvidenceAmount::Fixed(3),
+                },
             ),
         );
         assert_neutral(

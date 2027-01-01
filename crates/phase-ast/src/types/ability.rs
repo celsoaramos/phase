@@ -62298,7 +62298,9 @@ mod tests {
                 ),
                 (
                     "collect_evidence",
-                    AbilityCost::CollectEvidence { amount: 4.into() },
+                    AbilityCost::CollectEvidence {
+                        amount: EvidenceAmount::Fixed(4),
+                    },
                     vec![CostCategory::ExilesCards],
                 ),
                 (

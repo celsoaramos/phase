@@ -12372,7 +12372,9 @@ fn conspiracy_unraveler_collect_evidence_alternative_cost_static() {
     assert!(matches!(
         r.statics[0].mode,
         StaticMode::CastWithAlternativeCost {
-            cost: AbilityCost::CollectEvidence { amount: 10.into() },
+            cost: AbilityCost::CollectEvidence {
+                amount: crate::types::ability::EvidenceAmount::Fixed(10)
+            },
             ..
         }
     ));
@@ -29813,7 +29815,9 @@ fn analyze_the_pollen_parses_collect_evidence_search_override() {
     assert_eq!(
         result.additional_cost,
         Some(AdditionalCost::Optional {
-            cost: AbilityCost::CollectEvidence { amount: 8.into() },
+            cost: AbilityCost::CollectEvidence {
+                amount: crate::types::ability::EvidenceAmount::Fixed(8)
+            },
             printed_additional_cost_ordinal: None,
             repeatability: crate::types::ability::AdditionalCostRepeatability::Once,
         })

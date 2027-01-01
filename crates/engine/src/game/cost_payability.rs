@@ -4165,7 +4165,9 @@ mod tests {
         let elsewhere = scenario.add_creature(P0, "Battlefield Source", 2, 2).id();
         let state = &scenario.state;
 
-        let alone = AbilityCost::CollectEvidence { amount: 6.into() };
+        let alone = AbilityCost::CollectEvidence {
+            amount: crate::types::ability::EvidenceAmount::Fixed(6),
+        };
         let composite = AbilityCost::Composite {
             costs: vec![
                 AbilityCost::Mana {
@@ -4204,8 +4206,10 @@ mod tests {
             alone.is_payable_for_replacement(state, P0, source),
             "a replacement's graveyard source is evidence"
         );
-        assert!(AbilityCost::CollectEvidence { amount: 3.into() }
-            .is_payable_for_spell(state, P0, source));
+        assert!(AbilityCost::CollectEvidence {
+            amount: crate::types::ability::EvidenceAmount::Fixed(3)
+        }
+        .is_payable_for_spell(state, P0, source));
     }
 
     /// CR 118.3: #542 Loch Mare — `RemoveCounter` with `CounterMatch::Any`

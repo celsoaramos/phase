@@ -40701,7 +40701,9 @@ its replicate cost was paid.)\nDraw a card.";
             ),
             (
                 "collect evidence",
-                AbilityCost::CollectEvidence { amount: 1.into() },
+                AbilityCost::CollectEvidence {
+                    amount: crate::types::ability::EvidenceAmount::Fixed(1),
+                },
             ),
             (
                 "aggregate exile",

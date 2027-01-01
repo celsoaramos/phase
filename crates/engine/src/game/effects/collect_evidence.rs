@@ -693,7 +693,7 @@ mod tests {
         // Bare collect-evidence cost.
         assert_eq!(
             mana_abilities::collect_evidence_cost_amount(&AbilityCost::CollectEvidence {
-                amount: 3.into()
+                amount: crate::types::ability::EvidenceAmount::Fixed(3)
             }),
             Some(3)
         );
@@ -702,7 +702,9 @@ mod tests {
             mana_abilities::collect_evidence_cost_amount(&AbilityCost::Composite {
                 costs: vec![
                     AbilityCost::Tap,
-                    AbilityCost::CollectEvidence { amount: 3.into() },
+                    AbilityCost::CollectEvidence {
+                        amount: crate::types::ability::EvidenceAmount::Fixed(3)
+                    },
                 ],
             }),
             Some(3)

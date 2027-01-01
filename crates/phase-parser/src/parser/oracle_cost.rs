@@ -6671,7 +6671,9 @@ mod tests {
     fn cost_collect_evidence() {
         assert_eq!(
             parse_oracle_cost("Collect evidence 8"),
-            AbilityCost::CollectEvidence { amount: 8.into() }
+            AbilityCost::CollectEvidence {
+                amount: EvidenceAmount::Fixed(8)
+            }
         );
     }
 
