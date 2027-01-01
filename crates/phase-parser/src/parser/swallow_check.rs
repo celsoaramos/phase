@@ -6421,11 +6421,7 @@ fn distributed_x_cost_if_is_only_if_marker(stripped: &str, evidence: &UnitEviden
 ///   controller chooses one of them" (Juxtapose) — a choice among those with the greatest
 ///   value, made by their controller;
 /// - CR 107.3a: "if you cast this spell this way, X can't be 0" on a flashback line (Light
-///   Up the Night) — the restriction that floors the announced X;
-/// - CR 118.9 + CR 702.8a: "if you cast a spell this way, you may cast it as though it had
-///   flash" after a granted alternative cost (Primal Prayers) — the
-///   `CastWithAlternativeCost { timing_permission: AsThoughHadFlash }` that ties the
-///   timing to that cost.
+///   Up the Night) — the restriction that floors the announced X.
 ///
 /// Text-scoped: any other bare "if" of the unit still reports.
 fn restated_if_is_only_if_marker(
@@ -6446,17 +6442,6 @@ fn restated_if_is_only_if_marker(
             effect,
             Effect::CastFromZone {
                 without_paying_mana_cost: true,
-                ..
-            }
-        )
-    });
-    let flash_alternative_cost = evidence.any_static_mode(|mode| {
-        matches!(
-            mode,
-            StaticMode::CastWithAlternativeCost {
-                timing_permission: Some(
-                    crate::types::ability::CastTimingPermission::AsThoughHadFlash
-                ),
                 ..
             }
         )
@@ -6483,10 +6468,6 @@ fn restated_if_is_only_if_marker(
         (
             controller_picks,
             "if two or more permanents a player controls are tied for greatest, their controller chooses one of them",
-        ),
-        (
-            flash_alternative_cost,
-            "if you cast a spell this way, you may cast it as though it had flash",
         ),
     ] {
         // allow-noncombinator: swallow detector marker scan on classified text
@@ -13110,7 +13091,6 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             ("Brilliant Ultimatum", "Exile the top five cards of your library. An opponent separates those cards into two piles. You may play lands and cast spells from one of those piles. If you cast a spell this way, you cast it without paying its mana cost.", "Sorcery"),
             ("Light Up the Night", "Light Up the Night deals X damage to any target. It deals X plus 1 damage instead if that target is a creature or planeswalker.\nFlashback—{3}{R}, Remove X loyalty counters from among planeswalkers you control. If you cast this spell this way, X can't be 0. (You may cast this card from your graveyard for its flashback cost. Then exile it.)", "Sorcery"),
             ("Juxtapose", "You and target player exchange control of the creature you each control with the greatest mana value. Then exchange control of artifacts the same way. If two or more permanents a player controls are tied for greatest, their controller chooses one of them.", "Sorcery"),
-            ("Primal Prayers", "When this enchantment enters, you get {E}{E} (two energy counters).\nYou may cast creature spells with mana value 3 or less by paying {E} rather than paying their mana costs. If you cast a spell this way, you may cast it as though it had flash.", "Enchantment"),
         ] {
             let parsed = parse_named(text, name, &[types]);
             assert!(
