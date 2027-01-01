@@ -2070,6 +2070,7 @@ fn legacy_trigger_condition(x: &TriggerCondition) -> bool {
         | TriggerCondition::HadCounters { .. }
         | TriggerCondition::HasCounters { .. }
         | TriggerCondition::CounterAddedThisTurn
+        | TriggerCondition::SacrificedWhileCastingEmergeSpell
         | TriggerCondition::SourceIsTapped
         | TriggerCondition::SourceMatchesFilter { .. }
         | TriggerCondition::NoSpellsCastLastTurn
@@ -2456,6 +2457,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         | QuantityRef::EnergyPaidOrLostThisTurn
         | QuantityRef::ControllerEnergy
         | QuantityRef::ChosenNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::AttackedThisTurn { .. }
@@ -4180,7 +4182,8 @@ fn legacy_effect(x: &Effect) -> bool {
             legacy_controller_ref(starting_with)
                 || per_choice_effect.iter().any(|d| legacy_definition(d))
         }
-        Effect::ExileTopCardContest { winner_effect } => legacy_definition(winner_effect),
+        Effect::ExileTopCardContest { winner_effect }
+| Effect::BidLife { winner_effect, .. } => legacy_definition(winner_effect),
         Effect::SeparateIntoPiles {
             object_filter,
             chosen_pile_effect,
@@ -7478,6 +7481,7 @@ fn rw_effect(
         | Effect::ReturnAsAura { .. }
         | Effect::EpicCopy { .. }
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
         | Effect::SeparateIntoPiles { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::UnattachAll { .. }
@@ -7863,6 +7867,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         // `reads_member_bound`; classifying the reader the same way keeps the
         // CR 603.3b same-event ordering gate fail-closed for the producer/consumer
         // pair, exactly as for the object-axis `ChosenNumber` sibling.
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::CostXPaid
@@ -8345,6 +8350,8 @@ fn rw_trigger_condition(x: &TriggerCondition) -> RwProfile {
         TriggerCondition::HadCounters { .. } => reads_frozen_of(StateKind::ObjectCounters),
         TriggerCondition::HasCounters { .. } => reads_src_of(StateKind::ObjectCounters),
         TriggerCondition::CounterAddedThisTurn => reads_board_of(StateKind::ObjectCounters),
+        // Settled as the source was sacrificed; nothing that resolves later writes it.
+        TriggerCondition::SacrificedWhileCastingEmergeSpell => RwProfile::empty(),
         // CR 603.3b: Mirrors `CounterAddedThisTurn` — reads the
         // `counter_added_this_turn` board ledger. This is the fail-open CR 603.3b
         // fix: it must declare a board read here, NOT land in the terminal

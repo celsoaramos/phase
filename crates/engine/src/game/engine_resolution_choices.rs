@@ -4879,6 +4879,7 @@ pub(super) fn handle_resolution_choice(
                     player,
                     source_id,
                     cards: misses,
+                    destination: Zone::Library,
                     clear_markers,
                     emit_reveal_until_resolved: None,
                     reveal_until_hit_snapshot: None,
@@ -5201,13 +5202,15 @@ pub(super) fn handle_resolution_choice(
             ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
         }
         // CR 701.20a + CR 608.2d: the controller announces the bottom-placement
-        // order for cards put on the bottom of the library in any order.
+        // order for cards put on the bottom of the library in any order, or
+        // (CR 404.3) the owner arranges a pile put into their graveyard.
         // `order` must be a permutation of the offered pile.
         (
             WaitingFor::RevealUntilBottomOrder {
                 player,
                 source_id,
                 cards,
+                destination,
                 clear_markers,
                 emit_reveal_until_resolved,
                 reveal_until_hit_snapshot,
@@ -5229,7 +5232,7 @@ pub(super) fn handle_resolution_choice(
                 player,
                 source_id: Some(source_id),
                 rest_cards: Vec::new(),
-                rest_destination: Zone::Library,
+                rest_destination: destination,
                 rest_remainder: crate::types::ability::DigRestRemainder::Route,
                 rest_order: DigRestOrder::Preserve,
                 rest_split_top_count: None,
@@ -5244,10 +5247,17 @@ pub(super) fn handle_resolution_choice(
                 rest_delivery: Default::default(),
                 second_keep: None,
             };
+            // CR 404.3: position 1 ends up on top of the pile. On the library
+            // bottom that is the first card placed; in a graveyard, the last card
+            // put there.
+            let placement: Vec<ObjectId> = match destination {
+                Zone::Graveyard => order.iter().rev().copied().collect(),
+                _ => order,
+            };
             effects::reveal_until::move_rest_then(
                 state,
-                &order,
-                Zone::Library,
+                &placement,
+                destination,
                 DigRestOrder::Preserve,
                 Some(completion),
                 events,
@@ -6050,7 +6060,20 @@ pub(super) fn handle_resolution_choice(
                     // (replacement pipeline + CantLoseLife) — NOT inline life
                     // subtraction.
                     let resume_at_resolution_depth = state.resolution_stack.len();
-                    match crate::game::life_costs::pay_life_as_cost(state, player, amount, events) {
+                    let paid =
+                        crate::game::life_costs::pay_life_as_cost(state, player, amount, events);
+                    // CR 119.4 + CR 118.11: every paid outcome paid the life, even
+                    // while a replacement of the loss is still resolving, so this
+                    // is the amount the player "paid this way".
+                    if matches!(
+                        paid,
+                        crate::game::life_costs::PayLifeCostResult::Paid { .. }
+                            | crate::game::life_costs::PayLifeCostResult::PaidWithDeferredSubstitution { .. }
+                            | crate::game::life_costs::PayLifeCostResult::DeferredReplacementChoice { .. }
+                    ) {
+                        state.record_life_paid_this_way(player, amount);
+                    }
+                    match paid {
                         crate::game::life_costs::PayLifeCostResult::Paid { .. } => {}
                         crate::game::life_costs::PayLifeCostResult::PaidWithDeferredSubstitution {
                             ..
@@ -14228,6 +14251,7 @@ pub(crate) fn run_batch_completion(
                         player,
                         source_id: source_id.unwrap_or(ObjectId(0)),
                         cards: rest_cards,
+                        destination: Zone::Library,
                         clear_markers,
                         emit_reveal_until_resolved,
                         reveal_until_hit_snapshot,

@@ -13470,8 +13470,13 @@ pub(crate) fn parse_combat_since_last_upkeep(input: &str) -> OracleResult<'_, Ob
 /// CR 502.3: "<self> started the turn untapped" (Rasputin Dreamweaver), and the
 /// source's own combat deeds since the last upkeep.
 fn parse_source_history_claim(input: &str) -> OracleResult<'_, StaticCondition> {
-    let (rest, _) = parse_explicit_self_source_subject(input)?;
+    let (rest, _) = alt((parse_explicit_self_source_subject, tag("it "))).parse(input)?;
     let (rest, claim) = alt((
+        // CR 508.1b: "it attacked a battle this turn" (War Historian).
+        value(
+            ObjectHistoryClaim::AttackedBattleThisTurn,
+            tag("attacked a battle this turn"),
+        ),
         value(
             ObjectHistoryClaim::StartedTurnUntapped,
             tag("started the turn untapped"),

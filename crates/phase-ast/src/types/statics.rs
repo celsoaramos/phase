@@ -1070,6 +1070,22 @@ pub enum AdditionalCostTaxAction {
     /// Shroud of Dusk). Read from the spell itself, only when it is cast from
     /// the command zone.
     CommanderTax,
+    /// CR 118.8 + CR 602.2b: "... cost an additional N life to activate." — an
+    /// additional cost applied to each activation of the affected object's
+    /// abilities of `abilities`' class (Thran Portal: "Mana abilities of this
+    /// land cost an additional 1 life to activate."). The cost joins the
+    /// activation's total cost; the ability itself is unchanged.
+    Activate { abilities: ActivatedAbilityClass },
+}
+
+/// CR 602.1 + CR 605.1a: which of an object's activated abilities an
+/// activation-cost effect applies to. The mana-ability activation is the one
+/// the engine folds the additional cost into (at the start of the activation);
+/// a class reaching non-mana activations needs the same fold on that path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ActivatedAbilityClass {
+    /// CR 605.1a: only activated mana abilities.
+    Mana,
 }
 
 /// CR 702.122a / CR 702.171a / CR 702.184c: How a creature's contributed power
@@ -1668,6 +1684,16 @@ pub enum StaticMode {
         cost: super::ability::AbilityCost,
         spell_filter: Option<TargetFilter>,
         action: AdditionalCostTaxAction,
+    },
+    /// CR 702.85b: "As you cascade, you may put a <filter> card from among the
+    /// exiled cards onto the battlefield [tapped]" (Averna, the Chaos Bloom).
+    /// The controller of this permanent may take the action once each time
+    /// they cascade, after the last card is exiled and before they choose
+    /// whether to cast the hit (or, with no hit, before the exiled cards go to
+    /// the bottom of their library).
+    AsYouCascadePutOntoBattlefield {
+        filter: TargetFilter,
+        enter_tapped: super::zones::EtbTapState,
     },
     /// CR 601.2b + CR 601.2f: Grants each spell matching the definition's
     /// `affected` filter an additional cost its caster may choose to pay while
@@ -2465,6 +2491,12 @@ pub enum StaticMode {
         who: ProhibitionScope,
         max: u32,
     },
+    /// CR 101.2 + CR 701.49: "Each opponent can't venture into the dungeon more than
+    /// once each turn." (Keen-Eared Sentry).
+    PerTurnVentureLimit {
+        who: ProhibitionScope,
+        max: u32,
+    },
     /// CR 603.2g: "An event that's prevented or replaced won't trigger anything."
     /// Generalizes this rule into a typed prohibition: for a permanent matching
     /// `source_filter`, declare that the listed trigger events (ETB / Dies) never
@@ -3238,6 +3270,7 @@ pub enum StaticModeKind {
     AlternativeKeywordCost,
     ModifyCost,
     ImposeAdditionalCost,
+    AsYouCascadePutOntoBattlefield,
     GrantSpellAdditionalCost,
     ReduceAbilityCost,
     ReduceActionCost,
@@ -3286,6 +3319,7 @@ pub enum StaticModeKind {
     CantActivateDuring,
     PerTurnCastLimit,
     PerTurnDrawLimit,
+    PerTurnVentureLimit,
     SuppressTriggers,
     CantBeBlocked,
     CantBeBlockedExceptBy,
@@ -3455,6 +3489,9 @@ impl StaticMode {
             StaticMode::AlternativeKeywordCost { .. } => StaticModeKind::AlternativeKeywordCost,
             StaticMode::ModifyCost { .. } => StaticModeKind::ModifyCost,
             StaticMode::ImposeAdditionalCost { .. } => StaticModeKind::ImposeAdditionalCost,
+            StaticMode::AsYouCascadePutOntoBattlefield { .. } => {
+                StaticModeKind::AsYouCascadePutOntoBattlefield
+            }
             StaticMode::GrantSpellAdditionalCost { .. } => StaticModeKind::GrantSpellAdditionalCost,
             StaticMode::ReduceAbilityCost { .. } => StaticModeKind::ReduceAbilityCost,
             StaticMode::ReduceActionCost { .. } => StaticModeKind::ReduceActionCost,
@@ -3508,6 +3545,7 @@ impl StaticMode {
             StaticMode::CantActivateDuring { .. } => StaticModeKind::CantActivateDuring,
             StaticMode::PerTurnCastLimit { .. } => StaticModeKind::PerTurnCastLimit,
             StaticMode::PerTurnDrawLimit { .. } => StaticModeKind::PerTurnDrawLimit,
+            StaticMode::PerTurnVentureLimit { .. } => StaticModeKind::PerTurnVentureLimit,
             StaticMode::SuppressTriggers { .. } => StaticModeKind::SuppressTriggers,
             StaticMode::CantBeBlocked => StaticModeKind::CantBeBlocked,
             StaticMode::CantBeBlockedExceptBy { .. } => StaticModeKind::CantBeBlockedExceptBy,
@@ -3665,6 +3703,7 @@ impl StaticMode {
             | StaticMode::AlternativeKeywordCost { .. }
             | StaticMode::ModifyCost { .. }
             | StaticMode::ImposeAdditionalCost { .. }
+            | StaticMode::AsYouCascadePutOntoBattlefield { .. }
             | StaticMode::GrantSpellAdditionalCost { .. }
             | StaticMode::ReduceAbilityCost { .. }
             | StaticMode::ReduceActionCost { .. }
@@ -3709,6 +3748,7 @@ impl StaticMode {
             | StaticMode::CantActivateDuring { .. }
             | StaticMode::PerTurnCastLimit { .. }
             | StaticMode::PerTurnDrawLimit { .. }
+            | StaticMode::PerTurnVentureLimit { .. }
             | StaticMode::SuppressTriggers { .. }
             | StaticMode::CantBeBlocked
             | StaticMode::CantBeBlockedExceptBy { .. }
@@ -4032,6 +4072,7 @@ impl Hash for StaticMode {
             // These are never used as HashMap keys (handled by is_data_carrying_static).
             StaticMode::ModifyCost { .. }
             | StaticMode::ImposeAdditionalCost { .. }
+            | StaticMode::AsYouCascadePutOntoBattlefield { .. }
             | StaticMode::GrantSpellAdditionalCost { .. }
             | StaticMode::CantPayCost { .. }
             | StaticMode::CantSacrifice { .. }
@@ -4040,6 +4081,7 @@ impl Hash for StaticMode {
             | StaticMode::DrawFromBottom { .. }
             | StaticMode::PerTurnCastLimit { .. }
             | StaticMode::PerTurnDrawLimit { .. }
+            | StaticMode::PerTurnVentureLimit { .. }
             | StaticMode::MaximumHandSize { .. }
             | StaticMode::CastWithKeyword { .. }
             | StaticMode::CastWithAlternativeCost { .. }
@@ -4115,6 +4157,7 @@ impl StaticMode {
             | StaticMode::AlternativeKeywordCost { .. }
             | StaticMode::ModifyCost { .. }
             | StaticMode::ImposeAdditionalCost { .. }
+            | StaticMode::AsYouCascadePutOntoBattlefield { .. }
             | StaticMode::GrantSpellAdditionalCost { .. }
             | StaticMode::ReduceAbilityCost { .. }
             | StaticMode::ReduceActionCost { .. }
@@ -4159,6 +4202,7 @@ impl StaticMode {
             | StaticMode::CantActivateDuring { .. }
             | StaticMode::PerTurnCastLimit { .. }
             | StaticMode::PerTurnDrawLimit { .. }
+            | StaticMode::PerTurnVentureLimit { .. }
             | StaticMode::SuppressTriggers { .. }
             | StaticMode::CantBeBlocked
             | StaticMode::CantBeBlockedExceptBy { .. }
@@ -4321,8 +4365,14 @@ impl fmt::Display for StaticMode {
             StaticMode::ImposeAdditionalCost { action, .. } => match action {
                 AdditionalCostTaxAction::Cast => write!(f, "ImposeAdditionalCastCost"),
                 AdditionalCostTaxAction::CommanderTax => write!(f, "CommanderTaxCost"),
+                AdditionalCostTaxAction::Activate { .. } => {
+                    write!(f, "ImposeAdditionalActivationCost")
+                }
             },
             StaticMode::GrantSpellAdditionalCost { .. } => write!(f, "GrantSpellAdditionalCost"),
+            StaticMode::AsYouCascadePutOntoBattlefield { .. } => {
+                write!(f, "AsYouCascadePutOntoBattlefield")
+            }
             StaticMode::ReduceAbilityCost {
                 mode,
                 keyword,
@@ -4605,6 +4655,9 @@ impl fmt::Display for StaticMode {
             }
             StaticMode::PerTurnDrawLimit { who, max } => {
                 write!(f, "PerTurnDrawLimit({who},{max})")
+            }
+            StaticMode::PerTurnVentureLimit { who, max } => {
+                write!(f, "PerTurnVentureLimit({who},{max})")
             }
             StaticMode::ExtraBlockers { count } => match count {
                 None => write!(f, "ExtraBlockers(any)"),
@@ -5680,6 +5733,18 @@ impl FromStr for StaticMode {
                             (ProhibitionScope::from_str(who_str), max_str.parse::<u32>())
                         {
                             return Ok(StaticMode::PerTurnDrawLimit { who, max });
+                        }
+                    }
+                    return Ok(StaticMode::Other(other.to_string()));
+                } else if let Some(inner) = other
+                    .strip_prefix("PerTurnVentureLimit(")
+                    .and_then(|s| s.strip_suffix(')'))
+                {
+                    if let Some((who_str, max_str)) = inner.split_once(',') {
+                        if let (Ok(who), Ok(max)) =
+                            (ProhibitionScope::from_str(who_str), max_str.parse::<u32>())
+                        {
+                            return Ok(StaticMode::PerTurnVentureLimit { who, max });
                         }
                     }
                     return Ok(StaticMode::Other(other.to_string()));

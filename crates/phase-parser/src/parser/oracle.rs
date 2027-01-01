@@ -3262,6 +3262,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::DescendedThisTurn
         | QuantityRef::CardsCycled { .. }
@@ -13537,7 +13538,7 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
                 resolve_guards_in_ability(outcome_template, None);
             }
         }
-        Effect::ExileTopCardContest { winner_effect } => {
+        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
             resolve_guards_in_ability(winner_effect, None);
         }
         Effect::SeparateIntoPiles {
@@ -14845,7 +14846,8 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
                 demote_lifetimes_in_ability(outcome_template);
             }
         }
-        Effect::ExileTopCardContest { winner_effect } => demote_lifetimes_in_ability(winner_effect),
+        Effect::ExileTopCardContest { winner_effect }
+| Effect::BidLife { winner_effect, .. } => demote_lifetimes_in_ability(winner_effect),
         Effect::SeparateIntoPiles {
             chosen_pile_effect,
             unchosen_pile_effect,
@@ -15903,7 +15905,7 @@ fn render_effect_descriptions(effect: &mut Effect, card_name: &str) {
                 render_ability_descriptions(&mut branch.effect, card_name);
             }
         }
-        Effect::ExileTopCardContest { winner_effect } => {
+        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
             render_ability_descriptions(winner_effect, card_name);
         }
         Effect::SeparateIntoPiles {

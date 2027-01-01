@@ -93,6 +93,7 @@ pub mod become_blocked;
 pub mod become_copy;
 pub mod become_monarch;
 pub mod behold;
+pub mod bid_life;
 pub mod blight;
 pub mod bolster;
 pub mod bounce;
@@ -8422,6 +8423,7 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::ProliferateTarget { .. }
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
         | Effect::RestartGame { .. }
@@ -9080,6 +9082,7 @@ impl MovedObjectsSource {
             | Effect::Populate { .. }
             | Effect::Clash
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
             | Effect::RestartGame { .. }
@@ -9579,6 +9582,7 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::Populate { .. }
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
         | Effect::RestartGame { .. }
@@ -10102,6 +10106,7 @@ fn node_with_entry_modifications(
         | Effect::ExileResolvingSpellInsteadOfGraveyard { .. }
         | Effect::ExileTop { .. }
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
         | Effect::Exploit { .. }
         | Effect::Explore
         | Effect::ExploreAll { .. }
@@ -12810,6 +12815,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::EpicCopy { .. }
@@ -14243,6 +14249,7 @@ fn effect_fields_read_filter_population(
         | Effect::Populate { .. }
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
         | Effect::EndTheTurn
         | Effect::EndCombatPhase
         | Effect::EpicCopy { .. }
@@ -15077,6 +15084,7 @@ fn trigger_condition_reads_filter_population(
         | TriggerCondition::SourceIsFaceDown
         | TriggerCondition::SourceInZone { .. }
         | TriggerCondition::CounterAddedThisTurn
+        | TriggerCondition::SacrificedWhileCastingEmergeSpell
         | TriggerCondition::LostLifeLastTurn
         | TriggerCondition::OpponentDealtNoncombatDamageLastTurn
         | TriggerCondition::ControllerLostLifeLastTurn
@@ -15360,6 +15368,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::CantCastDuring { .. }
         | StaticMode::CantActivateDuring { .. }
         | StaticMode::PerTurnDrawLimit { .. }
+        | StaticMode::PerTurnVentureLimit { .. }
         | StaticMode::CantBeBlocked
         | StaticMode::CantBeBlockedByMoreThan { .. }
         | StaticMode::CantBeBlockedUnlessAllBlock
@@ -15391,6 +15400,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::CrewContribution { .. }
         | StaticMode::MayLookAtTopOfLibrary { .. }
         | StaticMode::NoteAsPutInto { .. }
+        | StaticMode::AsYouCascadePutOntoBattlefield { .. }
         | StaticMode::MayLookAtFaceDown
         | StaticMode::CantBeTurnedFaceUp
         | StaticMode::MayChooseNotToUntap
@@ -15841,6 +15851,7 @@ fn parsed_condition_reads_filter_population(
         | ParsedCondition::SourceHasNoCounter { .. }
         | ParsedCondition::SourceEnteredThisTurn
         | ParsedCondition::SourceAttackedThisTurn
+        | ParsedCondition::PermanentLostCounterThisTurn { .. }
         | ParsedCondition::SourceIsCreature
         | ParsedCondition::SourceAttachedTo { .. }
         | ParsedCondition::SourceUntappedAttachedTo { .. }
@@ -18903,6 +18914,7 @@ fn resolve_legacy_effect(
         | Effect::ApplyPostReplacementDamage { .. } => {
             unreachable!("multi-event damage dispatch precedes the legacy adapter")
         }
+        Effect::BidLife { .. } => bid_life::resolve(state, ability, events),
         Effect::ExileTopCardContest { .. } => {
             exile_top_card_contest::resolve(state, ability, events)
         }
@@ -19185,6 +19197,10 @@ fn resolve_legacy_effect(
         Effect::SkipNextTurn { .. } => skip_next_turn::resolve(state, ability, events),
         Effect::Double { .. } => double::resolve(state, ability, events),
         Effect::ModifyAnnouncedX { .. } => modify_announced_x::resolve(state, ability, events),
+        // CR 702.85b: the rest of a cascade, after its "as you cascade" action.
+        Effect::RuntimeHandled {
+            handler: crate::types::ability::RuntimeHandler::ResumeCascade { .. },
+        } => cascade::resume(state, ability, events),
         Effect::RuntimeHandled { .. } => Ok(()), // Handled by dedicated engine path
         Effect::Learn => learn::resolve(state, ability, events),
         Effect::BlightEffect { .. } => blight::resolve(state, ability, events),
@@ -28555,6 +28571,42 @@ fn tail_reads_zone_change_ledger(tail: &ResolvedAbility) -> bool {
     })
 }
 
+/// CR 608.2c + CR 608.2f: "each opponent who discarded a card that shares a card type with
+/// the card you discarded" (Creeping Dread) compares one seat's discard with another's, so
+/// the tail reads the whole batch once every seat's card has left.
+fn tail_compares_settled_discards(tail: &ResolvedAbility) -> bool {
+    let mut compares = false;
+    tail.effect.for_each_quantity_expr(&mut |expr| {
+        compares |= expr.any_ref(&mut |quantity| {
+            let QuantityRef::FilteredTrackedSetSize {
+                filter,
+                caused_by: Some(crate::types::ability::ThisWayCause::Discarded),
+                ..
+            } = quantity
+            else {
+                return false;
+            };
+            let TargetFilter::Typed(typed) = filter.as_ref() else {
+                return false;
+            };
+            typed.properties.iter().any(|property| {
+                matches!(
+                    property,
+                    FilterProp::SharesQuality { reference: Some(reference), .. }
+                        if matches!(
+                            reference.as_ref(),
+                            TargetFilter::TrackedSetFiltered {
+                                caused_by: Some(crate::types::ability::ThisWayCause::Discarded),
+                                ..
+                            }
+                        )
+                )
+            })
+        });
+    });
+    compares
+}
+
 /// CR 608.2c + CR 608.2i: does a detached tail read the clause's "that many"
 /// (`EventContextAmount`)? The walk stops at the tail's first own per-player
 /// count producer: a later "that many" names that producer's count, not the
@@ -29237,6 +29289,30 @@ fn pin_resolution_exile_batch(ability: &mut ResolvedAbility, batch: &[ObjectInca
             }
         }
     }
+}
+
+/// CR 608.2c + CR 701.24d: "Each player shuffles all permanents they own into
+/// their library, then reveals that many cards" (Warp World). The owners'
+/// terminal shuffle runs as its own fan-out over the moved cards' owners
+/// between the move that counted each player's cards and the "that many"
+/// consumer. A shuffle counts nothing, so the completed fan-out hands that
+/// per-player table on to the consumer, which then installs its own result.
+fn is_owner_shuffle_count_bridge(ability: &ResolvedAbility) -> bool {
+    matches!(
+        ability.player_scope,
+        Some(PlayerFilter::TrackedSetPossessor {
+            caused_by: Some(ThisWayCause::OwnerLibraryShuffleSubject),
+            ..
+        })
+    ) && matches!(
+        ability.effect,
+        Effect::Shuffle {
+            target: TargetFilter::ScopedPlayer,
+        }
+    ) && ability
+        .sub_ability
+        .as_deref()
+        .is_some_and(|sub| effect_consumes_event_context_amount(&sub.effect))
 }
 
 fn effect_consumes_event_context_amount(effect: &Effect) -> bool {
@@ -31541,12 +31617,15 @@ fn resolve_ability_chain_with_root_result(
                     // doesn't reach the flip can't satisfy the gate on a prior
                     // iteration's stale result.
                     state.resolution_coin_flip = None;
-                    // CR 705.2 + CR 608.2c: the same boundary for "each player
-                    // whose coin comes up tails" — a player's flip of a prior
-                    // round is not a flip of this one (Mana Clash).
-                    state.player_actions_this_way.retain(|(_, action)| {
-                        !matches!(action, PlayerActionKind::FlippedCoin { .. })
-                    });
+                    // CR 705.2 + CR 119.4 + CR 608.2c: the same boundary for
+                    // "each player whose coin comes up tails" and "until no one
+                    // pays life" — a player's flip or payment of a prior round is
+                    // not one of this round (Mana Clash, Plague of Vermin). The
+                    // amounts paid stay in `life_paid_this_way`: "they paid this
+                    // way" sums every round.
+                    state
+                        .player_actions_this_way
+                        .retain(|(_, action)| !action.is_per_pass());
                     // CR 608.2c: intra-loop boundary — a `RepeatDirectiveReached`
                     // predicate reads only THIS pass's directive. Every pass
                     // (first entry, driver re-entry, paused-pass drain) passes
@@ -32272,6 +32351,9 @@ fn reset_top_level_resolution_state(state: &mut GameState) {
     state.repeated_process = None;
     state.settled_discards_this_way = None;
     state.die_rolls_this_way = None;
+    // CR 119.4 + CR 608.2c: "life they paid this way" reads only the payments
+    // of this resolution.
+    state.life_paid_this_way = None;
     // CR 120.1 + CR 608.2c: "dealt damage this way" reads only the damage this
     // resolution deals.
     state.damage_this_way_from = state.damage_dealt_this_turn.len();
@@ -32280,10 +32362,41 @@ fn reset_top_level_resolution_state(state: &mut GameState) {
     state.tracked_sets_this_way_from = state.next_tracked_set_id;
 }
 
+/// CR 603.2: "Whenever X and whenever Y, …" is one ability with two trigger events
+/// (Sahir, Visitor in Darkness; Victor, Valgavoth's Seneschal), kept as consecutive
+/// definitions with the same instructions. "This ability has resolved" counts them
+/// together, under the first.
+fn resolution_tally_index(state: &GameState, ability: &ResolvedAbility, index: usize) -> usize {
+    if ability.trigger_source.is_none() {
+        return index;
+    }
+    let Some(object) = state.objects.get(&ability.source_id) else {
+        return index;
+    };
+    let instructions: Vec<_> = object
+        .trigger_definitions
+        .iter_all()
+        .map(|entry| entry.definition.execute.as_deref())
+        .collect();
+    let Some(own) = instructions.get(index).copied().flatten() else {
+        return index;
+    };
+    if !own.reads_ability_use_count(crate::types::ability::AbilityUseTally::Resolved) {
+        return index;
+    }
+    let twins = instructions[..index]
+        .iter()
+        .rev()
+        .take_while(|other| **other == Some(own))
+        .count();
+    index - twins
+}
+
 /// The per-resolution counters `resolve_ability_chain` keeps for a top-level
 /// chain before its first instruction.
 pub(crate) fn count_top_level_resolution(state: &mut GameState, ability: &ResolvedAbility) {
     if let Some(idx) = ability.ability_index {
+        let idx = resolution_tally_index(state, ability, idx);
         let count = state
             .ability_resolutions_this_turn
             .entry((ability.source_id, idx))
@@ -33691,9 +33804,10 @@ fn resolve_chain_body(
         // results that only the per-seat route publishes.
         if (after_scope.is_none()
             || scoped_template.optional
-            || after_scope
-                .as_deref()
-                .is_some_and(|tail| tail.player_scope.is_none() && !tail_reads_effect_count(tail)))
+            || after_scope.as_deref().is_some_and(|tail| {
+                (tail.player_scope.is_none() && !tail_reads_effect_count(tail))
+                    || tail_compares_settled_discards(tail)
+            }))
             && scoped_discard::should_collect_player_scope_choices(&scoped_template)
         {
             progress = scoped_discard::start_player_scope_choices(
@@ -33889,6 +34003,10 @@ fn resolve_chain_body(
         // fallback that follows. Every other non-moving node keeps the
         // ordinary reset (a linked-exile permission reader, CR 406.6).
         let ledger_before_fan_out = state.last_zone_changed_ids.clone();
+        // CR 608.2c + CR 701.24d: see `is_owner_shuffle_count_bridge`.
+        let bridged_counts_by_player = is_owner_shuffle_count_bridge(ability)
+            .then(|| state.last_effect_counts_by_player.clone())
+            .filter(|counts| !counts.is_empty());
         // CR 608.2f (F1): a gated bare-token fan-out resolves as one
         // simultaneous action (one compound event, one pipeline run), so a
         // consumed one-shot converts every seat. Declined shapes — and any
@@ -34148,6 +34266,9 @@ fn resolve_chain_body(
         );
         finish_player_scope_reveal_if_complete(state, events);
         if !paused {
+            if let Some(counts) = bridged_counts_by_player {
+                state.last_effect_counts_by_player = counts;
+            }
             // CR 608.2e: this `player_scope` clause has completed. Clear its
             // frozen values before running any following instruction; if the
             // tail is another `player_scope` clause, that recursive entry will
@@ -35470,12 +35591,7 @@ fn resolve_chain_body(
 
     // Skip no-op unimplemented/runtime-handled effects, and a random
     // `Effect::Choose` already resolved above by `resolve_random_in_chain`.
-    if !random_choice_resolved
-        && !matches!(
-            ability.effect,
-            Effect::Unimplemented { .. } | Effect::RuntimeHandled { .. }
-        )
-    {
+    if !random_choice_resolved && !ability.effect.is_inert_in_chain() {
         let hydrated = hydrate_event_context_targets(state, ability);
         let effective = hydrated.as_ref();
 
@@ -42409,7 +42525,10 @@ pub(crate) fn ability_use_count_this_turn(
     Some(match tally {
         AbilityUseTally::Resolved => state
             .ability_resolutions_this_turn
-            .get(&(ability.source_id, idx))
+            .get(&(
+                ability.source_id,
+                resolution_tally_index(state, ability, idx),
+            ))
             .copied()
             .unwrap_or(0),
         // CR 602.5c + CR 608.2b: the activation budget is per
@@ -51455,6 +51574,7 @@ mod tests {
             amount: -1,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         });
         assert!(ability_with_event_context_targets(&state, &ability)
             .targets
@@ -77016,6 +77136,7 @@ mod tests {
                 amount: -1,
                 new_total: crate::types::events::LifeTotalReading::default(),
                 damage_source: Default::default(),
+                effect_source: Default::default(),
             });
             assert!(state.players[0].hand.is_empty());
             state
@@ -89397,6 +89518,7 @@ mod saturating_amount_tests {
             amount,
             new_total: LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         }
     }
 

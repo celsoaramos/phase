@@ -176,6 +176,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             | StaticMode::CantCastDuring { .. }
             | StaticMode::PerTurnCastLimit { .. }
             | StaticMode::PerTurnDrawLimit { .. }
+            | StaticMode::PerTurnVentureLimit { .. }
             | StaticMode::GraveyardCastPermission { .. }
             | StaticMode::TopOfLibraryCastPermission { .. }
             // CR 701.20e + CR 401.5: Owner-parameterized look in the shared
@@ -185,6 +186,9 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // `affected`. Runtime enforcement is
             // restrictions.rs::note_object_put_into_zone.
             | StaticMode::NoteAsPutInto { .. }
+            // CR 702.85b: runtime enforcement is
+            // effects/cascade.rs::offer_as_you_cascade_actions.
+            | StaticMode::AsYouCascadePutOntoBattlefield { .. }
             // CR 702.170a grant + CR 702.170f permission: the two nullary
             // plot-from-library markers (Fblthp's L3 "has plot" grant and L4
             // "you may plot nonland cards" permission). The nonland scope is the
@@ -1525,6 +1529,10 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                         "was in combat since your last upkeep"
                     }
                     ObjectHistoryClaim::MarkedBySource { .. } => "marked by this source",
+                    ObjectHistoryClaim::AttackedBattleThisTurn => "attacked a battle this turn",
+                    ObjectHistoryClaim::MoreColorsThanCostPaidObject { .. } => {
+                        "more colors than the sacrificed object"
+                    }
                     ObjectHistoryClaim::SharesNameWithCardSplicedOntoTarget => {
                         "same name as a card spliced onto that spell"
                     }
@@ -2699,6 +2707,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::NotedNumber => "noted number".into(),
         QuantityRef::PlayerChosenNumber { player } => {
             format!("secretly chosen number ({})", fmt_player_scope(player))
+        }
+        QuantityRef::LifePaidThisWay { player } => {
+            format!("life paid this way ({})", fmt_player_scope(player))
         }
         QuantityRef::AttackedThisTurn { .. } => "attacked this turn".into(),
         QuantityRef::DescendedThisTurn => "descended this turn".into(),
@@ -5659,6 +5670,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
         | Effect::Incubate { .. }
         | Effect::TimeTravel
         | Effect::Conjure { .. }
@@ -6304,6 +6316,9 @@ fn fmt_trigger_condition(
         TC::SourceIsFaceDown => "source is face-down".into(),
         TC::SourceInZone { zone } => format!("source is in {}", fmt_zone(zone)),
         TC::CounterAddedThisTurn => "added a counter this turn".into(),
+        TC::SacrificedWhileCastingEmergeSpell => {
+            "sacrificed while casting a spell with emerge".into()
+        }
         TC::LostLifeLastTurn => "lost life last turn".into(),
         TC::OpponentDealtNoncombatDamageLastTurn => {
             "opponent dealt noncombat damage last turn".into()
@@ -13459,6 +13474,7 @@ fn extract_trigger_condition_features(
         | TriggerCondition::SourceIsFaceDown
         | TriggerCondition::SourceInZone { .. }
         | TriggerCondition::CounterAddedThisTurn
+        | TriggerCondition::SacrificedWhileCastingEmergeSpell
         | TriggerCondition::LostLifeLastTurn
         | TriggerCondition::OpponentDealtNoncombatDamageLastTurn
         | TriggerCondition::ControllerLostLifeLastTurn
@@ -13657,6 +13673,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::ChosenNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
@@ -14381,6 +14398,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         // CR 101.4 + CR 608.2d: resolved live in `quantity::resolve_quantity`
         // over `Player::chosen_attributes` (per-candidate and aggregate scopes).
         QuantityRef::PlayerChosenNumber { .. } => ("PlayerChosenNumber", Handled),
+        QuantityRef::LifePaidThisWay { .. } => ("LifePaidThisWay", Handled),
         QuantityRef::AttackedThisTurn { .. } => ("AttackedThisTurn", Handled),
         // CR 700.11: 1 iff a permanent card was put into the player's graveyard this turn
         // (`zones::record_descend_on_graveyard_arrival`). A 0/1 'descended this turn' read;
@@ -16112,6 +16130,10 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                     effective_lower.contains("rather than pay")
                         && effective_lower.contains("from the command zone")
                 }
+                crate::types::statics::AdditionalCostTaxAction::Activate { .. } => {
+                    effective_lower.contains("cost an additional")
+                        && effective_lower.contains("to activate")
+                }
             },
             StaticMode::GrantSpellAdditionalCost { .. } => {
                 effective_lower.contains("as an additional cost to cast")
@@ -16206,6 +16228,9 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
             StaticMode::CantDraw { .. } => effective_lower.contains("can't draw"),
             StaticMode::DrawFromBottom { .. } => effective_lower.contains("from the bottom of"),
             StaticMode::PerTurnDrawLimit { .. } => effective_lower.contains("can't draw more than"),
+            StaticMode::PerTurnVentureLimit { .. } => {
+                effective_lower.contains("can't venture into the dungeon more than")
+            }
             StaticMode::DoubleTriggers { .. } => {
                 effective_lower.contains("triggers an additional time")
                     || effective_lower.contains("trigger an additional time")

@@ -1536,7 +1536,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
                 |acc, e| acc.or(ability_definition_axes(e, mode)),
             )
         }
-        Effect::ExileTopCardContest { winner_effect } => {
+        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
             Axes::CONSERVATIVE.or(ability_definition_axes(winner_effect, mode))
         }
         Effect::SeparateIntoPiles {
@@ -4356,6 +4356,10 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
         // cannot grow across loop iterations. The only axis it can contribute is
         // whatever its player scope carries.
         QuantityRef::PlayerChosenNumber { player } => scan_player_scope(player),
+        // CR 119.4 + CR 608.2c: the life paid at this resolution's instructions.
+        // The ledger restarts with every top-level resolution, so it cannot grow
+        // across loop iterations; only its player scope can contribute an axis.
+        QuantityRef::LifePaidThisWay { player } => scan_player_scope(player),
         QuantityRef::AttackedThisTurn { scope, filter } => {
             let mut acc = Axes::history_of(HistoryMember::AttackerDeclarationsThisTurn);
             acc = acc.or(scan_count_scope(scope));
@@ -5213,6 +5217,14 @@ fn scan_parsed_condition(x: &ParsedCondition, mode: ScanMode) -> Axes<'_> {
         } => Axes::zone_count(*zone).or(scan_count_scope(&CountScope::Controller)),
         ParsedCondition::HandSizeExact { count: _ }
         | ParsedCondition::HandSizeOneOf { counts: _ } => scan_count_scope(&CountScope::Controller),
+        ParsedCondition::PermanentLostCounterThisTurn { .. } => Axes {
+            event: false,
+            sibling: SiblingReads::None,
+            projected: true,
+            source_counters: false,
+            history: HistoryReads::NONE,
+            that_player: false,
+        },
         ParsedCondition::SourceAttackedThisTurn => {
             Axes::history_of(HistoryMember::CreaturesAttackedThisTurn)
         }
@@ -6272,6 +6284,7 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
         TriggerCondition::SourceIsFaceUp => Axes::NONE,
         TriggerCondition::SourceIsFaceDown => Axes::NONE,
         TriggerCondition::SourceInZone { zone: _ } => Axes::NONE,
+        TriggerCondition::SacrificedWhileCastingEmergeSpell => Axes::NONE,
         TriggerCondition::CounterAddedThisTurn => Axes {
             event: false,
             sibling: SiblingReads::None,
@@ -7975,6 +7988,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::Populate { .. }
             | Effect::Clash
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
             | Effect::RestartGame { .. }
@@ -9792,6 +9806,9 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         StaticMode::MayLookAtTopOfLibrary { library } => scan_controller_ref(library),
         // CR 607.2e: the mode itself names only a zone and a property.
         StaticMode::NoteAsPutInto { .. } => Axes::NONE,
+        // CR 702.85b: the filter types a card exiled by the cascade, not a
+        // live-board population.
+        StaticMode::AsYouCascadePutOntoBattlefield { .. } => Axes::NONE,
         StaticMode::ExileCastPermission { extra_cost, .. } => {
             cost_opt(extra_cost.as_ref().map(|extra| &extra.cost), mode)
         }
@@ -9885,6 +9902,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::CantCastDuring { .. }
         | StaticMode::CantActivateDuring { .. }
         | StaticMode::PerTurnDrawLimit { .. }
+        | StaticMode::PerTurnVentureLimit { .. }
         | StaticMode::CantBeBlocked
         | StaticMode::CantBeBlockedByMoreThan { .. }
         | StaticMode::CantBeBlockedUnlessAllBlock
@@ -10523,6 +10541,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::ModifyAnnouncedX { .. }
@@ -10982,6 +11001,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::ModifyAnnouncedX { .. }

@@ -9089,6 +9089,12 @@ pub enum ObjectHistoryClaim {
     /// CR 201.2 + CR 702.47c: "with the same name as a card spliced onto that spell"
     /// (Minamo's Meddling) — that spell is the ability's target.
     SharesNameWithCardSplicedOntoTarget,
+    /// CR 508.1b: "attacked a battle this turn" (War Historian) — it was declared
+    /// attacking a battle, not a player or a planeswalker.
+    AttackedBattleThisTurn,
+    /// CR 105.2 + CR 608.2k: "that's exactly that many colors plus one" (Evolving Door)
+    /// — exactly `more` colors above those of the object the ability's cost took.
+    MoreColorsThanCostPaidObject { more: u32 },
 }
 
 /// Individual filter properties that can be combined in a Typed filter.
@@ -12527,6 +12533,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::DescendedThisTurn
@@ -13512,6 +13519,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::DescendedThisTurn
@@ -14305,6 +14313,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::Populate { .. }
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
         | Effect::RestartGame { .. }
@@ -16212,6 +16221,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
         | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
         | QuantityRef::CardsDiscardedThisTurn { player }
+        | QuantityRef::LifePaidThisWay { player }
         | QuantityRef::PlayerChosenNumber { player }
         | QuantityRef::PlayerActionsThisTurn { player, .. }
         | QuantityRef::LandsPlayedThisTurn { player, .. } => {
@@ -18033,6 +18043,13 @@ pub enum QuantityRef {
     /// `p.life_gained_this_turn` directly; `Opponent { Sum }` totals across
     /// opponents (Needlebite Trap "if an opponent gained life this turn").
     LifeGainedThisTurn { player: PlayerScope },
+    /// CR 119.4 + CR 608.2c: Amount of life `player` paid at this resolution's
+    /// "pay any amount of life" instructions, summed over every pass of a
+    /// repeated process — "for each 1 life they paid this way" (Plague of
+    /// Vermin). `ScopedPlayer` reads the fan-out seat ("they"), `Controller`
+    /// reads "you". Resolution-scoped: a payment made in another resolution
+    /// is not "this way".
+    LifePaidThisWay { player: PlayerScope },
     /// CR 121.1: Number of cards drawn this turn, scoped by `player`.
     /// Mirrors `LifeGainedThisTurn` / `LifeLost` so conditions like
     /// "you've drawn two or more cards this turn" and "an opponent has drawn
@@ -18587,6 +18604,7 @@ impl QuantityRef {
             | QuantityRef::StartingDeckSize { player }
             | QuantityRef::BattlefieldEntriesThisTurn { player, .. }
             | QuantityRef::LandsPlayedThisTurn { player, .. }
+            | QuantityRef::LifePaidThisWay { player }
             | QuantityRef::PlayerChosenNumber { player }
             | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
             | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
@@ -18856,6 +18874,7 @@ impl QuantityRef {
             | QuantityRef::LandsPlayedThisTurn { .. }
             | QuantityRef::TurnsTaken
             | QuantityRef::ChosenNumber
+            | QuantityRef::LifePaidThisWay { .. }
             | QuantityRef::PlayerChosenNumber { .. }
             | QuantityRef::NotedNumber
             | QuantityRef::DescendedThisTurn
@@ -18915,6 +18934,7 @@ impl QuantityRef {
             | QuantityRef::StartingDeckSize { player }
             | QuantityRef::BattlefieldEntriesThisTurn { player, .. }
             | QuantityRef::LandsPlayedThisTurn { player, .. }
+            | QuantityRef::LifePaidThisWay { player }
             | QuantityRef::PlayerChosenNumber { player }
             | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
             | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
@@ -20260,6 +20280,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::LandsPlayedThisTurn { .. } | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
         | QuantityRef::AbilitiesActivatedThisTurn { .. } | QuantityRef::CardsDiscardedThisTurn { .. }
@@ -20464,6 +20485,7 @@ impl Effect {
             | Effect::Populate { .. }
             | Effect::Clash
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
             | Effect::RestartGame { .. }
@@ -20786,6 +20808,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::Populate { .. }
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
         | Effect::RestartGame { .. }
@@ -23051,6 +23074,15 @@ impl StaticCondition {
     }
 }
 
+/// How a permanent parted with its counters ([`ParsedCondition::PermanentLostCounterThisTurn`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CounterLoss {
+    /// CR 122.1: a counter was removed from it.
+    Removed,
+    /// CR 122.2: it was put into a graveyard with the counter on it.
+    PutIntoGraveyard,
+}
+
 // ---------------------------------------------------------------------------
 // ParsedCondition — typed restriction conditions parsed at build time
 // ---------------------------------------------------------------------------
@@ -23088,6 +23120,13 @@ pub enum ParsedCondition {
     SourceEnteredThisTurn,
     /// CR 702.142a: This creature attacked this turn (Boast activation restriction).
     SourceAttackedThisTurn,
+    /// CR 122.1: this turn, a permanent one of those players controlled parted with a
+    /// counter of this kind, in the way named (Churning Reservoir).
+    PermanentLostCounterThisTurn {
+        counter_type: CounterType,
+        loss: CounterLoss,
+        who: PlayerRelation,
+    },
     SourceIsCreature,
     /// CR 301.5 + CR 602.5b: The source is attached to an object with the
     /// required core type. Used for activation restrictions such as
@@ -23560,6 +23599,20 @@ pub enum RuntimeHandler {
     /// `GameState::repeat_process_requested`, which the chain root's
     /// `EffectOutcomeSignal::RepeatDirectiveReached` loop predicate reads.
     RepeatProcess,
+    /// CR 702.85a + CR 702.85b: the rest of a cascade, run once its "as you
+    /// cascade" actions are done — offer to cast `hit_card`, or put the cards
+    /// exiled this way that are still in exile on the bottom of the library.
+    /// Runtime continuation payload: built by the cascade resolver, never
+    /// parsed.
+    ResumeCascade {
+        /// The spell with cascade whose trigger is resolving.
+        cascade_source: ObjectId,
+        hit_card: Option<ObjectId>,
+        exiled_misses: Vec<ObjectId>,
+        source_mv: u32,
+        /// Sources of "as you cascade" actions not yet offered this cascade.
+        pending_actions: Vec<ObjectId>,
+    },
 }
 
 /// Which object a Host/Augment combine effect should merge onto a Host.
@@ -29623,6 +29676,22 @@ pub enum Effect {
     ExileTopCardContest {
         winner_effect: Box<AbilityDefinition>,
     },
+    /// CR 608.2d + CR 101.4: a bidding for life (Mages' Contest, Illicit Auction, Pain's
+    /// Reward). The ability's controller opens it; in turn order, each bidder may top the
+    /// high bid; it ends when the turn comes back to the high bidder, who loses that much
+    /// life. `winner_effect` is then followed with the high bidder as the acting player,
+    /// or only if that is the ability's controller ("If you win the bidding, …").
+    BidLife {
+        rivals: BidRivals,
+        /// The opening bid, or `None` for "a bid of any number".
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        opening: Option<u32>,
+        prize_for: BidPrize,
+        winner_effect: Box<AbilityDefinition>,
+        /// While the bidding goes on: where it stands.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        standing: Option<StandingBid>,
+    },
     /// CR 701.4a: Behold a [quality] — "Reveal a [quality] card from your hand or
     /// choose a [quality] permanent you control on the battlefield." The quality is
     /// a subtype/type `filter` shared by both legs (Sarkhan, Dragon Ascendant beholds
@@ -35325,6 +35394,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
         | QuantityRef::CombatDamageTakenSinceLastTurn { player }
         | QuantityRef::LandsPlayedThisTurn { player, .. }
+        | QuantityRef::LifePaidThisWay { player }
         | QuantityRef::PlayerChosenNumber { player }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
         | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
@@ -36835,6 +36905,32 @@ pub(super) fn default_controller_ref_you() -> ControllerRef {
 /// Portal behavior across the schema upgrade.
 fn default_voter_scope_all() -> VoterScope {
     VoterScope::AllPlayers
+}
+
+/// Who bids against the ability's controller in [`Effect::BidLife`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BidRivals {
+    /// "Each player may bid life."
+    EveryPlayer,
+    /// "You and target spell's controller bid life."
+    TargetController,
+}
+
+/// Which high bidder follows [`Effect::BidLife`]'s last instruction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BidPrize {
+    HighBidder,
+    /// "If you win the bidding, …"
+    YouAlone,
+}
+
+/// A bidding under way ([`Effect::BidLife`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StandingBid {
+    /// The high bid and who made it; `None` until the bidding is opened.
+    pub high: Option<(PlayerId, u32)>,
+    /// The player whose answer is awaited.
+    pub asked: PlayerId,
 }
 
 /// CR 700.3: Where the objects for a pile-separation effect originate.
@@ -39005,6 +39101,20 @@ impl Effect {
 
     /// CR 608.2c: true for the structural "repeat this process" directive
     /// node (`RuntimeHandled { RepeatProcess }`).
+    /// An instruction a resolving chain passes over: an unimplemented clause or
+    /// a runtime-handled marker the engine acts on elsewhere. A cascade's
+    /// `ResumeCascade` continuation (CR 702.85b) is the one runtime payload the
+    /// chain resolves itself.
+    pub fn is_inert_in_chain(&self) -> bool {
+        match self {
+            Effect::Unimplemented { .. } => true,
+            Effect::RuntimeHandled { handler } => {
+                !matches!(handler, RuntimeHandler::ResumeCascade { .. })
+            }
+            _ => false,
+        }
+    }
+
     pub fn is_repeat_directive(&self) -> bool {
         matches!(
             self,
@@ -39221,6 +39331,7 @@ impl Effect {
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
             | Effect::EpicCopy { .. }
@@ -39488,6 +39599,7 @@ impl Effect {
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
             | Effect::EpicCopy { .. }
@@ -40367,6 +40479,7 @@ impl Effect {
             // is a resolution-time set computation against `object_filter`.
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
             // CR 701.20a: RevealFromHand implicitly targets the controller's own hand;
             // it has no discrete `target` field for the generic targeting layer.
             | Effect::RevealFromHand { .. }
@@ -40938,6 +41051,7 @@ impl Effect {
             | Effect::ChooseObjectsIntoTrackedSet { .. }
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
             | Effect::RevealFromHand { .. }
             | Effect::EpicCopy { .. }
             | Effect::CreateDamageReplacement { .. }
@@ -41039,6 +41153,7 @@ impl Effect {
             | Effect::ExileTop { .. }
             // CR 701.13a: each contender exiles the top card of their library.
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
             // Exiles one explicit object AND the top `count` cards of a library.
             | Effect::ExileFaceDownPile { .. }
             // CR 701.50a: connive "draws a card, then discards".
@@ -41738,6 +41853,7 @@ impl Effect {
             | Effect::SeparateIntoPiles { .. }
             | Effect::Vote { .. }
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
             | Effect::RevealFromHand { .. }
             // CR 603.7a + CR 603.3: boundary carriers. Their payload resolves
             // later as a separate ability, so it never writes this resolution's
@@ -42598,6 +42714,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
             | Effect::Myriad
@@ -42809,7 +42926,8 @@ macro_rules! define_nested_definition_walk {
                 }
             }
             // CR 608.2c: the contest winner's effect, run once for the winner.
-            Effect::ExileTopCardContest { winner_effect } => {
+            Effect::ExileTopCardContest { winner_effect }
+| Effect::BidLife { winner_effect, .. } => {
                 f(
                     NestedDefinitionEdge::ExileTopCardContestWinner,
                     winner_effect,
@@ -43258,6 +43376,7 @@ impl Effect {
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
             | Effect::EpicCopy { .. }
@@ -43544,6 +43663,7 @@ impl Effect {
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
             | Effect::EpicCopy { .. }
@@ -43771,6 +43891,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::Populate { .. } => "Populate",
         Effect::Clash => "Clash",
         Effect::ExileTopCardContest { .. } => "ExileTopCardContest",
+        Effect::BidLife { .. } => "BidLife",
         Effect::Behold { .. } => "Behold",
         Effect::Vote { .. } => "Vote",
         Effect::SeparateIntoPiles { .. } => "SeparateIntoPiles",
@@ -43950,6 +44071,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::RuntimeHandled { handler } => match handler {
             RuntimeHandler::NinjutsuFamily => "RuntimeHandled:NinjutsuFamily",
             RuntimeHandler::RepeatProcess => "RuntimeHandled:RepeatProcess",
+            RuntimeHandler::ResumeCascade { .. } => "RuntimeHandled:ResumeCascade",
         },
         Effect::Learn => "Learn",
         Effect::Forage => "Forage",
@@ -44048,6 +44170,7 @@ pub enum EffectKind {
     Clash,
     /// CR 701.13a + CR 202.3: a top-card exile contest won by greatest mana value.
     ExileTopCardContest,
+    BidLife,
     /// CR 608.2d + CR 608.2e: an opponent / the defending player guesses a
     /// committed value or proposition during resolution.
     OpponentGuess,
@@ -44334,6 +44457,7 @@ impl From<&Effect> for EffectKind {
             Effect::Populate { .. } => EffectKind::Populate,
             Effect::Clash => EffectKind::Clash,
             Effect::ExileTopCardContest { .. } => EffectKind::ExileTopCardContest,
+            Effect::BidLife { .. } => EffectKind::BidLife,
             Effect::Behold { .. } => EffectKind::Behold,
             Effect::Vote { .. } => EffectKind::Vote,
             Effect::SeparateIntoPiles { .. } => EffectKind::SeparateIntoPiles,
@@ -49398,6 +49522,10 @@ pub enum TriggerCondition {
     /// CR 122.1: "if you put a counter on a permanent this turn" — true when the controller
     /// added any counter to any permanent this turn.
     CounterAddedThisTurn,
+    /// CR 601.2h + CR 702.119a: the source was sacrificed "while casting a spell with
+    /// emerge" (Foul Emissary) — as the ability's controller cast a spell that has
+    /// emerge, whatever the sacrifice paid for.
+    SacrificedWhileCastingEmergeSpell,
 
     /// CR 603.4: "if an opponent lost life this turn" / "if that player lost life this turn"
     /// — checks whether a specific player reference lost life (this turn or last turn).
@@ -49832,6 +49960,7 @@ impl TriggerCondition {
             | TriggerCondition::SourceIsFaceDown
             | TriggerCondition::SourceInZone { .. }
             | TriggerCondition::CounterAddedThisTurn
+            | TriggerCondition::SacrificedWhileCastingEmergeSpell
             | TriggerCondition::LostLifeLastTurn
             | TriggerCondition::OpponentDealtNoncombatDamageLastTurn
             | TriggerCondition::SourceAndOthersAttackedThisCombat { .. }
@@ -49991,6 +50120,7 @@ impl TriggerCondition {
             | TriggerCondition::SourceIsFaceDown
             | TriggerCondition::SourceInZone { .. }
             | TriggerCondition::CounterAddedThisTurn
+            | TriggerCondition::SacrificedWhileCastingEmergeSpell
             | TriggerCondition::LostLifeLastTurn
             | TriggerCondition::OpponentDealtNoncombatDamageLastTurn
             | TriggerCondition::ControllerLostLifeLastTurn
@@ -52343,11 +52473,39 @@ pub struct StaticDefinition {
 
 /// CR 116.2d: the printed cost a player pays, as a special action taken any
 /// time they have priority, to ignore a static ability's effect until end of
-/// turn. Any player the effect applies to may pay it for themselves.
+/// turn. The player who pays it ignores the effect, and nobody else does.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StaticIgnorePermission {
     /// CR 118.1: the mana paid to take the special action.
     pub cost: ManaCost,
+    /// A cost paid with cards or permanents instead of mana.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objects: Option<StaticIgnoreObjects>,
+    /// Who may take the action: any player by default, or "its controller" for an Aura's
+    /// enchanted creature. A static that itself binds only some players ("a player who
+    /// …") offers it to those alone ("that player").
+    #[serde(
+        default = "any_player_may_ignore",
+        skip_serializing_if = "is_any_player_may_ignore"
+    )]
+    pub payer: super::statics::ProhibitionScope,
+}
+
+fn any_player_may_ignore() -> super::statics::ProhibitionScope {
+    super::statics::ProhibitionScope::AllPlayers
+}
+
+fn is_any_player_may_ignore(payer: &super::statics::ProhibitionScope) -> bool {
+    *payer == super::statics::ProhibitionScope::AllPlayers
+}
+
+/// CR 118.12 + CR 116.2d: what a player gives up to ignore an effect until end of turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StaticIgnoreObjects {
+    /// "exile three cards from their graveyard" (Lost in Thought).
+    ExileFromGraveyard { count: u32 },
+    /// "sacrifice a permanent of their choice" (Volrath's Curse, Damping Engine).
+    SacrificePermanents { count: u32 },
 }
 
 /// CR 702.16n / CR 702.16p: Which attachments a protection-granting continuous

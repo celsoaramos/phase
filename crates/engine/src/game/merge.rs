@@ -1279,6 +1279,7 @@ fn is_census_publisher(effect: &Effect) -> bool {
         | Effect::Populate { .. }
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
         | Effect::RestartGame { .. }

@@ -264,6 +264,17 @@ fn becomes_target_ability_relative_props(tail: &str) -> Option<Vec<FilterProp>> 
     if tail.trim_start().is_empty() {
         return Some(Vec::new());
     }
+    // CR 113.7: "an ability of a land you control named Labyrinth of Skophos"
+    // (Skophos Maze-Warden) — the permanent the ability is of.
+    if let Ok((source, _)) = tag::<_, _, OracleError<'_>>("of ").parse(tail.trim_start()) {
+        nom_primitives::parse_article(source).ok()?;
+        let (filter, unread) = parse_type_phrase_folding(source);
+        return (unread.trim().is_empty() && matches!(filter, TargetFilter::Typed(_))).then(|| {
+            vec![FilterProp::AbilitySourceMatches {
+                filter: Box::new(filter),
+            }]
+        });
+    }
     let (props, consumed) = super::oracle_target::parse_that_clause_suffix(tail, None)?;
     let targets_only = props.iter().all(|prop| {
         matches!(
@@ -28697,6 +28708,26 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         return Some((def.mode.clone(), def));
     }
 
+    // CR 119.3: "whenever a spell or ability you control causes you to lose exactly 1
+    // life" (Sahir, Visitor in Darkness).
+    if let Ok((_, amount)) = all_consuming(delimited(
+        (
+            alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when "))),
+            tag("a spell or ability you control causes you to lose "),
+        ),
+        opt(parse_event_amount_quantifier),
+        tag("life"),
+    ))
+    .parse(lower)
+    {
+        let mut def = make_base();
+        def.mode = TriggerMode::LifeLost;
+        def.valid_target = Some(TargetFilter::Controller);
+        def.valid_source = Some(becomes_target_source_filter(ControllerRef::You));
+        def.life_amount = amount;
+        return Some((TriggerMode::LifeLost, def));
+    }
+
     if matches!(lower, "whenever you lose life" | "when you lose life") {
         let mut def = make_base();
         def.mode = TriggerMode::LifeLost;
@@ -28966,6 +28997,30 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
             def.valid_card = Some(filter);
         }
         return Some((TriggerMode::SpellCast, def));
+    }
+
+    // CR 108.2: "a player casts an instant or sorcery card" (Eye of the Storm) — a spell
+    // that is a card, so never a copy cast from one.
+    if let Ok((_, noun)) = all_consuming(terminated(
+        take_until::<_, _, OracleError<'_>>(" card"),
+        tag(" card"),
+    ))
+    .parse(lower)
+    {
+        // A noun that already has its "spell" names some other card after it ("a spell that
+        // shares a color with the exiled card", Thought Prison).
+        if (scan_contains(noun, "casts a") || scan_contains(noun, "casts an"))
+            && !scan_contains(noun, "spell")
+        {
+            let (mode, mut def) = try_parse_player_trigger(&format!("{noun} spell"))?;
+            def.valid_card = Some(conjoin_filter_property(
+                def.valid_card
+                    .take()
+                    .unwrap_or_else(|| TargetFilter::Typed(TypedFilter::card())),
+                FilterProp::RepresentedByCard,
+            ));
+            return Some((mode, def));
+        }
     }
 
     // "an opponent casts a [quality] spell" / "a player casts a spell from a graveyard"
@@ -33019,7 +33074,14 @@ fn try_parse_sacrifice_trigger(
         .ok()
         .and_then(|(body, _)| parse_turn_constraint(body));
 
-    if turn_constraint.is_none() && !remainder.trim().is_empty() {
+    // CR 601.2h: "while casting a spell with emerge" (Foul Emissary).
+    let while_casting = all_consuming(tag::<_, _, OracleError<'_>>(
+        "while casting a spell with emerge",
+    ))
+    .parse(remainder.trim())
+    .is_ok();
+
+    if turn_constraint.is_none() && !while_casting && !remainder.trim().is_empty() {
         return None;
     }
 
@@ -33037,6 +33099,12 @@ fn try_parse_sacrifice_trigger(
     });
     if let Some(constraint) = turn_constraint {
         def.constraint = Some(constraint);
+    }
+    if while_casting {
+        // Part of the event, so it is settled as the permanent is sacrificed.
+        def.condition = Some(TriggerCondition::EventTime {
+            condition: Box::new(TriggerCondition::SacrificedWhileCastingEmergeSpell),
+        });
     }
     Some((mode, def))
 }

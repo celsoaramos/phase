@@ -15707,6 +15707,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::Populate { .. }
                 | Effect::Clash
                 | Effect::ExileTopCardContest { .. }
+                | Effect::BidLife { .. }
                 | Effect::Behold { .. }
                 | Effect::EndTheTurn
                 | Effect::RestartGame { .. }
@@ -21314,6 +21315,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         // an unrelated resolution's numbers or none, so the two legs cannot agree.
         // The `player` payload is irrelevant to that verdict: the ledger itself is
         // resolution-scoped whichever player the scope selects.
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         // CR 701.38: the vote tally is published by the resolution that ran the
         // vote block.
@@ -25028,6 +25030,42 @@ pub(crate) fn recheck_trigger_condition_with_source(
     )
 }
 
+/// CR 601.2h + CR 702.119a: whether `sacrificed` went as `caster` was casting a spell
+/// with emerge — one still being cast, or one just cast that names it as the object
+/// sacrificed to pay.
+fn sacrificed_while_casting_emerge_spell(
+    state: &GameState,
+    sacrificed: ObjectId,
+    caster: PlayerId,
+) -> bool {
+    use crate::types::game_state::{PendingCastOwner, StackEntryKind};
+    let has_emerge = |spell: ObjectId| {
+        state.objects.get(&spell).is_some_and(|spell| {
+            spell
+                .keywords
+                .iter()
+                .any(|keyword| matches!(keyword, Keyword::Emerge(_)))
+        })
+    };
+    let being_cast = PendingCastOwner::ALL.into_iter().any(|owner| {
+        state.pending_cast_at(owner).is_some_and(|pending| {
+            pending.activation_ability_index.is_none()
+                && pending.ability.controller == caster
+                && has_emerge(pending.object_id)
+        })
+    });
+    being_cast
+        || state.stack.iter().any(|entry| {
+            matches!(entry.kind, StackEntryKind::Spell { .. })
+                && entry.controller == caster
+                && entry
+                    .ability()
+                    .and_then(|ability| ability.cost_paid_object.as_ref())
+                    .is_some_and(|paid| paid.object_id == sacrificed)
+                && has_emerge(entry.id)
+        })
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TriggerConditionTiming {
     Event,
@@ -26234,6 +26272,15 @@ fn evaluate_trigger_condition_with_source(
             quality.matches(i64::from(value))
         }
         TriggerCondition::HasMaxSpeed => has_max_speed(state, controller),
+        TriggerCondition::SacrificedWhileCastingEmergeSpell => {
+            source_context.is_some_and(|source| {
+                sacrificed_while_casting_emerge_spell(
+                    state,
+                    source.identity.reference.object_id,
+                    controller,
+                )
+            })
+        }
         // CR 122.1: "if you put a counter on a permanent this turn"
         TriggerCondition::CounterAddedThisTurn => state
             .counter_added_this_turn
@@ -42024,6 +42071,7 @@ pub mod tests {
             amount: -1,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         };
         let mut ability = ResolvedAbility::new(
             Effect::Draw {
@@ -47869,6 +47917,7 @@ pub mod tests {
             amount: -1,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         };
 
         // Reach-guard: with an event that NAMES a player, the arm resolves and
@@ -48610,6 +48659,7 @@ pub mod tests {
                 amount: -1,
                 new_total: crate::types::events::LifeTotalReading::default(),
                 damage_source: Default::default(),
+                effect_source: Default::default(),
             },
         );
         assert!(
@@ -51305,6 +51355,7 @@ pub mod tests {
             amount: -3,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         };
         state.active_player = controller;
         assert!(!check_trigger_constraint(
@@ -51349,6 +51400,7 @@ pub mod tests {
             amount: -3,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         };
         state.active_player = controller;
         assert!(!check_trigger_constraint(
@@ -59630,6 +59682,7 @@ pub mod tests {
             amount: 1,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         });
         for mode in [LoopDetectionMode::Off, LoopDetectionMode::Interactive] {
             for ability in [pr625_sound_ability(), pr625_sibling_mutable_ability()] {
@@ -59676,12 +59729,14 @@ pub mod tests {
             amount: -1,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         });
         let ev_b = Some(GameEvent::LifeChanged {
             player_id: PlayerId(1),
             amount: -1,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         });
 
         // OFF arm — must PROMPT.
@@ -59899,12 +59954,14 @@ pub mod tests {
             amount: -1,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         });
         let ev_b = Some(GameEvent::LifeChanged {
             player_id: PlayerId(1),
             amount: -1,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         });
         let mut on = setup();
         on.loop_detection = LoopDetectionMode::Interactive;

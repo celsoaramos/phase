@@ -25012,6 +25012,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
@@ -32721,6 +32722,15 @@ fn refine_put_at_library_position(
             }
             return placement_target_set;
         }
+        // CR 608.2c + CR 401.4: the revealed cards the library still holds after
+        // the instructions that moved the others, all of them, on the bottom of
+        // their owners' libraries (Warp World).
+        if let Ok((_, random_order)) =
+            sequence::parse_revealed_not_put_library_bottom(text.to_lowercase().trim())
+        {
+            clause.effect = lower::revealed_cards_left_in_library_to_bottom(random_order);
+            return placement_target_set;
+        }
         let lower_put = text.to_lowercase();
         // CR 608.2c + CR 400.7j: "exiles cards … until they exile a <filter>
         // card, then puts the rest on the bottom of their library in a random
@@ -37115,6 +37125,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::DamageDealtThisTurn { .. }
             | QuantityRef::NotedNumber
             | QuantityRef::ChosenNumber
+            | QuantityRef::LifePaidThisWay { .. }
             | QuantityRef::PlayerChosenNumber { .. }
             | QuantityRef::AttackedThisTurn { .. }
             | QuantityRef::DescendedThisTurn
@@ -61921,15 +61932,36 @@ fn replace_type_filters(filter: &mut TargetFilter, replacement: &[TypeFilter]) -
             typed.type_filters = replacement.to_vec();
             true
         }
-        TargetFilter::TrackedSetFiltered { filter, .. } => {
-            let TargetFilter::Typed(typed) = filter.as_mut() else {
-                return false;
-            };
-            typed.type_filters = replacement.to_vec();
-            true
-        }
+        TargetFilter::TrackedSetFiltered { filter, .. } => match filter.as_mut() {
+            TargetFilter::Typed(typed) => {
+                typed.type_filters = replacement.to_vec();
+                true
+            }
+            // CR 608.2c: a card-type list ("all artifact, creature, and land cards
+            // revealed this way" — Warp World) is a disjunction of bare types; the
+            // repeated action names the stated type in its place.
+            TargetFilter::Or { filters } if filters.iter().all(is_bare_type_alternative) => {
+                *filter.as_mut() = TargetFilter::Typed(TypedFilter {
+                    type_filters: replacement.to_vec(),
+                    ..TypedFilter::default()
+                });
+                true
+            }
+            _ => false,
+        },
         _ => false,
     }
+}
+
+/// A member of a card-type list: types alone, with no property or controller.
+fn is_bare_type_alternative(filter: &TargetFilter) -> bool {
+    matches!(
+        filter,
+        TargetFilter::Typed(typed)
+            if !typed.type_filters.is_empty()
+                && typed.properties.is_empty()
+                && typed.controller.is_none()
+    )
 }
 
 /// CR 608.2 + CR 107.2: Rewrite target-scoped `QuantityRef` variants to their
@@ -63580,7 +63612,7 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
                 rebind_event_context_amount_counts_in_ability(outcome_template, gate_qty);
             }
         }
-        Effect::ExileTopCardContest { winner_effect } => {
+        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
             rebind_event_context_amount_counts_in_ability(winner_effect, gate_qty);
         }
         Effect::SeparateIntoPiles {
@@ -65232,6 +65264,36 @@ fn try_parse_repeat_until_stop_conditions(
                 filter: TargetFilter::Any,
                 destination: Some(Zone::Battlefield),
                 arrival_controller: None,
+            }),
+            max_iterations: None,
+        });
+    }
+    // CR 119.4 + CR 608.2c: "Repeat this process until no one pays life"
+    // (Plague of Vermin) — the round of "each player may pay any amount of
+    // life" is followed again while any player paid more than 0 life this
+    // round (CR 119.4b: paying 0 is no payment).
+    if (
+        tag::<_, _, OracleError<'_>>("repeat this process until "),
+        alt((tag("no one pays life"), tag("no player pays life"))),
+        eof,
+    )
+        .parse(trimmed)
+        .is_ok()
+    {
+        use crate::types::ability::PlayerRelation;
+        use crate::types::event_kinds::PlayerActionKind;
+        return Some(crate::types::ability::RepeatContinuation::WhileCondition {
+            condition: Box::new(AbilityCondition::QuantityCheck {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::PlayerCount {
+                        filter: PlayerFilter::PerformedActionThisWay {
+                            relation: PlayerRelation::All,
+                            action: PlayerActionKind::PaidLife,
+                        },
+                    },
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 1 },
             }),
             max_iterations: None,
         });
@@ -71091,6 +71153,16 @@ fn parse_effect_chain_ir_body(
     if let Some(ir) = parse_exile_top_each_library_with_collection_counter_ir(text, kind, ctx) {
         return ir;
     }
+    if let Some(bidding) = sentence_blocks::try_parse_bidding(text, kind) {
+        return EffectChainIr::single_clause(
+            text,
+            kind,
+            clause_from_pile_def(bidding),
+            None,
+            ctx.actor.clone(),
+            ctx.in_trigger,
+        );
+    }
     if let Some(ir) = top_card_contest::parse_exile_top_card_contest_ir(text, kind, ctx) {
         return ir;
     }
@@ -71845,7 +71917,7 @@ fn parse_effect_chain_ir_body(
                 })
             })
             .or_else(|| {
-                (1..=5).rev().find_map(|count| {
+                (1..=8).rev().find_map(|count| {
                     let joined = join_pile_chunks(&chunks, chunk_idx, normalized_text, count)?;
                     let def = sentence_blocks::try_parse(&joined, kind)?;
                     Some((Box::new(clause_from_pile_def(def)), chunk_idx + count - 1))
@@ -72770,6 +72842,30 @@ fn parse_effect_chain_ir_body(
         // CR 608.2c: "Repeat this process until … whichever comes
         // first" — auto-repeat loop with game-state stop predicates (Tainted Pact).
         if let Some(continuation) = try_parse_repeat_until_stop_conditions(&lower_check) {
+            // CR 608.2c: instructions printed after the directive are not part
+            // of the process: they run once, after its last pass (Plague of
+            // Vermin's tokens). The structural directive node marks where the
+            // process ends, as for the "[if <condition>,] repeat this process"
+            // form below.
+            if matches!(
+                continuation,
+                crate::types::ability::RepeatContinuation::WhileCondition { .. }
+            ) && chunk_idx + 1 < chunks.len()
+            {
+                builder
+                    .clause(
+                        normalized_text,
+                        parsed_clause(Effect::RuntimeHandled {
+                            handler: crate::types::ability::RuntimeHandler::RepeatProcess,
+                        }),
+                        chunk.boundary_after,
+                        ClauseDisposition::Emit {
+                            followup: None,
+                            intrinsic: None,
+                        },
+                    )
+                    .push();
+            }
             pending_repeat_until = Some(continuation);
             builder.note_repeated_process_boundary();
             continue;

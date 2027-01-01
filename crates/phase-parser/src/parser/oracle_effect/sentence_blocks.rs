@@ -19,6 +19,24 @@
 //! - CR 608.2d: "Each player exiles X permanents they control and/or cards from their
 //!   hand, where X is the number of despair counters on this enchantment." (Descent into
 //!   Madness)
+//! - CR 608.2k: "Count the colors of the sacrificed creature, then search your library for
+//!   a creature card that's exactly that many colors plus one." (Evolving Door)
+//! - CR 701.20a: "Target opponent reveals their hand. You choose an artifact or creature
+//!   card from it, then choose an artifact or creature card from their graveyard. Exile the
+//!   chosen cards." (Dreams of Steel and Oil); "… a nonland card from it or a card from
+//!   their graveyard. Exile that card." (Agonizing Remorse)
+//! - CR 701.9a: "Each player discards a card. Each opponent who discarded a card that
+//!   shares a card type with the card you discarded loses 3 life." (Creeping Dread)
+//! - CR 707.12: "Exile it. Then that player copies each instant or sorcery card exiled with
+//!   this enchantment. For each copy, the player may cast the copy without paying its mana
+//!   cost." (Eye of the Storm)
+//! - CR 608.2d: "Each player may bid life. You start the bidding with a bid of any number.
+//!   In turn order, each player may top the high bid. The bidding ends if the high bid
+//!   stands. The high bidder loses life equal to the high bid and draws four cards."
+//!   (Pain's Reward); also Illicit Auction and Mages' Contest
+//! - CR 702.26a: "For each land target player controls in excess of the number you control,
+//!   choose a land that player controls, then the chosen permanents phase out. Repeat this
+//!   process for artifacts and creatures." (Equipoise)
 
 use nom::branch::alt;
 use nom::bytes::complete::{is_not, tag, take_until};
@@ -31,20 +49,27 @@ use nom::Parser;
 use super::parse_effect_chain;
 use crate::parser::oracle_nom::error::{oracle_err, OracleResult};
 use crate::parser::oracle_nom::primitives as nom_primitives;
+use crate::parser::oracle_target::parse_type_phrase_folding;
 use crate::types::ability::{
-    AbilityCondition, AbilityDefinition, AbilityKind, AdditionalCostOrigin, ControllerRef,
-    DigRestOrder, Effect, FilterProp, LibraryShuffleMode, MultiTargetSpec, ObjectScope,
-    PlayerFilter, PlayerScope, QuantityExpr, QuantityRef, RevealUntilDisposition,
-    SacrificeSelection, SubAbilityLink, TargetChoiceTiming, TargetFilter, TypeFilter, TypedFilter,
+    AbilityCondition, AbilityDefinition, AbilityKind, AdditionalCostOrigin, BidPrize, BidRivals,
+    CastFromZoneDriver, Chooser, ControllerRef, DigRestOrder, Effect, FilterProp,
+    LibraryShuffleMode, MultiTargetSpec, ObjectHistoryClaim, ObjectScope, PlayerFilter,
+    PlayerScope, QuantityExpr, QuantityRef, RevealUntilDisposition, SacrificeSelection,
+    SharedQuality, SubAbilityLink, TargetChoiceTiming, TargetFilter, ThisWayCause, TypeFilter,
+    TypedFilter, ZoneChoiceCandidateSource, ZoneOwner,
 };
+use crate::types::identifiers::TrackedSetId;
 use crate::types::zones::{EtbTapState, Zone};
 
 /// The whole block, one clause per element, already joined with ". ".
 pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
     let text = text.trim().trim_end_matches('.');
     let lower = text.to_lowercase();
-    if let Some(block) =
-        rebuilt_permanent(text, &lower, kind).or_else(|| strip_and_borrow_copies(&lower, kind))
+    if let Some(block) = rebuilt_permanent(text, &lower, kind)
+        .or_else(|| strip_and_borrow_copies(&lower, kind))
+        .or_else(|| one_more_color(&lower, kind))
+        .or_else(|| matching_discards(&lower, kind))
+        .or_else(|| storm_of_copies(&lower, kind))
     {
         return Some(block);
     }
@@ -52,6 +77,10 @@ pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefiniti
         map(hand_keepers, |kept| shuffle_the_rest_of_hand(kept, kind)),
         map(capped_reveal, |hit| capped_reveal_block(hit, kind)),
         map(mixed_exile, |count| mixed_exile_step(count, kind)),
+        map(hand_and_graveyard_picks, |picks| {
+            exile_picked_cards(picks, kind)
+        }),
+        map(excess_of_each_type, |types| phase_out_excess(types, kind)),
         map(one_more_per_payment, |life| {
             one_more_per_payment_block(life, kind)
         }),
@@ -463,4 +492,483 @@ fn mixed_exile_step(count: QuantityExpr, kind: AbilityKind) -> AbilityDefinition
     exile.target_choice_timing = TargetChoiceTiming::Resolution;
     exile.player_scope = Some(PlayerFilter::All);
     step(kind, Effect::NoOp, Some(exile))
+}
+
+// ---------------------------------------------------------------------------
+// A creature of one more color than the one sacrificed
+// ---------------------------------------------------------------------------
+
+fn one_more_color(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, (&str, &str)> = all_consuming((
+        preceded(
+            (
+                tag("count the colors of the sacrificed creature"),
+                alt((tag(", then "), tag(". "))),
+            ),
+            terminated(
+                recognize((
+                    tag("search your library for "),
+                    take_until(" that's exactly "),
+                )),
+                tag(" that's exactly that many colors plus one"),
+            ),
+        ),
+        rest,
+    ))
+    .parse(lower);
+    let (_, (search, then)) = parsed.ok()?;
+    let mut block = parse_effect_chain(&format!("{search}{then}"), kind);
+    let Effect::SearchLibrary { filter, .. } = &mut *block.effect else {
+        return None;
+    };
+    let TargetFilter::Typed(sought) = filter else {
+        return None;
+    };
+    sought.properties.push(FilterProp::History {
+        claim: ObjectHistoryClaim::MoreColorsThanCostPaidObject { more: 1 },
+    });
+    // CR 608.2g: "You may cast the exiled card" with no later window named is part of the
+    // same resolution, and the card is paid for as it is cast.
+    let mut step = Some(&mut block);
+    while let Some(current) = step {
+        if let Effect::CastFromZone {
+            duration: None,
+            driver,
+            ..
+        } = &mut *current.effect
+        {
+            *driver = CastFromZoneDriver::DuringResolution;
+        }
+        step = current.sub_ability.as_deref_mut();
+    }
+    Some(block)
+}
+
+// ---------------------------------------------------------------------------
+// Picking from a revealed hand and from that player's graveyard
+// ---------------------------------------------------------------------------
+
+/// The cards you may pick, one choice each: where they are and what they are.
+struct Pick {
+    candidates: Vec<(Zone, TargetFilter)>,
+}
+
+fn picked_card(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (input, _) = nom_primitives::parse_article(input)?;
+    let (input, noun) = recognize((take_until("card"), tag("card"))).parse(input)?;
+    let (filter, unread) = parse_type_phrase_folding(noun);
+    if unread.trim().is_empty() && !matches!(filter, TargetFilter::Any | TargetFilter::None) {
+        Ok((input, filter))
+    } else {
+        Err(oracle_err(input))
+    }
+}
+
+fn hand_and_graveyard_picks(input: &str) -> OracleResult<'_, Vec<Pick>> {
+    let (input, _) = tag("target opponent reveals their hand. you choose ").parse(input)?;
+    let (input, in_hand) = terminated(picked_card, tag(" from it")).parse(input)?;
+    let hand = (Zone::Hand, in_hand);
+    let picks: OracleResult<'_, Vec<Pick>> = alt((
+        map(
+            delimited(
+                alt((
+                    tag(", then choose "),
+                    tag(". choose "),
+                    tag(". then choose "),
+                )),
+                picked_card,
+                tag(" from their graveyard. exile the chosen cards"),
+            ),
+            |buried| {
+                vec![
+                    Pick {
+                        candidates: vec![hand.clone()],
+                    },
+                    Pick {
+                        candidates: vec![(Zone::Graveyard, buried)],
+                    },
+                ]
+            },
+        ),
+        map(
+            delimited(
+                tag(" or "),
+                picked_card,
+                tag(" from their graveyard. exile that card"),
+            ),
+            |buried| {
+                vec![Pick {
+                    candidates: vec![hand.clone(), (Zone::Graveyard, buried)],
+                }]
+            },
+        ),
+    ))
+    .parse(input);
+    picks
+}
+
+/// CR 608.2c: nothing happens between the picks, so each card is exiled as it is picked.
+fn exile_picked_cards(picks: Vec<Pick>, kind: AbilityKind) -> AbilityDefinition {
+    let opponent = TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent));
+    let mut next: Option<AbilityDefinition> = None;
+    for pick in picks.into_iter().rev() {
+        let exile = step(
+            kind,
+            move_to(
+                Zone::Exile,
+                TargetFilter::TrackedSet {
+                    id: TrackedSetId(0),
+                },
+                None,
+            ),
+            next.take(),
+        );
+        let zones: Vec<Zone> = pick.candidates.iter().map(|(zone, _)| *zone).collect();
+        let lone = pick.candidates.len() == 1;
+        let mut filters: Vec<TargetFilter> = pick
+            .candidates
+            .into_iter()
+            .map(|(zone, filter)| {
+                if lone {
+                    return filter;
+                }
+                TargetFilter::And {
+                    filters: vec![
+                        filter,
+                        TargetFilter::Typed(
+                            TypedFilter::default().properties(vec![FilterProp::InZone { zone }]),
+                        ),
+                    ],
+                }
+            })
+            .collect();
+        next = Some(step(
+            kind,
+            Effect::ChooseFromZone {
+                count: 1,
+                zone: zones[0],
+                additional_zones: zones[1..].to_vec(),
+                zone_owner: ZoneOwner::TargetedPlayer,
+                filter: Some(if lone {
+                    filters.remove(0)
+                } else {
+                    TargetFilter::Or { filters }
+                }),
+                chooser: Chooser::Controller.into(),
+                candidate_source: ZoneChoiceCandidateSource::Direct,
+                reciprocal_role: None,
+                gather_role: None,
+                up_to: false,
+                selection: Default::default(),
+                constraint: None,
+            },
+            Some(exile),
+        ));
+    }
+    let mut reveal = parse_effect_chain("target opponent reveals their hand", kind);
+    if !matches!(*reveal.effect, Effect::RevealHand { .. }) || reveal.sub_ability.is_some() {
+        reveal = step(kind, Effect::TargetOnly { target: opponent }, None);
+    }
+    reveal.sub_ability = next.map(Box::new);
+    reveal
+}
+
+// ---------------------------------------------------------------------------
+// Everyone discards, and those whose card matches yours pay for it
+// ---------------------------------------------------------------------------
+
+fn matching_discards(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, i32> = all_consuming(delimited(
+        tag("each player discards a card. each opponent who discarded a card that shares a card type with the card you discarded loses "),
+        nom::combinator::map_res(nom_primitives::parse_number, i32::try_from),
+        tag(" life"),
+    ))
+    .parse(lower);
+    let (_, life) = parsed.ok()?;
+    let mut discard = parse_effect_chain("each player discards a card", kind);
+    let mut loss = parse_effect_chain("each opponent loses 1 life", kind);
+    if !matches!(*discard.effect, Effect::Discard { .. })
+        || loss.player_scope != Some(PlayerFilter::Opponent)
+    {
+        return None;
+    }
+    let Effect::LoseLife { amount, .. } = &mut *loss.effect else {
+        return None;
+    };
+    let discarded_by = |who: ControllerRef, mut properties: Vec<FilterProp>| {
+        properties.push(FilterProp::Owned { controller: who });
+        TargetFilter::Typed(TypedFilter::card().properties(properties))
+    };
+    let yours = TargetFilter::TrackedSetFiltered {
+        id: TrackedSetId(0),
+        filter: Box::new(discarded_by(ControllerRef::You, Vec::new())),
+        caused_by: Some(ThisWayCause::Discarded),
+    };
+    let matching = QuantityExpr::Ref {
+        qty: QuantityRef::FilteredTrackedSetSize {
+            filter: Box::new(discarded_by(
+                ControllerRef::ScopedPlayer,
+                vec![FilterProp::SharesQuality {
+                    quality: SharedQuality::CardType,
+                    reference: Some(Box::new(yours)),
+                    relation: Default::default(),
+                }],
+            )),
+            caused_by: Some(ThisWayCause::Discarded),
+            destination: None,
+        },
+    };
+    *amount = QuantityExpr::Multiply {
+        factor: life,
+        inner: Box::new(QuantityExpr::Min {
+            exprs: vec![QuantityExpr::Fixed { value: 1 }, matching],
+        }),
+    };
+    loss.sub_link = SubAbilityLink::SequentialSibling;
+    discard.sub_ability = Some(Box::new(loss));
+    Some(step(kind, Effect::NoOp, Some(discard)))
+}
+
+// ---------------------------------------------------------------------------
+// Phasing out what a player has beyond what you have, type by type
+// ---------------------------------------------------------------------------
+
+fn excess_of_each_type(input: &str) -> OracleResult<'_, Vec<TypeFilter>> {
+    fn plural(input: &str) -> OracleResult<'_, TypeFilter> {
+        alt((
+            value(TypeFilter::Artifact, tag("artifacts")),
+            value(TypeFilter::Creature, tag("creatures")),
+            value(TypeFilter::Enchantment, tag("enchantments")),
+            value(TypeFilter::Land, tag("lands")),
+        ))
+        .parse(input)
+    }
+    let (input, _) = tag("for each land target player controls in excess of the number you control, choose a land that player controls").parse(input)?;
+    let (input, _) = alt((tag(", then "), tag(". "))).parse(input)?;
+    let (input, _) =
+        tag("the chosen permanents phase out. repeat this process for ").parse(input)?;
+    let (input, others) =
+        nom::multi::separated_list1(alt((tag(", and "), tag(" and "), tag(", "))), plural)
+            .parse(input)?;
+    let mut types = vec![TypeFilter::Land];
+    types.extend(others);
+    Ok((input, types))
+}
+
+/// CR 608.2c + CR 608.2d: one type after another, each count taken as its turn comes, so an
+/// artifact land phased out as a land no longer counts as an artifact.
+fn phase_out_excess(types: Vec<TypeFilter>, kind: AbilityKind) -> AbilityDefinition {
+    let mut next: Option<AbilityDefinition> = None;
+    for kind_of_permanent in types.into_iter().rev() {
+        let controlled_by = |who: ControllerRef| {
+            TargetFilter::Typed(TypedFilter::new(kind_of_permanent.clone()).controller(who))
+        };
+        let count = |who: ControllerRef| QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: controlled_by(who),
+            },
+        };
+        let excess = QuantityExpr::ClampMin {
+            inner: Box::new(QuantityExpr::Sum {
+                exprs: vec![
+                    count(ControllerRef::TargetPlayer),
+                    QuantityExpr::Multiply {
+                        factor: -1,
+                        inner: Box::new(count(ControllerRef::You)),
+                    },
+                ],
+            }),
+            minimum: 0,
+        };
+        let phase_out = step(
+            kind,
+            Effect::PhaseOut {
+                target: TargetFilter::TrackedSet {
+                    id: TrackedSetId(0),
+                },
+            },
+            next.take(),
+        );
+        next = Some(
+            step(
+                kind,
+                Effect::ChooseObjectsIntoTrackedSet {
+                    chooser: TargetFilter::Controller,
+                    filter: controlled_by(ControllerRef::TargetPlayer),
+                    min: 0,
+                    max: None,
+                    cardinality: None,
+                    eligibility: None,
+                    constraint: None,
+                },
+                Some(phase_out),
+            )
+            .multi_target(MultiTargetSpec::exact(excess)),
+        );
+    }
+    step(
+        kind,
+        Effect::TargetOnly {
+            target: TargetFilter::Player,
+        },
+        next,
+    )
+}
+
+// ---------------------------------------------------------------------------
+// The caster casts copies of everything exiled so far
+// ---------------------------------------------------------------------------
+
+/// CR 707.12: the player who cast the spell makes the copies and casts any of them.
+fn storm_of_copies(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("exile it"),
+        alt((tag(". then "), tag(". "), tag(", then "))),
+        tag("that player copies each instant or sorcery card exiled with "),
+        alt((tag("~"), tag("this enchantment"), tag("this artifact"))),
+        tag(". for each copy, "),
+        alt((tag("the player"), tag("that player"))),
+        tag(" may cast the copy without paying its mana cost"),
+    ))
+    .parse(lower);
+    parsed.ok()?;
+    let mut cast = step(
+        kind,
+        Effect::CastCopyOfCard {
+            target: TargetFilter::And {
+                filters: vec![
+                    TargetFilter::Or {
+                        filters: vec![
+                            TargetFilter::Typed(TypedFilter::new(TypeFilter::Instant)),
+                            TargetFilter::Typed(TypedFilter::new(TypeFilter::Sorcery)),
+                        ],
+                    },
+                    TargetFilter::ExiledBySource,
+                ],
+            },
+            cost: crate::types::mana::ManaCost::zero(),
+            count: None,
+            constraint: None,
+            obligation: Default::default(),
+        },
+        None,
+    );
+    cast.player_scope = Some(PlayerFilter::TriggeringPlayer);
+    Some(step(
+        kind,
+        move_to(Zone::Exile, TargetFilter::TriggeringSource, None),
+        Some(cast),
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// Bidding life
+// ---------------------------------------------------------------------------
+
+/// What the bidding is over: nothing named, a target creature, or a target spell.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BidStake {
+    Unnamed,
+    Creature,
+    Spell,
+}
+
+/// The whole text of a bidding spell. Its sentences name bids no clause parser knows, so it
+/// is read before the text is split.
+pub(super) fn try_parse_bidding(text: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let text = text.trim().trim_end_matches('.');
+    bidding(&text.to_lowercase(), kind)
+}
+
+fn bidding(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    fn rules(input: &str) -> OracleResult<'_, (BidStake, Option<u32>)> {
+        let (input, stake) = alt((
+            value(
+                BidStake::Creature,
+                tag("each player may bid life for control of target creature"),
+            ),
+            value(BidStake::Unnamed, tag("each player may bid life")),
+            value(
+                BidStake::Spell,
+                tag("you and target spell's controller bid life"),
+            ),
+        ))
+        .parse(input)?;
+        let (input, _) = tag(". you start the bidding with a bid of ").parse(input)?;
+        let (input, opening) = alt((
+            value(None, tag("any number")),
+            value(Some(0), tag("0")),
+            map(nom_primitives::parse_number, Some),
+        ))
+        .parse(input)?;
+        let (input, _) = tag(". in turn order, each player may top the high bid. the bidding ends if the high bid stands. the high bidder loses life equal to the high bid").parse(input)?;
+        Ok((input, (stake, opening)))
+    }
+    let (rest, (stake, opening)) = rules(lower).ok()?;
+    let (prize_for, instruction) = match stake {
+        BidStake::Spell => {
+            let spoils: OracleResult<'_, &str> = all_consuming(preceded(
+                tag(". if you win the bidding, "),
+                nom::combinator::rest,
+            ))
+            .parse(rest);
+            (BidPrize::YouAlone, spoils.ok()?.1)
+        }
+        BidStake::Unnamed | BidStake::Creature => {
+            let spoils: OracleResult<'_, &str> = all_consuming(preceded(
+                alt((tag(" and "), tag(". and "))),
+                nom::combinator::rest,
+            ))
+            .parse(rest);
+            (BidPrize::HighBidder, spoils.ok()?.1)
+        }
+    };
+    let winner_effect = match (stake, instruction) {
+        (BidStake::Spell, "counter that spell") => AbilityDefinition::new(
+            kind,
+            Effect::Counter {
+                target: TargetFilter::ParentTarget,
+                source_rider: None,
+                countered_spell_zone: None,
+            },
+        ),
+        (BidStake::Creature, "gains control of the creature") => AbilityDefinition::new(
+            kind,
+            Effect::GainControl {
+                target: TargetFilter::ParentTarget,
+            },
+        )
+        .duration(crate::types::ability::Duration::Permanent),
+        (BidStake::Unnamed, instruction) => {
+            let won = parse_effect_chain(&format!("each player {instruction}"), kind);
+            if won.player_scope != Some(PlayerFilter::All) {
+                return None;
+            }
+            AbilityDefinition {
+                player_scope: None,
+                ..won
+            }
+        }
+        _ => return None,
+    };
+    let bid = step(
+        kind,
+        Effect::BidLife {
+            rivals: match stake {
+                BidStake::Spell => BidRivals::TargetController,
+                BidStake::Unnamed | BidStake::Creature => BidRivals::EveryPlayer,
+            },
+            opening,
+            prize_for,
+            winner_effect: Box::new(winner_effect),
+            standing: None,
+        },
+        None,
+    );
+    let target = match stake {
+        BidStake::Unnamed => return Some(bid),
+        BidStake::Creature => TargetFilter::Typed(TypedFilter::creature()),
+        BidStake::Spell => TargetFilter::StackSpell,
+    };
+    Some(step(kind, Effect::TargetOnly { target }, Some(bid)))
 }

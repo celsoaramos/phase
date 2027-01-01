@@ -586,6 +586,8 @@ const STATIC_CONTAINS_PATTERNS: &[&str] = &[
     "can't cast spells with",
     "can't cast spells of the chosen",
     "can't draw more than",
+    "can't venture into the dungeon more than",
+    "chooses how each creature blocks each combat",
     "can't draw cards",
     // CR 502.3: Smoke / Damping Field / Winter Orb class — "Players can't untap
     // more than one <type> during their untap steps." Routes to the static
@@ -768,6 +770,12 @@ pub(crate) fn is_static_pattern(lower: &str) -> bool {
     // CR 604.1 + CR 607.2e: "Note the [property] of each [card] as it's put
     // into [zone]" (Bell Borca, Spectral Sergeant) is a static ability.
     if super::oracle_static::is_note_as_put_into_static(lower) {
+        return true;
+    }
+
+    // CR 702.85b: "As you cascade, …" (Averna, the Chaos Bloom) is a static
+    // ability that changes how its controller cascades.
+    if super::oracle_static::is_as_you_cascade_static(lower) {
         return true;
     }
 

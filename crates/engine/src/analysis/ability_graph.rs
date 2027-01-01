@@ -1066,6 +1066,7 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
         | Effect::SwitchPT { .. }
         | Effect::CombineHost { .. }
         | Effect::ChooseAugmentAndCombineWithHost { .. }
@@ -1565,7 +1566,9 @@ fn collect_effects_in_effect<'a>(
                 collect_effects(outcome_template, out);
             }
         }
-        Effect::ExileTopCardContest { winner_effect } => collect_effects(winner_effect, out),
+        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
+            collect_effects(winner_effect, out)
+        }
         Effect::SeparateIntoPiles {
             chosen_pile_effect,
             unchosen_pile_effect,

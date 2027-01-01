@@ -38,6 +38,7 @@ fn exquisite_blood_heals_controller_not_triggering_opponent() {
         amount: -5,
         new_total: engine::types::events::LifeTotalReading::default(),
         damage_source: Default::default(),
+        effect_source: Default::default(),
     });
 
     // Build the parsed shape Exquisite Blood lowers to:

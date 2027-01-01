@@ -9030,6 +9030,44 @@ fn try_parse_impose_additional_cost_terror_line() {
     ));
 }
 
+/// CR 118.8 + CR 602.2b + CR 605.1a: "Mana abilities of <this object> cost an
+/// additional N life to activate." taxes the activations of that object's own
+/// mana abilities. Any other subject is not this shape and stays unparsed.
+#[test]
+fn static_self_mana_abilities_cost_additional_life_to_activate() {
+    for subject in ["~", "this land", "this creature"] {
+        let text = format!("Mana abilities of {subject} cost an additional 1 life to activate.");
+        let def = parse_static_line(&text).expect("self mana-ability life tax");
+        assert_eq!(def.affected, Some(TargetFilter::SelfRef), "{text}");
+        assert!(
+            matches!(
+                &def.mode,
+                StaticMode::ImposeAdditionalCost {
+                    cost: AbilityCost::PayLife {
+                        amount: QuantityExpr::Fixed { value: 1 }
+                    },
+                    spell_filter: None,
+                    action: AdditionalCostTaxAction::Activate {
+                        abilities: ActivatedAbilityClass::Mana
+                    },
+                }
+            ),
+            "{text}: {:?}",
+            def.mode
+        );
+    }
+    for text in [
+        "Activated abilities of this land cost an additional 1 life to activate.",
+        "Mana abilities of lands you control cost an additional 1 life to activate.",
+    ] {
+        let lower = text.to_lowercase();
+        assert!(
+            try_parse_impose_additional_cost(text, &lower).is_none(),
+            "{text} is not the self mana-ability tax"
+        );
+    }
+}
+
 #[test]
 fn static_opponent_spells_targeting_self_cost_additional_life_to_cast() {
     let def = parse_static_line(
@@ -9066,15 +9104,6 @@ fn static_opponent_spells_targeting_self_cost_additional_life_to_cast() {
         })
         .expect("expected Targets property on spell filter");
     assert!(matches!(filter, TargetFilter::SelfRef));
-}
-
-#[test]
-fn static_mana_abilities_cost_additional_life_to_activate_stays_gap() {
-    assert!(
-        parse_static_line("Mana abilities of this land cost an additional 1 life to activate.")
-            .is_none(),
-        "activation taxes need activation-pipeline support before coverage can claim them"
-    );
 }
 
 #[test]
@@ -32787,13 +32816,25 @@ fn static_ignore_this_effect_special_action_fails_closed() {
         "head activation lock should still parse, got {supported_head:?}"
     );
 
+    // CR 116.2d: the permission rides every restriction it lets that player ignore
+    // (Lost in Thought).
     let defs = parse_static_line_multi(
         "Enchanted creature can't attack or block, and its activated abilities can't be activated. \
          Its controller may exile three cards from their graveyard for that player to ignore this effect until end of turn.",
     );
+    assert_eq!(defs.len(), supported_head.len(), "{defs:?}");
+    assert!(
+        defs.iter().all(|def| def.ignore_permission.is_some()),
+        "no restriction may lose the permission, got {defs:?}"
+    );
+
+    let defs = parse_static_line_multi(
+        "Enchanted creature can't attack or block, and its activated abilities can't be activated. \
+         Its controller may hum a tune for that player to ignore this effect until end of turn.",
+    );
     assert!(
         defs.is_empty(),
-        "unimplemented ignore-this-effect special action must fail closed, got {defs:?}"
+        "an ignore-this-effect payment nothing reads must fail closed, got {defs:?}"
     );
 }
 
@@ -49549,8 +49590,8 @@ fn must_be_blocked_requirement_reads_blocker_minimum_and_repeated_subject() {
 
 /// CR 116.2d: "<static>. Any player may pay {N} for that player to ignore this
 /// effect until end of turn." carries the opt-out on the static it follows.
-/// Control: a non-mana opt-out (Lost in Thought's "exile three cards from their
-/// graveyard") still fails closed rather than dropping its sentence.
+/// A payer and a price of its own (Lost in Thought) are carried on both halves of the
+/// line. Control: an opt-out with an unread price still fails closed.
 #[test]
 fn static_any_player_may_pay_to_ignore_this_effect_carries_the_permission() {
     let defs = parse_static_line_multi(
@@ -49568,12 +49609,31 @@ fn static_any_player_may_pay_to_ignore_this_effect_carries_the_permission() {
         def.ignore_permission,
         Some(crate::types::ability::StaticIgnorePermission {
             cost: crate::types::mana::ManaCost::generic(2),
+            objects: None,
+            payer: crate::types::statics::ProhibitionScope::AllPlayers,
         })
     );
 
-    let control = parse_static_line_multi(
+    let locked = parse_static_line_multi(
         "Enchanted creature can't attack or block, and its activated abilities can't be activated. \
          Its controller may exile three cards from their graveyard for that player to ignore this effect until end of turn.",
+    );
+    assert_eq!(locked.len(), 2, "{locked:?}");
+    for def in &locked {
+        assert_eq!(
+            def.ignore_permission,
+            Some(crate::types::ability::StaticIgnorePermission {
+                cost: crate::types::mana::ManaCost::NoCost,
+                objects: Some(
+                    crate::types::ability::StaticIgnoreObjects::ExileFromGraveyard { count: 3 }
+                ),
+                payer: crate::types::statics::ProhibitionScope::EnchantedCreatureController,
+            })
+        );
+    }
+
+    let control = parse_static_line_multi(
+        "Players can't search libraries. Any player may discard a card for that player to ignore this effect until end of turn.",
     );
     assert!(control.is_empty(), "{control:?}");
     let bare = parse_static_line_multi("Players can't search libraries.");

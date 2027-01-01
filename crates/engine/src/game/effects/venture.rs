@@ -2,10 +2,12 @@ use crate::game::dungeon::{
     self, available_dungeons, dungeon_sentinel_id, is_bottommost, next_rooms, room_name, DungeonId,
     VentureSource,
 };
+use crate::game::static_abilities::prohibition_scope_matches_player;
 use crate::types::ability::{EffectError, EffectKind, ResolvedAbility};
 use crate::types::events::GameEvent;
 use crate::types::game_state::{GameState, WaitingFor};
 use crate::types::player::PlayerId;
+use crate::types::statics::StaticMode;
 
 /// CR 701.49: Venture into the dungeon.
 pub fn resolve(
@@ -83,6 +85,12 @@ fn resolve_venture_for_player(
     source: VentureSource,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
+    if !may_venture_again(state, player) {
+        return Ok(());
+    }
+    if let Some(venturer) = state.players.iter_mut().find(|seat| seat.id == player) {
+        venturer.ventures_this_turn += 1;
+    }
     let progress = state.dungeon_progress.entry(player).or_default();
 
     match progress.current_dungeon {
@@ -106,6 +114,24 @@ fn resolve_venture_for_player(
             }
         }
     }
+}
+
+/// CR 101.2: "can't venture into the dungeon more than once each turn" (Keen-Eared
+/// Sentry) — venturing beyond the limit does nothing.
+fn may_venture_again(state: &GameState, player: PlayerId) -> bool {
+    let ventures = state
+        .players
+        .iter()
+        .find(|seat| seat.id == player)
+        .map_or(0, |seat| seat.ventures_this_turn);
+    crate::game::functioning_abilities::battlefield_active_statics(state).all(|(source, def)| {
+        match &def.mode {
+            StaticMode::PerTurnVentureLimit { who, max } => {
+                ventures < *max || !prohibition_scope_matches_player(who, player, source.id, state)
+            }
+            _ => true,
+        }
+    })
 }
 
 /// CR 701.49a: Choose a dungeon and enter its topmost room.
