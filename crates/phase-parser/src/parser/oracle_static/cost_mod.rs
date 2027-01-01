@@ -438,14 +438,22 @@ pub(crate) fn parse_chosen_planeswalkers_have(text: &str, lower: &str) -> Option
 }
 
 /// "If ~'s power is negative, he assigns combat damage as though his power were positive."
-/// (Loot, the Anomaly) — CR 510.1a + CR 107.1b.
+/// (Loot, the Anomaly), or without the "if" (Zimone the Calculating) — CR 510.1a + CR 107.1b.
 pub(crate) fn parse_negative_power_as_positive(
     text: &str,
     lower: &str,
 ) -> Option<StaticDefinition> {
     let parsed: OracleResult<'_, _> = all_consuming((
-        tag("if ~'s power is negative, "),
-        alt((tag("he"), tag("she"), tag("it"), tag("they"))),
+        alt((
+            value(
+                (),
+                (
+                    tag("if ~'s power is negative, "),
+                    alt((tag("he"), tag("she"), tag("it"), tag("they"))),
+                ),
+            ),
+            value((), tag("~")),
+        )),
         alt((tag(" assigns"), tag(" assign"))),
         tag(" combat damage as though "),
         alt((tag("his"), tag("her"), tag("its"), tag("their"))),

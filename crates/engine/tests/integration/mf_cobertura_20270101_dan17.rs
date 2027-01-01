@@ -1225,16 +1225,23 @@ fn defensive_formation_divides_the_attackers_damage() {
 
 const ANOMALY: &str = "If Loot's power is negative, he assigns combat damage as though his power were positive.\nThreshold — Sacrifice another creature or planeswalker: Loot gets -2/-0 until end of turn. Activate only if there are seven or more cards in your graveyard.";
 
+const ZIMONE: &str = "Zimone assigns combat damage as though her power were positive.\nWhenever one or more cards are put into your graveyard from your library, Zimone becomes prepared.";
+
 /// CR 510.1a + CR 107.1b: -2 de poder causa 2; -4 causa 4. Sem o texto, poder negativo causa 0.
 #[test]
 fn loot_the_anomaly_hits_with_negative_power() {
-    for (text, activations, dealt) in [(ANOMALY, 0, 2), (ANOMALY, 1, 4), ("", 0, 0)] {
+    for (name, text, activations, dealt) in [
+        ("Loot, the Anomaly", ANOMALY, 0, 2),
+        ("Loot, the Anomaly", ANOMALY, 1, 4),
+        ("Loot, the Anomaly", "", 0, 0),
+        ("Zimone the Calculating", ZIMONE, 0, 2),
+    ] {
         let mut scenario = GameScenario::new_n_player(3, 7);
         scenario.at_phase(Phase::PreCombatMain);
         libraries(&mut scenario, &[P0, P1, P2]);
         scenario.with_graveyard(P0, &["A", "B", "C", "D", "E", "F", "G"]);
         let loot = scenario
-            .add_creature(P0, "Loot, the Anomaly", -2, 4)
+            .add_creature(P0, name, -2, 4)
             .from_oracle_text(text)
             .id();
         let fodder = scenario.add_creature(P0, "Quiet Elk", 1, 1).id();

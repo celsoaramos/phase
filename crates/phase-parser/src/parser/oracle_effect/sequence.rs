@@ -11102,7 +11102,12 @@ pub(super) fn apply_clause_continuation(
                 return;
             }
             *defs[bound_index].effect = Effect::ExileTop {
-                player,
+                // One look over every library becomes one exile for each player.
+                player: if player == TargetFilter::AllPlayers {
+                    TargetFilter::ScopedPlayer
+                } else {
+                    player
+                },
                 count,
                 position: crate::types::ability::LibraryPosition::Top,
                 face_down,
