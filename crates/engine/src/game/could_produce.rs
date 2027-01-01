@@ -1491,6 +1491,9 @@ fn production_reading(
         // `state.current_trigger_event` may hold an unrelated one — so no type
         // can be defined this way.
         ManaProduction::TriggerEventManaType => ProductionReading::Direct(Vec::new()),
+        // CR 106.4 + CR 608.2c: "the mana lost this way" names a resolution's own
+        // loss, which a hypothetical resolution does not have.
+        ManaProduction::LostThisWay => ProductionReading::Direct(Vec::new()),
         // State keyed by source or controller (a noted type, an exiled card's
         // colors, a commander's identity) or nothing at all: the same answer
         // whatever the frame has bound.

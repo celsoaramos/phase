@@ -2874,7 +2874,7 @@ fn a_cost_modification_the_hand_sizes_is_held_but_not_lent() {
                         Some(CostReduction {
                             mode: CostModifyMode::Raise,
                             amount_per: 1,
-                            symbols: Vec::new(),
+                            symbols,
                             count: QuantityExpr::Ref {
                                 qty: QuantityRef::ZoneCardCount {
                                     zone: ZoneRef::Hand,
@@ -2882,7 +2882,7 @@ fn a_cost_modification_the_hand_sizes_is_held_but_not_lent() {
                                 }
                             },
                             condition: None,
-                        })
+                        }) if symbols.is_empty()
                     )
             },
             phase,

@@ -730,6 +730,7 @@ fn redundancy_delta(
         // signal (it never "does nothing" the way a duplicate keyword grant does).
         | Effect::ExchangeLifeWithStat { .. }
         | Effect::LoseUnspentMana { .. }
+        | Effect::ActivateManaAbilityOfEach { .. }
         | Effect::ExchangeStat { .. }
         // CR 701.12a: ExchangeLifeTotals's value depends on the live gap between
         // the two players' life totals — no static redundancy signal.

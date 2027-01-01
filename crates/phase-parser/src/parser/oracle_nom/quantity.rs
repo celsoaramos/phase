@@ -1428,6 +1428,30 @@ pub(crate) fn parse_paid_energy_this_way_ref(input: &str) -> OracleResult<'_, Qu
     .parse(input)
 }
 
+/// CR 106.4 + CR 608.2c: "the amount of mana <that player|you> lost this way"
+/// (Pygmy Hippo) — the mana lost at this resolution's "loses all unspent mana"
+/// instruction. "That player" is the player that instruction named, the only
+/// one whose mana it took, so the resolution's whole loss is theirs.
+fn parse_mana_lost_this_way_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = (opt(tag("the ")), tag("amount of mana ")).parse(input)?;
+    let (rest, player) = alt((
+        value(
+            PlayerScope::AllPlayers {
+                aggregate: AggregateFunction::Sum,
+                exclude: None,
+            },
+            tag("that player "),
+        ),
+        value(PlayerScope::Controller, tag("you ")),
+    ))
+    .parse(rest)?;
+    value(
+        QuantityRef::ManaLostThisWay { player },
+        tag("lost this way"),
+    )
+    .parse(rest)
+}
+
 /// CR 107.14 + CR 122.1: "the amount of {E} you have" — the energy counters the
 /// controller has right now ("where X is the amount of {E} you have", Razorfield
 /// Ripper). `tag_no_case` accepts the symbol printed (`{E}`) or lowered (`{e}`).
@@ -1690,6 +1714,7 @@ fn parse_quantity_ref_inner(input: &str) -> OracleResult<'_, QuantityRef> {
             // CR 107.14 + CR 122.1: "the amount of {E} you have" (Razorfield
             // Ripper) — the energy counters the player holds right now.
             parse_player_energy_ref,
+            parse_mana_lost_this_way_ref,
         )),
         parse_the_number_of,
         // The cast journal is an occurrence population, not a live-object type

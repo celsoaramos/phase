@@ -85650,6 +85650,7 @@ fn nested_chosen_color_is_seen_at_every_depth_of_the_filter_closure() {
 fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
     match effect {
         Effect::RestartGame { exempt } => exempt.as_ref().is_some_and(filter_has_chosen_color),
+        Effect::ActivateManaAbilityOfEach { filter, .. } => filter_has_chosen_color(filter),
         Effect::BounceAll { target, .. }
         | Effect::DestroyAll { target, .. }
         | Effect::DamageAll { target, .. } => filter_has_chosen_color(target),
@@ -111025,7 +111026,8 @@ mod carried_player_reference_tests {
             let expected = match carry {
                 CarriedPlayerSubject::Declared => TargetFilter::ParentTargetController,
                 CarriedPlayerSubject::TargetPopulation => TargetFilter::ScopedPlayer,
-                CarriedPlayerSubject::Reference { filter, .. } => filter.clone(),
+                CarriedPlayerSubject::Reference { filter, .. }
+                | CarriedPlayerSubject::Causee { filter } => filter.clone(),
             };
             assert!(matches!(
                 lib,
@@ -131754,4 +131756,134 @@ fn play_grant_if_you_do_enters_tapped_rides_the_grant() {
     );
     assert!(matches!(bare.effect.as_ref(), Effect::CastFromZone { .. }));
     assert!(bare.sub_ability.is_none());
+}
+
+/// CR 605.3 + CR 608.2c: "<player> activates a mana ability of each <type> they
+/// control" names the activating player through the clause subject and keeps the
+/// permanent type printed; the engine restricts it to that player's permanents.
+#[test]
+fn activate_mana_ability_of_each_binds_subject_and_type() {
+    for (oracle, core) in [
+        (
+            "Target player activates a mana ability of each land they control.",
+            TypeFilter::Land,
+        ),
+        (
+            "Target player activates a mana ability of each artifact they control.",
+            TypeFilter::Artifact,
+        ),
+    ] {
+        let parsed = sorcery(oracle, "Sweep");
+        let Effect::ActivateManaAbilityOfEach {
+            player,
+            filter: TargetFilter::Typed(filter),
+        } = parsed.abilities[0].effect.as_ref()
+        else {
+            panic!("{oracle}: {:?}", parsed.abilities[0].effect);
+        };
+        assert_eq!(*player, TargetFilter::Player, "{oracle}");
+        assert_eq!(filter.get_primary_type(), Some(&core), "{oracle}");
+    }
+}
+
+/// CR 106.4 + CR 608.2c: "Then that player loses all unspent mana and you add the
+/// mana lost this way" — the loss names the declared player and the caster adds
+/// exactly what was lost.
+#[test]
+fn mana_lost_this_way_follows_the_unspent_loss() {
+    let parsed = sorcery(
+        "Target player activates a mana ability of each land they control. Then that player loses all unspent mana and you add the mana lost this way.",
+        "Drain Power",
+    );
+    let root = &parsed.abilities[0];
+    let lose = root.sub_ability.as_deref().expect("loss clause");
+    assert!(
+        matches!(
+            lose.effect.as_ref(),
+            Effect::LoseUnspentMana {
+                target: TargetFilter::DeclaredPlayer { .. }
+            }
+        ),
+        "{:?}",
+        lose.effect
+    );
+    let add = lose.sub_ability.as_deref().expect("add clause");
+    assert!(
+        matches!(
+            add.effect.as_ref(),
+            Effect::Mana {
+                produced: ManaProduction::LostThisWay,
+                ..
+            }
+        ),
+        "{:?}",
+        add.effect
+    );
+}
+
+fn unblocked_trigger_body(body: &str) -> AbilityDefinition {
+    let text = format!("Whenever this creature attacks and isn't blocked, {body}");
+    let parsed = parse_oracle_text(&text, "Causee", &[], &["Creature".to_string()], &[]);
+    parsed.triggers[0]
+        .execute
+        .as_deref()
+        .expect("trigger body")
+        .clone()
+}
+
+/// CR 608.2c: one causative "have <player>" governs every bare verb of its list,
+/// so "… and lose …" is the causee's instruction too. Control: a printed "you"
+/// names the controller, not the causee.
+#[test]
+fn causative_have_carries_the_causee_to_bare_verbs() {
+    let body = unblocked_trigger_body("you may have defending player draw a card and lose 2 life.");
+    let lose = body.sub_ability.as_deref().expect("loss clause");
+    assert!(
+        matches!(
+            lose.effect.as_ref(),
+            Effect::LoseLife {
+                target: Some(TargetFilter::DefendingPlayer { .. }),
+                ..
+            }
+        ),
+        "{:?}",
+        lose.effect
+    );
+    let control =
+        unblocked_trigger_body("you may have defending player draw a card and you gain 2 life.");
+    let gain = control.sub_ability.as_deref().expect("gain clause");
+    assert!(
+        !matches!(
+            gain.effect.as_ref(),
+            Effect::GainLife {
+                player: TargetFilter::DefendingPlayer { .. },
+                ..
+            }
+        ),
+        "{:?}",
+        gain.effect
+    );
+}
+
+/// CR 603.7a: "<effect> and at the beginning of the next end step, <effect>" — the
+/// delayed trigger wraps only what follows its head; the earlier effect happens now.
+#[test]
+fn and_joined_delayed_head_wraps_only_its_own_body() {
+    let body = unblocked_trigger_body(
+        "you gain 2 life and at the beginning of the next end step, you draw a card.",
+    );
+    assert!(
+        matches!(body.effect.as_ref(), Effect::GainLife { .. }),
+        "{:?}",
+        body.effect
+    );
+    let delayed = body.sub_ability.as_deref().expect("delayed trigger");
+    let Effect::CreateDelayedTrigger { effect, .. } = delayed.effect.as_ref() else {
+        panic!("{:?}", delayed.effect);
+    };
+    assert!(
+        matches!(effect.effect.as_ref(), Effect::Draw { .. }),
+        "{:?}",
+        effect.effect
+    );
 }

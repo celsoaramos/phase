@@ -2461,6 +2461,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         | QuantityRef::ControllerEnergy
         | QuantityRef::ChosenNumber
         | QuantityRef::LifePaidThisWay { .. }
+        | QuantityRef::ManaLostThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::NotedCreatureTypes
@@ -3587,6 +3588,7 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::ExileFromTopUntil { player: target, .. }
         | Effect::ExchangeLifeWithStat { player: target, .. }
         | Effect::LoseUnspentMana { target }
+        | Effect::ActivateManaAbilityOfEach { player: target, .. }
         | Effect::ExchangeStat { target, .. } => legacy_target_filter(target),
 
         // `host` is `Box<TargetFilter>` — deref-coerced in the call.
@@ -7527,6 +7529,7 @@ fn rw_effect(
         | Effect::GrantExtraLoyaltyActivations { .. }
         | Effect::ExchangeLifeWithStat { .. }
         | Effect::LoseUnspentMana { .. }
+        | Effect::ActivateManaAbilityOfEach { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         // CR 119.7 + CR 119.8: writes multiple players' life totals via an interactive
@@ -7900,6 +7903,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         // CR 603.3b same-event ordering gate fail-closed for the producer/consumer
         // pair, exactly as for the object-axis `ChosenNumber` sibling.
         | QuantityRef::LifePaidThisWay { .. }
+        | QuantityRef::ManaLostThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::NotedCreatureTypes

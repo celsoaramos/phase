@@ -4099,6 +4099,7 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
         | Effect::LoseUnspentMana { .. }
+        | Effect::ActivateManaAbilityOfEach { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }

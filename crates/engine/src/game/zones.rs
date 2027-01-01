@@ -2973,6 +2973,7 @@ fn list_slot_verb(kind: EffectKind) -> EffectKind {
         | EffectKind::SetLifeTotal
         | EffectKind::ExchangeLifeWithStat
         | EffectKind::LoseUnspentMana
+        | EffectKind::ActivateManaAbilityOfEach { .. }
         | EffectKind::ExchangeStat
         | EffectKind::ExchangeLifeTotals
         | EffectKind::SetDayNight

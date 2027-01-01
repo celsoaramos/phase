@@ -4278,6 +4278,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
         | QuantityRef::LifePaidThisWay { .. }
+        | QuantityRef::ManaLostThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::NotedCreatureTypes

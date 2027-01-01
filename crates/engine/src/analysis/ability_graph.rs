@@ -642,9 +642,8 @@ fn project_mana_production(p: &ManaProduction) -> (Vec<(usize, i64)>, AxisMagnit
         }
         ManaProduction::ChoiceAmongExiledColors { .. }
         | ManaProduction::ChoiceAmongCombinations { .. }
-        | ManaProduction::TriggerEventManaType => {
-            (vec![(COLORLESS_INDEX, 1)], AxisMagnitude::Fixed(1))
-        }
+        | ManaProduction::TriggerEventManaType
+        | ManaProduction::LostThisWay => (vec![(COLORLESS_INDEX, 1)], AxisMagnitude::Fixed(1)),
         ManaProduction::DistinctColorsAmongPermanents { .. } => {
             (vec![(COLORLESS_INDEX, 1)], AxisMagnitude::Unbounded)
         }
@@ -1240,6 +1239,7 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
         | Effect::LoseUnspentMana { .. }
+        | Effect::ActivateManaAbilityOfEach { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }

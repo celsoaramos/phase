@@ -11437,22 +11437,21 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             only_swallow(&parsed, "Replacement_Instead")
         );
 
-        // Flitwing, Lyev Detective (MBC) — the line-scoping case. Its audit unit spans a
-        // bare keyword line and the clause line. Dropping the per-LINE scoping makes the
-        // antecedent carry "flying\n"; dropping `parse_leading_conditional_prefix` makes
-        // it keep "if ".
+        // The line-scoping case (Flitwing, Lyev Detective until its replacement was read;
+        // here Vedalken Squirrel-Whacker's). The audit unit spans a bare keyword line and
+        // the clause line. Dropping the per-LINE scoping makes the antecedent carry
+        // "flying\n"; dropping `parse_leading_conditional_prefix` makes it keep "if ".
         let parsed = parse_named(
-            "Flying\nIf you would create one or more tokens, you may create that many Clue \
-             tokens instead. (They're artifacts with \"{2}, Sacrifice this token: Draw a \
-             card.\")",
-            "Flitwing, Lyev Detective",
+            "Flying\nIf you would roll one or more six-sided dice, instead roll them and you \
+             may exchange one result with this creature's base power or base toughness.",
+            "Vedalken Squirrel-Whacker",
             &["Creature"],
         );
         let warning = only_swallow(&parsed, "Replacement_Instead");
         assert_eq!(
             warning.gap(),
             Some(&ClauseGap::Replacement {
-                antecedent: "you would create one or more tokens".to_string()
+                antecedent: "you would roll one or more six-sided dice".to_string()
             }),
             "full warning: {warning:?}"
         );

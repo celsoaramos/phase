@@ -12134,6 +12134,17 @@ fn starts_end_the_turn_predicate(token: &str, rest_after: &str) -> bool {
             .is_ok()
 }
 
+/// CR 605.3 + CR 608.2c: "activate(s) a mana ability" ("Target player activates
+/// a mana ability of each land they control", Drain Power) opens a player
+/// predicate. Only that whole phrase counts: the infinitive in "costs {1} less
+/// to activate" is not a predicate, so the verb is not a general predicate verb.
+fn starts_activate_mana_ability_predicate(token: &str, rest_after: &str) -> bool {
+    matches!(token, "activate" | "activates")
+        && tag::<_, _, OracleError<'_>>(" a mana ability")
+            .parse(rest_after)
+            .is_ok()
+}
+
 fn token_starts_predicate(token: &str) -> bool {
     is_restriction_predicate_verb(token)
         || PREDICATE_VERBS.contains(&super::normalize_verb_token(token).as_str())
@@ -12200,7 +12211,8 @@ pub(super) fn find_predicate_start(text: &str) -> Option<usize> {
                 let token = &lower[start..idx];
                 if !is_embedded_relative_clause_verb(prev_token, token, &lower[idx..])
                     && (token_starts_predicate(token)
-                        || starts_end_the_turn_predicate(token, &lower[idx..]))
+                        || starts_end_the_turn_predicate(token, &lower[idx..])
+                        || starts_activate_mana_ability_predicate(token, &lower[idx..]))
                 {
                     return Some(start);
                 }

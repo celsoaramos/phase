@@ -17,6 +17,10 @@
     "prohibited": "Das Aktivieren dieser Fähigkeit ist verboten",
     "costNotPayableNow": "Du kannst diese Kosten gerade nicht bezahlen"
   },
+  "forcedManaActivation": {
+    "title": "Aktiviere eine Manafähigkeit",
+    "description": "Ein Effekt zwingt dich, eine Manafähigkeit jeder hier aufgeführten bleibenden Karte zu aktivieren. Wähle die zu aktivierende."
+  },
   "manaSourceSelection": {
     "title": "Manaquelle wählen",
     "description": "Diese Manafähigkeit erfordert das Opfern einer bleibenden Karte.",

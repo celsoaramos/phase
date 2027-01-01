@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "Forced mana activation prompt (ForcedManaActivation), the ActivateManaAbilityOfEach effect, mana lost this way, and the resources_this_way resolution ledger that replaces life_paid_this_way"
+}

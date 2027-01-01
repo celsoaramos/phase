@@ -2841,6 +2841,15 @@ pub fn fallback_action(
                 payment: plan.clone(),
             })
         }
+        // CR 605.3 + CR 608.2c: an effect makes this player activate one of the
+        // listed mana abilities; any row is a legal answer.
+        WaitingFor::ForcedManaActivation { options, .. } => {
+            options
+                .first()
+                .map(|selection| GameAction::ActivateManaSource {
+                    selection: selection.clone(),
+                })
+        }
         // CR 605.3a + CR 733.1: activate an issued mana ability toward the pending
         // one's mana cost; with none issued, withdraw the pending activation.
         WaitingFor::ManaAbilityManaPayment { .. } => issued(|action| {

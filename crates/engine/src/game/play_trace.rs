@@ -1281,6 +1281,8 @@ fn answer_optionality(prompt: &WaitingFor, answer: Answer) -> AnswerOptionality 
         | WaitingFor::PayManaAbilityMana { .. }
         | WaitingFor::ManaAbilityManaPayment { .. }
         | WaitingFor::ChooseManaColor { .. }
+        // CR 605.3 + CR 608.2c: the effect makes the player activate them.
+        | WaitingFor::ForcedManaActivation { .. }
         | WaitingFor::CollectEvidenceChoice { .. }
         | WaitingFor::TopOrBottomChoice { .. }
         | WaitingFor::PopulateChoice { .. }

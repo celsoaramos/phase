@@ -2743,6 +2743,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::LifePaidThisWay { player } => {
             format!("life paid this way ({})", fmt_player_scope(player))
         }
+        QuantityRef::ManaLostThisWay { player } => {
+            format!("mana lost this way ({})", fmt_player_scope(player))
+        }
         QuantityRef::AttackedThisTurn { .. } => "attacked this turn".into(),
         QuantityRef::DescendedThisTurn => "descended this turn".into(),
         QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player } => {
@@ -3339,6 +3342,7 @@ fn fmt_mana_production(mp: &ManaProduction) -> String {
             format!("{} any combo of {subject} colors", fmt_quantity(count))
         }
         ManaProduction::TriggerEventManaType => "1 of the triggering mana's type".to_string(),
+        ManaProduction::LostThisWay => "the mana lost this way".to_string(),
     }
 }
 
@@ -4264,6 +4268,10 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             d.push(("amount".into(), fmt_quantity(amount)));
         }
         Effect::LoseUnspentMana { target } => d.push(("target".into(), fmt_target(target))),
+        Effect::ActivateManaAbilityOfEach { player, filter } => {
+            d.push(("player".into(), fmt_target(player)));
+            d.push(("filter".into(), fmt_target(filter)));
+        }
         Effect::ExchangeLifeWithStat { player, stat } => {
             d.push(("player".into(), fmt_target(player)));
             d.push((
@@ -13737,6 +13745,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::NotedCreatureTypes
         | QuantityRef::ChosenNumber
         | QuantityRef::LifePaidThisWay { .. }
+        | QuantityRef::ManaLostThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
@@ -14464,6 +14473,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         // over `Player::chosen_attributes` (per-candidate and aggregate scopes).
         QuantityRef::PlayerChosenNumber { .. } => ("PlayerChosenNumber", Handled),
         QuantityRef::LifePaidThisWay { .. } => ("LifePaidThisWay", Handled),
+        QuantityRef::ManaLostThisWay { .. } => ("ManaLostThisWay", Handled),
         QuantityRef::AttackedThisTurn { .. } => ("AttackedThisTurn", Handled),
         // CR 700.11: 1 iff a permanent card was put into the player's graveyard this turn
         // (`zones::record_descend_on_graveyard_arrival`). A 0/1 'descended this turn' read;

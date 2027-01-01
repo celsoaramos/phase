@@ -627,6 +627,7 @@ impl ScriptedGame {
             | WaitingFor::OpeningHandBottomCards { .. }
             | WaitingFor::ManaPayment { .. }
             | WaitingFor::ManaSourceSelection { .. }
+            | WaitingFor::ForcedManaActivation { .. }
             | WaitingFor::AssistChoosePlayer { .. }
             | WaitingFor::AssistPayment { .. }
             | WaitingFor::ChooseXValue { .. }

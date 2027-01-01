@@ -17,6 +17,10 @@
     "prohibited": "Activating this ability is prohibited",
     "costNotPayableNow": "You can't pay this cost right now"
   },
+  "forcedManaActivation": {
+    "title": "Activate a mana ability",
+    "description": "An effect makes you activate a mana ability of each of your permanents listed here. Choose the one to activate."
+  },
   "manaSourceSelection": {
     "title": "Choose a mana source",
     "description": "This mana ability requires sacrificing a permanent.",

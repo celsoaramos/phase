@@ -3062,6 +3062,10 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc
         }
         Effect::LoseUnspentMana { target } => scan_target_filter(target, target_ctx, mode),
+        Effect::ActivateManaAbilityOfEach { player, filter } => {
+            scan_target_filter(player, target_ctx, mode)
+                .or(scan_target_filter(filter, target_ctx, mode))
+        }
         Effect::ExchangeLifeWithStat { player, stat: _ } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(player, target_ctx, mode));
@@ -4378,7 +4382,9 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
         // CR 119.4 + CR 608.2c: the life paid at this resolution's instructions.
         // The ledger restarts with every top-level resolution, so it cannot grow
         // across loop iterations; only its player scope can contribute an axis.
-        QuantityRef::LifePaidThisWay { player } => scan_player_scope(player),
+        QuantityRef::LifePaidThisWay { player } | QuantityRef::ManaLostThisWay { player } => {
+            scan_player_scope(player)
+        }
         QuantityRef::AttackedThisTurn { scope, filter } => {
             let mut acc = Axes::history_of(HistoryMember::AttackerDeclarationsThisTurn);
             acc = acc.or(scan_count_scope(scope));
@@ -8214,6 +8220,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
             | Effect::LoseUnspentMana { .. }
+            | Effect::ActivateManaAbilityOfEach { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -9390,6 +9397,9 @@ fn scan_mana_production(p: &ManaProduction, mode: ScanMode) -> Axes<'_> {
             mode,
         )),
         // CR 106.3: reads the triggering `ManaAdded` event (event axis).
+        // CR 106.4 + CR 608.2c: the resolution's own loss ledger, which restarts
+        // with every top-level resolution — like `LifePaidThisWay`, no axis.
+        ManaProduction::LostThisWay => Axes::NONE,
         ManaProduction::TriggerEventManaType => Axes {
             event: true,
             sibling: SiblingReads::None,
@@ -10775,6 +10785,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
         | Effect::LoseUnspentMana { .. }
+        | Effect::ActivateManaAbilityOfEach { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
@@ -11216,6 +11227,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
         | Effect::LoseUnspentMana { .. }
+        | Effect::ActivateManaAbilityOfEach { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }

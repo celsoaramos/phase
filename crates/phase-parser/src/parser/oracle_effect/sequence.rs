@@ -6222,6 +6222,26 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // instruction. Narrow to the anaphoric amount so "loses all abilities"
     // continuations are untouched.
     .or(value((), tag("lose that much life")))
+    // CR 106.4 + CR 608.2c: "that player loses all unspent mana and you add the
+    // mana lost this way" (Drain Power) — the mana is added by another player,
+    // in an instruction of its own.
+    .or(value((), tag("you add ")))
+    // CR 106.4 + CR 608.2c: "have defending player activate a mana ability of
+    // each land they control and lose all unspent mana" (Pygmy Hippo) — the
+    // loss is its own instruction, after the activations.
+    .or(value((), tag("lose all unspent mana")))
+    // CR 603.7a: "<effect> and at the beginning of your next main phase this
+    // turn, <effect>" (Pygmy Hippo) — a one-shot delayed trigger joined by a
+    // bare "and" is its own instruction; its head keeps its body whole (see
+    // `is_inside_temporal_prefix`). Without the split the trailing-delay reader
+    // wraps the preceding effect in the delayed trigger instead.
+    .or(value(
+        (),
+        alt((
+            tag("at the beginning of the next "),
+            tag("at the beginning of your next "),
+        )),
+    ))
     // CR 701.20a (issue #516): "reveal " as an imperative clause starter so
     // chains like "choose land or nonland and reveal cards from the top of
     // your library ..." split at the bare " and " and each half reaches its
@@ -13762,6 +13782,7 @@ pub(super) fn clause_is_dig_lookback_transparent(effect: &Effect) -> bool {
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
         | Effect::LoseUnspentMana { .. }
+        | Effect::ActivateManaAbilityOfEach { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
