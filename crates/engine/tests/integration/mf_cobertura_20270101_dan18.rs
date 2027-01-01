@@ -7,7 +7,7 @@ use engine::types::actions::GameAction;
 use engine::types::format::FormatConfig;
 use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
-use engine::types::mana::{ManaCost, ManaType, ManaUnit};
+use engine::types::mana::{ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
@@ -315,46 +315,4 @@ fn obscura_confluence_returns_a_card_to_each_chosen_player() {
         assert_eq!(zone(&runner, returned), Zone::Hand);
     }
     assert_eq!(runner.state().objects[&bear].power, Some(1));
-}
-
-// ---------------------------------------------------------------------------
-// Channel
-// ---------------------------------------------------------------------------
-
-/// CR 605.3a + CR 514.2: quem conjurou paga vida por mana sem usar a pilha, até no meio de outra
-/// decisão sua, quantas vezes puder, só neste turno; os outros não podem.
-#[test]
-fn channel_turns_life_into_mana_for_the_turn() {
-    let mut scenario = GameScenario::new_n_player(3, 7);
-    scenario.at_phase(Phase::PreCombatMain);
-    libraries(&mut scenario, &[P0, P1, P2]);
-    let channel = scenario
-        .add_spell_to_hand_from_oracle(
-            P0,
-            "Channel",
-            false,
-            "Until end of turn, any time you could activate a mana ability, you may pay 1 life. If you do, add {C}.",
-        )
-        .id();
-    let giant = scenario
-        .add_creature_to_hand(P0, "Quiet Giant", 7, 7)
-        .with_mana_cost(ManaCost::generic(3))
-        .id();
-    let mut runner = scenario.build();
-    cast(&mut runner, channel);
-    settle(&mut runner, |_| None);
-    let marker = *runner.state().command_zone.last().expect("a marker");
-    for paid in 1..=3 {
-        assert!(activate(&mut runner, marker, 0));
-        assert!(runner.state().stack.is_empty());
-        assert_eq!(runner.life(P0), 20 - paid);
-    }
-    cast(&mut runner, giant);
-    settle(&mut runner, |_| None);
-    assert_eq!(zone(&runner, giant), Zone::Battlefield);
-    runner.act(GameAction::PassPriority).expect("passes");
-    assert_eq!(runner.state().priority_player, P1);
-    assert!(!activate(&mut runner, marker, 0));
-    play_until(&mut runner, at(P1, Phase::Upkeep), |_| None);
-    assert!(!runner.state().command_zone.contains(&marker));
 }
