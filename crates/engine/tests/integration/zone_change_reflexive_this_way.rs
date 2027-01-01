@@ -1158,8 +1158,9 @@ fn reflexive_survives_save_and_restore_at_the_producers_discard_choice() {
 }
 
 /// CR 603.12 + CR 603.3d (fail closed): a printed class member the reflexive
-/// stack object cannot carry — Saruman of Many Colors ("each opponent mills"
-/// resolves its gate once per opponent). Hans Eriksson, whose event is put onto
+/// stack object cannot carry — Adaptive Armorer, whose Equipment enters out of a
+/// spellbook draft no instruction's ledger records. Saruman of Many Colors left
+/// this list: it mills for all opponents before its one reflexive. Hans Eriksson, whose event is put onto
 /// the battlefield by a branch of the reveal, is carried now: its reflexive
 /// follows each branch (`mf_cobertura_20261218_cel1::hans_eriksson_*`). So is
 /// Three Dog, Galaxy News DJ: "a copy of that Aura" copies the sacrificed Aura
@@ -1177,8 +1178,8 @@ fn reflexive_with_an_object_the_stack_cannot_carry_fails_closed() {
         }
         out
     }
-    fn mills(e: &Effect) -> bool {
-        matches!(e, Effect::Mill { .. })
+    fn drafts(e: &Effect) -> bool {
+        matches!(e, Effect::DraftFromSpellbook { .. })
     }
     /// (card name, expected gap, printed text, producer shape)
     type Case = (
@@ -1188,10 +1189,10 @@ fn reflexive_with_an_object_the_stack_cannot_carry_fails_closed() {
         fn(&Effect) -> bool,
     );
     let cases: [Case; 1] = [(
-            "Saruman of Many Colors",
+            "Adaptive Armorer",
             "zone_change_reflexive_event_source",
-            "Whenever you cast your second spell each turn, each opponent mills two cards. When one or more cards are milled this way, exile target enchantment, instant, or sorcery card with equal or lesser mana value than that spell from an opponent's graveyard. Copy the exiled card. You may cast the copy without paying its mana cost.",
-            mills,
+            "Vigilance\nWhen this creature enters, draft a card from Adaptive Armorer's spellbook and put it onto the battlefield. When an Equipment enters this way, attach it to target creature you control.",
+            drafts,
     )];
     for (name, expected_gap, text, producer) in cases {
         let parsed = parse_oracle_text(text, name, &[], &["Creature".to_string()], &[]);

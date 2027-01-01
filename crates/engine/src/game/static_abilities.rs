@@ -1690,6 +1690,28 @@ pub fn player_mana_spend_permission_for_spell_object(
             granted = Some(granted.map_or(concession, |g| g.union(concession)));
         }
     }
+    // CR 113.6e: the spell's OWN "you may spend mana as though it were mana of
+    // any color to cast this spell" (Alchemy's prismatic, granted perpetually)
+    // modifies how that object is cast, so it functions from the zone the card
+    // is cast from and on the stack — a zone `game_active_statics` never reads.
+    if let Some(spell) = state.objects.get(&spell_id) {
+        if spell.controller == player_id {
+            for def in spell.static_definitions.iter_all() {
+                let StaticMode::SpendManaAsAnyColor {
+                    spell_filter: Some(TargetFilter::SelfRef),
+                    activation_source_filter: None,
+                    input_type: None,
+                    concession,
+                } = def.mode
+                else {
+                    continue;
+                };
+                if def.active_zones.contains(&spell.zone) {
+                    granted = Some(granted.map_or(concession, |g| g.union(concession)));
+                }
+            }
+        }
+    }
     granted
 }
 
