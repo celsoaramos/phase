@@ -6781,6 +6781,7 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
     // former `synthesize`/`bind` passes ran (the audit reads `result` first).
     apply_linked_exile(&mut result, ir, &trigger_ids, &ability_ids);
     bind_defined_x_activation_costs(&mut result);
+    bind_creature_paid_activation_costs(&mut result);
     bind_defined_x_spell_text(&mut result);
     bind_additional_sacrifice_this_way_counts(&mut result);
     apply_active_player_punisher(&mut result, &ir.relations, &ability_ids);
@@ -7627,6 +7628,49 @@ fn trailing_x_definition(node: Option<&AbilityDefinition>) -> Option<QuantityExp
     Some(QuantityExpr::Ref { qty })
 }
 
+/// "{4}, {T}: Draw a card. For each mana in this ability's activation cost, you may tap an
+/// untapped creature you control rather than pay that mana." (Heirloom Epic) — CR 601.2h +
+/// CR 602.2b: the sentence says how the cost may be paid, so it moves into the cost.
+fn bind_creature_paid_activation_costs(result: &mut ParsedAbilities) {
+    fn last(node: &AbilityDefinition) -> &AbilityDefinition {
+        node.sub_ability.as_deref().map_or(node, last)
+    }
+    fn mana_leg(cost: &mut AbilityCost) -> Option<&mut AbilityCost> {
+        match cost {
+            AbilityCost::Mana { .. } => Some(cost),
+            AbilityCost::Composite { costs } => costs.iter_mut().find_map(mana_leg),
+            _ => None,
+        }
+    }
+    for ability in result
+        .abilities
+        .iter_mut()
+        .filter(|ability| ability.kind == AbilityKind::Activated)
+    {
+        let Some(closing) = ability.sub_ability.as_deref().map(last) else {
+            continue;
+        };
+        let Some(text) = closing.effect.unimplemented_description() else {
+            continue;
+        };
+        let lower = text.trim().trim_end_matches('.').to_lowercase();
+        let offered: OracleResult<'_, _> = all_consuming(tag(
+            "for each mana in this ability's activation cost, you may tap an untapped creature you control rather than pay that mana",
+        ))
+        .parse(lower.as_str());
+        if offered.is_err() {
+            continue;
+        }
+        let Some(leg) = ability.cost.as_mut().and_then(mana_leg) else {
+            continue;
+        };
+        if let AbilityCost::Mana { cost } = leg {
+            *leg = AbilityCost::ConvokeMana { cost: cost.clone() };
+            drop_trailing_sub_ability(&mut ability.sub_ability);
+        }
+    }
+}
+
 /// Remove the last node of a sub-ability chain.
 fn drop_trailing_sub_ability(slot: &mut Option<Box<AbilityDefinition>>) {
     if slot
@@ -7687,6 +7731,7 @@ fn bind_printed_x_cost(cost: &mut AbilityCost, quantity: &QuantityExpr) -> bool 
         | AbilityCost::Reveal { .. }
         | AbilityCost::Behold { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::EffectCost { .. }
         | AbilityCost::KeywordCostOfCastSpell { .. }
@@ -12380,6 +12425,7 @@ fn find_mandatory_cost<'a, T>(
         | AbilityCost::Reveal { .. }
         | AbilityCost::Behold { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::EffectCost { .. }
         | AbilityCost::KeywordCostOfCastSpell { .. }
@@ -14753,6 +14799,7 @@ fn demote_lifetimes_in_cost(cost: &mut AbilityCost) {
         | AbilityCost::Composite { .. }
         | AbilityCost::OneOf { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::PerCounter { .. }
         | AbilityCost::KeywordCostOfCastSpell { .. }

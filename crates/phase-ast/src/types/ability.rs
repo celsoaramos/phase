@@ -24445,6 +24445,32 @@ fn serialize_tap_creatures<S: serde::Serializer>(
     .serialize(serializer)
 }
 
+/// CR 701.59a: the N of "collect evidence N".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum EvidenceAmount {
+    Fixed(u32),
+    /// "collect evidence X, where X is the total mana value of the permanents this spell
+    /// targets" (Urgent Necropsy) — known once the spell's choices are made (CR 601.2f).
+    Dynamic(Box<QuantityExpr>),
+}
+
+impl From<u32> for EvidenceAmount {
+    fn from(amount: u32) -> Self {
+        Self::Fixed(amount)
+    }
+}
+
+impl EvidenceAmount {
+    /// The printed number, when there is one.
+    pub fn fixed(&self) -> Option<u32> {
+        match self {
+            Self::Fixed(amount) => Some(*amount),
+            Self::Dynamic(_) => None,
+        }
+    }
+}
+
 /// Cost to activate an ability.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -24537,7 +24563,7 @@ pub enum AbilityCost {
     /// CR 701.59a / CR 702.163a: Exile cards from your graveyard with total mana value
     /// at least N as a collect evidence cost.
     CollectEvidence {
-        amount: u32,
+        amount: EvidenceAmount,
     },
     /// CR 117.1 + CR 118.3 + CR 601.2b: Exile *any number* of cards matching
     /// `filter` from `zone` as a cost, where the aggregate `function` of
@@ -24683,6 +24709,12 @@ pub enum AbilityCost {
     OneOf {
         costs: Vec<AbilityCost>,
     },
+    /// "For each mana in this ability's activation cost, you may tap an untapped creature you
+    /// control rather than pay that mana." (Heirloom Epic) — CR 702.51a's way of paying, offered
+    /// by an ability for its own cost.
+    ConvokeMana {
+        cost: ManaCost,
+    },
     /// Waterbend {N}: pay N generic mana, allowing tap-to-pay with creatures/artifacts.
     Waterbend {
         cost: ManaCost,
@@ -24803,6 +24835,7 @@ pub fn is_direct_resolution_optional_payment_branch(cost: &AbilityCost) -> bool 
         | AbilityCost::Composite { .. }
         | AbilityCost::OneOf { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::EffectCost { .. }
         | AbilityCost::PerCounter { .. }
@@ -24898,6 +24931,7 @@ pub fn supported_at_resolution(cost: &AbilityCost) -> bool {
         | AbilityCost::Reveal { .. }
         | AbilityCost::Behold { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::EffectCost { .. }
         | AbilityCost::PerCounter { .. }
@@ -25028,6 +25062,7 @@ macro_rules! define_ability_cost_quantity_walk {
             }
             | AbilityCost::Behold { .. }
             | AbilityCost::Waterbend { .. }
+            | AbilityCost::ConvokeMana { .. }
             | AbilityCost::NinjutsuFamily { .. }
             | AbilityCost::KeywordCostOfCastSpell { .. }
             | AbilityCost::GetPlayerCounters { .. }
@@ -25082,6 +25117,7 @@ impl AbilityCost {
             | AbilityCost::Reveal { .. }
             | AbilityCost::Behold { .. }
             | AbilityCost::Waterbend { .. }
+            | AbilityCost::ConvokeMana { .. }
             | AbilityCost::NinjutsuFamily { .. }
             | AbilityCost::EffectCost { .. }
             | AbilityCost::KeywordCostOfCastSpell { .. }
@@ -25234,6 +25270,7 @@ impl AbilityCost {
             AbilityCost::Mana { .. }
             | AbilityCost::ManaDynamic { .. }
             | AbilityCost::Waterbend { .. }
+            | AbilityCost::ConvokeMana { .. }
             | AbilityCost::PayEnergy { .. }
             // CR 702.179b: speed is a numeric value a rule or effect sets on a
             // PLAYER ("players do not have speed until..."), never a card.
@@ -25338,6 +25375,7 @@ impl AbilityCost {
             | AbilityCost::Behold { .. }
             | AbilityCost::OneOf { .. }
             | AbilityCost::Waterbend { .. }
+            | AbilityCost::ConvokeMana { .. }
             | AbilityCost::NinjutsuFamily { .. }
             | AbilityCost::EffectCost { .. }
             | AbilityCost::PerCounter { .. }
@@ -25467,6 +25505,7 @@ impl AbilityCost {
             | AbilityCost::Reveal { .. }
             | AbilityCost::Behold { .. }
             | AbilityCost::Waterbend { .. }
+            | AbilityCost::ConvokeMana { .. }
             | AbilityCost::NinjutsuFamily { .. }
             | AbilityCost::KeywordCostOfCastSpell { .. }
             | AbilityCost::GetPlayerCounters { .. } => true,
@@ -25859,7 +25898,9 @@ impl AbilityCost {
                 }
                 out
             }
-            AbilityCost::Waterbend { .. } => vec![CostCategory::KeywordCost],
+            AbilityCost::Waterbend { .. } | AbilityCost::ConvokeMana { .. } => {
+                vec![CostCategory::KeywordCost]
+            }
             AbilityCost::NinjutsuFamily { .. } => vec![CostCategory::KeywordCost],
             AbilityCost::EffectCost { effect } => match effect.as_ref() {
                 Effect::PutCounter { .. } | Effect::PutCounterAll { .. } => {
@@ -25927,6 +25968,7 @@ impl AbilityCost {
             | AbilityCost::Reveal { .. }
             | AbilityCost::Behold { .. }
             | AbilityCost::Waterbend { .. }
+            | AbilityCost::ConvokeMana { .. }
             | AbilityCost::NinjutsuFamily { .. }
             | AbilityCost::EffectCost { .. }
             | AbilityCost::KeywordCostOfCastSpell { .. }
@@ -25990,6 +26032,7 @@ impl AbilityCost {
             | AbilityCost::Reveal { .. }
             | AbilityCost::Behold { .. }
             | AbilityCost::Waterbend { .. }
+            | AbilityCost::ConvokeMana { .. }
             | AbilityCost::NinjutsuFamily { .. }
             | AbilityCost::EffectCost { .. }
             // CR 118.9: borrowed mana cost — pays mana, never destroys the source.
@@ -26043,6 +26086,7 @@ impl AbilityCost {
             | AbilityCost::Reveal { .. }
             | AbilityCost::Behold { .. }
             | AbilityCost::Waterbend { .. }
+            | AbilityCost::ConvokeMana { .. }
             | AbilityCost::NinjutsuFamily { .. }
             | AbilityCost::KeywordCostOfCastSpell { .. }
             | AbilityCost::GetPlayerCounters { .. }
@@ -62242,7 +62286,7 @@ mod tests {
                 ),
                 (
                     "collect_evidence",
-                    AbilityCost::CollectEvidence { amount: 4 },
+                    AbilityCost::CollectEvidence { amount: 4.into() },
                     vec![CostCategory::ExilesCards],
                 ),
                 (

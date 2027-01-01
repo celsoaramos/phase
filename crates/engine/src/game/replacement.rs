@@ -2403,6 +2403,7 @@ fn replacement_cost_description(cost: &AbilityCost) -> String {
         | AbilityCost::Composite { .. }
         | AbilityCost::OneOf { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::EffectCost { .. }
         // CR 118.9: borrowed keyword cost — generic mana-payment label.

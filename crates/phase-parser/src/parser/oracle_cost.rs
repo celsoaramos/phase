@@ -21,6 +21,7 @@ use super::oracle_nom::target::{
     parse_cost_self_reference, parse_cost_self_reference_for, parse_granting_object_ref,
     parse_self_reference, split_counted_return_to_hand_object, CostChannel, CountedReturnObject,
 };
+use super::oracle_quantity::parse_cda_quantity;
 use super::oracle_static::parse_dynamic_x_clause;
 use super::oracle_target::{
     distribute_shared_properties, fold_article_led_type_union, parse_shared_quality,
@@ -33,6 +34,7 @@ use super::oracle_util::parse_mana_symbols;
 use super::oracle_util::parse_number;
 use super::oracle_util::CountWord;
 use super::oracle_util::TextPair;
+use crate::types::ability::EvidenceAmount;
 use crate::types::ability::{
     AbilityCost, AggregateFunction, AttachmentReferent, BeholdCostAction, BlightCount, ChoiceType,
     ChooseFromZoneConstraint, Comparator, ControllerRef, CostObjectCount, CostReduction,
@@ -2029,7 +2031,18 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
     }) {
         let rest_lower = rest.to_lowercase();
         if let Some((n, _)) = parse_number(rest_lower.trim()) {
-            return AbilityCost::CollectEvidence { amount: n };
+            return AbilityCost::CollectEvidence { amount: n.into() };
+        }
+        // CR 701.59a + CR 601.2f: "collect evidence X, where X is the total mana value of the
+        // permanents this spell targets" (Urgent Necropsy).
+        let defined = tag::<_, _, OracleError<'_>>("x, where x is ")
+            .parse(rest_lower.trim())
+            .ok()
+            .and_then(|(quantity, _)| parse_cda_quantity(quantity.trim_end_matches('.')));
+        if let Some(amount) = defined {
+            return AbilityCost::CollectEvidence {
+                amount: EvidenceAmount::Dynamic(Box::new(amount)),
+            };
         }
     }
 
@@ -6658,7 +6671,7 @@ mod tests {
     fn cost_collect_evidence() {
         assert_eq!(
             parse_oracle_cost("Collect evidence 8"),
-            AbilityCost::CollectEvidence { amount: 8 }
+            AbilityCost::CollectEvidence { amount: 8.into() }
         );
     }
 

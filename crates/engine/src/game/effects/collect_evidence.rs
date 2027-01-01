@@ -693,14 +693,17 @@ mod tests {
         // Bare collect-evidence cost.
         assert_eq!(
             mana_abilities::collect_evidence_cost_amount(&AbilityCost::CollectEvidence {
-                amount: 3
+                amount: 3.into()
             }),
             Some(3)
         );
         // Composite[Tap, CollectEvidence{3}] — Cryptex's shape — recurses.
         assert_eq!(
             mana_abilities::collect_evidence_cost_amount(&AbilityCost::Composite {
-                costs: vec![AbilityCost::Tap, AbilityCost::CollectEvidence { amount: 3 },],
+                costs: vec![
+                    AbilityCost::Tap,
+                    AbilityCost::CollectEvidence { amount: 3.into() },
+                ],
             }),
             Some(3)
         );

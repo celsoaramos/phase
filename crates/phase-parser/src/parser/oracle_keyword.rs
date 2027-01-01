@@ -1008,6 +1008,7 @@ fn parse_ward_cost_single(lower: &str) -> Option<WardCost> {
             | AbilityCost::Behold { .. }
             | AbilityCost::OneOf { .. }
             | AbilityCost::Waterbend { .. }
+            | AbilityCost::ConvokeMana { .. }
             | AbilityCost::NinjutsuFamily { .. }
             | AbilityCost::EffectCost { .. }
             | AbilityCost::PerCounter { .. }

@@ -1804,7 +1804,8 @@ fn fold_cost(acc: &mut NodeAcc, cost: &AbilityCost) {
         // CR 106.1: mana costs ⇒ requires Mana (R3-MANA-COLLAPSE).
         AbilityCost::Mana { cost }
         | AbilityCost::ManaDynamic { printed: Some(cost), .. }
-        | AbilityCost::Waterbend { cost } => sink_mana_cost(acc, cost),
+        | AbilityCost::Waterbend { cost }
+        | AbilityCost::ConvokeMana { cost } => sink_mana_cost(acc, cost),
         // Un-card: saying a phrase consumes and produces nothing on any axis.
         AbilityCost::SayPhrase { .. } => {}
         AbilityCost::ManaDynamic { printed: None, .. } => acc.net.mana[COLORLESS_INDEX] -= 1,

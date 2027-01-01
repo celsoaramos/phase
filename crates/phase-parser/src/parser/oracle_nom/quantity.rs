@@ -3160,6 +3160,20 @@ fn parse_object_property_aggregate<'a>(
     }
 
     let (rest, (function, property)) = parse_object_property_aggregate_head(input)?;
+    // CR 115.1 + CR 601.2c: "the permanents this spell targets" (Urgent Necropsy) — the
+    // spell's own chosen targets.
+    if let (None, Ok((rest, _))) = (
+        antecedents,
+        tag::<_, _, OracleError<'_>>("the permanents this spell targets").parse(rest),
+    ) {
+        if let Ok(aggregate) = PropertyAggregate::new(
+            function,
+            property.clone(),
+            CardTypeSetSource::TargetedObjects { slot: None },
+        ) {
+            return Ok((rest, Ok(QuantityRef::PropertyAggregate(aggregate))));
+        }
+    }
     // CR 702.167c: "the total power of the exiled cards used to craft it" — the
     // craft-material aggregate (Mastercraft Raptor). Tried before the bare
     // "the exiled cards" tracked-set anaphor because the craft form shares that

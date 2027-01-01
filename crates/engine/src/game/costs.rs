@@ -2582,7 +2582,7 @@ fn pay_ability_cost_inner(
         // deliberate decision here.
         AbilityCost::ExileMaterials { .. } => {}
         // Waterbend cost was already paid via ManaPayment before reaching pay_ability_cost.
-        AbilityCost::Waterbend { .. } => {}
+        AbilityCost::Waterbend { .. } | AbilityCost::ConvokeMana { .. } => {}
         // CR 118.1: An effect performed as a cost — "a cost is an action or
         // payment necessary to take another action … to pay a cost, a player
         // carries out the instructions specified". (NOT CR 118.3, which is the
@@ -3694,7 +3694,10 @@ pub(crate) fn can_pay(
             // the `{T}` leg's tapped-source state — `is_payable`'s Tap arm is
             // unconditionally true. Every other shape (including such a
             // Composite) relies on the relocated A2 simulation guarantee.
-            if matches!(cost, AbilityCost::Waterbend { .. }) {
+            if matches!(
+                cost,
+                AbilityCost::Waterbend { .. } | AbilityCost::ConvokeMana { .. }
+            ) {
                 return true;
             }
             crate::game::perf_counters::record_state_clone_for_legality();
@@ -4198,7 +4201,7 @@ pub(crate) fn cost_asks_for_mana(cost: &AbilityCost) -> bool {
     match cost {
         AbilityCost::Mana { .. } | AbilityCost::ManaDynamic { .. } => true,
         // CR 701.67a: pays a mana cost, generic legs optionally by tapping.
-        AbilityCost::Waterbend { .. } => true,
+        AbilityCost::Waterbend { .. } | AbilityCost::ConvokeMana { .. } => true,
         // CR 702.49a: ninjutsu's [cost] is paid to activate it; this variant's
         // `mana_cost` is that payment.
         AbilityCost::NinjutsuFamily { .. } => true,
@@ -4276,6 +4279,7 @@ pub(crate) fn single_choice_payment(cost: &AbilityCost) -> Option<SingleChoicePa
         | AbilityCost::Mana { .. }
         | AbilityCost::Composite { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::PerCounter { .. }
         | AbilityCost::SayPhrase { .. }
@@ -4540,6 +4544,7 @@ pub(crate) fn resolution_cost_includes_impossible_event(
         | AbilityCost::Reveal { .. }
         | AbilityCost::Behold { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::KeywordCostOfCastSpell { .. }
         | AbilityCost::Unimplemented { .. } => false,
@@ -4841,6 +4846,7 @@ fn can_pay_resolution(
         | AbilityCost::Reveal { .. }
         | AbilityCost::Behold { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::EffectCost { .. }
         | AbilityCost::PerCounter { .. }
@@ -5401,7 +5407,9 @@ mod tests {
                 count: CostObjectCount::default(),
                 constraint: None,
             },
-            AbilityCost::CollectEvidence { .. } => AbilityCost::CollectEvidence { amount: 1 },
+            AbilityCost::CollectEvidence { .. } => {
+                AbilityCost::CollectEvidence { amount: 1.into() }
+            }
             AbilityCost::ExileWithAggregate { .. } => AbilityCost::ExileWithAggregate {
                 filter: TargetFilter::Any,
                 function: crate::types::ability::AggregateFunction::Sum,
@@ -5459,6 +5467,9 @@ mod tests {
             },
             AbilityCost::OneOf { .. } => AbilityCost::OneOf {
                 costs: vec![AbilityCost::Tap],
+            },
+            AbilityCost::ConvokeMana { .. } => AbilityCost::ConvokeMana {
+                cost: ManaCost::generic(1),
             },
             AbilityCost::Waterbend { .. } => AbilityCost::Waterbend {
                 cost: ManaCost::generic(1),
@@ -5530,7 +5541,7 @@ mod tests {
                 count: CostObjectCount::default(),
                 constraint: None,
             },
-            AbilityCost::CollectEvidence { amount: 0 },
+            AbilityCost::CollectEvidence { amount: 0.into() },
             AbilityCost::ExileWithAggregate {
                 filter: TargetFilter::Any,
                 function: crate::types::ability::AggregateFunction::Sum,

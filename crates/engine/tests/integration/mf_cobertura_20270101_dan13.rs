@@ -785,3 +785,128 @@ fn locus_of_enlightenment_borrows_each_ability_once_a_turn() {
     assert_eq!(runner.life(P0), 26, "the ability and its copy");
     assert!(!activate(&mut runner, locus, 0), "once each turn");
 }
+
+// ---------------------------------------------------------------------------
+// Urgent Necropsy
+// ---------------------------------------------------------------------------
+
+const NECROPSY: &str = "As an additional cost to cast this spell, collect evidence X, where X is the total mana value of the permanents this spell targets.\nDestroy up to one target artifact, up to one target creature, up to one target enchantment, and up to one target planeswalker.";
+
+/// CR 701.59a + CR 601.2f: a evidência pedida é a soma dos valores de mana escolhidos; com o
+/// cemitério curto, o feitiço não pode ser conjurado.
+#[test]
+fn urgent_necropsy_collects_evidence_for_what_it_targets() {
+    for (graveyard, casts) in [(5, true), (4, false)] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let necropsy = scenario
+            .add_spell_to_hand_from_oracle(P0, "Urgent Necropsy", true, NECROPSY)
+            .id();
+        let relic = scenario
+            .add_artifact_from_oracle(P1, "Quiet Relic", "")
+            .with_mana_cost(mana(2, vec![]))
+            .id();
+        let bear = scenario
+            .add_creature(P1, "Quiet Bear", 2, 2)
+            .with_mana_cost(mana(3, vec![]))
+            .id();
+        let evidence = scenario
+            .add_creature_to_graveyard(P0, "Quiet Proof", 2, 2)
+            .with_mana_cost(mana(graveyard, vec![]))
+            .id();
+        let mut runner = scenario.build();
+        let card_id = runner.state().objects[&necropsy].card_id;
+        let mut outcome = runner.act(GameAction::CastSpell {
+            object_id: necropsy,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        });
+        let mut asked = 0;
+        for _ in 0..16 {
+            if outcome.is_err() || quiet(&runner) {
+                break;
+            }
+            outcome = match runner.state().waiting_for.clone() {
+                WaitingFor::Priority { .. } => runner.act(GameAction::PassPriority),
+                WaitingFor::TargetSelection { selection, .. } => {
+                    let target = [relic, bear]
+                        .map(TargetRef::Object)
+                        .into_iter()
+                        .find(|target| selection.current_legal_targets.contains(target));
+                    runner.act(GameAction::ChooseTarget { target })
+                }
+                WaitingFor::CollectEvidenceChoice {
+                    minimum_mana_value, ..
+                } => {
+                    asked = minimum_mana_value;
+                    runner.act(GameAction::SelectCards {
+                        cards: vec![evidence],
+                    })
+                }
+                other => panic!("unexpected prompt: {other:?}"),
+            };
+        }
+        assert_eq!(asked, if casts { 5 } else { 0 });
+        let end = if casts {
+            Zone::Graveyard
+        } else {
+            Zone::Battlefield
+        };
+        assert_eq!(zone(&runner, relic), end);
+        assert_eq!(zone(&runner, bear), end);
+        if casts {
+            assert_eq!(zone(&runner, evidence), Zone::Exile);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Heirloom Epic
+// ---------------------------------------------------------------------------
+
+const EPIC: &str = "{4}, {T}: Draw a card. For each mana in this ability's activation cost, you may tap an untapped creature you control rather than pay that mana. Activate only as a sorcery.";
+
+/// CR 601.2h + CR 602.2b: criaturas desviradas suas pagam o lugar do mana, mesmo recém-chegadas;
+/// artefatos não ajudam.
+#[test]
+fn heirloom_epic_lets_creatures_pay_its_activation() {
+    for (bears, floating, works) in [(3, 1, true), (4, 0, true), (2, 1, false)] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        libraries(&mut scenario, &[P0]);
+        let epic = scenario
+            .add_artifact_from_oracle(P0, "Heirloom Epic", EPIC)
+            .id();
+        scenario.add_artifact_from_oracle(P0, "Quiet Relic", "");
+        let bears: Vec<ObjectId> = (0..bears)
+            .map(|index| {
+                scenario
+                    .add_creature(P0, &format!("Quiet Bear {index}"), 2, 2)
+                    .with_summoning_sickness()
+                    .id()
+            })
+            .collect();
+        scenario.with_mana_pool(P0, colorless(floating));
+        let mut runner = scenario.build();
+        assert_eq!(activate(&mut runner, epic, 0), works);
+        if !works {
+            continue;
+        }
+        settle(&mut runner, |runner| match &runner.state().waiting_for {
+            WaitingFor::ManaPayment { .. } => Some(
+                bears
+                    .iter()
+                    .find(|bear| !runner.state().objects[bear].tapped)
+                    .map_or(GameAction::PassPriority, |bear| GameAction::TapForConvoke {
+                        object_id: *bear,
+                        mana_type: ManaType::Colorless,
+                    }),
+            ),
+            _ => None,
+        });
+        assert_eq!(names(&runner, P0, Zone::Hand).len(), 1);
+        assert!(bears.iter().all(|bear| runner.state().objects[bear].tapped));
+        assert!(runner.state().players[0].mana_pool.is_empty());
+    }
+}

@@ -28240,8 +28240,10 @@ fn can_cast_prepared_now_with_probe(
         // cost is paid, so this predicate is the only gate there (Allure of
         // Power, My Precious's Adventure, with no creature to sacrifice).
         // Waterbend is a mana leg settled by the spell's own payment step.
-        if !matches!(cost, AbilityCost::Waterbend { .. })
-            && !cost.is_payable_for_spell(state, player, prepared.object_id)
+        if !matches!(
+            cost,
+            AbilityCost::Waterbend { .. } | AbilityCost::ConvokeMana { .. }
+        ) && !cost.is_payable_for_spell(state, player, prepared.object_id)
         {
             return false;
         }
@@ -29423,6 +29425,19 @@ fn can_pay_with_tap_payment_mode(
         }
     }
 
+    let pays_generic_by_taps = |mut pool: crate::types::mana::ManaPool| {
+        for (&object_id, obj) in &state.objects {
+            if tap_payment_eligible(state, obj, player, mode) {
+                pool.add(crate::types::mana::ManaUnit::new(
+                    crate::types::mana::ManaType::Colorless,
+                    object_id,
+                    false,
+                    Vec::new(),
+                ));
+            }
+        }
+        mana_payment::can_pay_for_spell(&pool, cost, ctx, permissions)
+    };
     // CR 601.2h: This is an affordability preview only. The real payment still
     // flows through ManaPayment and the shared mana-payment algorithm.
     match mode {
@@ -29439,19 +29454,11 @@ fn can_pay_with_tap_payment_mode(
             }
             mana_payment::can_pay_for_spell(&pool, cost, ctx, permissions)
         }
-        ConvokeMode::Waterbend => {
-            let mut pool = payment_pool;
-            for (&object_id, obj) in &state.objects {
-                if tap_payment_eligible(state, obj, player, ConvokeMode::Waterbend) {
-                    pool.add(crate::types::mana::ManaUnit::new(
-                        crate::types::mana::ManaType::Colorless,
-                        object_id,
-                        false,
-                        Vec::new(),
-                    ));
-                }
-            }
-            mana_payment::can_pay_for_spell(&pool, cost, ctx, permissions)
+        ConvokeMode::Waterbend => pays_generic_by_taps(payment_pool),
+        // An activation's convoke ("you may tap an untapped creature you control rather than
+        // pay that mana", Heirloom Epic) is paid in its own window, as waterbend is.
+        ConvokeMode::Convoke if matches!(ctx, Some(PaymentContext::Activation { .. })) => {
+            pays_generic_by_taps(payment_pool)
         }
         ConvokeMode::Convoke => {
             // CR 702.51a: Convoke lets players tap untapped creatures to pay colored or generic mana.
@@ -32057,7 +32064,7 @@ fn waterbend_taps_paying_activation(
     let in_waterbend_window = matches!(
         resume,
         Some(ManaAbilityResume::ManaPayment {
-            convoke_mode: Some(ConvokeMode::Waterbend),
+            convoke_mode: Some(ConvokeMode::Waterbend | ConvokeMode::Convoke),
             ..
         })
     );
@@ -33293,10 +33300,12 @@ pub fn pay_unless_cost(
     pay_effect_mana_cost(state, player, ObjectId(0), cost, events)
 }
 
-/// Walk a cost tree and return the waterbend mana cost if present.
-pub(super) fn find_waterbend_cost(cost: &AbilityCost) -> Option<&ManaCost> {
+/// Walk a cost tree and return the mana leg that taps may pay (waterbend, or an ability's own
+/// "tap an untapped creature … rather than pay that mana"), with the way it is paid.
+pub(super) fn find_waterbend_cost(cost: &AbilityCost) -> Option<(&ManaCost, ConvokeMode)> {
     match cost {
-        AbilityCost::Waterbend { cost } => Some(cost),
+        AbilityCost::Waterbend { cost } => Some((cost, ConvokeMode::Waterbend)),
+        AbilityCost::ConvokeMana { cost } => Some((cost, ConvokeMode::Convoke)),
         AbilityCost::Composite { costs } => costs.iter().find_map(find_waterbend_cost),
         _ => None,
     }
@@ -34014,7 +34023,7 @@ pub(super) fn find_exile_with_aggregate_cost(
 /// stack.
 pub(super) fn find_collect_evidence_activation_cost(cost: &AbilityCost) -> Option<u32> {
     match cost {
-        AbilityCost::CollectEvidence { amount } => Some(*amount),
+        AbilityCost::CollectEvidence { amount } => amount.fixed(),
         AbilityCost::Composite { costs } => {
             costs.iter().find_map(find_collect_evidence_activation_cost)
         }
@@ -34458,6 +34467,7 @@ fn substitute_defined_activation_x(
         | AbilityCost::Reveal { .. }
         | AbilityCost::Behold { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::EffectCost { .. }
         | AbilityCost::KeywordCostOfCastSpell { .. }
@@ -39786,7 +39796,7 @@ fn activate_with_cost_carrier(
             }
 
             // Waterbend cost: detour to ManaPayment with Waterbend mode.
-            if let Some(wb_cost) = find_waterbend_cost(cost) {
+            if let Some((wb_cost, mode)) = find_waterbend_cost(cost) {
                 let mut pending_wb = PendingCast::for_activation(
                     source_id,
                     resolved,
@@ -39798,12 +39808,7 @@ fn activate_with_cost_carrier(
                 pending_wb.activation_phyrexian_intent = phyrexian_intent.clone();
                 pending_wb.activation_cost = Some(cost.clone());
                 state.pending_cast = Some(Box::new(pending_wb));
-                return casting_costs::enter_payment_step(
-                    state,
-                    player,
-                    Some(ConvokeMode::Waterbend),
-                    events,
-                );
+                return casting_costs::enter_payment_step(state, player, Some(mode), events);
             }
         }
     }

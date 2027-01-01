@@ -19720,6 +19720,7 @@ fn apply_where_x_to_ability_cost(
         // rewrite).
         AbilityCost::Mana { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::Tap
         | AbilityCost::Untap

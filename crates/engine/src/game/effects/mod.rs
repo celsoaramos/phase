@@ -14416,6 +14416,7 @@ fn ability_cost_reads_filter_population(
             | AbilityCost::Exert
             | AbilityCost::Blight { .. }
             | AbilityCost::Waterbend { .. }
+            | AbilityCost::ConvokeMana { .. }
             | AbilityCost::NinjutsuFamily { .. }
             | AbilityCost::KeywordCostOfCastSpell { .. }
             | AbilityCost::GetPlayerCounters { .. }
@@ -40206,6 +40207,7 @@ fn unless_cost_is_unpayable(cost: &AbilityCost) -> bool {
             !costs.is_empty() && costs.iter().all(unless_cost_is_unpayable)
         }
         AbilityCost::Waterbend { cost }
+        | AbilityCost::ConvokeMana { cost }
         | AbilityCost::NinjutsuFamily {
             mana_cost: cost, ..
         } => *cost == ManaCost::NoCost,

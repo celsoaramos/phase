@@ -1993,6 +1993,17 @@ pub(super) fn handle_unless_payment(
             // cards with enough total mana value; unpayable (CR 701.59b) when
             // their graveyard can't reach it.
             AbilityCost::CollectEvidence { amount } => {
+                let amount = match amount {
+                    crate::types::ability::EvidenceAmount::Fixed(amount) => amount,
+                    crate::types::ability::EvidenceAmount::Dynamic(amount) => {
+                        crate::game::quantity::resolve_quantity_with_targets(
+                            state,
+                            &amount,
+                            pending_effect.as_ref(),
+                        )
+                        .max(0) as u32
+                    }
+                };
                 match effects::collect_evidence::begin_unless_payment(
                     state,
                     player,
@@ -2480,6 +2491,7 @@ pub(super) fn handle_unless_payment(
             | AbilityCost::Reveal { .. }
             | AbilityCost::Behold { .. }
             | AbilityCost::Waterbend { .. }
+            | AbilityCost::ConvokeMana { .. }
             | AbilityCost::NinjutsuFamily { .. } => {
                 payment_failed = true;
             }
@@ -4674,6 +4686,7 @@ pub(crate) fn fixed_unless_blight_count(cost: &AbilityCost) -> Option<u32> {
         | AbilityCost::Behold { .. }
         | AbilityCost::OneOf { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::EffectCost { .. }
         | AbilityCost::PerCounter { .. }
@@ -5043,6 +5056,7 @@ fn prepare_unless_selection_payment_in(
         | AbilityCost::Behold { .. }
         | AbilityCost::Composite { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::EffectCost { .. }
         | AbilityCost::PerCounter { .. }

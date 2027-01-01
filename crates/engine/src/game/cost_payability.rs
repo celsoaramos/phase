@@ -702,6 +702,7 @@ fn object_cost_node(cost: &AbilityCost) -> ObjectCostNode<'_> {
         | AbilityCost::Reveal { .. }
         | AbilityCost::Behold { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::EffectCost { .. }
         | AbilityCost::PerCounter { .. }
         | AbilityCost::KeywordCostOfCastSpell { .. }
@@ -1936,12 +1937,15 @@ impl AbilityCostLegPayability for AbilityCost {
             // CR 601.2a vs CR 602.2a: a spell being priced is one of them only
             // until announced, an ability's source stays one.
             AbilityCost::CollectEvidence { amount } => {
-                super::effects::collect_evidence::can_collect_evidence(
-                    state,
-                    player,
-                    role.spell_being_cast(source),
-                    *amount,
-                )
+                // An amount still to be known is judged when it is paid.
+                amount.fixed().is_none_or(|amount| {
+                    super::effects::collect_evidence::can_collect_evidence(
+                        state,
+                        player,
+                        role.spell_being_cast(source),
+                        amount,
+                    )
+                })
             }
             // CR 118.3 + CR 601.2b: An "exile any number of [filter] with
             // [aggregate] [cmp] N" cost is payable iff the aggregate over EVERY
@@ -2260,6 +2264,16 @@ impl AbilityCostLegPayability for AbilityCost {
                     source,
                     cost,
                     crate::types::game_state::ConvokeMode::Waterbend,
+                    ability_index,
+                )
+            }
+            AbilityCost::ConvokeMana { cost } => {
+                super::casting::can_feasibly_pay_activation_mana_cost_with_tap_payment_mode(
+                    state,
+                    player,
+                    source,
+                    cost,
+                    crate::types::game_state::ConvokeMode::Convoke,
                     ability_index,
                 )
             }
@@ -4151,7 +4165,7 @@ mod tests {
         let elsewhere = scenario.add_creature(P0, "Battlefield Source", 2, 2).id();
         let state = &scenario.state;
 
-        let alone = AbilityCost::CollectEvidence { amount: 6 };
+        let alone = AbilityCost::CollectEvidence { amount: 6.into() };
         let composite = AbilityCost::Composite {
             costs: vec![
                 AbilityCost::Mana {
@@ -4190,7 +4204,8 @@ mod tests {
             alone.is_payable_for_replacement(state, P0, source),
             "a replacement's graveyard source is evidence"
         );
-        assert!(AbilityCost::CollectEvidence { amount: 3 }.is_payable_for_spell(state, P0, source));
+        assert!(AbilityCost::CollectEvidence { amount: 3.into() }
+            .is_payable_for_spell(state, P0, source));
     }
 
     /// CR 118.3: #542 Loch Mare — `RemoveCounter` with `CounterMatch::Any`

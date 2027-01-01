@@ -103,6 +103,7 @@ fn alternative_cost_is_mana_free(cost: &AbilityCost) -> bool {
         AbilityCost::PerCounter { base, .. } => alternative_cost_is_mana_free(base),
         AbilityCost::ManaDynamic { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::KeywordCostOfCastSpell { .. }
         | AbilityCost::Unimplemented { .. } => false,

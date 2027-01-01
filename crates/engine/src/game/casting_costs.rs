@@ -586,6 +586,11 @@ pub(crate) fn split_declared_mana_addition_and_residual(
             residual: None,
             payment_mode: Some(ConvokeMode::Waterbend),
         }),
+        AbilityCost::ConvokeMana { cost } => Ok(DeclaredManaSplit {
+            declared: vec![cost],
+            residual: None,
+            payment_mode: Some(ConvokeMode::Convoke),
+        }),
         AbilityCost::Composite { costs } => {
             let mut declared = Vec::new();
             let mut residuals = Vec::new();
@@ -704,7 +709,9 @@ impl ResolutionCostProjection<'_> {
     fn classify<'a>(&self, cost: &'a AbilityCost) -> ResolutionCostLeg<'a> {
         match cost {
             AbilityCost::Unimplemented { .. } => ResolutionCostLeg::Unpayable,
-            AbilityCost::Waterbend { .. } => ResolutionCostLeg::Deferred,
+            AbilityCost::Waterbend { .. } | AbilityCost::ConvokeMana { .. } => {
+                ResolutionCostLeg::Deferred
+            }
             AbilityCost::Composite { costs } => ResolutionCostLeg::Composite(costs),
             AbilityCost::OneOf { costs } => ResolutionCostLeg::OneOf(costs),
             AbilityCost::PayLife { amount }
@@ -810,7 +817,8 @@ fn resolution_target_payment_is_shareable(cost: &AbilityCost) -> bool {
             amount: QuantityExpr::Fixed { .. },
         }
         | AbilityCost::Mana { .. }
-        | AbilityCost::Waterbend { .. } => true,
+        | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. } => true,
         AbilityCost::Sacrifice(cost) => {
             matches!(
                 cost.requirement,
@@ -940,6 +948,7 @@ fn resolution_target_payment_can_read_order(cost: &AbilityCost) -> bool {
             | AbilityCost::Composite { .. }
             | AbilityCost::OneOf { .. }
             | AbilityCost::Waterbend { .. }
+            | AbilityCost::ConvokeMana { .. }
             | AbilityCost::NinjutsuFamily { .. }
             | AbilityCost::PerCounter { .. }
             | AbilityCost::KeywordCostOfCastSpell { .. }
@@ -3713,6 +3722,7 @@ fn replicate_declaration_is_offerable(
         | AbilityCost::Composite { .. }
         | AbilityCost::OneOf { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::EffectCost { .. }
         | AbilityCost::PerCounter { .. }
@@ -3762,6 +3772,7 @@ fn remaining_required_cast_energy(
             | AbilityCost::Behold { .. }
             | AbilityCost::OneOf { .. }
             | AbilityCost::Waterbend { .. }
+            | AbilityCost::ConvokeMana { .. }
             | AbilityCost::NinjutsuFamily { .. }
             | AbilityCost::EffectCost { .. }
             | AbilityCost::PerCounter { .. }
@@ -11904,12 +11915,12 @@ fn surface_next_interactive_activation_cost_leg(
         return surface_next_unpaid_interactive_activation_cost(state, player, pending, events);
     }
 
-    if let Some((waterbend, residual)) = extract_waterbend_activation_cost(cost) {
+    if let Some((waterbend, mode, residual)) = extract_waterbend_activation_cost(cost) {
         let mut pending = pending.clone();
         pending.cost = waterbend;
         pending.activation_cost = residual;
         state.pending_cast = Some(Box::new(pending));
-        return enter_payment_step(state, player, Some(ConvokeMode::Waterbend), events).map(Some);
+        return enter_payment_step(state, player, Some(mode), events).map(Some);
     }
 
     Ok(None)
@@ -11992,12 +12003,16 @@ fn remove_first_activation_cost_matching_inner(
 
 fn extract_waterbend_activation_cost(
     cost: &AbilityCost,
-) -> Option<(ManaCost, Option<AbilityCost>)> {
-    let waterbend = super::casting::find_waterbend_cost(cost)?.clone();
+) -> Option<(ManaCost, ConvokeMode, Option<AbilityCost>)> {
+    let (waterbend, mode) = super::casting::find_waterbend_cost(cost)?;
     Some((
-        waterbend,
+        waterbend.clone(),
+        mode,
         remove_first_activation_cost_matching(cost.clone(), |cost| {
-            matches!(cost, AbilityCost::Waterbend { .. })
+            matches!(
+                cost,
+                AbilityCost::Waterbend { .. } | AbilityCost::ConvokeMana { .. }
+            )
         }),
     ))
 }
@@ -12053,6 +12068,7 @@ fn validate_x_mana_sacrifice_residual(
             | AbilityCost::Behold { .. }
             | AbilityCost::OneOf { .. }
             | AbilityCost::Waterbend { .. }
+            | AbilityCost::ConvokeMana { .. }
             | AbilityCost::NinjutsuFamily { .. }
             | AbilityCost::EffectCost { .. }
             | AbilityCost::PerCounter { .. }
@@ -12654,6 +12670,7 @@ pub(crate) fn concretize_spell_mana_value_cost(
         | AbilityCost::Behold { .. }
         | AbilityCost::OneOf { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::EffectCost { .. }
         | AbilityCost::PerCounter { .. }
@@ -16465,6 +16482,14 @@ fn pay_additional_cost_with_source(
             };
             return continue_after_declared_mana_split(state, player, pending, split, events);
         }
+        AbilityCost::ConvokeMana { cost: wb_cost } => {
+            let split = DeclaredManaSplit {
+                declared: vec![wb_cost],
+                residual: None,
+                payment_mode: Some(ConvokeMode::Convoke),
+            };
+            return continue_after_declared_mana_split(state, player, pending, split, events);
+        }
         AbilityCost::Composite { costs } => {
             let split = split_declared_mana_addition_and_residual(
                 Some(state),
@@ -16629,6 +16654,25 @@ fn pay_additional_cost_with_source(
             });
         }
         AbilityCost::CollectEvidence { amount } => {
+            // CR 601.2c + CR 601.2f: the targets are chosen before the cost is set.
+            let amount = match amount {
+                crate::types::ability::EvidenceAmount::Fixed(amount) => amount,
+                crate::types::ability::EvidenceAmount::Dynamic(amount) => {
+                    // "The permanents this spell targets" are those of every
+                    // instruction, each counted once.
+                    let mut targets =
+                        super::ability_utils::flatten_targets_in_chain(&pending.ability);
+                    let mut seen = HashSet::new();
+                    targets.retain(|target| match target {
+                        TargetRef::Object(id) => seen.insert(*id),
+                        TargetRef::Player(_) => false,
+                    });
+                    let mut spell = pending.ability.clone();
+                    spell.set_unpinned_targets(targets);
+                    super::quantity::resolve_quantity_with_targets(state, &amount, &spell).max(0)
+                        as u32
+                }
+            };
             return super::effects::collect_evidence::begin_cost_payment(
                 state,
                 player,
@@ -17483,6 +17527,7 @@ pub(super) fn bounded_blight_cost_max(
         | AbilityCost::Behold { .. }
         | AbilityCost::OneOf { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::EffectCost { .. }
         | AbilityCost::PerCounter { .. }
@@ -17534,6 +17579,7 @@ pub(super) fn bounded_blight_x_can_be_paid(
         | AbilityCost::Behold { .. }
         | AbilityCost::OneOf { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::EffectCost { .. }
         | AbilityCost::PerCounter { .. }
@@ -27059,7 +27105,9 @@ pub fn ability_cost_has_x(cost: &crate::types::ability::AbilityCost) -> bool {
     match cost {
         // CR 701.67a: "Waterbend [cost]" means "Pay [cost]" (with a tap-to-pay
         // allowance), so its mana cost is the activation's mana cost.
-        AbilityCost::Mana { cost } | AbilityCost::Waterbend { cost } => cost_has_x(cost),
+        AbilityCost::Mana { cost }
+        | AbilityCost::Waterbend { cost }
+        | AbilityCost::ConvokeMana { cost } => cost_has_x(cost),
         // CR 702.49a: "Ninjutsu [cost]" means "[Cost], Reveal this card …".
         AbilityCost::NinjutsuFamily { mana_cost, .. } => cost_has_x(mana_cost),
         AbilityCost::Composite { costs } | AbilityCost::OneOf { costs } => {
@@ -40653,7 +40701,7 @@ its replicate cost was paid.)\nDraw a card.";
             ),
             (
                 "collect evidence",
-                AbilityCost::CollectEvidence { amount: 1 },
+                AbilityCost::CollectEvidence { amount: 1.into() },
             ),
             (
                 "aggregate exile",
