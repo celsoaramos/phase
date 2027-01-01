@@ -231,6 +231,7 @@
     "blockWithNone": "Bloquer avec aucun",
     "blockWithNoneConfirm": "Toucher à nouveau : bloquer avec aucun",
     "selectAttackerForBlocker": "Sélectionnez l'attaquant contre lequel ce bloqueur doit défendre",
+    "activatePlayerManaAbility": "Payer 1 point de vie : ajouter {C}",
     "companionToHand": "Compagnon en main",
     "endContinuousEffect": "Terminer l'effet de {{source}} —",
     "resolve": "Résoudre",

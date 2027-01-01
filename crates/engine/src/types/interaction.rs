@@ -668,6 +668,8 @@ pub enum InteractionActionCode {
     EndContinuousEffect,
     /// CR 116.2d: pay a static ability's printed cost to ignore its effect.
     IgnoreStaticEffect,
+    /// CR 113.1b + CR 605.1a: activate a mana ability the player has.
+    ActivatePlayerManaAbility,
     /// Un-card actions: opt-in toggle, gestures, and "Gotcha!" (no CR entry).
     UnAction,
     Debug,

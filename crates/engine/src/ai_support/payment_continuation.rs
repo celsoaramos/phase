@@ -472,6 +472,7 @@ fn announced_spell_id(state: &GameState, action: &GameAction) -> Option<ObjectId
         | GameAction::ReorderHand { .. }
         | GameAction::TapLandForMana { .. }
         | GameAction::ActivateManaSource { .. }
+        | GameAction::ActivatePlayerManaAbility { .. }
         | GameAction::BackToManaPayment
         | GameAction::UntapLandForMana { .. }
         | GameAction::SpendPoolMana { .. }

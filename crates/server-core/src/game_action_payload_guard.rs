@@ -762,6 +762,7 @@ pub fn guard_game_action_payload(action: &GameAction) -> Result<(), String> {
         | GameAction::MulliganDecision { .. }
         | GameAction::BackToManaPayment
         | GameAction::UntapLandForMana { .. }
+        | GameAction::ActivatePlayerManaAbility { .. }
         | GameAction::SpendPoolMana { .. }
         | GameAction::UnspendPoolMana { .. }
         | GameAction::ChooseTarget { .. }

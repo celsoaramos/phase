@@ -693,7 +693,7 @@ pub fn unsupported_protocol_capabilities() -> &'static [UnsupportedCapability] {
 /// `upstream.` = the protocol has no primitive for something the engine can do.
 /// `local.` = the protocol has the primitive but this engine cannot source it,
 /// or a documented adapter-local extension is intentionally in use.
-static UNSUPPORTED_PROTOCOL_CAPABILITIES: [UnsupportedCapability; 99] = [
+static UNSUPPORTED_PROTOCOL_CAPABILITIES: [UnsupportedCapability; 100] = [
     UnsupportedCapability {
         code: "upstream.object-selection-missing",
         area: "prompts",
@@ -1192,6 +1192,12 @@ static UNSUPPORTED_PROTOCOL_CAPABILITIES: [UnsupportedCapability; 99] = [
         area: "actions",
         reason: "CR 116.2d: Phase exposes GameAction::IgnoreStaticEffect with the source permanent and cost, but AvailableActionKind has no special-action kind, so the adapter cannot advertise that choice without misclassifying it as a cast or activated ability.",
         suggested_protocol_extension: "Covered by the special-action kind proposed on local.end-continuous-effect-unsupported, carrying the source permanent and displayed cost.",
+    },
+    UnsupportedCapability {
+        code: "local.player-mana-ability-unsupported",
+        area: "actions",
+        reason: "CR 113.1b + CR 605.1a: Phase exposes GameAction::ActivatePlayerManaAbility for a mana ability a player has (Channel), but ActivatableAbilityInfo requires a card id and no object has the ability, so the adapter cannot advertise it without inventing a source card.",
+        suggested_protocol_extension: "Allow an activated-ability entry whose source is a player, carrying the granting effect's identity and displayed cost.",
     },
     UnsupportedCapability {
         code: "local.cast-offer-unsupported",
@@ -3080,6 +3086,10 @@ pub fn convert_available_action(
         // CR 116.2d: the pay-to-ignore special action has no Manabrew counterpart.
         GameAction::IgnoreStaticEffect { .. } => {
             AvailableActionConversion::Unsupported("local.ignore-static-effect-unsupported")
+        }
+        // CR 113.1b: a player-held mana ability has no source card to name.
+        GameAction::ActivatePlayerManaAbility { .. } => {
+            AvailableActionConversion::Unsupported("local.player-mana-ability-unsupported")
         }
         GameAction::DiscoverChoice { .. }
         | GameAction::GraveyardPaidCastChoice { .. }

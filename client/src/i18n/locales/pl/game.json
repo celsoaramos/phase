@@ -231,6 +231,7 @@
     "blockWithNone": "Nie blokuj nikim",
     "blockWithNoneConfirm": "Naciśnij ponownie: Nie blokuj nikim",
     "selectAttackerForBlocker": "Wybierz atakującego, przed którym ten blokujący ma bronić",
+    "activatePlayerManaAbility": "Zapłać 1 punkt życia: dodaj {C}",
     "companionToHand": "Towarzysz do ręki",
     "endContinuousEffect": "Zakończ efekt {{source}} —",
     "resolve": "Rozpatrz",

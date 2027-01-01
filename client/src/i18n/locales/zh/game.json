@@ -19,6 +19,7 @@
     "blockWithNone": "不阻挡",
     "blockWithNoneConfirm": "再次点击：不阻挡",
     "clearAttackers": "清除攻击者",
+    "activatePlayerManaAbility": "支付1点生命：加{C}",
     "companionToHand": "行侣置于手牌",
     "confirmAttackers": "确认攻击者（{{count}}）",
     "confirmBlockers": "确认阻挡者（{{count}}）",

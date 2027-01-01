@@ -1559,6 +1559,7 @@ pub(super) fn begin_foreign_library_look_boundary(
         GameAction::PlayLand { .. } => ForeignLibraryLookAction::PlayLand,
         GameAction::ActivateAbility { .. }
         | GameAction::ActivateManaSource { .. }
+        | GameAction::ActivatePlayerManaAbility { .. }
         | GameAction::TapLandForMana { .. }
         | GameAction::ActivateNinjutsu { .. }
         | GameAction::Equip { .. }

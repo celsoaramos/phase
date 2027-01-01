@@ -231,6 +231,7 @@
     "blockWithNone": "Mit keinem blocken",
     "blockWithNoneConfirm": "Erneut tippen: Mit keinem blocken",
     "selectAttackerForBlocker": "Wähle den Angreifer, gegen den dieser Blocker verteidigen soll",
+    "activatePlayerManaAbility": "1 Lebenspunkt zahlen: {C} hinzufügen",
     "companionToHand": "Gefährte auf die Hand",
     "endContinuousEffect": "Effekt von {{source}} beenden —",
     "resolve": "Auflösen",

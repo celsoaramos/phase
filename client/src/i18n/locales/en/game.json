@@ -231,6 +231,7 @@
     "blockWithNone": "Block with None",
     "blockWithNoneConfirm": "Tap Again: Block with None",
     "selectAttackerForBlocker": "Select the attacker this blocker should defend against",
+    "activatePlayerManaAbility": "Pay 1 life: add {C}",
     "companionToHand": "Companion to Hand",
     "endContinuousEffect": "End {{source}}'s effect —",
     "resolve": "Resolve",

@@ -47935,3 +47935,64 @@ fn halls_of_mist_subject_reads_attacked_during_controllers_last_turn() {
         singular.statics
     );
 }
+
+/// CR 113.1b + CR 605.1a + CR 605.3a: Channel grants its controller, until end
+/// of turn, the activated mana ability "Pay 1 life: Add {C}." — a player-held
+/// ability carried by a player-scoped continuous effect. A body that is not a
+/// payment followed by mana production (here: drawing a card) is not a mana
+/// ability and is not granted.
+#[test]
+fn channel_grants_its_controller_a_mana_ability_until_end_of_turn() {
+    let parsed = parse_oracle_text(
+        "Until end of turn, any time you could activate a mana ability, you may pay 1 life. If you do, add {C}.",
+        "Channel",
+        &[],
+        &["Sorcery".to_string()],
+        &[],
+    );
+    assert_eq!(parsed.abilities.len(), 1, "{:#?}", parsed.abilities);
+    let spell = &parsed.abilities[0];
+    let Effect::GenericEffect {
+        static_abilities,
+        duration,
+        ..
+    } = spell.effect.as_ref()
+    else {
+        panic!("expected a continuous grant, got {spell:#?}");
+    };
+    assert_eq!(duration, &Some(Duration::UntilEndOfTurn));
+    assert_eq!(static_abilities.len(), 1);
+    assert_eq!(static_abilities[0].affected, Some(TargetFilter::Controller));
+    let [ContinuousModification::GrantAbility { definition }] =
+        static_abilities[0].modifications.as_slice()
+    else {
+        panic!("expected one granted ability: {static_abilities:#?}");
+    };
+    assert_eq!(definition.kind, AbilityKind::Activated);
+    assert!(crate::types::ability::is_mana_ability(definition));
+    assert!(
+        matches!(definition.cost, Some(AbilityCost::PayLife { .. })),
+        "the payment is the cost: {definition:#?}"
+    );
+    assert!(matches!(definition.effect.as_ref(), Effect::Mana { .. }));
+    assert!(definition.sub_ability.is_none());
+
+    let control = parse_oracle_text(
+        "Until end of turn, any time you could activate a mana ability, you may pay 1 life. If you do, draw a card.",
+        "Test Sorcery",
+        &[],
+        &["Sorcery".to_string()],
+        &[],
+    );
+    assert!(
+        !control.abilities.iter().any(|def| matches!(
+            def.effect.as_ref(),
+            Effect::GenericEffect { static_abilities, .. }
+                if static_abilities.iter().any(|st| st
+                    .modifications
+                    .iter()
+                    .any(|m| matches!(m, ContinuousModification::GrantAbility { .. })))
+        )),
+        "no mana production, no mana ability: {control:#?}"
+    );
+}

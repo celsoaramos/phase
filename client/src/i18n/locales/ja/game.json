@@ -231,6 +231,7 @@
     "blockWithNone": "ブロックなし",
     "blockWithNoneConfirm": "もう一度タップ: ブロックなし",
     "selectAttackerForBlocker": "このブロッカーが防御する攻撃クリーチャーを選択",
+    "activatePlayerManaAbility": "1点のライフを支払う：{C}を加える",
     "companionToHand": "相棒を手札へ",
     "endContinuousEffect": "{{source}}の効果を終了 —",
     "resolve": "解決",

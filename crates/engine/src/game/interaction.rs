@@ -1073,6 +1073,7 @@ pub(crate) fn kind_continuity(kind: GameActionKind) -> KindContinuity {
         | GameActionKind::MulliganDecision
         | GameActionKind::TapLandForMana
         | GameActionKind::ActivateManaSource
+        | GameActionKind::ActivatePlayerManaAbility
         | GameActionKind::BackToManaPayment
         | GameActionKind::UntapLandForMana
         | GameActionKind::SpendPoolMana
@@ -6630,7 +6631,8 @@ fn project_action_payload(
         | GameAction::RollPlanarDie
         | GameAction::CompanionToHand
         | GameAction::CancelAutoPass
-        | GameAction::PassParadigmOffer => {}
+        | GameAction::PassParadigmOffer
+        | GameAction::ActivatePlayerManaAbility { .. } => {}
         GameAction::ChooseMeldPair { partner_id, .. } => {
             push_object_surface(surfaces, state, *partner_id, InteractionRoleCode::Partner)
         }
@@ -7582,6 +7584,9 @@ fn action_code(action: &GameAction) -> InteractionActionCode {
         GameAction::ReorderHand { .. } => InteractionActionCode::ReorderHand,
         GameAction::TapLandForMana { .. } => InteractionActionCode::TapLandForMana,
         GameAction::ActivateManaSource { .. } => InteractionActionCode::ActivateManaSource,
+        GameAction::ActivatePlayerManaAbility { .. } => {
+            InteractionActionCode::ActivatePlayerManaAbility
+        }
         GameAction::BackToManaPayment => InteractionActionCode::BackToManaPayment,
         GameAction::UntapLandForMana { .. } => InteractionActionCode::UntapLandForMana,
         GameAction::SpendPoolMana { .. } => InteractionActionCode::SpendPoolMana,
@@ -13865,6 +13870,7 @@ mod continuity_tests {
             | GameActionKind::MulliganDecision
             | GameActionKind::TapLandForMana
             | GameActionKind::ActivateManaSource
+            | GameActionKind::ActivatePlayerManaAbility
             | GameActionKind::BackToManaPayment
             | GameActionKind::UntapLandForMana
             | GameActionKind::SpendPoolMana
