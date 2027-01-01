@@ -1428,6 +1428,22 @@ fn def_tree_has_optional(def: &AbilityDefinition) -> bool {
     if effect_has_internal_optionality(&def.effect) {
         return true;
     }
+    // CR 608.2d + CR 614.15: "you may put that card onto the battlefield
+    // instead of putting it into your hand" (Caravan Vigil) lowers to the
+    // controller's choice between the instead-delivery and the delivery it
+    // replaces; choosing the replaced delivery is the decline.
+    if matches!(
+        def.effect.as_ref(),
+        Effect::ChooseOneOf {
+            chooser: crate::types::ability::PlayerFilter::Controller,
+            ..
+        }
+    ) && matches!(
+        def.condition,
+        Some(crate::types::ability::AbilityCondition::ConditionInstead { .. })
+    ) {
+        return true;
+    }
     if let Some(ref sub) = def.sub_ability {
         if def_tree_has_optional(sub) {
             return true;
@@ -12996,6 +13012,23 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         );
 
         assert!(!has_swallowed_detector(&parsed, "Replacement_Instead"));
+    }
+
+    /// CR 608.2d + CR 614.15: "you may put that card onto the battlefield
+    /// instead of putting it into your hand" is the controller's choice between
+    /// the two deliveries, so its "you may" is carried (Caravan Vigil).
+    #[test]
+    fn optional_you_may_accepts_a_choice_between_instead_and_replaced_delivery() {
+        let parsed = parse_named(
+            "Search your library for a basic land card, reveal it, put it into your hand, then shuffle.\nMorbid \u{2014} You may put that card onto the battlefield instead of putting it into your hand if a creature died this turn.",
+            "Caravan Vigil",
+            &["Sorcery"],
+        );
+        assert!(
+            !has_swallowed_detector(&parsed, "Optional_YouMay"),
+            "{:?}",
+            parsed.parse_warnings
+        );
     }
 
     #[test]
