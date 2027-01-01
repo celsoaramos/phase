@@ -507,7 +507,7 @@ fn static_condition_to_restriction_condition(
         // CR 118.12a + CR 508.1d + CR 509.1c: an optional-cost combat tax, resolved via a
         // `WaitingFor::CombatTaxPayment` round-trip at declaration time. It is not a
         // game-state predicate and has no meaning as a cast/activation gate.
-        StaticCondition::UnlessPay { .. } => None,
+        StaticCondition::UnlessPay { .. } | StaticCondition::UnlessPermanentsPaid { .. } => None,
         // Recipient-relative: the referent is the object RECEIVING the continuous effect
         // (the enchanted/equipped creature), which only exists inside a continuous-effect
         // application. A cast/activation restriction is evaluated against the source and

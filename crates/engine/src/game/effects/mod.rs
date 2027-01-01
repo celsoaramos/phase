@@ -135,6 +135,7 @@ pub mod deal_damage;
 pub mod delayed_trigger;
 pub mod destroy;
 pub mod detain;
+pub(crate) mod die_adjustment;
 pub mod dig;
 pub mod discard;
 pub mod discover;
@@ -167,6 +168,7 @@ pub mod cloak;
 pub mod exchange_life;
 pub mod exchange_life_totals;
 pub mod exchange_stat;
+pub mod exchange_zones;
 pub mod exile_face_down_pile;
 pub mod exile_from_top_until;
 pub mod exile_top;
@@ -8071,6 +8073,7 @@ fn waits_for_resolution_choice(waiting_for: &WaitingFor) -> bool {
             //      `GenericEffect` static registration must not run before those
             //      events exist — it would snapshot a permanent +0/+0.
             | WaitingFor::DieKeepChoice { .. }
+            | WaitingFor::DieRollAdjustment { .. }
             | WaitingFor::DigChoice { .. }
             // CR 608.2d + CR 608.2c: a Telling Time-class remainder split is a
             // choice the effect offers, which "the player announces while
@@ -8513,6 +8516,7 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::Planeswalk
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -9174,6 +9178,7 @@ impl MovedObjectsSource {
             | Effect::SetSchemeInMotion { .. }
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
+            | Effect::ExchangeZones { .. }
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -9670,6 +9675,7 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::SetSchemeInMotion { .. }
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -10179,6 +10185,7 @@ fn node_with_entry_modifications(
         | Effect::RevealTop { .. }
         | Effect::RevealUntil { .. }
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RingTemptsYou
         | Effect::Ripple { .. }
         | Effect::RollDie { .. }
@@ -12485,7 +12492,10 @@ pub(crate) fn lower_target_scoped_duration(
 /// gated action may have moved, so it reads as governed.
 fn duration_outlives_declined_gate(duration: &Duration) -> bool {
     match duration {
-        Duration::UntilEndOfTurn | Duration::UntilEndOfCombat | Duration::Permanent => true,
+        Duration::UntilEndOfTurn
+        | Duration::UntilEndOfCombat
+        | Duration::UntilEndOfCombatOnNextTurn
+        | Duration::Permanent => true,
         // CR 611.2a + CR 500.7: the granted-turn window names the grant's own
         // turn identity, nothing the gated action produced — and the bind
         // prelude fails closed when the grant itself was declined, so this is
@@ -12885,6 +12895,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::SetSchemeInMotion { .. }
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -14245,6 +14256,7 @@ fn effect_fields_read_filter_population(
         | Effect::Planeswalk
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -14308,6 +14320,7 @@ fn duration_reads_filter_population(
         | Duration::UntilEndOfNextTurnOf { .. }
         | Duration::UntilEndOfGrantedTurn { .. }
         | Duration::UntilEndOfAddedPhase { .. }
+        | Duration::UntilEndOfCombatOnNextTurn
         | Duration::UntilHostLeavesPlay
         | Duration::WhileHostOnBattlefield
         | Duration::WhileControllingHost
@@ -14542,6 +14555,7 @@ fn static_condition_reads_filter_population(
         | StaticCondition::PlayerAttackedPlayer { .. }
         | StaticCondition::OpponentPoisonAtLeast { .. }
         | StaticCondition::UnlessPay { .. }
+        | StaticCondition::UnlessPermanentsPaid { .. }
         | StaticCondition::Unrecognized { .. }
         | StaticCondition::DuringYourTurn
         | StaticCondition::DuringYourEndStep
@@ -14929,6 +14943,7 @@ fn perpetual_modification_reads_filter_population(
         }
         PerpetualModification::GrantKeywords { keywords }
         | PerpetualModification::Become { keywords, .. } => has_keywords(keywords),
+        PerpetualModification::AddCoreTypes { .. } => false,
         PerpetualModification::GrantAbility { modifications } => {
             modifications.iter().any(|grant| match grant {
                 PerpetualGrantModification::AddKeyword { keyword } => {
@@ -15145,6 +15160,7 @@ fn replacement_condition_reads_filter_population(
         | ReplacementCondition::CastVariantPaid { .. }
         | ReplacementCondition::TurnUpCostSourcePaid { .. }
         | ReplacementCondition::CastFromZone { .. }
+        | ReplacementCondition::CastRecord { .. }
         | ReplacementCondition::EnteredFromZone { .. }
         | ReplacementCondition::YouAttackedThisTurn
         | ReplacementCondition::OpponentDamagedThisTurn
@@ -15237,6 +15253,8 @@ fn static_mode_reads_filter_population(
         StaticMode::ExileCastPermission { extra_cost, .. } => extra_cost
             .as_ref()
             .is_some_and(|extra| has_cost(&extra.cost)),
+        StaticMode::AdjustDieRolls { cost, .. } => cost.as_ref().is_some_and(has_cost),
+        StaticMode::CounterCeiling { .. } | StaticMode::OutlivesSourceThisTurn => false,
         StaticMode::PerTurnCastLimit { spell_filter, .. } => {
             spell_filter.as_ref().is_some_and(has_filter)
         }
@@ -16983,7 +17001,7 @@ fn scope_keeps_scoped_whole_hand_shuffle_local(scope: &PlayerFilter) -> bool {
 /// class as `Draw`/`Discard`/`Mill`/`Token` — not a separate pattern.
 fn effect_has_iteration_bound_recipient(effect: &Effect) -> bool {
     let recipient = match effect {
-        Effect::Token { owner, .. } => owner,
+        Effect::Token { owner, .. } | Effect::CreateTokenCopyFromPool { owner, .. } => owner,
         Effect::Draw { target, .. }
         | Effect::Discard { target, .. }
         | Effect::Mill { target, .. }
@@ -17529,10 +17547,10 @@ pub(crate) fn fan_out_control_boundary(template: &ResolvedAbility) -> FanOutCont
 /// Each entry partitions the action's members by recipient on its own (each
 /// seat takes what that seat owns), so a seat's population is exactly what the
 /// printed text hands that seat. A population that drops the selected
-/// recipient (Scrambleverse's "for which they were chosen") would publish
-/// changes no printed instruction makes, so such producers stay unsupported
-/// (CR 608.2c, CR 608.2e). Aminatou's −6 is not a fan-out: it parses as one
-/// mass change with a per-object recipient.
+/// recipient would publish changes no printed instruction makes, so such
+/// producers stay unsupported (CR 608.2c, CR 608.2e). Aminatou's −6 and
+/// Scrambleverse are not fan-outs: each parses as one mass change with a
+/// per-object recipient.
 pub(crate) fn allowlisted_fan_out_control_populations() -> [TargetFilter; 4] {
     use crate::types::ability::{ControllerRef, FilterProp, TypedFilter};
     let owned_by_seat = || FilterProp::Owned {
@@ -19183,6 +19201,7 @@ fn resolve_legacy_effect(
         Effect::SetSchemeInMotion { .. } => set_scheme_in_motion::resolve(state, ability, events),
         Effect::ChaosEnsues => chaos_ensues::resolve(state, ability, events),
         Effect::ReverseTurnOrder => reverse_turn_order::resolve(state, ability, events),
+        Effect::ExchangeZones { .. } => exchange_zones::resolve(state, ability, events),
         Effect::OpenAttractions { .. } | Effect::RollToVisitAttractions => {
             attractions::resolve(state, ability, events)
         }
@@ -20161,6 +20180,12 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
             return true;
         }
     }
+    // CR 701.12a: an exchange has two subjects and so no primary target filter.
+    if let Effect::ExchangeControl { target_a, target_b } = effect {
+        if filter_references_tracked_set(target_a) || filter_references_tracked_set(target_b) {
+            return true;
+        }
+    }
     // CR 607.1d: a triggered ability this effect grants whose "the exiled card"
     // names what this resolution exiled (Timothar's Bat, Hofri Ghostforge's copy
     // token) reads the chain's set when it is granted.
@@ -20208,6 +20233,23 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
     }
     if let Effect::PutCounterAll { target, .. } = effect {
         if filter_references_tracked_set(target) {
+            return true;
+        }
+    }
+    // CR 701.40a + CR 701.58a + CR 608.2c: "seek a … card and manifest/cloak
+    // it" (Hamza, Might of the Yathan; Sleuth Instructor) turns face down the
+    // cards the earlier instruction published, read through `object_source`
+    // (kept off `target_filter()`, so it needs its own arm).
+    if let Effect::Manifest {
+        object_source: Some(source),
+        ..
+    }
+    | Effect::Cloak {
+        object_source: Some(source),
+        ..
+    } = effect
+    {
+        if filter_references_tracked_set(source) {
             return true;
         }
     }
@@ -21810,6 +21852,11 @@ fn keeps_this_way_ledger_for_following_head(ability: &ResolvedAbility) -> bool {
             ability.effect,
             Effect::GrantCastingPermission { .. }
                 | Effect::Draw { .. }
+                // A digital seek into the hand moves cards like a draw does.
+                | Effect::Seek {
+                    destination: crate::types::zones::Zone::Hand,
+                    ..
+                }
                 | Effect::CastFromZone {
                     driver: crate::types::ability::CastFromZoneDriver::LingeringPermission { .. },
                     ..
@@ -27235,7 +27282,7 @@ fn extract_event_context_filter(effect: &Effect) -> Option<&TargetFilter> {
             target: Some(ref filter),
             ..
         } => filter,
-        Effect::Token { owner, .. } => owner,
+        Effect::Token { owner, .. } | Effect::CreateTokenCopyFromPool { owner, .. } => owner,
         Effect::RevealTop { player, .. } => player,
         Effect::ExileTop { player, .. } => player,
         // CR 119.3 + CR 603.7c: LoseLife with event-context target (e.g., TriggeringPlayer
@@ -83981,6 +84028,8 @@ mod entry_observation_settlement_tests {
                     next_index: 0,
                     running_total: 0,
                     rolled_any: false,
+                    adjusted: Vec::new(),
+                    continuation: Default::default(),
                     forced_ignored: Vec::new(),
                     chain_root_targets: Vec::new(),
                     trigger_context: None,

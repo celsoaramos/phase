@@ -8,7 +8,9 @@ use crate::game::layers::{
     OffZoneStaticSources,
 };
 use crate::game::quantity::resolve_quantity;
-use crate::types::ability::{ContinuousModification, TargetFilter, TriggerProducerOrigin};
+use crate::types::ability::{
+    ContinuousModification, TargetFilter, TriggerDefinition, TriggerProducerOrigin,
+};
 use crate::types::game_state::GameState;
 use crate::types::identifiers::ObjectId;
 use crate::types::keywords::Keyword;
@@ -824,6 +826,96 @@ fn matches_off_zone_keyword_recipient(
     ctx: &FilterContext<'_>,
 ) -> bool {
     crate::game::filter::matches_target_filter_for_zone(state, object_id, zone, filter, ctx)
+}
+
+/// CR 611.2a + CR 613.1f: the triggered abilities that resolved spells and abilities
+/// granted to cards outside the battlefield ("exile … It gains \"At the beginning of
+/// your upkeep, if this card is exiled, …\"", Uvilda, Dean of Perfection), each with the
+/// effect that grants it. The gather is shared by every card the caller asks about.
+pub(crate) struct OffZoneTriggerGrants {
+    effects: Vec<ActiveContinuousEffect>,
+}
+
+impl OffZoneTriggerGrants {
+    pub(crate) fn gather(state: &GameState) -> Self {
+        let grants = |modification: &ContinuousModification| -> bool {
+            matches!(modification, ContinuousModification::GrantTrigger { .. })
+        };
+        let any = state
+            .transient_continuous_effects
+            .iter()
+            .any(|effect| effect.modifications.iter().any(grants));
+        let effects = if any {
+            collect_shared_active_continuous_effects_matching(state, grants)
+                .0
+                .into_iter()
+                .filter(|effect| {
+                    matches!(
+                        effect.trigger_producer_origin,
+                        Some(TriggerProducerOrigin::Transient { .. })
+                    )
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Self { effects }
+    }
+
+    /// The grants that apply to `object_id`, a card in `zone`. An effect that granted
+    /// the ability to one object never reaches a later object with its id (CR 400.7).
+    pub(crate) fn for_object(
+        &self,
+        state: &GameState,
+        object_id: ObjectId,
+        zone: Zone,
+    ) -> Vec<(TriggerProducerOrigin, TriggerDefinition)> {
+        self.effects
+            .iter()
+            .filter_map(|effect| {
+                let ContinuousModification::GrantTrigger { trigger } = &effect.modification else {
+                    return None;
+                };
+                let origin = effect.trigger_producer_origin.clone()?;
+                let TriggerProducerOrigin::Transient {
+                    continuous_effect_id,
+                    ..
+                } = &origin
+                else {
+                    return None;
+                };
+                let recipient = state
+                    .transient_continuous_effects
+                    .iter()
+                    .find(|transient| transient.id == *continuous_effect_id)?
+                    .affected_recipient;
+                if recipient.is_some_and(|recipient| {
+                    recipient.object_id != object_id || !recipient.is_current(state)
+                }) {
+                    return None;
+                }
+                let controller = active_effect_condition_controller(state, effect);
+                let context =
+                    FilterContext::from_source_with_controller(effect.source_id, controller);
+                (matches_off_zone_keyword_recipient(
+                    state,
+                    object_id,
+                    zone,
+                    &effect.affected_filter,
+                    &context,
+                ) && effect.condition.as_ref().is_none_or(|condition| {
+                    evaluate_condition_with_recipient(
+                        state,
+                        condition,
+                        controller,
+                        effect.source_id,
+                        object_id,
+                    )
+                }))
+                .then(|| (origin, (**trigger).clone()))
+            })
+            .collect()
+    }
 }
 
 fn supports_off_zone_keyword_query(modification: &ContinuousModification) -> bool {

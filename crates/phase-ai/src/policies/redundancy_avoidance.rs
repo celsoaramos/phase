@@ -582,6 +582,7 @@ fn redundancy_delta(
         | Effect::RedistributeLifeTotals
         // CR 103.1: ReverseTurnOrder has no target and no static redundancy signal.
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::GrantCastingPermission { .. }
         | Effect::ChooseFromZone { .. }
         | Effect::ForEachCategory { .. }
@@ -1553,6 +1554,9 @@ fn quoted_static_mode_supports_redundancy(mode: &StaticMode) -> bool {
         | StaticMode::DefilerCostReduction { .. }
         | StaticMode::SkipStep { .. }
         | StaticMode::SpendManaAsAnyColor { .. }
+        | StaticMode::AdjustDieRolls { .. }
+        | StaticMode::CounterCeiling { .. }
+        | StaticMode::OutlivesSourceThisTurn
         | StaticMode::PayLifeAsColoredMana { .. }
         | StaticMode::StepEndUnspentMana { .. }
         | StaticMode::UnspentManaLossCausesLifeLoss

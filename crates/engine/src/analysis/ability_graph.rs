@@ -1159,6 +1159,7 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
         | Effect::AssembleContraptions { .. }

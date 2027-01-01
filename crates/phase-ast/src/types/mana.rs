@@ -272,6 +272,9 @@ pub struct SpellMeta {
     /// pay for it. `None` when the spell prints no such restriction. A convoke
     /// stand-in isn't mana, so it is not held to it.
     pub mana_sources: Option<HashSet<ObjectId>>,
+    /// CR 702.33d: a kicker cost was declared for this cast, consulted by
+    /// [`SpellProperty::Kicked`].
+    pub was_kicked: bool,
     /// CR 601.2b / CR 601.2h: "Spend only [colors] mana on X."
     /// When present, `spend_only_on_x_generic_count` of the generic mana pips must be paid
     /// using only the specified `spend_only_on_x_colors`.
@@ -433,6 +436,13 @@ pub enum SpecialAction {
     /// restricted to this action is spendable there and rejected elsewhere — see
     /// the type-level note above.
     TurnFaceUp,
+    /// CR 116.2b + CR 702.37e / CR 701.40b: the turn-face-up payments that are a
+    /// morph (or megamorph) cost, or the mana cost of a manifested creature card —
+    /// not a disguise cost, nor a cloaked card's mana cost. "Spend this mana only
+    /// to … pay a mana cost to turn a manifested creature face up, or pay a morph
+    /// cost" (Qarsi Deceiver) reaches only these; mana for any turn-face-up
+    /// ([`Self::TurnFaceUp`]) reaches them too.
+    TurnMorphOrManifestFaceUp,
     /// CR 901.9 / CR 116.2i: Paying the escalating generic cost to roll the
     /// planar die as a Planechase special action.
     RollPlanarDie,
@@ -606,6 +616,9 @@ pub enum SpellProperty {
     NoAbilities,
     /// CR 202.1 + CR 107.3: printed mana cost has no `{X}`.
     WithoutXInManaCost,
+    /// CR 702.33d: "kicked spells" — the spell's controller declared the
+    /// intention to pay any of its kicker costs.
+    Kicked,
 }
 
 impl SpellProperty {
@@ -618,6 +631,7 @@ impl SpellProperty {
             }
             SpellProperty::NoAbilities => meta.has_no_abilities,
             SpellProperty::WithoutXInManaCost => !meta.has_x_in_cost,
+            SpellProperty::Kicked => meta.was_kicked,
         }
     }
 }
@@ -1118,7 +1132,11 @@ impl ManaRestriction {
     /// not restrict special actions at all.
     pub fn allows_special_action(&self, action: SpecialAction) -> bool {
         match self {
-            ManaRestriction::OnlyForSpecialAction(allowed) => *allowed == action,
+            ManaRestriction::OnlyForSpecialAction(allowed) => {
+                *allowed == action
+                    || (*allowed == SpecialAction::TurnFaceUp
+                        && action == SpecialAction::TurnMorphOrManifestFaceUp)
+            }
             ManaRestriction::CannotCastSpellFromZone(_) | ManaRestriction::NotForGenericMana => {
                 true
             }
@@ -2762,6 +2780,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -2779,6 +2798,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -2796,6 +2816,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -2832,6 +2853,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -2902,6 +2924,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -2919,6 +2942,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -2936,6 +2960,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -2991,6 +3016,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3008,6 +3034,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3025,6 +3052,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3188,6 +3216,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3222,6 +3251,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3239,6 +3269,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3256,6 +3287,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3287,6 +3319,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3304,6 +3337,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3321,6 +3355,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3338,6 +3373,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3369,6 +3405,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3386,6 +3423,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3403,6 +3441,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3464,6 +3503,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3481,6 +3521,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3527,6 +3568,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3544,6 +3586,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3561,6 +3604,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3578,6 +3622,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3625,6 +3670,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3642,6 +3688,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3741,6 +3788,7 @@ mod tests {
             is_face_down: true,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -3750,6 +3798,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -3787,6 +3836,7 @@ mod tests {
             is_face_down: true,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -3886,6 +3936,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3903,6 +3954,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3920,6 +3972,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3969,6 +4022,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -3986,6 +4040,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -4011,6 +4066,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -4023,6 +4079,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -4050,6 +4107,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -4062,6 +4120,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -4099,6 +4158,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -4110,6 +4170,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -4138,6 +4199,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -4149,6 +4211,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -4176,6 +4239,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -4187,6 +4251,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -4541,6 +4606,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),
@@ -4560,6 +4626,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: SpellCasterRelation::default(),

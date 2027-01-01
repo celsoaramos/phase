@@ -2,8 +2,8 @@ use std::{borrow::Cow, num::NonZeroU8, ops::ControlFlow};
 
 use crate::parser::oracle_nom::error::{oracle_err, OracleError, OracleResult};
 use nom::branch::alt;
-use nom::bytes::complete::{tag, take_till, take_until, take_while};
-use nom::character::complete::{anychar, multispace0};
+use nom::bytes::complete::{tag, tag_no_case, take_till, take_until, take_while};
+use nom::character::complete::{alpha1, anychar, digit1, multispace0};
 use nom::combinator::{all_consuming, map, not, opt, recognize, value};
 use nom::multi::{many1, separated_list1};
 use nom::sequence::{delimited, preceded, terminated};
@@ -3222,6 +3222,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::SelfManaValue
         | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
+        | QuantityRef::TimesRegeneratedThisTurn
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
@@ -4397,6 +4398,7 @@ fn bind_source_linked_notes(result: &mut ParsedAbilities) {
     if !linked {
         return;
     }
+    note_life_lost_on_entering(result);
     let mut bind = |node: DefinitionNodeMut<'_>| {
         if let DefinitionNodeMut::Ability(def) = node {
             if let Effect::NoteNumber { holder, .. } = &mut *def.effect {
@@ -4416,6 +4418,36 @@ fn bind_source_linked_notes(result: &mut ParsedAbilities) {
     }
     for replacement in &mut result.replacements {
         let _ = nodes_mut::visit_replacement(replacement, &mut bind);
+    }
+}
+
+/// CR 607.2e + CR 603.6a: "When ~ enters, you lose <amount> life" linked with an
+/// ability that reads "the life you lost when it entered" (Soulgorger Orgg): the
+/// entering ability also notes for the source how much life was lost.
+fn note_life_lost_on_entering(result: &mut ParsedAbilities) {
+    for trigger in &mut result.triggers {
+        let enters = trigger.mode == TriggerMode::ChangesZone
+            && trigger.destination == Some(Zone::Battlefield)
+            && trigger.valid_card == Some(TargetFilter::SelfRef);
+        let Some(execute) = trigger.execute.as_deref_mut().filter(|execute| {
+            enters
+                && execute.sub_ability.is_none()
+                && matches!(*execute.effect, Effect::LoseLife { .. })
+        }) else {
+            continue;
+        };
+        execute.sub_ability = Some(Box::new(AbilityDefinition::new(
+            execute.kind,
+            Effect::NoteNumber {
+                value: QuantityExpr::Ref {
+                    qty: QuantityRef::PreviousEffectAmount {
+                        channel: crate::types::ability::DamageChannel::Total,
+                        aggregate: crate::types::ability::AggregateFunction::Sum,
+                    },
+                },
+                holder: crate::types::ability::NoteHolder::Source,
+            },
+        )));
     }
 }
 
@@ -8385,6 +8417,10 @@ fn attach_following_die_result_table(
         return start_line;
     }
 
+    if let Some(next_line) = attach_rows_that_define_x(ir, lines, start_line) {
+        return next_line;
+    }
+
     let pending_tracked_set = pending_tracked_set_before_roll(&ir.body.clauses, false);
     let (branches, next_line) = parse_die_result_branches_ir(
         lines,
@@ -8398,6 +8434,78 @@ fn attach_following_die_result_table(
     }
     ir.die_results = branches;
     next_line
+}
+
+/// CR 706.3a + CR 107.3k: a results table whose rows only say what X is ("1—9 | X is
+/// one.") for the instructions after the roll ("Roll a d20. … You may cast up to X …
+/// spells …" — Wand of Wonder). Those instructions follow the roll in the order written,
+/// so each row carries them whole with its own number in place of X, and nothing is left
+/// after the table. `None` leaves the table to the ordinary row collector.
+fn attach_rows_that_define_x(
+    ir: &mut AbilityIr,
+    lines: &[&str],
+    start_line: usize,
+) -> Option<usize> {
+    let lower = ir.source_text.to_lowercase();
+    let (_, (before, _)) = (
+        recognize((
+            take_until::<_, _, OracleError<'_>>("roll a d"),
+            tag("roll a d"),
+            digit1,
+        )),
+        tag(". "),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    let instructions = &ir.source_text[before.len() + ". ".len()..];
+    let roll = ir
+        .body
+        .clauses
+        .iter()
+        .position(|clause| matches!(clause.parsed.effect, Effect::RollDie { .. }))?;
+
+    let mut rows = Vec::new();
+    let mut next_line = start_line;
+    while let Some((min, max, text)) = lines
+        .get(next_line)
+        .and_then(|line| super::oracle_effect::imperative::try_parse_die_result_line(line.trim()))
+    {
+        let (_, number) = all_consuming(delimited(
+            tag_no_case::<_, _, OracleError<'_>>("x is "),
+            alpha1,
+            opt(tag(".")),
+        ))
+        .parse(text.trim())
+        .ok()?;
+        nom_parse_number(number).ok()?;
+        let mut stated = String::new();
+        let mut rest = instructions;
+        while let Ok((after, (head, _))) =
+            (take_until::<_, _, OracleError<'_>>(" X "), tag(" X ")).parse(rest)
+        {
+            stated.push_str(head);
+            stated.push(' ');
+            stated.push_str(number);
+            stated.push(' ');
+            rest = after;
+        }
+        if stated.is_empty() {
+            return None;
+        }
+        stated.push_str(rest);
+        rows.push(super::oracle_ir::effect_chain::DieResultBranchIr {
+            min,
+            max,
+            effect: Box::new(parse_ability_ir_standalone(&stated, AbilityKind::Spell)),
+        });
+        next_line += 1;
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    ir.body.clauses.truncate(roll + 1);
+    ir.die_results = rows;
+    Some(next_line)
 }
 
 /// Produce an `OracleDocIr` from Oracle text — the IR-production half of the
@@ -9394,6 +9502,9 @@ fn parse_normalized_oracle_ir(
                     additional_cost_line.get_or_insert(item_line);
                 }
                 for __item in extracted {
+                    if let Some(floor) = flashback_x_floor(&__item, min_x_value) {
+                        emitter.casting_restriction_at(item_line, floor);
+                    }
                     emitter.keyword_at(item_line, __item);
                 }
                 i += 1;
@@ -10459,6 +10570,9 @@ fn parse_normalized_oracle_ir(
             if line.contains('\u{2014}') {
                 let lower_clean = lower.trim_end_matches('.').trim();
                 if let Some(kw) = parse_router_keyword_fragment(lower_clean) {
+                    if let Some(floor) = flashback_x_floor(&kw, min_x_value) {
+                        emitter.casting_restriction_at(item_line, floor);
+                    }
                     emitter.keyword_at(item_line, kw);
                     i += 1;
                     continue;
@@ -13717,6 +13831,7 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
         | Effect::SetSchemeInMotion { .. }
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -14938,6 +15053,7 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
         | Effect::SetSchemeInMotion { .. }
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -17817,6 +17933,7 @@ pub(crate) fn strip_x_cant_be_zero_suffix(line: &str) -> String {
     // a forward `take_until` combinator (longest "this ability..." form first),
     // not a string-method scan.
     for (annotation, had_period) in [
+        (". if you cast this spell this way, x can't be 0", true),
         (". this ability can't be copied and x can't be 0", true),
         (" this ability can't be copied and x can't be 0", false),
         (". x can't be 0", true),
@@ -17865,6 +17982,20 @@ fn kicker_x_floor(cost: &AdditionalCost, min_x_value: u32) -> Option<CastingRest
         bound: QuantityExpr::Fixed {
             value: min_x_value as i32,
         },
+    })
+}
+
+/// CR 107.3a + CR 702.34a: "Flashback—{3}{R}, Remove X loyalty counters …. If you cast
+/// this spell this way, X can't be 0." (Light Up the Night) — the floor holds only for
+/// the flashback cast, whose cost announces that X.
+fn flashback_x_floor(keyword: &Keyword, min_x_value: u32) -> Option<CastingRestriction> {
+    (min_x_value > 0
+        && matches!(
+            keyword,
+            Keyword::Flashback(crate::types::keywords::FlashbackCost::NonMana(_))
+        ))
+    .then_some(CastingRestriction::FlashbackAnnouncedXFloor {
+        minimum: min_x_value,
     })
 }
 

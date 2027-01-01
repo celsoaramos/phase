@@ -673,6 +673,18 @@ fn is_default_exile_cast_grantee(grantee: &ExileCastGrantee) -> bool {
     *grantee == ExileCastGrantee::default()
 }
 
+/// CR 706.2: how a `StaticMode::AdjustDieRolls` changes a die that was just rolled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DieRollAdjustment {
+    /// "increase or decrease the result by 1", one die at a time.
+    ShiftByOne,
+    /// "reroll that die" / "reroll one or more dice you rolled".
+    Reroll,
+    /// "exchange one result with this creature's base power or base toughness", one
+    /// result per roll.
+    ExchangeWithBasePowerOrToughness,
+}
+
 /// CR 118.9 + CR 601.2f: Whether a non-mana cost rider on a graveyard/exile
 /// cast-permission static is an *alternative* cost (paid in lieu of the spell's
 /// mana cost, which is zeroed — CR 118.9) or an *additional* cost (paid on top
@@ -1015,6 +1027,7 @@ fn special_action_registry_str(action: SpecialAction) -> &'static str {
         SpecialAction::Plot => "Plot",
         SpecialAction::UnlockDoor => "UnlockDoor",
         SpecialAction::TurnFaceUp => "TurnFaceUp",
+        SpecialAction::TurnMorphOrManifestFaceUp => "TurnMorphOrManifestFaceUp",
         SpecialAction::RollPlanarDie => "RollPlanarDie",
         SpecialAction::EndContinuousEffect => "EndContinuousEffect",
         SpecialAction::Foretell => "Foretell",
@@ -1030,6 +1043,7 @@ fn special_action_from_registry_str(s: &str) -> Option<SpecialAction> {
         "Plot" => Some(SpecialAction::Plot),
         "UnlockDoor" => Some(SpecialAction::UnlockDoor),
         "TurnFaceUp" => Some(SpecialAction::TurnFaceUp),
+        "TurnMorphOrManifestFaceUp" => Some(SpecialAction::TurnMorphOrManifestFaceUp),
         "RollPlanarDie" => Some(SpecialAction::RollPlanarDie),
         // CR 116.2c: this arm is NOT compiler-forced (`_ => None` below) —
         // omitting it silently breaks the registry string round-trip.
@@ -1307,6 +1321,30 @@ impl RevealObligation {
     pub fn is_always(&self) -> bool {
         matches!(self, Self::Always)
     }
+}
+
+/// The words naming a mana type in a serialized static-mode segment.
+const MANA_TYPE_WORDS: [(crate::types::mana::ManaType, &str); 6] = [
+    (crate::types::mana::ManaType::White, "white"),
+    (crate::types::mana::ManaType::Blue, "blue"),
+    (crate::types::mana::ManaType::Black, "black"),
+    (crate::types::mana::ManaType::Red, "red"),
+    (crate::types::mana::ManaType::Green, "green"),
+    (crate::types::mana::ManaType::Colorless, "colorless"),
+];
+
+fn mana_type_word(mana_type: crate::types::mana::ManaType) -> &'static str {
+    MANA_TYPE_WORDS
+        .iter()
+        .find(|(named, _)| *named == mana_type)
+        .map_or("colorless", |(_, word)| word)
+}
+
+fn mana_type_from_word(word: &str) -> Option<crate::types::mana::ManaType> {
+    MANA_TYPE_WORDS
+        .iter()
+        .find(|(_, named)| *named == word)
+        .map(|(mana_type, _)| *mana_type)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2865,6 +2903,38 @@ pub enum StaticMode {
         )]
         concession: crate::types::ability::ManaSpendPermission,
     },
+    /// CR 611.3b exception: "If ~ leaves the battlefield, this effect continues until
+    /// end of turn" (Titania's Song) — the source's continuous effects last to the end
+    /// of the turn it leaves in, still over whatever matches them.
+    OutlivesSourceThisTurn,
+    /// CR 704.5r: the affected permanent "can't have more than N <kind> counters on
+    /// it" (Rasputin Dreamweaver). The excess is removed as a state-based action.
+    CounterCeiling {
+        counter_type: super::counter::CounterType,
+        maximum: u32,
+    },
+    /// CR 706.2 + CR 706.4: the source's controller may change a die roll they just made,
+    /// before anything uses its result — "After you roll a die, you may pay 1 life. If you
+    /// do, increase or decrease the result by 1" (Night Shift of the Living Dead), "Once
+    /// each turn, you may pay {1} to reroll one or more dice you rolled" (Monitor Monitor),
+    /// "you may exchange one result with this creature's base power or base toughness"
+    /// (Vedalken Squirrel-Whacker). Read by `effects::die_adjustment` between the CR 706.6
+    /// ignore choice and the roll's results.
+    AdjustDieRolls {
+        adjustment: DieRollAdjustment,
+        /// "six-sided dice": the only kind of die it changes; any kind when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sides: Option<u8>,
+        /// "If you roll a 3": the only result it changes; any result when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<u8>,
+        /// CR 118.12: what "you may pay …" asks for; free when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cost: Option<AbilityCost>,
+        /// "Do this only once each turn." / "Once each turn, …".
+        #[serde(default)]
+        frequency: CastFrequency,
+    },
     /// CR 107.4f: "For each {C} in a cost, you may pay 2 life rather than pay
     /// that mana." Player-scope payment substitution; the indicated color may
     /// be paid as 2 life instead of 1 colored mana, with the same 1-color-or-2-life
@@ -3274,6 +3344,9 @@ pub enum StaticModeKind {
     DefilerCostReduction,
     SkipStep,
     SpendManaAsAnyColor,
+    AdjustDieRolls,
+    CounterCeiling,
+    OutlivesSourceThisTurn,
     PayLifeAsColoredMana,
     StepEndUnspentMana,
     UnspentManaLossCausesLifeLoss,
@@ -3499,6 +3572,9 @@ impl StaticMode {
             StaticMode::DefilerCostReduction { .. } => StaticModeKind::DefilerCostReduction,
             StaticMode::SkipStep { .. } => StaticModeKind::SkipStep,
             StaticMode::SpendManaAsAnyColor { .. } => StaticModeKind::SpendManaAsAnyColor,
+            StaticMode::AdjustDieRolls { .. } => StaticModeKind::AdjustDieRolls,
+            StaticMode::CounterCeiling { .. } => StaticModeKind::CounterCeiling,
+            StaticMode::OutlivesSourceThisTurn => StaticModeKind::OutlivesSourceThisTurn,
             StaticMode::PayLifeAsColoredMana { .. } => StaticModeKind::PayLifeAsColoredMana,
             StaticMode::StepEndUnspentMana { .. } => StaticModeKind::StepEndUnspentMana,
             StaticMode::UnspentManaLossCausesLifeLoss => {
@@ -3680,6 +3756,9 @@ impl StaticMode {
             | StaticMode::DefilerCostReduction { .. }
             | StaticMode::SkipStep { .. }
             | StaticMode::SpendManaAsAnyColor { .. }
+            | StaticMode::AdjustDieRolls { .. }
+            | StaticMode::CounterCeiling { .. }
+            | StaticMode::OutlivesSourceThisTurn
             | StaticMode::PayLifeAsColoredMana { .. }
             | StaticMode::StepEndUnspentMana { .. }
             | StaticMode::UnspentManaLossCausesLifeLoss
@@ -4127,6 +4206,9 @@ impl StaticMode {
             | StaticMode::DefilerCostReduction { .. }
             | StaticMode::SkipStep { .. }
             | StaticMode::SpendManaAsAnyColor { .. }
+            | StaticMode::AdjustDieRolls { .. }
+            | StaticMode::CounterCeiling { .. }
+            | StaticMode::OutlivesSourceThisTurn
             | StaticMode::PayLifeAsColoredMana { .. }
             | StaticMode::StepEndUnspentMana { .. }
             | StaticMode::UnspentManaLossCausesLifeLoss
@@ -4347,6 +4429,9 @@ impl fmt::Display for StaticMode {
                     Some(crate::types::ability::ManaSpendPermission::AnyTypeOrColor) => {
                         write!(f, ",anymana")?;
                     }
+                    Some(crate::types::ability::ManaSpendPermission::AnyColorFrom(input)) => {
+                        write!(f, ",anycolor_from={}", mana_type_word(*input))?;
+                    }
                     None => {}
                 }
                 if matches!(graveyard_destination_replacement, Some(Zone::Exile)) {
@@ -4465,6 +4550,9 @@ impl fmt::Display for StaticMode {
                     }
                     Some(crate::types::ability::ManaSpendPermission::AnyTypeOrColor) => {
                         write!(f, ",anymana")?;
+                    }
+                    Some(crate::types::ability::ManaSpendPermission::AnyColorFrom(input)) => {
+                        write!(f, ",anycolor_from={}", mana_type_word(*input))?;
                     }
                     None => {}
                 }
@@ -4706,6 +4794,9 @@ impl fmt::Display for StaticMode {
             }
             StaticMode::SkipStep { step } => write!(f, "SkipStep({step:?})"),
             StaticMode::SpendManaAsAnyColor { .. } => write!(f, "SpendManaAsAnyColor"),
+            StaticMode::AdjustDieRolls { .. } => write!(f, "AdjustDieRolls"),
+            StaticMode::CounterCeiling { .. } => write!(f, "CounterCeiling"),
+            StaticMode::OutlivesSourceThisTurn => write!(f, "OutlivesSourceThisTurn"),
             // CR 107.4f: K'rrik-class life-for-color payment substitution.
             StaticMode::PayLifeAsColoredMana { color } => {
                 write!(f, "PayLifeAsColoredMana({color:?})")
@@ -5053,7 +5144,10 @@ impl FromStr for StaticMode {
                         } else if rest.contains(&"anycolor") {
                             Some(crate::types::ability::ManaSpendPermission::AnyColor)
                         } else {
-                            None
+                            rest.iter()
+                                .find_map(|seg| seg.strip_prefix("anycolor_from="))
+                                .and_then(mana_type_from_word)
+                                .map(crate::types::ability::ManaSpendPermission::AnyColorFrom)
                         },
                         enters_modifications: Default::default(),
                     }
@@ -5218,6 +5312,10 @@ impl FromStr for StaticMode {
                         // CR 609.4b: any-color-only spend concession.
                         mana_spend_permission =
                             Some(crate::types::ability::ManaSpendPermission::AnyColor);
+                    } else if let Some(word) = seg.strip_prefix("anycolor_from=") {
+                        // CR 609.4b: any-color concession for one type of mana.
+                        mana_spend_permission = mana_type_from_word(word)
+                            .map(crate::types::ability::ManaSpendPermission::AnyColorFrom);
                     } else if seg == "flash" {
                         // CR 601.3b: cast-as-though-flash concession.
                         grants_flash = true;

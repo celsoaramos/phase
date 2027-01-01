@@ -26,6 +26,7 @@ use crate::types::ability::AttackRelationReading;
 use crate::types::ability::Designation;
 use crate::types::ability::LabelChoiceRecord;
 use crate::types::ability::LinkedExileSelector;
+use crate::types::ability::ObjectHistoryClaim;
 use crate::types::ability::{
     filter_contains_filter_prop, AttackDefenderMatch, CombatDamageScope, TurnWindow,
 };
@@ -303,6 +304,9 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // Runtime enforcement is in
             // casting.rs::player_mana_spend_permission_for_optional_spell.
             | StaticMode::SpendManaAsAnyColor { .. }
+            | StaticMode::AdjustDieRolls { .. }
+            | StaticMode::CounterCeiling { .. }
+            | StaticMode::OutlivesSourceThisTurn
             // CR 121.6: CantDraw carries `who` (controller vs all_players) —
             // runtime enforcement is in game/effects/draw.rs::allowed_draw_count.
             | StaticMode::CantDraw { .. }
@@ -1511,6 +1515,19 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::AttackedDuringControllersLastTurn => {
                 parts.push("attacked during its controller's last turn".into())
             }
+            FilterProp::History { claim } => parts.push(
+                match claim {
+                    ObjectHistoryClaim::StartedTurnUntapped => "started the turn untapped",
+                    ObjectHistoryClaim::CombatSinceYourLastUpkeep { .. } => {
+                        "was in combat since your last upkeep"
+                    }
+                    ObjectHistoryClaim::MarkedBySource { .. } => "marked by this source",
+                    ObjectHistoryClaim::SharesNameWithCardSplicedOntoTarget => {
+                        "same name as a card spliced onto that spell"
+                    }
+                }
+                .into(),
+            ),
             FilterProp::BlockedThisTurn => parts.push("blocked this turn".into()),
             FilterProp::FoughtThisTurn => parts.push("fought this turn".into()),
             FilterProp::EnlistedThisCombat => parts.push("enlisted a creature this combat".into()),
@@ -1607,9 +1624,13 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::TopOfGraveyard { among } => {
                 parts.push(format!("topmost {} in its graveyard", fmt_target(among)))
             }
-            FilterProp::HasActivatedAbility { kind } => match kind {
-                None => parts.push("with an activated ability".into()),
-                Some(kind) => parts.push(format!("with a {kind:?} activated ability")),
+            FilterProp::TopmostInLibrary { among } => {
+                parts.push(format!("topmost {} in its library", fmt_target(among)))
+            }
+            FilterProp::HasActivatedAbility { kind, tag } => match (kind, tag) {
+                (_, Some(tag)) => parts.push(format!("with a {} ability", tag.keyword_str())),
+                (None, None) => parts.push("with an activated ability".into()),
+                (Some(kind), None) => parts.push(format!("with a {kind:?} activated ability")),
             },
             FilterProp::HasNoAbilities => parts.push("with no abilities".into()),
             FilterProp::CouldBeTargetedByTriggeringSpell => {
@@ -1811,6 +1832,7 @@ fn fmt_duration(d: &Duration) -> String {
         }
         Duration::UntilEndOfGrantedTurn { .. } => "until end of granted turn".to_string(),
         Duration::UntilEndOfAddedPhase { .. } => "during that added phase".to_string(),
+        Duration::UntilEndOfCombatOnNextTurn => "until end of combat on your next turn".to_string(),
         Duration::UntilHostLeavesPlay => "while on battlefield".to_string(),
         Duration::WhileHostOnBattlefield => "while it remains on the battlefield".to_string(),
         Duration::WhileControllingHost => "while its controller controls the source".to_string(),
@@ -2288,6 +2310,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             crate::types::ability::NotedSelection::Latest => "the last number noted for it".into(),
         },
         QuantityRef::TimesMutated => "times this creature has mutated".into(),
+        QuantityRef::TimesRegeneratedThisTurn => "times this regenerated this turn".into(),
         QuantityRef::CrewHistoryCount { relation } => match relation {
             crate::types::ability::CrewRelation::CrewedSource => {
                 "creatures that crewed it this turn".into()
@@ -5051,6 +5074,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 Some(ObjectSelectionEligibility::NotChosenThisWay) => {
                     d.push(("eligibility".into(), "not chosen this way".to_string()));
                 }
+                Some(ObjectSelectionEligibility::CouldHostSource) => {
+                    d.push(("eligibility".into(), "could host the source".to_string()));
+                }
                 None => {}
             }
             if constraint.is_some() {
@@ -5596,6 +5622,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
         | Effect::ProcessRadCounters
@@ -6613,7 +6640,7 @@ fn fmt_static_condition(cond: &StaticCondition) -> String {
             )
         }
         SC::OpponentPoisonAtLeast { count } => format!("an opponent has {count}+ poison"),
-        SC::UnlessPay { .. } => "unless a cost is paid".into(),
+        SC::UnlessPay { .. } | SC::UnlessPermanentsPaid { .. } => "unless a cost is paid".into(),
         SC::Unrecognized { .. } => "unrecognized".into(),
         SC::DuringYourTurn => "during your turn".into(),
         SC::DuringYourEndStep => "during your end step".into(),
@@ -13545,6 +13572,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::SelfManaValue
         | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
+        | QuantityRef::TimesRegeneratedThisTurn
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
         | QuantityRef::PropertyAggregate(..)
@@ -14190,6 +14218,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::SelfManaValue => ("SelfManaValue", Handled),
         QuantityRef::NotedForSource { .. } => ("NotedForSource", Handled),
         QuantityRef::TimesMutated => ("TimesMutated", Handled),
+        QuantityRef::TimesRegeneratedThisTurn => ("TimesRegeneratedThisTurn", Handled),
         QuantityRef::CrewHistoryCount { .. } => ("CrewHistoryCount", Handled),
         QuantityRef::Devoured { .. } => ("Devoured", Handled),
         QuantityRef::PropertyAggregate(_) => ("PropertyAggregate", Handled),
@@ -14632,6 +14661,7 @@ fn static_condition_feature(cond: &StaticCondition) -> (&'static str, FeatureSup
         // `OpponentPoisonAtLeast` arm sees every change.
         StaticCondition::OpponentPoisonAtLeast { .. } => ("OpponentPoisonAtLeast", Handled),
         StaticCondition::UnlessPay { .. } => ("UnlessPay", Handled),
+        StaticCondition::UnlessPermanentsPaid { .. } => ("UnlessPermanentsPaid", Handled),
         // CR 903.3 / CR 903.3d: resolved by the `ControlsCommander` arm of
         // `layers::evaluate_condition_inner` (both ownership scopes).
         StaticCondition::ControlsCommander { .. } => ("ControlsCommander", Handled),
@@ -18147,24 +18177,25 @@ mod tests {
         }
     }
 
-    /// CR 611.2c + CR 608.2e: the printed scoped producers whose seat template
-    /// isn't an allowlisted shape (a per-seat choice, a retained following
-    /// node, a single-object control head, or a population that drops the
-    /// selected recipient: Scrambleverse's random choice) fail closed: coverage
-    /// marks them unsupported, and Zidane doesn't trigger on their changes.
+    /// CR 611.2c + CR 608.2e: scoped producers whose seat template isn't an
+    /// allowlisted shape (a per-seat choice, a retained following node, a
+    /// single-object control head, or a population no printed producer has) fail
+    /// closed: coverage marks them unsupported, and Zidane doesn't trigger on
+    /// their changes. No printed card is one today, so the text here is synthetic.
     #[test]
-    fn printed_scoped_producers_off_the_allowlist_are_unsupported() {
+    fn scoped_producers_off_the_allowlist_are_unsupported() {
         // Inniaz, the Gale Force left this list: its handoff now parses as one
         // per-player choice by the controller followed by a single `GiveControl`
         // to each object's seat neighbor, with no player-scoped fan-out.
         // Aminatou, the Fateshifter left it too: its −6 parses as one mass
         // control change whose recipient is each permanent's seat neighbor
-        // against the chosen direction.
+        // against the chosen direction. Scrambleverse left it as well: its random
+        // choice assigns each permanent its player, and one `GiveControl` hands
+        // every permanent to the player chosen for it.
         for (name, types, text) in [(
-            "Scrambleverse",
+            "Off-Allowlist Producer",
             "Sorcery",
-            "For each nonland permanent, choose a player at random. Then each player gains \
-                 control of each permanent for which they were chosen. Untap those permanents.",
+            "Each player gains control of all tapped lands they own.",
         )] {
             let parsed =
                 crate::parser::parse_oracle_text(text, name, &[], &[types.to_string()], &[]);

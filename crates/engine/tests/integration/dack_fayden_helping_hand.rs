@@ -507,16 +507,15 @@ fn dack_parses_to_the_assignment_handoff_chain() {
     assert!(is_assignment_handoff(last), "{last:?}");
 }
 
-/// A3.2 class boundary (U5c): Scrambleverse keeps its prior parse (fence); the
-/// plural "of each permanent" form keeps its prior parse while the singular
-/// one after the same random `ObjectCount` choice is refused by the antecedent
-/// admission, as are a non-repeated choice and a random per-object choice; a
-/// sentence after a non-choice instruction and a subject that disagrees with
+/// A3.2 class boundary (U5c): Scrambleverse's random choice records one player per
+/// permanent, and its "of each permanent" clause hands each one over, as the
+/// singular form does, and a random choice over "those creatures" records the same.
+/// A non-repeated choice is refused by the antecedent admission; a sentence after a non-choice instruction and a subject that disagrees with
 /// the choice keep their prior parse. Every synthetic text is labelled; every
 /// negative is paired with a positive reach-guard.
 #[test]
 fn choice_assignment_handoff_class_boundary() {
-    // Fence: Scrambleverse verbatim keeps its PHASE_BASE parse.
+    // Scrambleverse verbatim: the choice, then one handoff over every assignment.
     let scramble = sorcery_chain(SCRAMBLEVERSE);
     let nodes = chain_nodes(&scramble);
     assert!(
@@ -536,31 +535,29 @@ fn choice_assignment_handoff_class_boundary() {
         "{:?}",
         nodes[0]
     );
-    assert!(matches!(&*nodes[1].effect, Effect::GainControlAll { .. }));
+    assert!(is_assignment_handoff(nodes[1]), "{:?}", nodes[1]);
     assert!(matches!(&*nodes[2].effect, Effect::SetTapState { .. }));
-    assert!(!has_handoff(&scramble) && !has_gap(&scramble));
+    assert!(!has_gap(&scramble));
 
     // Synthetic grammar pair (labelled, not a card).
     let each = "For each nonland permanent, choose a player at random. Each player gains control \
                 of each permanent for which they were chosen.";
     let each_def = sorcery_chain(each);
     assert!(
-        matches!(
-            &*chain_nodes(&each_def)[1].effect,
-            Effect::GainControlAll { .. }
-        ),
-        "the plural form keeps its prior parse"
+        is_assignment_handoff(chain_nodes(&each_def)[1]),
+        "the plural form hands over every assignment"
     );
-    assert!(!has_handoff(&each_def) && !has_gap(&each_def));
+    assert!(!has_gap(&each_def));
     let the_def = sorcery_chain(&each.replace("of each permanent", "of the permanent"));
     assert!(
-        is_assignment_gap(last_node(&the_def)),
-        "CR 608.2c: a random ObjectCount choice records no assignment: {:?}",
+        is_assignment_handoff(last_node(&the_def)),
+        "CR 608.2c: the singular form reads the same record: {:?}",
         last_node(&the_def)
     );
 
-    // Admission: a non-repeated choice and a random per-object choice record no
-    // assignment (synthetic, labelled).
+    // Admission: a non-repeated choice records no assignment; a random per-object
+    // choice records one (synthetic, labelled; played in
+    // mf_cobertura_20261231_dan6).
     let single = sorcery_chain(
         "Choose an opponent. Each opponent gains control of the permanent for which they were \
          chosen.",
@@ -581,7 +578,7 @@ fn choice_assignment_handoff_class_boundary() {
         ) && random_nodes[3].repeat_for == tracked_set_repeat(),
         "reach-guard: the random choice is repeated over the tracked set"
     );
-    assert!(is_assignment_gap(last_node(&random)), "{random:?}");
+    assert!(is_assignment_handoff(last_node(&random)), "{random:?}");
 
     // Reach-guard: an interactive per-object choice with an agreeing subject is
     // absorbed (opponent/opponent and player/player).

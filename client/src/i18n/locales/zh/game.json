@@ -1461,12 +1461,22 @@
     "restoreDialog": "还原对话框"
   },
   "dieRoll": {
+    "adjust": {
+      "basePower": "将{{result}}与基础力量交换",
+      "baseToughness": "将{{result}}与基础防御力交换",
+      "keep": "保留结果",
+      "reroll": "重掷:{{results}}",
+      "shift": "将{{from}}改为{{to}}",
+      "subtitle": "你掷出了{{results}}(d{{sides}})。",
+      "title": "更改掷骰结果"
+    },
     "buttons": {
       "ignore": "忽略这个",
       "ignoring": "忽略中",
       "keep": "已保留"
     },
     "ignore": {
+      "anySubtitle": "选择{{count}}个要忽略的掷骰结果。",
       "subtitle_one": "选择要忽略哪一个并列最低的掷骰结果。",
       "subtitle_other": "选择要忽略的{{count}}个并列最低的掷骰结果。",
       "title": "忽略一次掷骰"

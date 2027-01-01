@@ -625,6 +625,8 @@ fn execute_roll(
         rolled_any: false,
         // CR 706.6: the determined part of the ignore set, held so the resume
         // path drops it alongside whatever the roller picks from the tie.
+        adjusted: Vec::new(),
+        continuation: Default::default(),
         forced_ignored: outcome.forced.clone(),
         chain_root_targets,
         trigger_context,
@@ -646,7 +648,7 @@ fn execute_roll(
     // replacement in play), "a unique lowest per rule", and the stacked-Lowest
     // run whose N lowest rolls are distinct.
     if !outcome.needs_choice() {
-        return resume_after_ignore(state, pending, outcome.forced, events, ability);
+        return super::die_adjustment::settle(state, pending, outcome.forced, events, ability);
     }
 
     // CR 706.6, 2nd sentence: "if multiple results are tied for the lowest, the
@@ -713,13 +715,12 @@ pub(crate) fn resume_roll_dice_after_replacement(
     // cleared for it (its parked `die_result` is `None` by construction, and
     // restoring nothing is what leaves no stale value behind).
     if instruction.continuation == DieRollContinuation::RollToVisitAttractions {
-        crate::game::attractions::complete_roll_to_visit(
+        return crate::game::attractions::complete_roll_to_visit(
             state,
             instruction.roller,
             proposal,
             events,
         );
-        return Ok(ResolutionProgress::Complete);
     }
 
     // CR 608.2c + CR 400.7e + CR 616.1: replay only the instruction's owned
@@ -883,6 +884,8 @@ pub(crate) fn resume_after_ignore(
         // argument (the caller unions the roller's picks into it), so the
         // frame's own copy is only a carrier across the suspension.
         forced_ignored: _,
+        adjusted,
+        continuation: _,
         chain_root_targets,
         trigger_context,
         illegal_target_slots,
@@ -966,9 +969,12 @@ pub(crate) fn resume_after_ignore(
         // CR 109.5: a resumed modifier reads the printed controller captured
         // at park — the same authority the inline path reads live — not the
         // acting seat. Pre-field frames keep the legacy acting read.
+        // CR 706.2 + CR 706.4: a result changed after the roll is read in place of
+        // the natural one, which stays the die's natural result.
+        let unmodified = adjusted.get(index).copied().flatten().unwrap_or(natural);
         let actual = apply_modifier(
             state,
-            natural,
+            unmodified,
             modifier.as_ref(),
             quantity_controller.unwrap_or(controller),
             source_id,
@@ -1115,6 +1121,8 @@ pub(crate) fn resume_after_ignore(
                     // re-derivable from the rules — recomputing it on resume
                     // could silently pick a different tied roll than the one the
                     // roller committed to.
+                    adjusted: adjusted.clone(),
+                    continuation: Default::default(),
                     forced_ignored: ignore_indices.clone(),
                     chain_root_targets: chain_root_targets.clone(),
                     trigger_context,
@@ -2315,6 +2323,8 @@ mod tests {
             next_index: 0,
             running_total: 0,
             rolled_any: false,
+            adjusted: Vec::new(),
+            continuation: Default::default(),
             forced_ignored: vec![],
             chain_root_targets: vec![],
             trigger_context: None,
@@ -3284,6 +3294,8 @@ mod preroll_tests {
             next_index: 0,
             running_total: 0,
             rolled_any: false,
+            adjusted: Vec::new(),
+            continuation: Default::default(),
             forced_ignored: vec![],
             chain_root_targets: vec![],
             trigger_context: None,
@@ -3339,6 +3351,8 @@ mod preroll_tests {
             next_index: 1,
             running_total: 5,
             rolled_any: true,
+            adjusted: Vec::new(),
+            continuation: Default::default(),
             forced_ignored: vec![],
             chain_root_targets: vec![],
             trigger_context: None,

@@ -193,7 +193,9 @@ pub fn try_parse_token(_lower: &str, text: &str, ctx: &mut ParseContext) -> Opti
         .map(|(_, rest)| rest)
         .unwrap_or(&text)
         .trim();
-    let mut token = parse_token_description_with_context(after, ctx)?;
+    let Some(mut token) = parse_token_description_with_context(after, ctx) else {
+        return parse_token_named_after_a_card(after);
+    };
     // CR 608.2k + CR 113.7a: an "its" in the count whose antecedent is the
     // trigger's own self subject ("Whenever this creature enters or attacks,
     // create … equal to its power") is the ability's source, read live or from
@@ -208,6 +210,52 @@ pub fn try_parse_token(_lower: &str, text: &str, ctx: &mut ParseContext) -> Opti
         super::rebind_anaphoric_object_scope(&mut token.count, ObjectScope::Source);
     }
     Some(token_description_to_effect(token))
+}
+
+/// CR 111.11: "create a <card name> token" ("Create a Feroz's Ban token.", "Create
+/// ten Scryb Sprites tokens.") defines nothing but the name, so the token has the
+/// characteristics of the card with that name. Read only when the text is no
+/// ordinary token description, and only for a name printed as a name: every word
+/// capitalized but the joining ones.
+fn parse_token_named_after_a_card(text: &str) -> Option<Effect> {
+    let text = text.trim().trim_end_matches('.');
+    let lower = text.to_lowercase();
+    let ((count, name_start, name_end), _) = nom_on_lower(text, &lower, |i| {
+        let (rest, count) = alt((
+            value(1, alt((tag("a "), tag("an ")))),
+            terminated(nom_primitives::parse_number, tag(" ")),
+        ))
+        .parse(i)?;
+        let start = lower.len() - rest.len();
+        let (rest, name) = take_until::<_, _, OracleError<'_>>(" token").parse(rest)?;
+        let (rest, _) = all_consuming(alt((tag(" tokens"), tag(" token")))).parse(rest)?;
+        Ok((rest, (count, start, start + name.len())))
+    })?;
+    let name = text.get(name_start..name_end)?;
+    // CR 111.4: a lone word ("a Bear token", "a Heartwood token") is a subtype or
+    // a predefined token whose body is not known here; only a name of several
+    // words can be read as a card's.
+    let is_name = name.contains(' ')
+        && !name.contains([',', '"', '{', '~'])
+        && name.starts_with(|c: char| c.is_uppercase())
+        && name.split(' ').all(|word| {
+            word.starts_with(|c: char| c.is_uppercase())
+                || matches!(word, "of" | "the" | "and" | "to" | "in" | "a")
+        });
+    is_name.then(|| Effect::CreateTokenCopyFromPool {
+        owner: TargetFilter::Controller,
+        type_filter: TargetFilter::Named {
+            name: name.to_string(),
+        },
+        mv: crate::types::ability::Comparator::GE,
+        mv_bound: QuantityExpr::Fixed { value: 0 },
+        selection: crate::types::ability::CardSelectionMode::Chosen,
+        count: QuantityExpr::Fixed {
+            value: count as i32,
+        },
+        tapped: false,
+        enters_attacking: false,
+    })
 }
 
 fn token_description_to_effect(token: TokenDescription) -> Effect {

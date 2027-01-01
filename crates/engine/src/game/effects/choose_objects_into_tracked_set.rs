@@ -75,6 +75,18 @@ pub fn resolve(
         crate::game::filter::concretize_mass_population_parent_legs(state, ability, &filter);
     let eligible = eligible_targets(state, &filter, &ctx, eligibility.as_ref());
 
+    // CR 614.12a + CR 609.3: with nothing it could be attached to there is no choice
+    // to make, and the permanent enters unattached.
+    if eligible.is_empty() && eligibility == Some(ObjectSelectionEligibility::CouldHostSource) {
+        super::publish_fresh_tracked_set(state, Vec::new());
+        events.push(GameEvent::EffectResolved {
+            kind: EffectKind::from(&ability.effect),
+            source_id: ability.source_id,
+            subject: None,
+        });
+        return Ok(());
+    }
+
     // "<count> of them chosen at random" (Chaos Defiler; analogous to CR 701.9b's
     // random discard): the game picks, so there is no prompt. The pick becomes
     // the chain's fresh tracked set, exactly as a submitted selection does.
@@ -255,6 +267,9 @@ fn eligible_targets(
             }
             Some(ObjectSelectionEligibility::NotChosenThisWay) => {
                 !chosen_this_way.contains(&obj_id)
+            }
+            Some(ObjectSelectionEligibility::CouldHostSource) => {
+                crate::game::effects::attach::can_attach_to_object(state, ctx.source_id, obj_id)
             }
         })
         .map(|&obj_id| TargetRef::Object(obj_id))

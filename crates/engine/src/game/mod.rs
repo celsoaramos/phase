@@ -4,6 +4,7 @@ pub mod ability_utils;
 pub(crate) mod announcement_triggers;
 pub(crate) mod ante;
 pub mod arithmetic;
+pub(crate) mod attack_payments;
 pub mod attractions;
 pub mod augment;
 pub mod bending;

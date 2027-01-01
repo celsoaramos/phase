@@ -2315,6 +2315,8 @@ pub fn fallback_action(
 
         // Choose-one-of branch: pick the first branch.
         WaitingFor::ChooseOneOfBranch { .. } => Some(GameAction::ChooseBranch { index: 0 }),
+        // CR 706.2: leaving the roll as it is is always legal.
+        WaitingFor::DieRollAdjustment { .. } => Some(GameAction::ChooseBranch { index: 0 }),
         // CR 119.7 + CR 119.8: option 0 is always the identity ("keep current totals")
         // assignment and always legal — a safe deterministic fallback.
         WaitingFor::RedistributeLifeTotals { .. } => {
@@ -2866,6 +2868,7 @@ pub fn fallback_action(
             resume:
                 CostResume::Resolution
                 | CostResume::UnlessPayment { .. }
+                | CostResume::AttackDeclaration { .. }
                 | CostResume::TeamTapPayment { .. }
                 | CostResume::TurnFaceUp { .. },
             ..

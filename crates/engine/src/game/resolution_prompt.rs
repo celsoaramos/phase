@@ -546,6 +546,7 @@ pub(crate) fn effect_offers_choice(e: &Effect) -> bool {
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::ChooseOneOf { .. }
         | Effect::Unimplemented { .. } => true,
     }

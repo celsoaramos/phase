@@ -354,6 +354,14 @@ fn comma_inside_if_creature_subtype_list(lower: &str, comma_idx: usize) -> bool 
             let end = lower.len() - rest.len();
             comma_idx < end && lower[start..end].contains(", or ")
         })
+        // CR 201.2: "if you control Equipment named Helm of Kaldra, Sword of
+        // Kaldra, and Shield of Kaldra, create …" — the commas of a closed
+        // serial list of card names. The span must end in ", and <name>".
+        || nom_condition::parse_control_named_pair(after_prefix).is_ok_and(|(rest, _)| {
+            let start = lower.len() - after_prefix.len();
+            let end = lower.len() - rest.len();
+            !rest.is_empty() && comma_idx < end && lower[start..end].contains(", and ")
+        })
 }
 
 /// CR 205.3m: the byte span of a CLOSED subtype list ("a Fish, Octopus, …, or
@@ -7931,6 +7939,48 @@ fn parse_another_same_name_exists_condition(text: &str) -> Option<TargetFilter> 
     )))
 }
 
+/// CR 508.1a + CR 509.1a + CR 503.1a: "it [has] <combat deeds> since your last
+/// upkeep", gating an instruction on the source ("on ~", Wiitigo) or on the
+/// permanent the source is attached to ("on enchanted creature", Shape of the
+/// Wiitigo).
+fn parse_combat_since_last_upkeep_suffix(
+    instruction: &str,
+    condition: &str,
+) -> Option<AbilityCondition> {
+    let (_, claim) = all_consuming(preceded(
+        tag::<_, _, OracleError<'_>>("it "),
+        nom_condition::parse_combat_since_last_upkeep,
+    ))
+    .parse(condition)
+    .ok()?;
+    let history = FilterProp::History { claim };
+    let host = [
+        (" on enchanted creature", FilterProp::EnchantedBy),
+        (" on equipped creature", FilterProp::EquippedBy),
+    ]
+    .into_iter()
+    .find(|(phrase, _)| nom_primitives::scan_contains(instruction, phrase.trim_start()))
+    .map(|(_, host)| host);
+    match host {
+        Some(host) => Some(AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::Typed(
+                        TypedFilter::creature().properties(vec![host, history]),
+                    ),
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        }),
+        None => nom_primitives::scan_contains(instruction, "on ~").then(|| {
+            AbilityCondition::SourceMatchesFilter {
+                filter: TargetFilter::Typed(TypedFilter::default().properties(vec![history])),
+            }
+        }),
+    }
+}
+
 /// Strip a trailing "<effect> if <condition>" rider into a clause-level gate,
 /// also naming the recognizer family ([`LeadingConditionRoute`]) that produced
 /// it, so the chain parser applies the same route-specific binding guard it
@@ -7995,6 +8045,12 @@ pub(super) fn strip_routed_suffix_conditional(
         );
     }
     if let Some(cond) = parse_revealed_card_same_name_suffix(&lower[..if_pos], condition_text) {
+        return (general(cond), text[..if_pos].trim().to_string());
+    }
+    // CR 608.2c + CR 503.1a: "put a +1/+1 counter on enchanted creature if it
+    // attacked or blocked since your last upkeep" — "it" is the object the
+    // instruction just named. "it has " is non-rehomeable, so this runs first.
+    if let Some(cond) = parse_combat_since_last_upkeep_suffix(&lower[..if_pos], condition_text) {
         return (general(cond), text[..if_pos].trim().to_string());
     }
     // CR 608.2d: "it has " is in NON_REHOMEABLE_CONDITION_PREFIXES, so this
@@ -11539,6 +11595,7 @@ pub(crate) fn static_condition_to_ability_condition(
         // effect-resolution-time `AbilityCondition` — mirror `SourceIsMonstrous`.
         | StaticCondition::SourceIsHarnessed
         | StaticCondition::UnlessPay { .. }
+        | StaticCondition::UnlessPermanentsPaid { .. }
         | StaticCondition::Unrecognized { .. }
         | StaticCondition::RingLevelAtLeast { .. }
         | StaticCondition::EnchantedIsFaceDown
@@ -11684,6 +11741,7 @@ fn source_zone_ability_condition(sc: &StaticCondition) -> Option<AbilityConditio
         | StaticCondition::OpponentPoisonAtLeast { .. }
         | StaticCondition::PlayerIsPoisoned { .. }
         | StaticCondition::UnlessPay { .. }
+        | StaticCondition::UnlessPermanentsPaid { .. }
         | StaticCondition::Unrecognized { .. }
         | StaticCondition::DuringYourTurn
         | StaticCondition::FirstCombatPhaseOfTurn

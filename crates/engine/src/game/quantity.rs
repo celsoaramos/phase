@@ -2853,6 +2853,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::SelfManaValue
         | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
+        | QuantityRef::TimesRegeneratedThisTurn
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
         | QuantityRef::PropertyAggregate(_)
@@ -3143,6 +3144,7 @@ pub(crate) fn static_condition_uses_unspent_mana(condition: &StaticCondition) ->
         | StaticCondition::AnyPlayerAttackedYouLastTurn { .. }
         | StaticCondition::OpponentPoisonAtLeast { .. }
         | StaticCondition::UnlessPay { .. }
+        | StaticCondition::UnlessPermanentsPaid { .. }
         | StaticCondition::Unrecognized { .. }
         | StaticCondition::DuringYourTurn
         | StaticCondition::DuringOpponentsTurn
@@ -3305,6 +3307,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::SelfManaValue
         | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
+        | QuantityRef::TimesRegeneratedThisTurn
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
         | QuantityRef::TargetZoneCardCount { .. }
@@ -3616,6 +3619,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::SelfManaValue => CharacteristicKinds::MANA_COST,
         // CR 730.2: the merge structure is not a characteristic.
         QuantityRef::TimesMutated => CharacteristicKinds::EMPTY,
+        QuantityRef::TimesRegeneratedThisTurn => CharacteristicKinds::EMPTY,
         // CR 607.2e: the noted numbers are a record on the source, not one of
         // its characteristics.
         QuantityRef::NotedForSource { .. } => CharacteristicKinds::EMPTY,
@@ -4012,6 +4016,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::SelfManaValue
         | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
+        | QuantityRef::TimesRegeneratedThisTurn
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
         | QuantityRef::TargetZoneCardCount { .. }
@@ -6963,18 +6968,33 @@ fn resolve_ref(
         // 0 (Bell Borca, Spectral Sergeant's ruling); `Latest` is the most
         // recent note (Sigarda's Splendor), 0 when none was noted for it.
         QuantityRef::NotedForSource { selection } => {
-            source_object_for_context(state, ctx.source, ctx.trigger_source.as_ref())
-                .map(|object| match selection {
+            // CR 608.2h: a departed source answers with the notes it last had.
+            let notes: Option<&[crate::game::game_object::NotedValue]> =
+                match ctx.trigger_source.as_ref() {
+                    Some(source) => Some(match source.source_read(state) {
+                        crate::types::game_state::TriggerSourceRead::ExactLive(object) => {
+                            &object.noted_values
+                        }
+                        crate::types::game_state::TriggerSourceRead::Latched(context) => {
+                            context.noted_values.as_slice()
+                        }
+                    }),
+                    None => state
+                        .objects
+                        .get(&ctx.source)
+                        .map(|object| object.noted_values.as_slice()),
+                };
+            notes
+                .map(|notes| match selection {
                     crate::types::ability::NotedSelection::ThisTurn { function } => {
-                        let noted = object
-                            .noted_values
+                        let noted = notes
                             .iter()
                             .filter(|noted| noted.turn == state.turn_number)
                             .map(|noted| noted.value);
                         reduce_property_values(noted, *function)
                     }
                     crate::types::ability::NotedSelection::Latest => {
-                        object.noted_values.last().map_or(0, |noted| noted.value)
+                        notes.last().map_or(0, |noted| noted.value)
                     }
                 })
                 .unwrap_or(0)
@@ -6987,6 +7007,13 @@ fn resolve_ref(
             source_object_for_context(state, ctx.source, ctx.trigger_source.as_ref())
                 .map(|object| times_mutated(state, object))
                 .unwrap_or(0)
+        }
+        // CR 701.19a: how many times the source regenerated this turn.
+        QuantityRef::TimesRegeneratedThisTurn => {
+            source_object_for_context(state, ctx.source, ctx.trigger_source.as_ref())
+                .map_or(0, |object| {
+                    u32_to_i32_saturating(object.times_regenerated_this_turn())
+                })
         }
         // CR 702.122b + CR 702.122c + CR 400.7: the crew ledger pairs each payer
         // with the Vehicle it crewed, both by exact incarnation, so counting the
@@ -8817,10 +8844,16 @@ fn resolve_ref(
                 .filter(|_| ctx.entering.is_none())
                 .map(|source| read(&source.source_read(state).additional_cost_payments()))
                 .or_else(|| {
-                    state
+                    // CR 601.2b: while the spell is still being cast its payments
+                    // are announced on the cast's ability context alone, and a
+                    // target count reads them there (Primitive Justice).
+                    let stamped = state
                         .objects
                         .get(&ctx.self_object())
-                        .map(|object| read(&object.additional_cost_payments))
+                        .map_or(0, |object| read(&object.additional_cost_payments));
+                    let announced = ability
+                        .map_or(0, |ability| read(&ability.context.additional_cost_payments));
+                    Some(stamped.max(announced))
                 })
                 .unwrap_or(0)
         }
@@ -25977,6 +26010,8 @@ mod tests {
             next_index: 0,
             running_total: 0,
             rolled_any: false,
+            adjusted: Vec::new(),
+            continuation: Default::default(),
             forced_ignored: vec![],
             chain_root_targets,
             trigger_context: None,
@@ -26170,6 +26205,8 @@ mod tests {
             next_index: 0,
             running_total: 0,
             rolled_any: false,
+            adjusted: Vec::new(),
+            continuation: Default::default(),
             forced_ignored: vec![],
             chain_root_targets,
             trigger_context: None,
@@ -26327,6 +26364,8 @@ mod tests {
                 next_index: 0,
                 running_total: 0,
                 rolled_any: false,
+                adjusted: Vec::new(),
+                continuation: Default::default(),
                 forced_ignored: vec![],
                 chain_root_targets: ability.context.chain_root_targets.clone(),
                 trigger_context: None,
@@ -26440,6 +26479,8 @@ mod tests {
                 next_index: 0,
                 running_total: 0,
                 rolled_any: false,
+                adjusted: Vec::new(),
+                continuation: Default::default(),
                 forced_ignored: vec![],
                 chain_root_targets: ability.context.chain_root_targets.clone(),
                 trigger_context: None,
@@ -26613,6 +26654,8 @@ mod tests {
             next_index: 0,
             running_total: 0,
             rolled_any: false,
+            adjusted: Vec::new(),
+            continuation: Default::default(),
             forced_ignored: vec![],
             chain_root_targets: ability.context.chain_root_targets.clone(),
             trigger_context: None,
@@ -26839,6 +26882,8 @@ mod tests {
             next_index: 0,
             running_total: 0,
             rolled_any: false,
+            adjusted: Vec::new(),
+            continuation: Default::default(),
             forced_ignored: vec![],
             chain_root_targets: ability.context.chain_root_targets.clone(),
             trigger_context: None,
@@ -32044,6 +32089,8 @@ mod tests {
             next_index: 1,
             running_total: 0,
             rolled_any: true,
+            adjusted: Vec::new(),
+            continuation: Default::default(),
             forced_ignored: Vec::new(),
             chain_root_targets: root.context.chain_root_targets.clone(),
             trigger_context: None,

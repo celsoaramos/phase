@@ -1502,19 +1502,57 @@ pub(super) fn cast_cost_modifier_rider(clause: &ClauseIr) -> Option<CastCostModi
         clause.source.fragment().unwrap_or_default().trim(),
         lower.trim(),
         |i| {
-            let (i, caster) = parse_cast_this_way_subject(i)?;
+            // CR 608.2c: "It costs {4} less to cast this way" (Uvilda, Dean of
+            // Perfection) — a pronoun subject binds to the grant only through its
+            // trailing "this way".
+            // CR 601.2c: "If that spell doesn't target a creature you control, it
+            // costs {8} more to cast this way" (Mavinda, Students' Advocate).
+            let (i, exempting) = opt(parse_unless_spell_targets_gate).parse(i)?;
+            let (i, (caster, pronoun)) = alt((
+                map(parse_cast_this_way_subject, |caster| (caster, false)),
+                value((PlayerRelation::All, true), tag("it costs ")),
+            ))
+            .parse(i)?;
             let (i, amount) = nom_primitives::parse_mana_cost(i)?;
             let (i, mode) = parse_cast_this_way_direction(i)?;
+            let (i, _) = if pronoun {
+                tag(" this way").parse(i)?
+            } else {
+                (i, "")
+            };
             let (i, _) = opt(tag(".")).parse(i)?;
             eof(i)?;
             // CR 601.2f: `Minimum` is unreachable here — the direction axis only
             // produces `Raise`/`Reduce` — but the fallible constructor is still
             // the one way this type is built, so a future axis cannot bypass it.
             let modifier = CastCostModifier::new(mode, amount).map_err(|_| oracle_err(i))?;
-            Ok((i, modifier.with_caster(caster)))
+            let modifier = modifier.with_caster(caster);
+            Ok((
+                i,
+                match exempting {
+                    Some(filter) => modifier.with_unless_targets(filter),
+                    None => modifier,
+                },
+            ))
         },
     )
     .map(|(modifier, _)| modifier)
+}
+
+/// "if that spell doesn't target <object phrase>, " — the object whose targeting
+/// exempts the spell from the cost change that follows.
+fn parse_unless_spell_targets_gate(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (rest, phrase) = delimited(
+        tag("if that spell doesn't target "),
+        take_until(", "),
+        tag(", "),
+    )
+    .parse(input)?;
+    match parse_type_phrase_folding(phrase) {
+        (TargetFilter::Any, _) => Err(oracle_err(input)),
+        (filter, remainder) if remainder.trim().is_empty() => Ok((rest, filter)),
+        _ => Err(oracle_err(input)),
+    }
 }
 
 fn parses_land_enters_tapped_rider(input: &str) -> bool {
@@ -1628,17 +1666,30 @@ fn find_prev_cast_from_zone_cost_modifier_mut(
     defs: &mut [AbilityDefinition],
 ) -> Option<&mut Option<CastCostModifier>> {
     fn walk(def: &mut AbilityDefinition) -> Option<&mut Option<CastCostModifier>> {
-        // CR 608.2c: only the `LingeringPermission` driver reaches
-        // `cast_from_zone::record_lingering_permissions`, the one site that
-        // stamps the rider onto the permissions the grant creates. The
-        // `DuringResolution` and `ResolutionWindow` drivers cast through
-        // `initiate_cast_during_resolution` / `open_resolution_cast_window`,
-        // neither of which has a slot for a cost modifier — absorbing the rider
-        // there would price the spell at its unmodified cost and silently
-        // report the clause as supported.
+        // CR 608.2c: the `LingeringPermission` driver reaches
+        // `cast_from_zone::record_lingering_permissions`, which stamps the rider
+        // onto the permissions the grant creates, and a paid `DuringResolution`
+        // cast of one known card carries it on its `GraveyardPaidCast` offer
+        // (Uvilda, Dean of Perfection: "you may cast it. It costs {4} less to
+        // cast this way."). The other `DuringResolution` casts and the
+        // `ResolutionWindow` driver have no slot for a cost modifier — absorbing
+        // the rider there would price the spell at its unmodified cost and
+        // silently report the clause as supported.
         let carries_rider = matches!(
             def.effect.as_ref(),
-            Effect::CastFromZone { driver, .. } if driver.is_lingering()
+            Effect::CastFromZone {
+                driver,
+                target,
+                without_paying_mana_cost,
+                alt_ability_cost,
+                duration,
+                ..
+            } if driver.is_lingering()
+                || (driver.is_during_resolution()
+                    && target.is_context_ref()
+                    && !without_paying_mana_cost
+                    && alt_ability_cost.is_none()
+                    && duration.is_none())
         );
         if carries_rider {
             if let Effect::CastFromZone {
@@ -4906,6 +4957,7 @@ impl ReflexiveGateParent {
             | Effect::SetSchemeInMotion { .. }
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
+            | Effect::ExchangeZones { .. }
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -10108,7 +10160,9 @@ pub(super) fn rebind_decline_body_recipient(effect: &mut Effect) {
         | Effect::Mill { target, .. }
         | Effect::LoseUnspentMana { target }
         | Effect::DealDamage { target, .. } => rebind(target),
-        Effect::Token { owner, .. } => rebind(owner),
+        Effect::Token { owner, .. } | Effect::CreateTokenCopyFromPool { owner, .. } => {
+            rebind(owner)
+        }
         // CR 608.2c: "that player exiles …" in the body is the scoped opponent's
         // own move, so its performer follows the same rebind.
         Effect::ChangeZone { actor, .. } | Effect::ChangeZoneAll { actor, .. } => {
@@ -10197,7 +10251,9 @@ pub(super) fn rebind_subject_only_body_recipient(effect: &mut Effect) {
         | Effect::Discard { target, .. }
         | Effect::Mill { target, .. }
         | Effect::LoseUnspentMana { target } => rebind(target),
-        Effect::Token { owner, .. } => rebind(owner),
+        Effect::Token { owner, .. } | Effect::CreateTokenCopyFromPool { owner, .. } => {
+            rebind(owner)
+        }
         // CR 109.5: inside "each <scope> who does, <body>", an AddRestriction
         // consequence ("can't attack you … during their next turn" — The Second
         // Doctor, City Hall) affects the SCOPED player. The shared body recognizer
@@ -13224,11 +13280,18 @@ pub(super) fn parse_minimum_distinct_category_constraint(
 
 pub(super) fn parse_controlled_by_same_player_target_constraint(text: &str) -> bool {
     let lower = text.to_lowercase();
-    let mut parser = preceded(
-        take_until::<_, _, OracleError<'_>>(CONTROLLED_BY_SAME_PLAYER),
-        tag(CONTROLLED_BY_SAME_PLAYER),
-    );
-    parser.parse(lower.as_str()).is_ok()
+    // "controlled by the same opponent" (Trial of Agony) relates the targets the
+    // same way; that they are an opponent's is the target phrase's own filter.
+    [
+        CONTROLLED_BY_SAME_PLAYER,
+        " controlled by the same opponent",
+    ]
+    .into_iter()
+    .any(|relation| {
+        preceded(take_until::<_, _, OracleError<'_>>(relation), tag(relation))
+            .parse(lower.as_str())
+            .is_ok()
+    })
 }
 
 /// The printed "from a single graveyard" target-set constraint phrase, shared by

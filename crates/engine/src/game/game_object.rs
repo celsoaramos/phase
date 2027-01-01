@@ -8,7 +8,7 @@ use crate::types::ability::{
     materialize_legacy_printed_trigger_entries, AbilityBlockEntry, AbilityDefinition,
     AbilityProvenance, AdditionalCost, AdditionalCostInstancePayment, AdditionalCostOrigin,
     BasicLandType, CastTimingPermission, CastVariantPaid, CastingPermission, CastingRestriction,
-    CharacteristicSetRef, ChosenAttribute, ChosenSubtypeKind, CostPaidObjectSnapshot,
+    CharacteristicSetRef, ChosenAttribute, ChosenSubtypeKind, CombatDeed, CostPaidObjectSnapshot,
     DamageKindFilter, ExiledSpellRider, ModalChoice, ReplacementDefinition, SeatDirection,
     SolveCondition, SpellCastingOption, StaticDefinition, TriggerBaseSetInstanceRef,
     TriggerDefinition, TriggerDefinitionOccurrenceRef, TriggerEntry, TriggerOccurrenceState,
@@ -908,6 +908,116 @@ pub struct NotedValue {
     pub value: i32,
 }
 
+fn is_zero_times(times: &u32) -> bool {
+    *times == 0
+}
+
+/// CR 400.7: an object's own record of past moments that later instructions ask
+/// about ([`GameObject::history`]). Combat moments are stamped with the game's
+/// timestamp counter, so they compare with a player's upkeep stamps.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObjectHistory {
+    /// Whether this permanent was tapped as the current turn began.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tapped_as_turn_began: bool,
+    /// CR 508.1a: when it was last declared as an attacker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attacked_at: Option<u64>,
+    /// CR 509.1a: when it was last declared as a blocker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_at: Option<u64>,
+    /// CR 509.1h: when a creature was last declared as a blocker for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was_blocked_at: Option<u64>,
+    /// CR 701.19a: how many times it regenerated this turn.
+    #[serde(default, skip_serializing_if = "is_zero_times")]
+    pub regenerated: u32,
+    /// CR 122.1 + CR 607.2: the objects whose instructions put a named kind of
+    /// counter on it and have not removed one since, with that kind.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marked_by: Vec<(ObjectIncarnationRef, CounterType)>,
+    /// CR 702.47c: the names of the cards spliced onto it as it was last cast.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spliced_names: Vec<String>,
+}
+
+impl ObjectHistory {
+    fn moment_mut(&mut self, deed: CombatDeed) -> &mut Option<u64> {
+        match deed {
+            CombatDeed::Attacked => &mut self.attacked_at,
+            CombatDeed::Blocked => &mut self.blocked_at,
+            CombatDeed::WasBlocked => &mut self.was_blocked_at,
+        }
+    }
+
+    /// The part two otherwise equal positions must agree on: which moments exist,
+    /// not when they were.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn position(
+        &self,
+    ) -> (bool, [bool; 3], u32, &[(ObjectIncarnationRef, CounterType)]) {
+        (
+            self.tapped_as_turn_began,
+            [
+                self.attacked_at.is_some(),
+                self.blocked_at.is_some(),
+                self.was_blocked_at.is_some(),
+            ],
+            self.regenerated,
+            &self.marked_by,
+        )
+    }
+}
+
+impl GameObject {
+    /// CR 502.3 + CR 701.19a: as a turn begins, what this object's record says of "this turn"
+    /// starts over. No turn is named, so two positions a turn apart can be the same position.
+    pub(crate) fn begin_turn_record(&mut self) {
+        let tapped = self.tapped;
+        if tapped || self.history.is_some() {
+            let history = self.history.get_or_insert_default();
+            history.tapped_as_turn_began = tapped;
+            history.regenerated = 0;
+            if **history == ObjectHistory::default() {
+                self.history = None;
+            }
+        }
+    }
+
+    /// CR 508.1a + CR 509.1a: record a combat deed at the game moment `at`.
+    pub(crate) fn record_combat_deed(&mut self, deed: CombatDeed, at: u64) {
+        *self.history.get_or_insert_default().moment_mut(deed) = Some(at);
+    }
+
+    /// CR 701.19a: record one regeneration this turn.
+    pub(crate) fn record_regeneration(&mut self) {
+        self.history.get_or_insert_default().regenerated += 1;
+    }
+
+    /// CR 701.19a: how many times this object regenerated this turn.
+    pub(crate) fn times_regenerated_this_turn(&self) -> u32 {
+        self.history
+            .as_ref()
+            .map_or(0, |history| history.regenerated)
+    }
+
+    /// CR 508.1a + CR 509.1a: whether this object did any of `deeds` at or after
+    /// the game moment `since`.
+    pub(crate) fn did_in_combat_since(&self, deeds: &[CombatDeed], since: u64) -> bool {
+        let Some(history) = &self.history else {
+            return false;
+        };
+        deeds.iter().any(|deed| {
+            match deed {
+                CombatDeed::Attacked => history.attacked_at,
+                CombatDeed::Blocked => history.blocked_at,
+                CombatDeed::WasBlocked => history.was_blocked_at,
+            }
+            .is_some_and(|at| at >= since)
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GameObject {
     pub id: ObjectId,
@@ -1381,6 +1491,12 @@ pub struct GameObject {
     // Cleared when the object (re-)enters the battlefield as a new object.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turned_face_up_turn: Option<u32>,
+
+    // CR 400.7: what this object did and how it was before now, for the claims no
+    // this-turn ledger covers. Cleared when the object (re-)enters the battlefield
+    // as a new object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<Box<ObjectHistory>>,
 
     // CR 702.187b: Global turn on which this card was put into a graveyard as a
     // result of a discard. Used by the Mayhem keyword's "as long as you
@@ -2316,6 +2432,7 @@ fn _gameobject_partition_is_total(o: &GameObject) {
         incarnation: _,
         entered_battlefield_turn: _,
         turned_face_up_turn: _,
+        history: _,
         discarded_turn: _,
         milled_turn: _,
         surveilled_turn: _,
@@ -2913,6 +3030,36 @@ impl GameObject {
                     }
                 }
             }
+            PerpetualModification::AddCoreTypes {
+                core_types,
+                subtypes,
+            } => {
+                // CR 205.1b + CR 613.1d: adding card types keeps every type and
+                // subtype the object already has. Edit the persistent baseline
+                // (what the layer pass copies from each recalc, as the `Become`
+                // arm does) and the live types, so a card off the battlefield
+                // shows the new type at once.
+                self.sync_missing_base_characteristics();
+                for core_type in core_types {
+                    if !self.base_card_types.core_types.contains(core_type) {
+                        self.base_card_types.core_types.push(*core_type);
+                    }
+                    if !self.card_types.core_types.contains(core_type) {
+                        self.card_types.core_types.push(*core_type);
+                    }
+                }
+                for subtype in subtypes {
+                    for types in [&mut self.base_card_types, &mut self.card_types] {
+                        if !types
+                            .subtypes
+                            .iter()
+                            .any(|existing| existing.eq_ignore_ascii_case(subtype))
+                        {
+                            types.subtypes.push(subtype.clone());
+                        }
+                    }
+                }
+            }
             PerpetualModification::ModifyCost { mode, amount } => {
                 // CR 601.2f: realize the perpetual self-cost modifier as a
                 // synthetic self-spell `ModifyCost` static. The self-spell cost collector
@@ -3479,6 +3626,7 @@ impl GameObject {
                 attachments: Vec::new(),
                 linked_exile_snapshot: Vec::new(),
                 cards_exiled_this_turn: Default::default(),
+                noted_values: self.noted_values.clone().into(),
                 combat_status: Default::default(),
                 cast_from_zone: self.cast_from_zone,
                 played_from_zone: self.played_from_zone,
@@ -3763,6 +3911,7 @@ impl GameObject {
             incarnation: 0,
             entered_battlefield_turn: None,
             turned_face_up_turn: None,
+            history: None,
             discarded_turn: None,
             milled_turn: None,
             surveilled_turn: None,
@@ -4089,6 +4238,7 @@ impl GameObject {
         self.controller = self.owner;
         self.entered_battlefield_turn = Some(turn_number);
         self.turned_face_up_turn = None;
+        self.history = None;
         // CR 730.3c + CR 400.7: a split-out merge component that (re-)enters the
         // battlefield is a fresh permanent — drop the survivor back-link so it is
         // not re-collected by a later continuity-reference return.

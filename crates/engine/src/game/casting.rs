@@ -1465,6 +1465,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::AttackedDuringControllersLastTurn
+        | FilterProp::History { .. }
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -1488,6 +1489,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::SameName
@@ -4194,6 +4196,14 @@ pub(super) fn build_spell_meta(
             .casting_restrictions
             .contains(&crate::types::ability::CastingRestriction::CantSpendMana),
         mana_sources: permitted_mana_sources(state, caster, obj),
+        // CR 601.2b + CR 702.33d: kicker is declared before mana is paid, and the
+        // cast in progress carries the declaration until the spell is finalized.
+        was_kicked: match state.pending_cast.as_ref() {
+            Some(pending) if pending.object_id == object_id => {
+                !pending.ability.context.kickers_paid.is_empty()
+            }
+            _ => !obj.kickers_paid.is_empty(),
+        },
         spend_only_on_x_colors,
         spend_only_on_x_generic_count,
         // CR 903.3 + CR 903.3d / CR 108.3: ownership and commander designation
@@ -8012,6 +8022,7 @@ fn holder_bound_condition_is_modeled(condition: &StaticCondition) -> bool {
         | StaticCondition::PlayerAttackedPlayer { .. }
         | StaticCondition::OpponentPoisonAtLeast { .. }
         | StaticCondition::UnlessPay { .. }
+        | StaticCondition::UnlessPermanentsPaid { .. }
         | StaticCondition::Unrecognized { .. }
         | StaticCondition::SharesColorWithMostCommonColorAmongPermanents
         | StaticCondition::SourceEnteredThisTurn
@@ -13828,6 +13839,7 @@ impl CollectedCostModifiers {
             object_id,
             casting_variant,
             casting_permission_index,
+            SpellCostTargets::Unchosen,
         ));
         // CR 601.2b + CR 601.2f: an accepted Defiler life payment is a cost
         // reduction like any other, so it joins the ordered set here rather than
@@ -13835,7 +13847,17 @@ impl CollectedCostModifiers {
         non_floor.extend(ctx.extra.iter().cloned());
 
         let target_dependent = ability.map_or_else(Vec::new, |ability| {
-            collect_target_dependent_cost_modifiers(view, SpellCostTargets::Chosen(ability))
+            let targets = SpellCostTargets::Chosen(ability);
+            let mut collected = collect_target_dependent_cost_modifiers(view, targets);
+            collected.extend(collect_selected_permission_cost_modifier(
+                state,
+                caster,
+                object_id,
+                casting_variant,
+                casting_permission_index,
+                targets,
+            ));
+            collected
         });
 
         // CR 702.102b: derive the pre-payment fused hint from the casting variant
@@ -14964,18 +14986,25 @@ pub(super) fn apply_target_dependent_cost_modifiers(
     player: PlayerId,
     object_id: ObjectId,
     ability: &ResolvedAbility,
+    casting_variant: Option<CastingVariant>,
+    casting_permission_index: Option<CastingPermissionIndex>,
     mana_cost: &mut ManaCost,
 ) {
-    apply_target_dependent_cost_modifiers_using(
+    let targets = SpellCostTargets::Chosen(ability);
+    let mut collected = collect_target_dependent_cost_modifiers(
+        &SpellCostView::for_variant(state, player, object_id, None),
+        targets,
+    );
+    collected.extend(collect_selected_permission_cost_modifier(
         state,
+        player,
         object_id,
-        ability,
-        mana_cost,
-        &collect_target_dependent_cost_modifiers(
-            &SpellCostView::for_variant(state, player, object_id, None),
-            SpellCostTargets::Chosen(ability),
-        ),
-        None,
+        casting_variant,
+        casting_permission_index,
+        targets,
+    ));
+    apply_target_dependent_cost_modifiers_using(
+        state, object_id, ability, mana_cost, &collected, None,
     );
 }
 
@@ -15085,6 +15114,15 @@ pub(crate) fn compute_spend_only_on_x_generic_count(
         pending.object_id,
         casting_variant,
         pending.casting_permission_index,
+        SpellCostTargets::Unchosen,
+    ));
+    collected.extend(collect_selected_permission_cost_modifier(
+        state,
+        pending.ability.controller,
+        pending.object_id,
+        casting_variant,
+        pending.casting_permission_index,
+        SpellCostTargets::Chosen(&pending.ability),
     ));
 
     // Apply all raises first (CR 601.2f increases before reductions)
@@ -15291,7 +15329,7 @@ pub(super) fn concrete_cost_for_x(
     let mut cost = base.clone();
     cost.concretize_x(x);
     apply_non_floor_cost_modifiers(state, player, object_id, &mut cost, None, None);
-    apply_target_dependent_cost_modifiers(state, player, object_id, ability, &mut cost);
+    apply_target_dependent_cost_modifiers(state, player, object_id, ability, None, None, &mut cost);
     apply_cost_floor(state, player, object_id, &mut cost);
     apply_cost_floor_with_selected_targets(state, player, object_id, ability, &mut cost);
     cost
@@ -16197,6 +16235,7 @@ fn collect_selected_permission_cost_modifier(
     object_id: ObjectId,
     casting_variant: Option<CastingVariant>,
     casting_permission_index: Option<CastingPermissionIndex>,
+    targets: SpellCostTargets<'_>,
 ) -> Option<CostModification> {
     let obj = state.objects.get(&object_id)?;
     let modifier = selected_permission_cast_cost_modifier(
@@ -16206,6 +16245,26 @@ fn collect_selected_permission_cost_modifier(
         casting_permission_index,
         casting_variant,
     )?;
+    // CR 601.2c + CR 601.2f: a rider that reads the spell's targets joins the
+    // target-dependent pass alone, and only once they are chosen.
+    match (modifier.unless_targets(), targets) {
+        (None, SpellCostTargets::Unchosen) => {}
+        (Some(exempting), SpellCostTargets::Chosen(ability)) => {
+            let ctx = super::filter::FilterContext::from_source_with_controller(object_id, player);
+            let exempt = super::ability_utils::declared_targets_in_chain(ability)
+                .iter()
+                .any(|target| match target {
+                    TargetRef::Object(id) => {
+                        super::filter::matches_target_filter(state, *id, exempting, &ctx)
+                    }
+                    TargetRef::Player(_) => false,
+                });
+            if exempt {
+                return None;
+            }
+        }
+        _ => return None,
+    }
     let is_raise = match modifier.mode() {
         CostModifyMode::Raise => true,
         CostModifyMode::Reduce => false,
@@ -17948,6 +18007,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::AttackedThisTurn { .. }
                 | FilterProp::BlockedThisTurn
                 | FilterProp::AttackedDuringControllersLastTurn
+                | FilterProp::History { .. }
                 | FilterProp::FoughtThisTurn
                 | FilterProp::EnlistedThisCombat
                 | FilterProp::HadToAttackThisCombat
@@ -17971,6 +18031,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::TopOfLibrary
                 | FilterProp::CardsAbove { .. }
                 | FilterProp::TopOfGraveyard { .. }
+                | FilterProp::TopmostInLibrary { .. }
                 | FilterProp::HasActivatedAbility { .. }
                 | FilterProp::HasNoAbilities
                 | FilterProp::Named { .. }
@@ -40324,6 +40385,10 @@ pub fn handle_cancel_cast(
     clear_cast_scoped_creature_type_choice(state, pending.object_id);
     if pending.activation_ability_index.is_none() {
         super::casting_costs::withdraw_legacy_spell_graveyard_replacement(state, pending.object_id);
+        // CR 733.1: the kicker declaration is reversed with the cast.
+        if let Some(spell) = state.objects.get_mut(&pending.object_id) {
+            spell.kickers_paid.clear();
+        }
     }
 
     let convoked_creatures = if pending.convoked_creatures.is_empty() {
@@ -41277,6 +41342,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::SelfManaValue
         | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
+        | QuantityRef::TimesRegeneratedThisTurn
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
         | QuantityRef::Devotion { .. }
@@ -41741,6 +41807,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::AttackedDuringControllersLastTurn
+        | FilterProp::History { .. }
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -41761,6 +41828,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::TopOfLibrary
         | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
+        | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }

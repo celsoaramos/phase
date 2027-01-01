@@ -5100,7 +5100,9 @@ fn starts_target_players_subject_clause(s: &str) -> bool {
 /// CR 608.2c: True when `s` opens with a singular opponent subject ("an
 /// opponent", "your opponent") followed by a conjugated instruction verb —
 /// "you draw three cards, then an opponent creates two Treasure tokens"
-/// (Ingenious Mastery). The opponent's instruction is the next one in the
+/// (Ingenious Mastery) — or with a player you pick and the offer made to them,
+/// "then another player of your choice may gain control of that permanent"
+/// (Stardew Valley). The opponent's instruction is the next one in the
 /// order written, so the ", then" before it is a clause boundary; without it
 /// the whole chain fails as one unparsed draw. The verb gate rejects relative
 /// clauses such as "an opponent controls".
@@ -5108,6 +5110,7 @@ fn starts_opponent_subject_clause(s: &str) -> bool {
     let Ok((predicate, _)) = alt((
         tag::<_, _, OracleError<'_>>("an opponent "),
         tag("your opponent "),
+        tag("another player of your choice may "),
     ))
     .parse(s) else {
         return false;
@@ -5379,9 +5382,13 @@ fn starts_clause_text_lower(s: &str) -> bool {
     // (Hoarder's Greed) is its own instruction. CR 701.56a: so is "time
     // travel" — "Time travel, then time travel." (The Parting of the Ways) is
     // two instructions, not one with a swallowed tail.
+    // Digital-only (Alchemy) keyword action: "heist target opponent's library"
+    // is a complete instruction of its own, so "Discard a card, then heist …"
+    // (Impetuous Lootmonger, Axavar, Fate Thief) is two instructions in order.
     .or(alt((
         value((), tag("clash with ")),
         value((), tag("time travel")),
+        value((), tag("heist ")),
     )))
     .parse(s)
     .is_ok()
@@ -6654,6 +6661,20 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     .parse(s)
     {
         if next_token_is_player_action_count(rest) {
+            return true;
+        }
+    }
+    // CR 701.21a + CR 608.2c: "sacrifices <count> <permanent>" with the player
+    // subject elided ("Each player discards a card and sacrifices a creature of
+    // their choice." — Rankle, Pitiless Trickster). Only a player sacrifices, so
+    // the conjugated verb plus a count is a fresh player predicate, never a
+    // continuation of the noun phrase before the " and ". "Chooses and sacrifices one
+    // of those creatures" (Retribution) is one act on a set already named.
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("sacrifices ").parse(s) {
+        if (nom_primitives::parse_number, multispace1, not(tag("of ")))
+            .parse(rest.trim_start())
+            .is_ok()
+        {
             return true;
         }
     }
@@ -11385,7 +11406,8 @@ pub(super) fn unsupported_budgeted_keep(
         | ChooseFromZoneConstraint::DistinctCardTypes { .. }
         | ChooseFromZoneConstraint::MatchEachFilter { .. }
         | ChooseFromZoneConstraint::SharesQualities { .. }
-        | ChooseFromZoneConstraint::SameOwner => true,
+        | ChooseFromZoneConstraint::SameOwner
+        | ChooseFromZoneConstraint::SameNumberPerController => true,
     }
 }
 
@@ -13382,6 +13404,7 @@ pub(super) fn clause_is_dig_lookback_transparent(effect: &Effect) -> bool {
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
         | Effect::AssembleContraptions { .. }
@@ -15614,8 +15637,7 @@ fn try_parse_tokens_goaded_continuation(lower: &str) -> Option<ContinuationAst> 
 /// player. The singular "the <noun>" restates each repetition's own object and
 /// "they" the player chosen for it, so the clause is the handoff of the
 /// resolving ability's object→player assignment. The subject must agree with
-/// the choice's player set. Scrambleverse's plural "of each permanent" is a
-/// different grammar and declines at the singular determiner. Whether the
+/// the choice's player set. Whether the
 /// choice records an assignment is the caller's admission
 /// (`oracle_effect::clause_records_choice_assignment`).
 fn try_parse_choice_assignment_gains_control(
@@ -15630,7 +15652,11 @@ fn try_parse_choice_assignment_gains_control(
             ),
             value(TargetFilter::Player, tag("each player")),
         )),
-        tag(" gains control of the "),
+        // "each permanent" where one player may be chosen for several (Scrambleverse).
+        alt((
+            tag(" gains control of the "),
+            tag(" gains control of each "),
+        )),
         super::super::oracle_nom::target::parse_type_filter_word,
         tag(" for which they were chosen"),
         opt(tag(".")),
@@ -25337,22 +25363,26 @@ mod choice_assignment_gains_control_tests {
         );
     }
 
-    /// A3.2 (SHAPE, synthetic pair): Scrambleverse's plural "of each permanent"
-    /// is not this grammar and declines at the singular determiner. Paired
-    /// reach-guard: the singular "of the permanent" after the same player
-    /// choice is recognized.
+    /// A3.2 (SHAPE, synthetic pair): Scrambleverse's "of each permanent", where one
+    /// player may be chosen for several, names the same assignment as the singular
+    /// "of the permanent". Paired guard: another plural is not this grammar.
     #[test]
-    fn each_permanent_grammar_declines_and_the_permanent_is_recognized() {
+    fn each_permanent_and_the_permanent_are_recognized() {
+        for sentence in [
+            "each player gains control of each permanent for which they were chosen.",
+            PLAYER_SENTENCE,
+        ] {
+            assert_eq!(
+                try_parse_choice_assignment_gains_control(sentence, &player_choice()),
+                Some(ContinuationAst::ChoiceAssignmentGainsControl)
+            );
+        }
         assert_eq!(
             try_parse_choice_assignment_gains_control(
-                "each player gains control of each permanent for which they were chosen.",
+                "each player gains control of all permanents for which they were chosen.",
                 &player_choice(),
             ),
             None
-        );
-        assert_eq!(
-            try_parse_choice_assignment_gains_control(PLAYER_SENTENCE, &player_choice()),
-            Some(ContinuationAst::ChoiceAssignmentGainsControl)
         );
     }
 

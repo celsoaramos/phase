@@ -775,6 +775,14 @@ pub(crate) fn is_static_pattern(lower: &str) -> bool {
         return true;
     }
 
+    // CR 706.2: "after you roll a die, you may …" and its kin change a roll that was made.
+    if super::oracle_static::is_die_adjustment_static(lower)
+        // CR 704.5r: "~ can't have more than N <kind> counters on it".
+        || super::oracle_static::is_counter_ceiling_static(lower)
+    {
+        return true;
+    }
+
     if super::oracle_static::is_win_first_coin_flip_set_each_turn_static(lower) {
         return true;
     }
@@ -1355,11 +1363,16 @@ fn is_replacement_compound_pattern(lower: &str) -> bool {
     }
     // CR 614.1c + CR 701.12h: "As ~ enters, you may exchange his text box and
     // another creature's" (Deadpool, Trading Card).
-    if super::oracle_replacement::is_as_enters_exchange_text_box(lower) {
+    if super::oracle_replacement::is_as_enters_exchange_text_box(lower)
+        || super::oracle_replacement::is_as_enters_choose_host(lower)
+    {
         return true;
     }
     // CR 614.1c + CR 613.4b: "As ~ enters, sacrifice any number of … . ~'s power
     // becomes the total power of those …" (Dracoplasm).
+    if super::oracle_replacement::is_as_enters_roll_base_stats(lower) {
+        return true;
+    }
     if super::oracle_replacement::is_as_enters_sacrifice_then_set_pt(lower) {
         return true;
     }

@@ -3316,7 +3316,7 @@ mod tests {
                     );
                     assert_eq!(
                         state.baxter_set_aside,
-                        vec![event_id],
+                        Box::new(vec![event_id]),
                         "resolving Baxter banks it for the next event"
                     );
                 }
@@ -3709,9 +3709,9 @@ mod tests {
         let (mut state, horde, hero) = event_probe_game();
         let (baxter, _) =
             resolve_event_from_library(&mut state, horde, "Event: Baxter's Experiments");
-        assert_eq!(state.baxter_set_aside, vec![baxter]);
+        assert_eq!(*state.baxter_set_aside, vec![baxter]);
         let rampage = move_event_to_predispatch_zone(&mut state, horde, "Event: Bebop's Rampage");
-        let fired = std::mem::take(&mut state.baxter_set_aside);
+        let fired = std::mem::take(&mut *state.baxter_set_aside);
         let progress = resolve_boss_event(&mut state, horde, rampage, &fired, 0, &mut Vec::new());
         assert_eq!(progress, HeroEventProgress::Settled);
         for name in ["Hero Bear", "Hero Griffin", "Hero Turtle"] {
@@ -3739,7 +3739,7 @@ mod tests {
         let (baxter, _) =
             resolve_event_from_library(&mut state, horde, "Event: Baxter's Experiments");
         let scheme = move_event_to_predispatch_zone(&mut state, horde, "Event: Villain Scheme!");
-        let fired = std::mem::take(&mut state.baxter_set_aside);
+        let fired = std::mem::take(&mut *state.baxter_set_aside);
         let progress = resolve_boss_event(&mut state, horde, scheme, &fired, 0, &mut Vec::new());
         assert_eq!(progress, HeroEventProgress::Settled);
         let seat = state

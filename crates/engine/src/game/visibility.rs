@@ -193,6 +193,7 @@ fn redact_paid_cast_cleanup_authority(waiting_for: &mut WaitingFor) {
         | WaitingFor::RedistributeLifeTotals { .. }
         | WaitingFor::CoinFlipKeepChoice { .. }
         | WaitingFor::DieKeepChoice { .. }
+        | WaitingFor::DieRollAdjustment { .. }
         | WaitingFor::DigChoice { .. }
         | WaitingFor::DigRestSplitChoice { .. }
         | WaitingFor::SurveilChoice { .. }
@@ -5971,6 +5972,7 @@ fn redact_waiting_for_payment(
             CostResume::Spell { .. }
             | CostResume::SpellCost { .. }
             | CostResume::Resolution
+            | CostResume::AttackDeclaration { .. }
             | CostResume::TurnFaceUp { .. } => {}
             CostResume::TeamTapPayment { ability, .. } => {
                 redact_ability_payment(ability, hidden_ids);

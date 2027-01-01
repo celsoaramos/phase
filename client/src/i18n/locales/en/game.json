@@ -2917,7 +2917,17 @@
     "ignore": {
       "title": "Ignore a Roll",
       "subtitle_one": "Choose which of the tied lowest rolls to ignore.",
-      "subtitle_other": "Choose {{count}} of the tied lowest rolls to ignore."
+      "subtitle_other": "Choose {{count}} of the tied lowest rolls to ignore.",
+      "anySubtitle": "Choose {{count}} of the rolls to ignore."
+    },
+    "adjust": {
+      "title": "Change the Roll",
+      "subtitle": "You rolled {{results}} (d{{sides}}).",
+      "shift": "Change {{from}} to {{to}}",
+      "reroll": "Reroll {{results}}",
+      "basePower": "Exchange {{result}} with base power",
+      "baseToughness": "Exchange {{result}} with base toughness",
+      "keep": "Keep the results"
     },
     "buttons": {
       "ignore": "Ignore this",

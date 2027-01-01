@@ -1228,10 +1228,9 @@ fn reflexive_with_an_object_the_stack_cannot_carry_fails_closed() {
 // ---------------------------------------------------------------------------
 
 /// CR 608.2c: the gate reads the zone change the instruction just before it
-/// published. A different instruction in between ("then seek"), a cost-shaped
-/// discard under a sacrifice, or a delayed sacrifice leaves the gate reading
-/// the wrong cards, so the reflexive is not claimed. A draw in between keeps
-/// the earlier instruction's record (Summon: Kujata is claimed), and the
+/// published. A cost-shaped discard under a sacrifice or a delayed sacrifice
+/// leaves the gate reading the wrong cards, so the reflexive is not claimed. A
+/// draw or a seek in between keeps the earlier instruction's record (Summon: Kujata is claimed), and the
 /// discard-then-draw spells below are claimed too: their reflexive chooses its
 /// own declared target, and "that card" is read only by the damage amount.
 #[test]
@@ -1249,12 +1248,20 @@ fn reflexive_whose_event_is_not_the_preceding_instruction_fails_closed() {
         let def = spell_ability(text, name);
         assert_eq!(unimplemented_name(&def), None, "{name}: {def:?}");
     }
+    // A seek in between keeps the discard's record as a draw does (Chomping Mastasaur).
+    let seeking = parse_oracle_text(
+        "Whenever this creature enters or attacks, discard a card, then seek a nonland card. When you discard a card this way, this creature deals damage equal to the discarded card's mana value to any target.",
+        "Chomping Mastasaur",
+        &[],
+        &["Creature".to_string()],
+        &[],
+    );
+    let execute = seeking.triggers[0]
+        .execute
+        .as_deref()
+        .expect("trigger body");
+    assert_eq!(unimplemented_name(execute), None, "{execute:?}");
     for (name, text, types) in [
-        (
-            "Chomping Mastasaur",
-            "Whenever this creature enters or attacks, discard a card, then seek a nonland card. When you discard a card this way, this creature deals damage equal to the discarded card's mana value to any target.",
-            "Creature",
-        ),
         (
             "Argentum Masticore",
             "At the beginning of your upkeep, sacrifice this creature unless you discard a card. When you discard a card this way, destroy target nonland permanent an opponent controls with mana value less than or equal to the mana value of the discarded card.",

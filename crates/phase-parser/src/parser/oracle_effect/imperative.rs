@@ -10,7 +10,7 @@ use nom::combinator::{
 };
 use nom::error::ParseError;
 use nom::multi::{many0, many1, many_till, separated_list0, separated_list1};
-use nom::sequence::{delimited, pair, preceded, terminated};
+use nom::sequence::{delimited, pair, preceded, separated_pair, terminated};
 use nom::Parser;
 
 use super::counter::{
@@ -1150,8 +1150,33 @@ pub(super) fn parse_life_loss_instruction(
     parse_life_loss_amount(body, ctx)
 }
 
+/// CR 119.3: "lose all but N life" (Soulgorger Orgg) — the player's life total
+/// less N, and nothing when it is already N or lower.
+fn parse_all_but_life_amount(lower: &str) -> Option<QuantityExpr> {
+    let (_, kept) = all_consuming(delimited(
+        tag::<_, _, OracleError<'_>>("all but "),
+        nom_primitives::parse_number,
+        (tag(" life"), opt(tag("."))),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    Some(QuantityExpr::ClampMin {
+        inner: Box::new(QuantityExpr::Offset {
+            inner: Box::new(QuantityExpr::Ref {
+                qty: QuantityRef::LifeTotal {
+                    player: PlayerScope::Controller,
+                },
+            }),
+            offset: -i32::try_from(kept).ok()?,
+        }),
+        minimum: 0,
+    })
+}
+
 fn parse_life_loss_amount(body: &str, ctx: &mut ParseContext) -> Option<QuantityExpr> {
-    try_parse_half_life_amount(&body.to_ascii_lowercase())
+    let lower = body.to_ascii_lowercase();
+    try_parse_half_life_amount(&lower)
+        .or_else(|| parse_all_but_life_amount(&lower))
         .or_else(|| parse_life_amount(body, ctx, super::parse_count_slot))
 }
 
@@ -1379,6 +1404,16 @@ pub(super) fn parse_delayed_player_instruction<'a>(
     Ok((remainder, (ast, actor)))
 }
 
+/// The hidden or ordered zone of cards a player exchanges whole.
+fn parse_own_card_zone(input: &str) -> OracleResult<'_, Zone> {
+    alt((
+        value(Zone::Graveyard, tag("graveyard")),
+        value(Zone::Library, tag("library")),
+        value(Zone::Hand, tag("hand")),
+    ))
+    .parse(input)
+}
+
 pub(super) fn lower_delayed_player_instruction(
     (ast, actor): (ImperativeFamilyAst, Option<TargetFilter>),
 ) -> Effect {
@@ -1542,6 +1577,7 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::AbandonScheme
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
+            | Effect::ExchangeZones { .. }
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -3409,6 +3445,36 @@ pub(super) fn parse_targeted_action_ast(
                 up_to,
                 unless_filter: None,
                 filter: None,
+            });
+        }
+        // CR 201.2 + CR 702.47c: "discards each card with the same name as a card
+        // spliced onto that spell" (Minamo's Meddling) — the census form below.
+        if all_consuming((
+            alt((tag::<_, _, OracleError<'_>>("each card"), tag("all cards"))),
+            tag(" with the same name as a card spliced onto that spell"),
+            opt(tag(".")),
+        ))
+        .parse(after_discard)
+        .is_ok()
+        {
+            let filter = TargetFilter::Typed(TypedFilter::card().properties(vec![
+                FilterProp::History {
+                    claim: crate::types::ability::ObjectHistoryClaim::SharesNameWithCardSplicedOntoTarget,
+                },
+            ]));
+            return Some(TargetedImperativeAst::Discard {
+                count: QuantityExpr::Ref {
+                    qty: QuantityRef::ZoneCardCount {
+                        zone: ZoneRef::Hand,
+                        card_types: vec![],
+                        filter: Some(filter.clone()),
+                        scope: CountScope::ScopedPlayer,
+                    },
+                },
+                random: false,
+                up_to: false,
+                unless_filter: None,
+                filter: Some(filter),
             });
         }
         // CR 701.9a + CR 608.2c: "discards all <filter> cards" discards every card in the
@@ -6000,6 +6066,9 @@ pub(super) fn parse_search_and_creation_ast(
                     enters_blocking: enters_blocking.clone(),
                 }),
             }),
+            Some(named @ Effect::CreateTokenCopyFromPool { .. }) => Some(
+                SearchCreationImperativeAst::TokenNamedAfterCard(Box::new(named)),
+            ),
             _ => None,
         };
     }
@@ -6154,6 +6223,7 @@ pub(super) fn lower_search_and_creation_ast(ast: SearchCreationImperativeAst) ->
         SearchCreationImperativeAst::Unimplemented { gap, fragment } => {
             Effect::unimplemented(gap, fragment)
         }
+        SearchCreationImperativeAst::TokenNamedAfterCard(effect) => *effect,
         SearchCreationImperativeAst::SearchLibrary {
             filter,
             count,
@@ -12014,6 +12084,23 @@ pub(super) fn parse_utility_imperative_ast(
             // refusal therefore stands unless the previous instruction published
             // the set "them" names (below).
             if parse_plural_attachment_anaphor(&attachment_text).is_ok() {
+                // CR 201.2 + CR 608.2c: "If you control Equipment named A, B,
+                // and C, … Attach those Equipment to it" — the plural names the
+                // objects the chain's gate listed.
+                if let Some(attachment) = ctx.chain_condition_named_objects.clone() {
+                    let (target, _target_rem) = parse_attach_recipient(&target_text, ctx);
+                    #[cfg(debug_assertions)]
+                    assert_no_compound_remainder(_target_rem, text);
+                    return Some(UtilityImperativeAst::Attach {
+                        attachment,
+                        target,
+                        multi_target: None,
+                        selection: AttachSelection::AtResolution {
+                            count: AttachCardinality::All,
+                        },
+                        host_target: None,
+                    });
+                }
                 // CR 608.2c + CR 701.3a: when the previous instruction published
                 // the set it affected ("Gain control of all Auras and Equipment
                 // that were attached to it, then attach them to another
@@ -20799,6 +20886,25 @@ pub(super) fn parse_imperative_family_ast(
         return Some(ImperativeFamilyAst::GainKeyword(Effect::ReverseTurnOrder));
     }
 
+    // CR 701.12f: "exchange your graveyard and library" (Morality Shift),
+    // "exchange your hand and graveyard" (Harness Infinity).
+    if let Ok((_, (first, second))) = all_consuming(terminated(
+        preceded(
+            tag::<_, _, OracleError<'_>>("exchange your "),
+            separated_pair(parse_own_card_zone, tag(" and "), parse_own_card_zone),
+        ),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    {
+        if first != second {
+            return Some(ImperativeFamilyAst::GainKeyword(Effect::ExchangeZones {
+                first,
+                second,
+            }));
+        }
+    }
+
     // CR 701.12a: "two target players exchange life totals" (Soul Conduit, Axis
     // of Mortality). The subject ("two target players") precedes the verb, so
     // `first_word` is "two"/"target"/"have" rather than a verb keyword —
@@ -21380,6 +21486,26 @@ pub(super) fn parse_imperative_family_ast(
             .or_else(|| {
                 parse_choose_ast(text, lower, ctx)
                     .map(|ast| ImperativeFamilyAst::Structured(ImperativeAst::Choose(ast)))
+            })
+            .or_else(|| {
+                // CR 608.2d: "secretly choose a creature or planeswalker that player
+                // controls" (Speedbrood Stalker) — an object choice whose answer stays
+                // in the resolving ability, which no other player is shown.
+                let ((), object) = nom_on_lower(text, lower, |input| {
+                    value((), tag("secretly choose ")).parse(input)
+                })?;
+                nom_primitives::parse_article(&object.to_lowercase()).ok()?;
+                let (target, unread) = parse_target_with_ctx(object, ctx);
+                if !terminal_punctuation_only(unread)
+                    || !matches!(target, TargetFilter::Typed(_) | TargetFilter::Or { .. })
+                    || target.denotes_player_target()
+                {
+                    return None;
+                }
+                ctx.declared_target_choice_timing = Some(TargetChoiceTiming::Resolution);
+                Some(ImperativeFamilyAst::Structured(ImperativeAst::Choose(
+                    ChooseImperativeAst::TargetOnly { target },
+                )))
             }),
 
         // ── Exact-match keyword actions ──
@@ -21473,6 +21599,27 @@ pub(super) fn parse_imperative_family_ast(
                     }),
                     enters_under: Some(ControllerRef::You),
                 })
+            } else if all_consuming((
+                alt((tag::<_, _, OracleError<'_>>("manifest "), tag("manifests "))),
+                tag("it"),
+                opt(tag(".")),
+            ))
+            .parse(lower.trim())
+            .is_ok()
+            {
+                // CR 701.40a + CR 608.2c: "manifest it" after a seek ("seek a
+                // creature card and manifest it" — Hamza, Might of the Yathan)
+                // manifests the card the earlier instruction found, which it
+                // publishes as the chain's tracked set.
+                Some(ImperativeFamilyAst::Manifest {
+                    target: TargetFilter::Controller,
+                    count: QuantityExpr::Fixed { value: 1 },
+                    from_zone: None,
+                    object_source: Some(TargetFilter::TrackedSet {
+                        id: crate::types::identifiers::TrackedSetId(0),
+                    }),
+                    enters_under: Some(ControllerRef::You),
+                })
             } else {
                 // CR 701.40a: "manifest a card from your hand" (Scroll of
                 // Fate) — the manifest twin of the cloak from-hand form below:
@@ -21522,11 +21669,33 @@ pub(super) fn parse_imperative_family_ast(
             .parse(trimmed)
             .is_ok();
 
-            if from_hand {
+            // CR 701.58a + CR 608.2c: "cloak it" after a seek ("seek a … card
+            // and cloak it" — Sleuth Instructor) cloaks the card the earlier
+            // instruction found, which it publishes as the chain's tracked set.
+            let cloak_it = all_consuming((
+                alt((tag::<_, _, OracleError<'_>>("cloak "), tag("cloaks "))),
+                tag("it"),
+                opt(tag(".")),
+            ))
+            .parse(trimmed)
+            .is_ok();
+
+            if cloak_it {
+                Some(ImperativeFamilyAst::Cloak {
+                    target: TargetFilter::Controller,
+                    count: QuantityExpr::Fixed { value: 1 },
+                    from_zone: None,
+                    object_source: Some(TargetFilter::TrackedSet {
+                        id: crate::types::identifiers::TrackedSetId(0),
+                    }),
+                    enters_under: Some(ControllerRef::You),
+                })
+            } else if from_hand {
                 Some(ImperativeFamilyAst::Cloak {
                     target: TargetFilter::Controller,
                     count: QuantityExpr::Fixed { value: 1 },
                     from_zone: Some(Zone::Hand),
+                    object_source: None,
                     // CR 110.2a: the imperative "you" subject cloaks, so the
                     // card enters under the instruction controller's control.
                     enters_under: Some(ControllerRef::You),
@@ -21567,6 +21736,7 @@ pub(super) fn parse_imperative_family_ast(
                         target,
                         count,
                         from_zone: None,
+                        object_source: None,
                         // CR 110.2a: both library-top surfaces are imperative
                         // "you" subjects — the cloaker controls the face-down
                         // entry even when the source is "that player's library"
@@ -24958,6 +25128,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
             target,
             count,
             from_zone: Some(zone),
+            object_source: _,
             enters_under,
         } => {
             let mut clause = parsed_clause(Effect::ChooseFromZone {
@@ -25393,12 +25564,13 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
         ImperativeFamilyAst::Cloak {
             target,
             count,
+            object_source,
             enters_under,
             ..
         } => Effect::Cloak {
             target,
             count,
-            object_source: None,
+            object_source,
             enters_under,
         },
         // CR 406.3: Turn the exiled card(s) face up (Imprint flip cards).
@@ -34771,9 +34943,7 @@ mod tests {
     /// declaration, so later "that player" / "it" readers keep it as their
     /// antecedent, and the remainder is reported as a `TargetFallback` coverage
     /// gap instead of being dropped silently. One verbatim printed clause per
-    /// recognizer arm that a printed card still reaches: "who" (triggered and
-    /// activated), "controlled by", "for each", and a coordinated declared
-    /// target.
+    /// recognizer arm that a printed card still reaches: a triggered "who".
     ///
     /// Reach guards: Daretti's −6 reaches the same fallback with an empty
     /// remainder, keeps its cross-zone `TargetOnly` and reports nothing;
@@ -34801,6 +34971,8 @@ mod tests {
             // Fork: Keeper of the Dead's "who has at least two fewer creature cards
             // in their graveyard than you do as you activate this ability" is now a
             // player predicate read at activation, so it leaves no remainder.
+            // Fork: Trial of Agony's "controlled by the same opponent" is a constraint
+            // on the two targets, so it leaves no remainder.
             (
                 "Oath of Mages",
                 "At the beginning of each player's upkeep, that player chooses target player who has more life than they do and is their opponent. The first player may have this enchantment deal 1 damage to the second player.",
@@ -34808,14 +34980,6 @@ mod tests {
                 strings(&["Enchantment"]),
                 strings(&[]),
                 "who has more life than they do and is their opponent",
-            ),
-            (
-                "Trial of Agony",
-                "Choose two target creatures controlled by the same opponent. That player chooses one of those creatures. Trial of Agony deals 5 damage to that creature, and the other can't block this turn.",
-                strings(&[]),
-                strings(&["Sorcery"]),
-                strings(&[]),
-                "controlled by the same opponent",
             ),
         ] {
             let parsed = parse_oracle_text(text, name, &keywords, &types, &subtypes);

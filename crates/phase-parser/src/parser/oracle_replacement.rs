@@ -178,6 +178,9 @@ fn parse_replacement_line_inner(
     // … . If you do, it enters with twice that many +1/+1 counters on it.")
     // reads both sentences into one replacement, so it dispatches above the
     // enters-with gate below.
+    if let Some(def) = parse_as_enters_choose_host(&norm_lower, &text) {
+        return Some(def);
+    }
     if let Some(def) = parse_as_enters_exchange_text_box(&norm_lower, &text) {
         return Some(def);
     }
@@ -213,6 +216,9 @@ fn parse_replacement_line_inner(
     // with <counters> equal to the result." reads both sentences, so it
     // dispatches above the gate below (Neverwinter Hydra, Hammer Jammer).
     if let Some(Ok(def)) = as_enters_roll_enters_with_outcome(&norm_lower) {
+        return Some(def.description(text.to_string()));
+    }
+    if let Some(def) = parse_as_enters_roll_base_stats(&norm_lower) {
         return Some(def.description(text.to_string()));
     }
     if is_line_owned_enters_with_clause(&norm_lower) {
@@ -1693,6 +1699,68 @@ fn parse_as_enters_exile_from_graveyards(
     )
 }
 
+/// Classifier probe for [`parse_as_enters_choose_host`].
+pub(crate) fn is_as_enters_choose_host(lower: &str) -> bool {
+    parse_as_enters_choose_host(lower, lower).is_some()
+}
+
+/// CR 301.5b + CR 614.12a: "As this Equipment enters, choose a creature you control it
+/// could be attached to. If you do, it enters attached to that creature." (Grifter's
+/// Blade) — the host is chosen, not targeted, as the Equipment enters; with no such
+/// creature it enters unattached.
+fn parse_as_enters_choose_host(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (_, host) = all_consuming(delimited(
+        (
+            tag::<_, _, OracleError<'_>>("as "),
+            alt((tag("~"), tag("this equipment"))),
+            tag(" enters, choose "),
+        ),
+        take_until(" it could be attached to"),
+        (
+            tag(" it could be attached to. if you do, it enters attached to that creature"),
+            opt(char('.')),
+        ),
+    ))
+    .parse(norm_lower.trim())
+    .ok()?;
+    let (filter, unread) = parse_type_phrase_folding(host);
+    if !matches!(filter, TargetFilter::Typed(_)) || !unread.trim().is_empty() {
+        return None;
+    }
+    let execute = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::ChooseObjectsIntoTrackedSet {
+            chooser: TargetFilter::Controller,
+            filter,
+            min: 1,
+            max: Some(1),
+            cardinality: Some(ObjectSelectionCardinality::Exactly { count: 1 }),
+            eligibility: Some(crate::types::ability::ObjectSelectionEligibility::CouldHostSource),
+            constraint: None,
+        },
+    )
+    .sub_ability(AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::Attach {
+            attachment: TargetFilter::SelfRef,
+            target: TargetFilter::TrackedSet {
+                id: TrackedSetId(0),
+            },
+            selection: Default::default(),
+        },
+    ));
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(execute)
+            .valid_card(TargetFilter::SelfRef)
+            .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string()),
+    )
+}
+
 /// Classifier probe for [`parse_as_enters_exchange_text_box`].
 pub(crate) fn is_as_enters_exchange_text_box(lower: &str) -> bool {
     parse_as_enters_exchange_text_box(lower, lower).is_some()
@@ -2650,16 +2718,9 @@ fn parse_die_roll_ignore_replacement(text: &str, lower: &str) -> Option<Replacem
         // form is printed — every card matching this antecedent ends
         // " and ignore the lowest roll" (Barbarian Class, Pixie Guide, Wyll).
         //
-        // Neither " and ignore the highest roll" nor " and ignore one" gets an
-        // arm, for the same reason as the `plus N` gate above: a Scryfall
-        // corpus check returns ZERO cards for the exact grammar this parser
-        // accepts, and an unprinted form is better left an honest
-        // `Unimplemented` gap than shipped as speculative surface. The nearest
-        // "ignore one" printings each need work this arm would not do — see
-        // `DieRollIgnoreRule::Lowest` for the per-card derivation, including
-        // the controller-vs-roller chooser axis that Bamboozling Beeble and
-        // Squid Fire Knight require and `WaitingFor::DieKeepChoice` cannot yet
-        // express.
+        // " and ignore the highest roll" and a roller's own " and ignore one" get no arm: no
+        // card prints them with this antecedent. "you choose one of those rolls to ignore"
+        // is the one-shot form (`parse_next_roll_plus_one_you_ignore`).
         let (i, rule) = value(
             DieRollIgnoreRule::Lowest,
             tag(" and ignore the lowest roll"),
@@ -2702,6 +2763,62 @@ fn parse_die_roll_ignore_replacement(text: &str, lower: &str) -> Option<Replacem
     // `roll_die.rs`.
     def.die_ignore_rule = Some(rule);
     Some(def)
+}
+
+/// CR 706.6 + CR 614.1a: "The next time target player would roll one or more dice this
+/// turn, instead they roll that many dice plus one and you choose one of those rolls to
+/// ignore." (Bamboozling Beeble; Squid Fire Knight: ", then you choose") — a one-shot
+/// replacement of that player's next roll whose ignored die the ability's controller picks.
+///
+/// The player is announced by the instruction the replacement is installed from.
+pub(crate) fn parse_next_roll_plus_one_you_ignore(
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("the next time target player would roll one or more dice "),
+        tag("this turn, instead they roll that many dice plus one"),
+        alt((tag(" and "), tag(", then "))),
+        tag("you choose one of those rolls to ignore"),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let mut replacement =
+        ReplacementDefinition::new(ReplacementEvent::RollDice).execute(AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::RollDie {
+                count: QuantityExpr::Offset {
+                    inner: Box::new(QuantityExpr::Ref {
+                        qty: QuantityRef::EventContextAmount,
+                    }),
+                    offset: 1,
+                },
+                sides: 0,
+                results: vec![],
+                modifier: None,
+                ignore: None,
+            },
+        ));
+    replacement.valid_player = Some(ReplacementPlayerScope::InstallTarget);
+    replacement.die_ignore_rule = Some(DieRollIgnoreRule::Chosen { chooser: None });
+    replacement.consume_on_apply = true;
+    replacement.expiry = Some(crate::types::ability::RestrictionExpiry::EndOfTurn);
+    Some(
+        AbilityDefinition::new(
+            kind,
+            Effect::TargetOnly {
+                target: TargetFilter::Player,
+            },
+        )
+        .sub_ability(AbilityDefinition::new(
+            kind,
+            Effect::AddTargetReplacement {
+                replacement: Box::new(replacement),
+                target: TargetFilter::ParentTarget,
+            },
+        )),
+    )
 }
 
 /// CR 614.1a + CR 701.45: Assemble-count replacement effects.
@@ -3927,6 +4044,92 @@ fn parse_as_enters_roll_dice_counters(
             .valid_card(TargetFilter::SelfRef)
             .destination_zone(Zone::Battlefield)
             .description(original_text.to_string()),
+    )
+}
+
+/// Whether [`parse_as_enters_roll_base_stats`] reads this line; the router's gate.
+pub(crate) fn is_as_enters_roll_base_stats(lower: &str) -> bool {
+    parse_as_enters_roll_base_stats(lower).is_some()
+}
+
+/// CR 614.1c + CR 706.4 + CR 613.4b: "As ~ enters, roll a six-sided die twice. Its base
+/// power becomes the first result and its base toughness becomes the second result."
+/// (Elvish Impersonators, Vedalken Squirrel-Whacker) — both rolls are part of the entry,
+/// and each result sets one of the entering creature's base values for good.
+fn parse_as_enters_roll_base_stats(norm_lower: &str) -> Option<ReplacementDefinition> {
+    let (residue, _) = (
+        tag::<_, _, OracleError<'_>>("as "),
+        alt((tag("~ enters, "), tag("this creature enters, "))),
+    )
+        .parse(norm_lower)
+        .ok()?;
+    let roll_text = first_sentence(residue).trim();
+    let tail = residue[roll_text.len()..].trim_start_matches('.').trim();
+    let (_, single) = all_consuming(terminated(
+        take_until::<_, _, OracleError<'_>>(" twice"),
+        tag(" twice"),
+    ))
+    .parse(roll_text)
+    .ok()?;
+    all_consuming((
+        alt((
+            tag::<_, _, OracleError<'_>>("its"),
+            tag("~'s"),
+            tag("this creature's"),
+        )),
+        tag(
+            " base power becomes the first result and its base toughness becomes the second result",
+        ),
+        opt(tag(".")),
+    ))
+    .parse(tail)
+    .ok()?;
+
+    let mut roll = parse_effect_chain(single, AbilityKind::Spell);
+    if roll.sub_ability.is_some() || !is_mandatory_unconditional_node(&roll) {
+        return None;
+    }
+    let Effect::RollDie {
+        count,
+        results,
+        modifier: None,
+        ignore: None,
+        ..
+    } = &mut *roll.effect
+    else {
+        return None;
+    };
+    if !results.is_empty() || *count != (QuantityExpr::Fixed { value: 1 }) {
+        return None;
+    }
+    *count = QuantityExpr::Fixed { value: 2 };
+    let result = |index| QuantityExpr::Ref {
+        qty: QuantityRef::DieRollResults {
+            count: crate::types::ability::DieResultCount::Nth { index },
+            rolls: Default::default(),
+        },
+    };
+    let mut set_stats = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::GenericEffect {
+            static_abilities: vec![StaticDefinition::continuous()
+                .affected(TargetFilter::SelfRef)
+                .modifications(vec![
+                    ContinuousModification::SetPowerDynamic { value: result(0) },
+                    ContinuousModification::SetToughnessDynamic { value: result(1) },
+                ])],
+            duration: Some(Duration::Permanent),
+            target: None,
+            end_cost: None,
+        },
+    );
+    set_stats.duration = Some(Duration::Permanent);
+    roll.sub_ability = Some(Box::new(set_stats));
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(roll)
+            .valid_card(TargetFilter::SelfRef)
+            .destination_zone(Zone::Battlefield),
     )
 }
 
@@ -8037,6 +8240,13 @@ fn extract_enters_with_only_if_suffix(payload_sentence: &str) -> EntersWithGate 
         return EntersWithGate::Absent;
     };
     let condition_text = condition_text.trim().trim_end_matches('.');
+    // CR 601.2: "if you revealed a Dragon card or controlled a Dragon as you cast
+    // this spell" (Scaleguard Sentinels).
+    if let Some(condition) = super::oracle_trigger::parse_cast_time_snapshot_gate(condition_text) {
+        return EntersWithGate::Parsed(ReplacementCondition::CastRecord {
+            condition: Box::new(condition),
+        });
+    }
     let Ok((rest, condition)) = parse_inner_condition(condition_text) else {
         return EntersWithGate::Unparsed;
     };
@@ -9929,6 +10139,7 @@ fn replacement_condition_from_static(
         | StaticCondition::OpponentPoisonAtLeast { .. }
         | StaticCondition::PlayerIsPoisoned { .. }
         | StaticCondition::UnlessPay { .. }
+        | StaticCondition::UnlessPermanentsPaid { .. }
         | StaticCondition::DuringYourTurn
         | StaticCondition::DuringYourEndStep
         | StaticCondition::DuringOpponentsEndStep
@@ -11837,6 +12048,7 @@ fn parse_graveyard_redirect_replacement(
         | Some(Duration::UntilEndOfNextTurnOf { .. })
         | Some(Duration::UntilEndOfGrantedTurn { .. })
         | Some(Duration::UntilEndOfAddedPhase { .. })
+        | Some(Duration::UntilEndOfCombatOnNextTurn)
         | Some(Duration::UntilNextStepOf { .. }) => return None,
         // CR 604.2 + CR 611.2b: these end on an event or a condition rather
         // than a turn window, so `expiry: None` is the CORRECT answer, not an
@@ -15033,7 +15245,12 @@ fn parse_damage_source_subject(subject: &str) -> Option<TargetFilter> {
     } else if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("you control").parse(tail) {
         filter = filter.controller(ControllerRef::You);
         tail = rest.trim();
-    } else if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("an opponent controls").parse(tail) {
+    } else if let Ok((rest, _)) = alt((
+        tag::<_, _, OracleError<'_>>("an opponent controls"),
+        tag("your opponents control"),
+    ))
+    .parse(tail)
+    {
         filter = filter.controller(ControllerRef::Opponent);
         tail = rest.trim();
     }
@@ -19475,6 +19692,7 @@ fn stated_clause_expiry(clause_lower: &str, window_anchor: &str) -> StatedClause
         | Some(Duration::UntilEndOfNextTurnOf { .. })
         | Some(Duration::UntilEndOfGrantedTurn { .. })
         | Some(Duration::UntilEndOfAddedPhase { .. })
+        | Some(Duration::UntilEndOfCombatOnNextTurn)
         | Some(Duration::UntilNextStepOf { .. }) => StatedClauseExpiry::Unsupported,
         // Not turn windows: these end on an event or a condition, so `None` is the
         // CORRECT answer, not an unmapped one — the battlefield-exit prune in
@@ -21285,6 +21503,18 @@ pub(crate) fn rewrite_triggering_source_to_post_replacement_damage_source(
             *f = TargetFilter::PostReplacementDamageSource;
         }
     });
+    // "each commander creature you control deals damage … to that creature"
+    // (Judgment of Alexander) names its recipient outside the target slot.
+    if let Effect::EachSourceDealsDamage {
+        recipient:
+            crate::types::ability::EachDamageRecipient::Shared(
+                recipient @ TargetFilter::TriggeringSource,
+            ),
+        ..
+    } = &mut *def.effect
+    {
+        *recipient = TargetFilter::PostReplacementDamageSource;
+    }
     if let Some(sub) = def.sub_ability.as_mut() {
         rewrite_triggering_source_to_post_replacement_damage_source(sub);
     }
@@ -41506,14 +41736,15 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                 .is_some_and(|other| ability_chain_has(other, pred))
     }
 
-    /// CR 614.1c: Scaleguard Sentinels' enters-with gate cannot be carried, so
+    /// CR 614.1c: an enters-with gate that cannot be carried (Scaleguard Sentinels' second
+    /// line with a gate no card prints; its own is read) leaves
     /// the line is owned by an `Effect::unimplemented` and never reaches the
     /// effect-first route, whose `AddPendingETBCounters` reading is inert on the
     /// creature's own resolution.
     #[test]
     fn enters_with_gate_failure_is_owned_by_the_line() {
         let parsed = parse_oracle_text(
-            "As an additional cost to cast this spell, you may reveal a Dragon card from your hand.\nThis creature enters with a +1/+1 counter on it if you revealed a Dragon card or controlled a Dragon as you cast this spell.",
+            "As an additional cost to cast this spell, you may reveal a Dragon card from your hand.\nThis creature enters with a +1/+1 counter on it if you hummed a tune as you cast this spell.",
             "Scaleguard Sentinels",
             &[],
             &["Creature".to_string()],
@@ -41529,7 +41760,9 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         assert_eq!(gaps.len(), 1, "{:?}", parsed.abilities);
         assert_eq!(
             gaps[0].description.as_deref(),
-            Some("~ enters with a +1/+1 counter on it if you revealed a Dragon card or controlled a Dragon as you cast this spell.")
+            Some(
+                "~ enters with a +1/+1 counter on it if you hummed a tune as you cast this spell."
+            )
         );
         assert!(
             parsed.abilities.iter().all(|a| !ability_chain_has(a, &|e| {

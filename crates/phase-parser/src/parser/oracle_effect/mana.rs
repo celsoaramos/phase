@@ -1811,6 +1811,10 @@ fn parse_activation_source_quality(input: &str) -> OracleResult<'_, String> {
             take_until::<_, _, OracleError<'_>>(" source"),
             alt((tag(" sources"), tag(" source"))),
         ),
+        terminated(
+            take_until::<_, _, OracleError<'_>>(" permanent"),
+            alt((tag(" permanents"), tag(" permanent"))),
+        ),
         nom_rest,
     ))
     .parse(input)?;
@@ -2185,6 +2189,22 @@ fn parse_spell_property_clause(rest: &str) -> Option<Vec<ManaSpendRestriction>> 
         )]);
     }
 
+    // CR 702.33d: "kicked spells" / "a kicked spell" (Elfhame Druid, Volshe
+    // Tideturner) — a property of the cast, not a type of spell.
+    if nom_on_lower(rest, &rest_lower, |i| {
+        value(
+            (),
+            all_consuming(alt((tag("kicked spells"), tag("a kicked spell")))),
+        )
+        .parse(i)
+    })
+    .is_some()
+    {
+        return Some(vec![ManaSpendRestriction::SpellProperty(
+            SpellProperty::Kicked,
+        )]);
+    }
+
     // CR 108.3: "spells you don't own" / "a spell you don't own".
     if nom_on_lower(rest, &rest_lower, |i| {
         value(
@@ -2487,7 +2507,31 @@ fn parse_face_down_spell_clause(clause: &str, clause_lower: &str) -> Option<Mana
         let (i, _) = alt((tag("face-down"), tag("face down"))).parse(i)?;
         value(
             ManaSpendRestriction::FaceDownSpell,
-            all_consuming(alt((tag(" spells"), tag(" spell")))),
+            // CR 708.2a: every face-down spell is a creature spell.
+            all_consuming((opt(tag(" creature")), alt((tag(" spells"), tag(" spell"))))),
+        )
+        .parse(i)
+    })
+    .map(|(restriction, _)| restriction)
+}
+
+/// CR 106.6 + CR 702.37e + CR 701.40b: "pay a mana cost to turn a manifested
+/// creature face up" and "pay a morph cost" (Qarsi Deceiver) — the two halves of
+/// the same turn-face-up payment class, always printed together.
+fn parse_morph_or_manifest_clause(
+    clause: &str,
+    clause_lower: &str,
+) -> Option<ManaSpendRestriction> {
+    nom_on_lower(clause, clause_lower, |i| {
+        value(
+            ManaSpendRestriction::TurnMorphOrManifestFaceUp,
+            all_consuming((
+                opt(tag("to ")),
+                alt((
+                    tag("pay a mana cost to turn a manifested creature face up"),
+                    tag("pay a morph cost"),
+                )),
+            )),
         )
         .parse(i)
     })
@@ -2508,6 +2552,10 @@ fn parse_disjunctive_clause(clause: &str) -> Option<ManaSpendRestriction> {
     // CR 116.2b + CR 702.37e: Non-cast turn-face-up special-action clause — tried
     // before the cast/activate arms for the same reason as the door clause.
     if let Some(restriction) = parse_turn_face_up_clause(clause, &clause_lower) {
+        return Some(restriction);
+    }
+
+    if let Some(restriction) = parse_morph_or_manifest_clause(clause, &clause_lower) {
         return Some(restriction);
     }
 
@@ -2630,14 +2678,28 @@ fn parse_disjunctive_cast_clauses(rest: &str) -> Option<ManaSpendRestriction> {
     }
 
     let mut subs = Vec::with_capacity(fragments.len());
+    // A type union inside one clause can sit beside another clause ("an instant or
+    // sorcery spell or a kicked spell"): a fragment that is no clause by itself is
+    // read together with the next one.
+    let mut open_at: Option<usize> = None;
     for fragment in fragments {
-        let restriction = parse_disjunctive_clause(fragment)?;
+        let start = fragment.as_ptr() as usize - rest.as_ptr() as usize;
+        let end = start + fragment.len();
+        let clause_start = open_at.unwrap_or(start);
+        let Some(restriction) = parse_disjunctive_clause(&rest[clause_start..end]) else {
+            open_at = Some(clause_start);
+            continue;
+        };
+        open_at = None;
         // CR 106.6: XCostOnly defers full {X}-cost detection to its call site and
         // cannot be self-evaluated inside a disjunction — drop the whole thing.
         if matches!(restriction, ManaSpendRestriction::XCostOnly) {
             return None;
         }
         subs.push(restriction);
+    }
+    if open_at.is_some() {
+        return None;
     }
 
     // Only emit a disjunction for ≥2 successfully-parsed clauses.

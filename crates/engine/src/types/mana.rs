@@ -71,6 +71,11 @@ impl ManaSpendPolicy {
                 any_type: inputs,
                 ..Self::default()
             },
+            ManaSpendPermission::AnyColorFrom(input) if inputs.contains(input) => Self {
+                any_color: ManaTypeSet::of(input),
+                ..Self::default()
+            },
+            ManaSpendPermission::AnyColorFrom(_) => Self::default(),
         }
     }
 
@@ -594,6 +599,7 @@ fn special_action_rank(value: SpecialAction) -> u8 {
         SpecialAction::Foretell => 6,
         SpecialAction::Suspend => 7,
         SpecialAction::IgnoreStaticEffect => 8,
+        SpecialAction::TurnMorphOrManifestFaceUp => 9,
     }
 }
 
@@ -1602,6 +1608,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: Default::default(),
@@ -1636,6 +1643,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: Default::default(),
@@ -1673,6 +1681,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: Default::default(),
@@ -1703,6 +1712,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: Default::default(),
@@ -1771,6 +1781,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             caster_relation: Default::default(),
@@ -1837,6 +1848,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -1854,6 +1866,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -1883,6 +1896,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()
@@ -1899,6 +1913,7 @@ mod tests {
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
+            was_kicked: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
             ..SpellMeta::default()

@@ -1327,6 +1327,11 @@ pub(crate) enum ImperativeFamilyAst {
         target: TargetFilter,
         count: QuantityExpr,
         from_zone: Option<Zone>,
+        /// CR 701.58a + CR 608.2c: when `Some`, cloak this specific object with
+        /// no further selection — "cloak it" after a seek (Sleuth Instructor)
+        /// reads the card the earlier instruction found. Mirrors
+        /// `Manifest.object_source`; mutually exclusive with `from_zone`.
+        object_source: Option<TargetFilter>,
         /// CR 110.2a: The instruction subject who cloaks — the controller on
         /// entry for the cloaked card(s). Mirrors `Manifest.enters_under`.
         enters_under: Option<ControllerRef>,
@@ -2007,6 +2012,9 @@ pub(crate) enum TargetedImperativeAst {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) enum SearchCreationImperativeAst {
+    /// CR 111.11: "create a <card name> token" — carries the finished
+    /// `Effect::CreateTokenCopyFromPool` naming that card.
+    TokenNamedAfterCard(Box<crate::types::ability::Effect>),
     /// A search the parser recognized but can't represent (CR 701.23a: a zone
     /// list naming a zone the engine can't search). Lowers to an honest
     /// `Effect::unimplemented` named `gap` and carrying the printed clause,
@@ -3980,6 +3988,7 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::SetSchemeInMotion { .. }
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
