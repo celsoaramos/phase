@@ -138,9 +138,10 @@ fn the_commander_does_not_pay_for_phyrexian_arena() {
 #[test]
 fn chaos_warp_leaves_the_mana_rock_alone() {
     let mut state = position!("56cd2b8f-chaos-warp");
-    let warp = scored(&state)
+    // Recorded in the robot's draw step, where the spell now waits for the main phase (there
+    // it is a Dragon's mana). What is under test is the target, so the cast is the engine's.
+    let warp = engine::ai_support::legal_actions(&state)
         .into_iter()
-        .map(|(action, _)| action)
         .find(|a| matches!(a, GameAction::CastSpell { object_id, .. } if state.objects[object_id].name == "Chaos Warp"))
         .expect("the robot may cast it");
     apply_as_current(&mut state, warp).expect("legal");

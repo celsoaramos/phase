@@ -19025,6 +19025,7 @@ fn latched_property_kind(
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -21876,6 +21877,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::WithKeyword { .. }
         | FilterProp::WithoutKeyword { .. }
         | FilterProp::HasKeywordKind { .. }
@@ -34702,6 +34704,7 @@ pub mod tests {
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
+            turn_ordinal: 0,
         };
         let current_record = SpellCastRecord {
             linked_exile: Vec::new(),
@@ -34721,6 +34724,7 @@ pub mod tests {
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
+            turn_ordinal: 0,
         };
         state.spells_cast_this_turn_by_player.insert(
             player,
@@ -44972,6 +44976,7 @@ pub mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    turn_ordinal: 0,
                 },
                 SpellCastRecord {
                     linked_exile: Vec::new(),
@@ -44991,6 +44996,7 @@ pub mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    turn_ordinal: 0,
                 },
             ]),
         );
@@ -51789,6 +51795,7 @@ pub mod tests {
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
+                turn_ordinal: 0,
             }]),
         );
         assert!(
@@ -51817,6 +51824,7 @@ pub mod tests {
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
+                turn_ordinal: 0,
             }]),
         );
         assert!(
@@ -51846,6 +51854,7 @@ pub mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    turn_ordinal: 0,
                 },
                 SpellCastRecord {
                     linked_exile: Vec::new(),
@@ -51865,6 +51874,7 @@ pub mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    turn_ordinal: 0,
                 },
             ]),
         );
@@ -51897,6 +51907,7 @@ pub mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    turn_ordinal: 0,
                 },
                 SpellCastRecord {
                     linked_exile: Vec::new(),
@@ -51916,6 +51927,7 @@ pub mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    turn_ordinal: 0,
                 },
             ]),
         );
@@ -51946,6 +51958,7 @@ pub mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    turn_ordinal: 0,
                 },
                 SpellCastRecord {
                     linked_exile: Vec::new(),
@@ -51965,6 +51978,7 @@ pub mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    turn_ordinal: 0,
                 },
                 SpellCastRecord {
                     linked_exile: Vec::new(),
@@ -51984,6 +51998,7 @@ pub mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    turn_ordinal: 0,
                 },
             ]),
         );
@@ -52014,6 +52029,7 @@ pub mod tests {
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
+                turn_ordinal: 0,
             }
         }
 

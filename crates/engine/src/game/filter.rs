@@ -352,6 +352,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -1057,6 +1058,7 @@ fn filter_prop_characteristic_reads_at(
         // object it is on), and layer 2 rewrites that (CR 613.1b). An immutable
         // right operand does not make the relation immutable.
         | FilterProp::CastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Owned { .. }
         | FilterProp::ExiledBy { .. }
         // CR 110.2: the entry controller is fixed history, but its `ControllerRef`
@@ -1382,6 +1384,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -3629,6 +3632,7 @@ fn filter_prop_contains_input(
             | FilterProp::WasPlayed
             | FilterProp::CastFromZone { .. }
             | FilterProp::CastThisTurn { .. }
+            | FilterProp::NthSpellCastThisTurn { .. }
             | FilterProp::Attacking { .. }
             | FilterProp::Blocking
             | FilterProp::BlockingSource
@@ -4650,6 +4654,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
@@ -5166,6 +5171,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -8041,6 +8047,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { zone: _ }
         | FilterProp::CastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -11508,6 +11515,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::WasPlayed
             | FilterProp::CastFromZone { .. }
             | FilterProp::CastThisTurn { .. }
+            | FilterProp::NthSpellCastThisTurn { .. }
             | FilterProp::Attacking { .. }
             | FilterProp::Blocking
             | FilterProp::BlockingSource
@@ -12190,6 +12198,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
             !record.from_outside_game && record.from_zone == *zone
         }
         FilterProp::CastThisTurn { .. } => false,
+        FilterProp::NthSpellCastThisTurn { n } => record.turn_ordinal == *n,
         FilterProp::WasPlayed => true,
         // CR 601.2a + CR 400.11: see the live-spell arm; outside the game is no zone.
         FilterProp::InZone { zone: required } => {
@@ -14200,6 +14209,12 @@ fn matches_filter_prop(
             owned_axis_admits(state, source, caster, occurrence.caster)
                 && crate::game::ledger::cast_occurrence_is_current(state, occurrence, object_id)
         }),
+        // CR 601.2i + CR 707.10: the position was fixed when the spell became cast, so a
+        // later cast does not move it; an uncast copy has no occurrence.
+        FilterProp::NthSpellCastThisTurn { n } => obj.cast_occurrence.is_some_and(|occurrence| {
+            crate::game::ledger::spell_cast_record_at(state, occurrence, object_id)
+                .is_some_and(|record| record.turn_ordinal == *n)
+        }),
         // CR 508.1b: Attacking creatures may be scoped by defending player
         // relation ("attacking", "attacking you", "attacking your opponents").
         FilterProp::Attacking { defender, scope } => state.combat.as_ref().is_some_and(|combat| {
@@ -15820,7 +15835,7 @@ fn zone_change_record_matches_property(
         FilterProp::RepresentedByCard => false,
         // CR 305.1 + CR 601.2a: zone-change snapshots carry cast/play provenance
         // when the object was cast or played — not mere zone moves (reanimate).
-        FilterProp::CastThisTurn { .. } => false,
+        FilterProp::CastThisTurn { .. } | FilterProp::NthSpellCastThisTurn { .. } => false,
         FilterProp::WasPlayed => {
             record.played_from_zone.is_some() || record.cast_from_zone.is_some()
         }
@@ -22107,6 +22122,7 @@ mod tests {
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
+            turn_ordinal: 0,
         };
         let filter = TargetFilter::Typed(
             TypedFilter::creature()
@@ -22227,6 +22243,7 @@ mod tests {
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
+            turn_ordinal: 0,
         };
         let non_x_record = SpellCastRecord {
             has_x_in_cost: false,
@@ -22413,6 +22430,7 @@ mod tests {
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
+            turn_ordinal: 0,
         };
         let exile_record = SpellCastRecord {
             from_zone: Zone::Exile,
@@ -31111,6 +31129,7 @@ mod tests {
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
+                turn_ordinal: 0,
             }
         };
 
@@ -31771,6 +31790,7 @@ mod tests {
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
+            turn_ordinal: 0,
         };
         let dragon_filter = make_subtype_filter("Dragon");
         let plains_filter = make_subtype_filter("Plains");
@@ -33464,6 +33484,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::TopmostInLibrary { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
+            | FilterProp::NthSpellCastThisTurn { .. }
             | FilterProp::Named { .. }
             | FilterProp::SameName
             | FilterProp::SameNameAsParentTarget
