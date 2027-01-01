@@ -12996,8 +12996,8 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
                 parsed.parse_warnings
             );
         }
-        let evidence = |text: &str| parse_named(text, "Brilliant Ultimatum", &["Sorcery"]);
-        let gated = evidence("Exile the top five cards of your library. An opponent separates those cards into two piles. If the moon is made of cheese, you may play lands and cast spells from one of those piles. If you cast a spell this way, you cast it without paying its mana cost.");
+        // Text-scoped: beside a restated "if", a bare "if" of its own still reports.
+        let gated = parse_named("You and target player exchange control of the creature you each control with the greatest mana value. Then exchange control of artifacts the same way. If two or more permanents a player controls are tied for greatest, their controller chooses one of them. If the moon is made of cheese, you gain 2 life.", "Juxtapose", &["Sorcery"]);
         assert!(has_swallowed_detector(&gated, "Condition_If"));
     }
 
