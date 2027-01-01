@@ -1363,6 +1363,10 @@ pub struct ParseContext {
     /// move, …), so a plural attachment anaphor ("then attach them to another
     /// creature", Fumble) names that set. `false` on every standalone parse.
     pub prior_clause_publishes_tracked_set: bool,
+    /// CR 608.2c: the nearest earlier clause of this chain is a seek
+    /// (Alchemy). Fork (MagicFinder): lets a bare "it perpetually gains …"
+    /// name the sought card (Thought Rattle).
+    pub prior_clause_is_seek: bool,
     /// CR 201.2 + CR 608.2c: the objects an earlier clause's gate named one by
     /// one ("If you control Equipment named A, B, and C, …"), the antecedent of
     /// a later plural attachment anaphor ("Attach those Equipment to it").
@@ -1390,6 +1394,12 @@ pub struct ParseContext {
     /// lowered through them). `None` on the first chunk of every chain and on
     /// every standalone parse. Never serialized.
     pub chain_declared_object_target: Option<TargetFilter>,
+    /// CR 608.2c + CR 112.1: the nearest earlier same-chain clause declared a
+    /// stack-spell target ("Choose target spell."). Kept apart from
+    /// `chain_declared_object_target`, whose readers all expect a typed object
+    /// slot; read only by the bare-"it" type gate ("If it's a creature spell",
+    /// Undersimplify). Fork (MagicFinder).
+    pub chain_declared_stack_spell_target: bool,
     /// CR 608.2c: the reference to the player slot an ENCLOSING effect chain
     /// already declared, for a nested `parse_effect_chain_ir` whose own builder
     /// starts empty (a conditional body re-parsed as its own chain: "If you do,
