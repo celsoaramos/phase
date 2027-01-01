@@ -576,3 +576,98 @@ fn lwaxana_doubling_ends_when_she_untaps() {
     settle_end_step(&mut runner);
     assert_eq!(runner.state().players[0].life, life + 2);
 }
+
+// ---------------------------------------------------------------------------
+// Mimeoplasm, Revered One
+// ---------------------------------------------------------------------------
+
+const MIMEOPLASM: &str = "As Mimeoplasm enters, exile up to X creature cards from your graveyard. It enters with three +1/+1 counters on it for each creature card exiled this way.\n{2}: Mimeoplasm becomes a copy of target creature card exiled with it, except it's 0/0 and has this ability.";
+
+/// CR 707.2 + CR 607.2a: "{2}: becomes a copy of target creature card exiled
+/// with it" declares its target among the cards Mimeoplasm exiled (not a card
+/// in exile for another reason); Mimeoplasm becomes a 0/0 copy that keeps its
+/// counters and this ability, so it can become a copy of another one later.
+#[test]
+fn mimeoplasm_becomes_a_copy_of_a_card_it_exiled_and_keeps_the_ability() {
+    use engine::types::ability::TargetRef;
+    use engine::types::game_state::{ExileLink, ExileLinkKind};
+    use engine::types::mana::{ManaType, ManaUnit};
+
+    let mut sc = GameScenario::new_n_player(3, 60);
+    sc.at_phase(Phase::PreCombatMain);
+    let mimeoplasm = sc
+        .add_creature_from_oracle(P0, "Mimeoplasm, Revered One", 0, 0, MIMEOPLASM)
+        .id();
+    let giant = sc.add_creature_to_exile(P0, "Hill Giant", 3, 3).id();
+    let bear = sc.add_creature_to_exile(P0, "Grizzly Bears", 2, 2).id();
+    let stranger = sc.add_creature_to_exile(P1, "Stranger", 4, 4).id();
+    let mut runner = sc.build();
+    {
+        let st = runner.state_mut();
+        for exiled_id in [giant, bear] {
+            st.exile_links.push(ExileLink {
+                exiled_id,
+                source_id: mimeoplasm,
+                kind: ExileLinkKind::TrackedBySource,
+                supplier: None,
+            });
+        }
+        let obj = st.objects.get_mut(&mimeoplasm).expect("Mimeoplasm");
+        obj.counters
+            .insert(engine::types::counter::CounterType::Plus1Plus1, 6);
+    }
+
+    let mut activate = |runner: &mut GameRunner, target: ObjectId| -> Vec<TargetRef> {
+        give_priority(runner, P0);
+        let pool = &mut runner.state_mut().players[0].mana_pool;
+        for _ in 0..2 {
+            pool.add(ManaUnit::new(
+                ManaType::Colorless,
+                ObjectId(0),
+                false,
+                vec![],
+            ));
+        }
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: mimeoplasm,
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            })
+            .expect("{2}: becomes a copy");
+        let mut offered = Vec::new();
+        for _ in 0..20 {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::TargetSelection { selection, .. } => {
+                    offered = selection.current_legal_targets.clone();
+                    runner
+                        .act(GameAction::ChooseTarget {
+                            target: Some(TargetRef::Object(target)),
+                        })
+                        .expect("choose the exiled card");
+                }
+                WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                    runner.act(GameAction::PassPriority).expect("pass");
+                }
+                _ => break,
+            }
+        }
+        offered
+    };
+
+    let offered = activate(&mut runner, giant);
+    assert!(offered.contains(&TargetRef::Object(bear)), "{offered:?}");
+    assert!(
+        !offered.contains(&TargetRef::Object(stranger)),
+        "{offered:?}"
+    );
+    let obj = &runner.state().objects[&mimeoplasm];
+    assert_eq!(obj.name, "Hill Giant");
+    assert_eq!((obj.power, obj.toughness), (Some(6), Some(6)));
+
+    // It kept "this ability": it can now become a copy of the other card.
+    activate(&mut runner, bear);
+    let obj = &runner.state().objects[&mimeoplasm];
+    assert_eq!(obj.name, "Grizzly Bears");
+    assert_eq!((obj.power, obj.toughness), (Some(6), Some(6)));
+}
