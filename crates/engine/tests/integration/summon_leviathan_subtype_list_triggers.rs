@@ -587,11 +587,11 @@ fn bare_becomes_blocked_it_as_damage_source_binds_the_blocked_attacker() {
     );
 }
 
-/// CR 701.23a: a search zone list with a leg outside the zone vocabulary is
-/// not represented by searching only the recognized zones. Invasion of
-/// Arcavios stays unsupported, with no unconditional shuffle.
+/// CR 701.23a + CR 400.11: a search zone list with an "outside the game" leg keeps
+/// that leg as its own search (Invasion of Arcavios), never only the zones of
+/// the game.
 #[test]
-fn search_with_an_unrecognized_zone_leg_fails_closed() {
+fn search_with_an_outside_the_game_leg_keeps_that_leg() {
     let parsed = engine::parser::oracle::parse_oracle_text(
         "(As a Siege enters, choose an opponent to protect it. You and others can attack it. When it's defeated, exile it, then cast it transformed.)\nWhen this Siege enters, search your library, graveyard, and/or outside the game for an instant or sorcery card you own, reveal it, and put it into your hand. If you search your library this way, shuffle.",
         "Invasion of Arcavios",
@@ -605,9 +605,10 @@ fn search_with_an_unrecognized_zone_leg_fails_closed() {
         .find(|t| t.destination == Some(Zone::Battlefield))
         .expect("ETB trigger");
     let json = serde_json::to_string(trigger).expect("serialize");
-    assert!(json.contains("\"search_zone_list\""), "{json}");
+    assert!(!json.contains("\"Unimplemented\""), "{json}");
+    assert!(json.contains("\"SearchLibrary\""), "{json}");
     assert!(
-        !json.contains("\"SearchLibrary\""),
+        json.contains("\"SearchOutsideGame\""),
         "no partial search of only the recognized zones: {json}"
     );
 }
@@ -714,18 +715,18 @@ fn blocked_attacker_damage_source_controls_stay_supported() {
     }
 }
 
-/// D8: Turtles Forever ("search your library and/or outside the game") and a
-/// non-library-leading list with an unreadable leg both fail closed with the
-/// typed gap; a valid single-zone search stays library-only.
+/// D8: a non-library-leading list with an unreadable leg fails closed with the
+/// typed gap, while Turtles Forever and Invasion of Arcavios are read whole; a
+/// valid single-zone search stays library-only.
 #[test]
 fn search_zone_list_controls() {
-    for text in [
-        "Search your library and/or outside the game for exactly four legendary creature cards you own with different names, then reveal those cards. An opponent chooses two of them. Put the chosen cards into your hand and shuffle the rest into your library.",
-        "Search your graveyard and/or outside the game for a creature card, reveal it, and put it into your hand.",
-        "When this Siege enters, search your library, graveyard, and/or outside the game for an instant or sorcery card you own, reveal it, and put it into your hand. If you search your library this way, shuffle.",
+    for (text, gap) in [
+        ("Search your library and/or outside the game for exactly four legendary creature cards you own with different names, then reveal those cards. An opponent chooses two of them. Put the chosen cards into your hand and shuffle the rest into your library.", false),
+        ("Search your graveyard and/or outside the game for a creature card, reveal it, and put it into your hand.", true),
+        ("search your library, graveyard, and/or outside the game for an instant or sorcery card you own, reveal it, and put it into your hand. If you search your library this way, shuffle.", false),
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
-        assert!(has_unimplemented(&def, "search_zone_list"), "{text}: {def:?}");
+        assert_eq!(has_unimplemented(&def, "search_zone_list"), gap, "{text}: {def:?}");
     }
     let single = parse_effect_chain(
         "Search your library for a creature card, reveal it, put it into your hand, then shuffle.",
