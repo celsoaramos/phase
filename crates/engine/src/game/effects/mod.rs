@@ -204,6 +204,7 @@ mod intensify_tests;
 pub mod investigate;
 pub mod learn;
 pub mod life;
+pub mod lose_unspent_mana;
 pub mod mana;
 pub mod manifest;
 pub mod manifest_dread;
@@ -8579,6 +8580,7 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::BlightEffect { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
@@ -9248,6 +9250,7 @@ impl MovedObjectsSource {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -9743,6 +9746,7 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
@@ -10074,6 +10078,7 @@ fn node_with_entry_modifications(
         | Effect::ExchangeControl { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExileFaceDownPile { .. }
         | Effect::ExileFromTopUntil { .. }
@@ -12651,6 +12656,18 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
             ),
             ParentTargetHandling::NotAudited,
         ),
+        // CR 121.1 + CR 608.2c: a fixed number of cards drawn by a player the
+        // declined action did not produce ("Then draw a card.") happens whether
+        // or not that action did; a count read from the resolution may name its
+        // result, so only a literal count is audited.
+        Effect::Draw { count, target } => (
+            count.is_literal().then(|| vec![target]),
+            if target.is_context_ref() {
+                ParentTargetHandling::NamesNoObject
+            } else {
+                ParentTargetHandling::NotAudited
+            },
+        ),
         Effect::GainLife { amount: _, player } => (
             Some(vec![player]),
             if player.is_context_ref() {
@@ -12726,7 +12743,6 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::ResumeDamageBatch { .. }
         | Effect::EachDealsDamageEqualToPower { .. }
         | Effect::EachSourceDealsDamage { .. }
-        | Effect::Draw { .. }
         | Effect::PairWith { .. }
         | Effect::Destroy { .. }
         | Effect::Regenerate { .. }
@@ -12944,6 +12960,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
@@ -14168,7 +14185,8 @@ fn effect_fields_read_filter_population(
         Effect::BlightEffect { player, .. } => has_filter(player),
         Effect::Seek { filter, .. } => has_filter(filter),
         Effect::SetLifeTotal { target, .. } => has_filter(target),
-        Effect::ExchangeLifeWithStat { player, .. } => has_filter(player),
+        Effect::ExchangeLifeWithStat { player, .. }
+        | Effect::LoseUnspentMana { target: player } => has_filter(player),
         Effect::ExchangeStat { target, other, .. } => has_filter(target) || has_filter(other),
         Effect::ExchangeLifeTotals { player_a, player_b } => {
             has_filter(player_a) || has_filter(player_b)
@@ -15212,9 +15230,9 @@ fn static_mode_reads_filter_population(
         StaticMode::GraveyardCastPermission { extra_cost, .. } => extra_cost
             .as_ref()
             .is_some_and(|extra| has_cost(&extra.cost)),
-        StaticMode::TopOfLibraryCastPermission { alt_cost, .. } => {
-            alt_cost.as_ref().is_some_and(has_cost)
-        }
+        StaticMode::TopOfLibraryCastPermission { extra_cost, .. } => extra_cost
+            .as_ref()
+            .is_some_and(|extra| has_cost(&extra.cost)),
         StaticMode::ExileCastPermission { extra_cost, .. } => extra_cost
             .as_ref()
             .is_some_and(|extra| has_cost(&extra.cost)),
@@ -15248,7 +15266,8 @@ fn static_mode_reads_filter_population(
             spell_filter.as_ref().is_some_and(has_filter)
                 || activation_source_filter.as_ref().is_some_and(has_filter)
         }
-        StaticMode::MaxUntapPerType { filter, .. } => has_filter(filter),
+        StaticMode::MaxUntapPerType { filter, .. }
+        | StaticMode::TargetsMustInclude { filter } => has_filter(filter),
         // Filter-free: nothing to read.
         StaticMode::Continuous
         | StaticMode::DamageNotRemovedDuringCleanup
@@ -15420,6 +15439,7 @@ fn continuous_modification_reads_filter_population(
         | ContinuousModification::SetName { .. }
         | ContinuousModification::SetTextName { .. }
         | ContinuousModification::SubstituteTextWord { .. }
+        | ContinuousModification::SetRulesText { .. }
         | ContinuousModification::AddPower { .. }
         | ContinuousModification::AddToughness { .. }
         | ContinuousModification::SetPower { .. }
@@ -16964,7 +16984,8 @@ fn effect_has_iteration_bound_recipient(effect: &Effect) -> bool {
         Effect::Token { owner, .. } => owner,
         Effect::Draw { target, .. }
         | Effect::Discard { target, .. }
-        | Effect::Mill { target, .. } => target,
+        | Effect::Mill { target, .. }
+        | Effect::LoseUnspentMana { target } => target,
         // CR 119.3 + CR 115.10: a directed LoseLife whose recipient is the
         // scoped opponent or the printed controller is iteration-bound exactly
         // like Draw/Discard/Mill — keep its continuation inside the scope.
@@ -19138,6 +19159,7 @@ fn resolve_legacy_effect(
         Effect::CollectEvidence { .. } => collect_evidence::resolve(state, ability, events),
         Effect::SetLifeTotal { .. } => life::resolve_set_life_total(state, ability, events),
         Effect::ExchangeLifeWithStat { .. } => exchange_life::resolve(state, ability, events),
+        Effect::LoseUnspentMana { .. } => lose_unspent_mana::resolve(state, ability, events),
         Effect::ExchangeStat { .. } => exchange_stat::resolve(state, ability, events),
         Effect::ExchangeLifeTotals { .. } => exchange_life_totals::resolve(state, ability, events),
         Effect::RedistributeLifeTotals => redistribute_life_totals::resolve(state, ability, events),
@@ -19508,6 +19530,17 @@ fn park_resolution_object_choice(
         reciprocal_role: None,
     };
     ResolutionProgress::Waiting
+}
+
+/// [`park_resolution_object_choice`] with `ability` itself parked, unchanged. The
+/// copy is made outside `resolve_chain_body`'s frame.
+#[inline(never)]
+fn park_unbound_object_choice(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    legal: Vec<ObjectId>,
+) -> ResolutionProgress {
+    park_resolution_object_choice(state, ability, ability.clone(), legal)
 }
 
 /// CR 701.17c + CR 608.2c: a settled mill batch publishes its public results
@@ -20153,12 +20186,18 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
         } if grants_created_exile_reader(additional_modifications) => return true,
         _ => {}
     }
-    if let Effect::ChangeZoneAll { target, .. } = effect {
+    if let Effect::ChangeZoneAll { target, .. }
+    | Effect::DestroyAll { target, .. }
+    | Effect::PhaseOut { target } = effect
+    {
         // CR 608.2c: a mass zone move can consume the selected set through a
         // typed property as well as a bare `TrackedSet` leg. In particular,
         // "exile the rest" uses `Not(InTrackedSet)` inside its typed filter;
         // the search choice must publish its chosen set before this effect
         // resolves or that complement would include the chosen cards too.
+        // CR 701.8a + CR 702.26b: likewise "destroy all other permanents"
+        // (Urza's Sylex) and "all permanents ... that weren't chosen this way
+        // phase out" (Disciple of Caelus Nin) after each player's choice.
         if filter_references_tracked_set(target)
             || filter_properties_reference_tracked_membership(target)
         {
@@ -20167,6 +20206,23 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
     }
     if let Effect::PutCounterAll { target, .. } = effect {
         if filter_references_tracked_set(target) {
+            return true;
+        }
+    }
+    // CR 701.40a + CR 701.58a + CR 608.2c: "seek a … card and manifest/cloak
+    // it" (Hamza, Might of the Yathan; Sleuth Instructor) turns face down the
+    // cards the earlier instruction published, read through `object_source`
+    // (kept off `target_filter()`, so it needs its own arm).
+    if let Effect::Manifest {
+        object_source: Some(source),
+        ..
+    }
+    | Effect::Cloak {
+        object_source: Some(source),
+        ..
+    } = effect
+    {
+        if filter_references_tracked_set(source) {
             return true;
         }
     }
@@ -21769,6 +21825,11 @@ fn keeps_this_way_ledger_for_following_head(ability: &ResolvedAbility) -> bool {
             ability.effect,
             Effect::GrantCastingPermission { .. }
                 | Effect::Draw { .. }
+                // A digital seek into the hand moves cards like a draw does.
+                | Effect::Seek {
+                    destination: crate::types::zones::Zone::Hand,
+                    ..
+                }
                 | Effect::CastFromZone {
                     driver: crate::types::ability::CastFromZoneDriver::LingeringPermission { .. },
                     ..
@@ -27147,6 +27208,7 @@ fn extract_event_context_filter(effect: &Effect) -> Option<&TargetFilter> {
         | Effect::Discard { target, .. }
         | Effect::DiscardCard { target, .. }
         | Effect::Mill { target, .. }
+        | Effect::LoseUnspentMana { target }
         // CR 121.1 + CR 603.7c: "they draw a card" off an opponent-subject
         // trigger (Firemane Commando) carries `target: TriggeringPlayer`, which
         // must auto-bind from the current trigger event so the drawing player
@@ -28662,6 +28724,7 @@ fn target_choice_positions_read_created_referent(
             | TargetSelectionConstraint::ObjectControllers { relation: _ }
             | TargetSelectionConstraint::SameZoneOwner { zone: _ }
             | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+            | TargetSelectionConstraint::IncludesOneOf { .. }
             | TargetSelectionConstraint::SharesQualities { .. } => false,
         });
     let modal_reads = modal.is_some_and(
@@ -32920,6 +32983,23 @@ fn synchronous_search_delivery_player(
     ))
 }
 
+/// [`resolve_chain_body`] for a copy of `ability` bound to `targets`, the only
+/// candidates its resolution-time choice has. The copy lives in this frame: every
+/// nested instruction of a chain pays for `resolve_chain_body`'s own.
+#[inline(never)]
+fn resolve_chain_body_for_targets(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    targets: Vec<TargetRef>,
+    events: &mut Vec<GameEvent>,
+    depth: u32,
+    payment_choice: Option<AutoMayChoice>,
+) -> Result<ResolutionProgress, EffectError> {
+    let mut bound = ability.clone();
+    bound.set_unpinned_targets(targets);
+    resolve_chain_body(state, &bound, events, depth, payment_choice)
+}
+
 /// One full pass of an ability's resolution chain — the parent effect (with its
 /// `repeat_for` count loop) and the entire `sub_ability` chain. This is one
 /// "process" for the purposes of "repeat this process" (CR 608.2c). Extracted
@@ -33492,10 +33572,20 @@ fn resolve_chain_body(
         // A tail the sidecar carries reads the sidecar's own record instead.
         let seats_extend_clause_set = remaining_seats_join_clause_set
             && !after_scope_owned_by_sidecar
-            && matches!(
-                scoped_template.effect,
-                Effect::SearchLibrary { .. } | Effect::ChangeZone { .. }
-            );
+            && match &scoped_template.effect {
+                Effect::SearchLibrary { .. } | Effect::ChangeZone { .. } => true,
+                // CR 101.4 + CR 608.2c: a seat choice of an object "that hasn't
+                // been chosen this way" continues the population chosen earlier
+                // in this resolution ("Choose a nonland permanent …, then each
+                // other player chooses one … that hasn't been chosen this way" —
+                // Fortunate Few), so the clause extends that set instead of
+                // starting its own.
+                Effect::ChooseObjectsIntoTrackedSet { eligibility, .. } => !matches!(
+                    eligibility,
+                    Some(crate::types::ability::ObjectSelectionEligibility::NotChosenThisWay)
+                ),
+                _ => false,
+            };
 
         if should_collect_player_scope_sacrifice_choices(&scoped_template) {
             progress = start_player_scope_sacrifice_choices(
@@ -34971,12 +35061,7 @@ fn resolve_chain_body(
                 _ => {
                     // CR 608.2d: park this instruction with its independently
                     // bound tail; the answer binds only the local recipient.
-                    return Ok(park_resolution_object_choice(
-                        state,
-                        ability,
-                        ability.clone(),
-                        legal,
-                    ));
+                    return Ok(park_unbound_object_choice(state, ability, legal));
                 }
             }
         }
@@ -35125,17 +35210,17 @@ fn resolve_chain_body(
             match legal.as_slice() {
                 [] => {}
                 [only] => {
-                    let mut bound = ability.clone();
-                    bound.set_unpinned_targets(vec![TargetRef::Object(*only)]);
-                    return resolve_chain_body(state, &bound, events, depth, payment_choice);
-                }
-                _ => {
-                    return Ok(park_resolution_object_choice(
+                    return resolve_chain_body_for_targets(
                         state,
                         ability,
-                        ability.clone(),
-                        legal,
-                    ));
+                        vec![TargetRef::Object(*only)],
+                        events,
+                        depth,
+                        payment_choice,
+                    );
+                }
+                _ => {
+                    return Ok(park_unbound_object_choice(state, ability, legal));
                 }
             }
         }
@@ -35154,17 +35239,17 @@ fn resolve_chain_body(
                 // (`become_copy::resolve`).
                 [] => {}
                 [only] => {
-                    let mut bound = ability.clone();
-                    bound.set_unpinned_targets(vec![TargetRef::Object(*only)]);
-                    return resolve_chain_body(state, &bound, events, depth, payment_choice);
-                }
-                _ => {
-                    return Ok(park_resolution_object_choice(
+                    return resolve_chain_body_for_targets(
                         state,
                         ability,
-                        ability.clone(),
-                        legal,
-                    ));
+                        vec![TargetRef::Object(*only)],
+                        events,
+                        depth,
+                        payment_choice,
+                    );
+                }
+                _ => {
+                    return Ok(park_unbound_object_choice(state, ability, legal));
                 }
             }
         }
@@ -35195,9 +35280,14 @@ fn resolve_chain_body(
                 // Re-enter the body, not the chain entry: the depth-0 prelude
                 // (the per-ability resolution counter among it) already ran for
                 // this resolution and must not run twice.
-                let mut bound = ability.clone();
-                bound.set_unpinned_targets(candidates);
-                return resolve_chain_body(state, &bound, events, depth, payment_choice);
+                return resolve_chain_body_for_targets(
+                    state,
+                    ability,
+                    candidates,
+                    events,
+                    depth,
+                    payment_choice,
+                );
             }
             _ => {
                 let mut parked = ability.clone();
@@ -36656,6 +36746,23 @@ fn resolve_chain_body(
     // Soul accrued unbounded +1/+1 counters this way. Mirror the
     // `ExileFromTopUntil` guard above and skip the outer chain.
     if matches!(ability.effect, Effect::ExploreAll { .. }) {
+        return Ok(progress);
+    }
+
+    // CR 115.7d: a retarget over every matching stack object ("choose new
+    // targets for any number of other spells and/or abilities" — Boltbender)
+    // that opened a prompt parked its remaining objects with this node's own
+    // sub_ability at their end (`change_targets::resolve_each_subject`), so the
+    // sub runs once, after the last object. Processing it here as well would
+    // run it ahead of them and then again.
+    if matches!(
+        ability.effect,
+        Effect::ChangeTargets {
+            subjects: EffectScope::All,
+            ..
+        }
+    ) && matches!(state.waiting_for, WaitingFor::RetargetChoice { .. })
+    {
         return Ok(progress);
     }
 
@@ -40816,11 +40923,27 @@ fn resolve_condition_referent(
                 TargetRef::Player(_) => None,
             })
         }
+        // CR 608.2c + CR 608.2h: "If that creature is a Demon" — "that creature"
+        // is the object the most recent earlier instruction of this resolution
+        // introduced (Aspiring Champion's revealed card, put onto the
+        // battlefield), pinned to the incarnation that instruction named.
+        ObjectScope::Demonstrative => {
+            ability
+                .effect_context_object
+                .as_ref()
+                .map(|snapshot| ConditionReferent {
+                    id: snapshot.object_id,
+                    pin: Some(crate::types::identifiers::ObjectIncarnationRef::of(
+                        snapshot.object_id,
+                        snapshot.incarnation,
+                    )),
+                    scope: ObjectScope::Demonstrative,
+                })
+        }
         ObjectScope::Source
         | ObjectScope::Recipient
         | ObjectScope::CostPaidObject
         | ObjectScope::Anaphoric
-        | ObjectScope::Demonstrative
         | ObjectScope::AmassedArmy
         | ObjectScope::EventTarget
         | ObjectScope::OtherRevealedCard
@@ -49829,6 +49952,18 @@ mod tests {
             DRAW,
             r#"{"type":"DestroyAll","target":{"type":"LastCreated"}}"#
         ));
+        // Draw (Fisher's Talent's "Then draw a card."): a fixed draw by a player
+        // the gate did not produce survives; a count read from the resolution
+        // may name the gated result and is refused.
+        assert!(survives(DOUBLE_TARGET, DRAW));
+        assert!(survives(
+            DOUBLE_TARGET,
+            r#"{"type":"Draw","count":{"type":"Fixed","value":2},"target":{"type":"Opponent"}}"#
+        ));
+        assert!(!survives(
+            DOUBLE_TARGET,
+            r#"{"type":"Draw","count":{"type":"Ref","qty":{"type":"CardsExiledBySource"}},"target":{"type":"Controller"}}"#
+        ));
         // Token (Witch's Mark): a fixed, ability-free token on its own target.
         // Its printed host is "up to one target creature you control", carried
         // by the ability's `multi_target` (not by the effect) and announced as
@@ -49949,7 +50084,6 @@ mod tests {
         // Unaudited shapes are refused even when every filter they show is a
         // declared target (the deny-list mutation admits these).
         for unaudited in [
-            DRAW,
             r#"{"type":"DiscardCard","count":1,"target":{"type":"ParentTarget"}}"#,
             r#"{"type":"GrantCastingPermission","permission":{"type":"PlayFromExile","duration":"UntilEndOfTurn","granted_to":0},"target":{"type":"TrackedSet","id":0}}"#,
             r#"{"type":"Pump","power":{"type":"Fixed","value":1},"toughness":{"type":"Fixed","value":0},"target":{"type":"ParentTarget"}}"#,

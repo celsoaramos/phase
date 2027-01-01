@@ -92,15 +92,31 @@ pub fn resolve(
             chosen_pile_effect,
             unchosen_pile_effect,
         ),
-        PileSource::ExiledThisWayByFacing => resolve_exiled_by_facing(
-            state,
-            ability,
-            events,
-            chooser_id,
-            chooser_rule,
-            chosen_pile_effect,
-            unchosen_pile_effect,
-        ),
+        PileSource::LookedAtLibraryTop { count } => {
+            resolve_looked_at_library_top(
+                state,
+                ability,
+                events,
+                *count,
+                chooser_id,
+                chooser_rule,
+                chosen_pile_effect,
+                unchosen_pile_effect,
+            );
+            Ok(())
+        }
+        PileSource::ExiledThisWayByFacing | PileSource::ExiledThisWayInOrder { .. } => {
+            resolve_piles_already_exiled(
+                state,
+                ability,
+                events,
+                *pile_source,
+                chooser_id,
+                chooser_rule,
+                chosen_pile_effect,
+                unchosen_pile_effect,
+            )
+        }
         PileSource::ExiledThisWay => resolve_exiled_this_way(
             state,
             ability,
@@ -413,8 +429,9 @@ fn resolve_revealed_from_library_top(
 
     let ps = PileSource::RevealedFromLibraryTop { count };
     // CR 700.3 + CR 608.2d: "separate them into two piles. An opponent chooses
-    // one of those piles" (Steam Augury) — the controller partitions; under
-    // `OpponentOfSubject` the controller then picks which opponent chooses.
+    // one of those piles" (Steam Augury, Intrude on the Mind) — the controller
+    // partitions; under `OpponentOfSubject` the controller then picks which
+    // opponent chooses.
     if matches!(partition_subject, VoterScope::Controller) {
         state.waiting_for = WaitingFor::SeparatePilesPartition {
             player: controller,
@@ -569,22 +586,105 @@ fn resolve_exiled_this_way(
     Ok(())
 }
 
-/// CR 700.3 + CR 406.3: ExiledThisWayByFacing pile source — the Abstract
-/// Performance path. Earlier instructions exiled the cards "in a face-down
-/// pile" and "in a face-up pile", so the piles already exist (CR 700.3d: either
-/// may be empty) and the effect goes straight to the pile choice: pile A is the
-/// face-down cards exiled this way, pile B the face-up ones.
+/// CR 700.3 + CR 701.20e: LookedAtLibraryTop pile source — the Riddles in the
+/// Dark path. Only the controller sees the cards while separating them; the
+/// face-up pile (pile B) is shown to everyone by [`show_face_up_pile`] once the
+/// partition is submitted.
 #[allow(clippy::too_many_arguments)]
-fn resolve_exiled_by_facing(
+fn resolve_looked_at_library_top(
     state: &mut GameState,
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
+    count: u32,
+    chooser_id: PlayerId,
+    chooser_rule: PileChooser,
+    chosen_pile_effect: &crate::types::ability::AbilityDefinition,
+    unchosen_pile_effect: &Option<Box<crate::types::ability::AbilityDefinition>>,
+) {
+    let controller = ability.controller;
+    // CR 609.3: a library with fewer cards is looked at whole.
+    let cards: Vec<ObjectId> = state
+        .library_of(controller)
+        .iter()
+        .take(count as usize)
+        .copied()
+        .collect();
+    if cards.is_empty() {
+        events.push(GameEvent::EffectResolved {
+            kind: EffectKind::SeparateIntoPiles,
+            source_id: ability.source_id,
+            subject: None,
+        });
+        return;
+    }
+    state.remember_card_identities(
+        crate::game::turn_control::decision_audience_for_player(state, controller),
+        &cards,
+    );
+    state.private_look_ids = cards.clone();
+    state.private_look_player = Some(controller);
+    state.waiting_for = WaitingFor::SeparatePilesPartition {
+        pile_count: 2,
+        set_aside: crate::im::Vector::new(),
+        player: controller,
+        eligible: cards.into_iter().collect(),
+        remaining_subjects: crate::im::Vector::new(),
+        completed: crate::im::Vector::new(),
+        chooser: chooser_id,
+        chosen_pile_effect: Box::new(chosen_pile_effect.clone()),
+        unchosen_pile_effect: unchosen_pile_effect.clone(),
+        source_id: ability.source_id,
+        pile_source: PileSource::LookedAtLibraryTop { count },
+        chooser_rule,
+    };
+}
+
+/// CR 700.3 + CR 701.20a: a face-up pile (pile B of
+/// [`PileSource::LookedAtLibraryTop`]) is open to every player as soon as it is
+/// separated, so the player choosing a pile sees it.
+pub(crate) fn show_face_up_pile(
+    state: &mut GameState,
+    partitioner: PlayerId,
+    pile_source: PileSource,
+    pile_b: &crate::im::Vector<ObjectId>,
+    events: &mut Vec<GameEvent>,
+) {
+    if !matches!(pile_source, PileSource::LookedAtLibraryTop { .. }) || pile_b.is_empty() {
+        return;
+    }
+    let shown: Vec<ObjectId> = pile_b.iter().copied().collect();
+    state.revealed_cards.extend(shown.iter().copied());
+    state.last_revealed_ids = shown.clone();
+    let card_names = shown
+        .iter()
+        .filter_map(|id| state.objects.get(id).map(|object| object.name.clone()))
+        .collect();
+    events.push(GameEvent::CardsRevealed {
+        player: partitioner,
+        occurrences: state.disclosed_occurrences(&shown),
+        card_ids: shown,
+        card_names,
+    });
+}
+
+/// CR 700.3 + CR 406.3: the pile sources whose piles earlier instructions
+/// already exiled. Under `ExiledThisWayByFacing` (Abstract Performance) pile A is
+/// the face-down cards and pile B the face-up ones; under `ExiledThisWayInOrder`
+/// (Hostile Negotiations) pile A is the cards exiled first. The piles already
+/// exist (CR 700.3d: either may be empty), so the effect goes straight to the
+/// pile choice.
+#[allow(clippy::too_many_arguments)]
+fn resolve_piles_already_exiled(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+    pile_source: PileSource,
     chooser_id: PlayerId,
     chooser_rule: PileChooser,
     chosen_pile_effect: &crate::types::ability::AbilityDefinition,
     unchosen_pile_effect: &Option<Box<crate::types::ability::AbilityDefinition>>,
 ) -> Result<(), EffectError> {
-    let (pile_a, pile_b): (crate::im::Vector<ObjectId>, crate::im::Vector<ObjectId>) =
+    let exiled: Vec<ObjectId> =
         crate::game::players::linked_exile_cards_for_source(state, ability.source_id)
             .iter()
             .map(|entry| entry.exiled_id)
@@ -594,7 +694,22 @@ fn resolve_exiled_by_facing(
                     .get(id)
                     .is_some_and(|obj| obj.zone == crate::types::zones::Zone::Exile)
             })
-            .partition(|id| state.objects.get(id).is_some_and(|obj| obj.face_down));
+            .collect();
+    let (pile_a, pile_b): (crate::im::Vector<ObjectId>, crate::im::Vector<ObjectId>) =
+        match pile_source {
+            PileSource::ExiledThisWayInOrder { first_pile } => {
+                super::reveal::look_at(state, ability.controller, ability.source_id, &exiled);
+                let split = (first_pile as usize).min(exiled.len());
+                let (first, second) = exiled.split_at(split);
+                (
+                    first.iter().copied().collect(),
+                    second.iter().copied().collect(),
+                )
+            }
+            _ => exiled
+                .into_iter()
+                .partition(|id| state.objects.get(id).is_some_and(|obj| obj.face_down)),
+        };
     let piles = PileResult::two(ability.controller, pile_a, pile_b);
     let resolved = |events: &mut Vec<GameEvent>| {
         events.push(GameEvent::EffectResolved {
@@ -616,7 +731,7 @@ fn resolve_exiled_by_facing(
                     chosen_pile_effect: Box::new(chosen_pile_effect.clone()),
                     unchosen_pile_effect: unchosen_pile_effect.clone(),
                     source_id: ability.source_id,
-                    pile_source: PileSource::ExiledThisWayByFacing,
+                    pile_source,
                 },
             ) {
                 Ok(next) => state.waiting_for = next,
@@ -644,7 +759,7 @@ fn resolve_exiled_by_facing(
                 chosen_pile_effect: Box::new(chosen_pile_effect.clone()),
                 unchosen_pile_effect: unchosen_pile_effect.clone(),
                 source_id: ability.source_id,
-                pile_source: PileSource::ExiledThisWayByFacing,
+                pile_source,
                 chooser_rule,
                 decided: crate::im::Vector::new(),
             };
@@ -822,13 +937,32 @@ pub fn apply_unchosen_pile_effect(
 /// … Put the rest into your hand."). Those anaphors name the other pile, so it
 /// becomes the resolution's current population — replacing the batch of the
 /// last exile, which may have been the chosen pile.
-pub fn publish_other_pile(
+///
+/// CR 608.2c: likewise a revealed pile chosen without a disposition of its own
+/// ("Put a card from the chosen pile into your hand", Truth or Tale) is what the
+/// next instruction reads, so the CHOSEN pile becomes the population.
+pub fn publish_pile_for_following_instructions(
     state: &mut GameState,
     source_id: ObjectId,
     pile_source: PileSource,
+    chosen_pile_effect: &crate::types::ability::AbilityDefinition,
     unchosen_pile_effect: Option<&crate::types::ability::AbilityDefinition>,
     results: &[(PileResult, crate::types::game_state::PileSide)],
 ) {
+    if matches!(pile_source, PileSource::RevealedFromLibraryTop { .. })
+        && matches!(*chosen_pile_effect.effect, Effect::NoOp)
+        && unchosen_pile_effect.is_none()
+    {
+        let chosen: Vec<ObjectId> = results
+            .iter()
+            .flat_map(|(result, side)| match side {
+                crate::types::game_state::PileSide::A => result.pile_a.iter().copied(),
+                crate::types::game_state::PileSide::B => result.pile_b.iter().copied(),
+            })
+            .collect();
+        super::publish_fresh_tracked_set(state, chosen);
+        return;
+    }
     if pile_source != PileSource::ExiledThisWayByFacing || unchosen_pile_effect.is_some() {
         return;
     }

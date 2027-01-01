@@ -8708,6 +8708,10 @@ pub enum SharedQuality {
     /// which also includes non-permanent types such as Kindred/Tribal; two
     /// permanents sharing only Kindred do NOT share a permanent type.
     PermanentType,
+    /// CR 205.2a: only the card types listed just before ("target artifact or
+    /// creature and another target permanent that shares one of those types with
+    /// it", Legerdemain) — two enchantments that share no listed type don't match.
+    ListedCardType([Option<CoreType>; 3]),
 }
 
 /// Relationship required by `FilterProp::SharesQuality`,
@@ -9419,7 +9423,20 @@ pub enum FilterProp {
     /// choice made earlier in the same resolving instruction sequence. Used by
     /// "of the chosen kind" library filters and guess-resolution conditions.
     MatchesLastChosenCardPredicate,
-    HasSingleTarget,
+    /// CR 115.9a + CR 115.9c: a spell or ability "with [a number of] targets" —
+    /// "with a single target" (`EQ 1`), "with one or more targets" (`GE 1`). The
+    /// number is what was chosen when the entry was put on the stack: each time an
+    /// object or player was chosen (CR 115.9a), or, when the same property list
+    /// carries `TargetsOnly` ("that targets only a single …"), the different
+    /// objects and players chosen (CR 115.9c). Older exports wrote the single-target
+    /// form as the unit `HasSingleTarget`, which reads back as `EQ 1`.
+    #[serde(alias = "HasSingleTarget")]
+    ChosenTargetCount {
+        #[serde(default = "default_exact_ordinal_comparator")]
+        comparator: Comparator,
+        #[serde(default = "default_one")]
+        count: u32,
+    },
     /// CR 113.7 + CR 109.2: an ability on the stack whose SOURCE (the object
     /// that generated it) matches `filter` — "activated ability from an
     /// artifact source" (Rust, Brown Ouphe), "from an artifact, creature,
@@ -9849,6 +9866,11 @@ pub enum FilterProp {
     HasActivatedAbility {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kind: Option<ActivatedAbilityKind>,
+        /// CR 702.177a + CR 602.1: `Some(tag)` narrows to an activated ability
+        /// that comes from that keyword ("with an exhaust ability" — Sala, Deck
+        /// Boss), read off the ability's `ability_tag`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tag: Option<AbilityTag>,
     },
     /// CR 113.1 + CR 113.3: Matches objects that currently have no abilities:
     /// no keyword, activated, triggered, replacement, or static abilities.
@@ -9950,6 +9972,14 @@ pub enum FilterProp {
 }
 
 impl FilterProp {
+    /// CR 115.9a: "with a single target".
+    pub fn single_target() -> Self {
+        Self::ChosenTargetCount {
+            comparator: Comparator::EQ,
+            count: 1,
+        }
+    }
+
     /// Returns true if `self` and `other` are the same enum variant (ignoring inner values).
     /// Used by `distribute_properties_to_or` to avoid duplicating property kinds.
     pub fn same_kind(&self, other: &Self) -> bool {
@@ -10058,7 +10088,7 @@ impl FilterProp {
             | FilterProp::IsColorItsControllerChose
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
-            | FilterProp::HasSingleTarget
+            | FilterProp::ChosenTargetCount { .. }
             | FilterProp::Modal
             | FilterProp::PrepareSpell
             | FilterProp::NotColor { .. }
@@ -11398,7 +11428,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -11699,7 +11729,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -12046,7 +12076,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::IsColorItsControllerChose
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
-            | FilterProp::HasSingleTarget
+            | FilterProp::ChosenTargetCount { .. }
             | FilterProp::Modal
             | FilterProp::PrepareSpell
             | FilterProp::NotColor { .. }
@@ -12215,6 +12245,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::EnteredThisTurn { filter }
         | QuantityRef::Devoured { filter }
         | QuantityRef::SacrificedThisTurn { filter, .. }
+        | QuantityRef::DestroyedThisTurn { filter, .. }
         | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
         | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
         | QuantityRef::ZoneChangeAggregateThisTurn { filter, .. }
@@ -12808,7 +12839,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -13116,6 +13147,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::EnteredThisTurn { filter }
         | QuantityRef::Devoured { filter }
         | QuantityRef::SacrificedThisTurn { filter, .. }
+        | QuantityRef::DestroyedThisTurn { filter, .. }
         | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
         | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
         | QuantityRef::ZoneChangeAggregateThisTurn { filter, .. }
@@ -14277,6 +14309,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::BlightEffect { .. }
         | Effect::Seek { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
@@ -15698,7 +15731,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -16007,6 +16040,9 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::PlayerActionsThisTurn { player, .. }
         | QuantityRef::LandsPlayedThisTurn { player, .. } => {
             player_scope_is_selected_dependent(player)
+        }
+        QuantityRef::DestroyedThisTurn { filter, .. } => {
+            target_filter_has_unsupported_selected_ref(filter, true)
         }
         QuantityRef::SacrificedThisTurn { player, filter }
         | QuantityRef::BattlefieldEntriesThisTurn { player, filter, .. }
@@ -17760,6 +17796,19 @@ pub enum QuantityRef {
         player: PlayerScope,
         filter: TargetFilter,
     },
+    /// CR 701.8a + CR 701.8b: Count permanents destroyed this turn, filtered
+    /// against their characteristics as they were destroyed. `caused_by`, when
+    /// present, requires the destruction to have been carried out by a spell
+    /// or ability whose controller relates to this ability's controller that
+    /// way (CR 609.1); a destruction by the state-based actions (CR 704.5g)
+    /// has no such cause and never matches it. Backs "if a noncreature
+    /// permanent under your control was destroyed this turn by a spell or
+    /// ability an opponent controlled" (Cobra Trap).
+    DestroyedThisTurn {
+        filter: TargetFilter,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caused_by: Option<ControllerRef>,
+    },
     /// CR 700.13: Number of crimes the controller has committed this turn.
     CrimesCommittedThisTurn,
     /// CR 701.54d + CR 109.5: Completed Ring temptations of the ability controller this game.
@@ -18441,6 +18490,7 @@ impl QuantityRef {
             | QuantityRef::CommanderManaValue { .. }
             | QuantityRef::DistinctColorsAmong { .. }
             | QuantityRef::DistinctCounterKindsAmong { .. }
+            | QuantityRef::DestroyedThisTurn { .. }
             | QuantityRef::VoteCount { .. } => None,
         }
     }
@@ -18489,6 +18539,7 @@ impl QuantityRef {
             | QuantityRef::EnteredThisTurn { filter }
             | QuantityRef::Devoured { filter }
             | QuantityRef::SacrificedThisTurn { filter, .. }
+            | QuantityRef::DestroyedThisTurn { filter, .. }
             | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
             | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
             | QuantityRef::ZoneChangeAggregateThisTurn { filter, .. }
@@ -18763,6 +18814,7 @@ impl QuantityRef {
             | QuantityRef::CommanderManaValue { .. }
             | QuantityRef::DistinctColorsAmong { .. }
             | QuantityRef::DistinctCounterKindsAmong { .. }
+            | QuantityRef::DestroyedThisTurn { .. }
             | QuantityRef::VoteCount { .. } => None,
         }
     }
@@ -19999,6 +20051,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::AbilitiesActivatedThisTurn { .. } | QuantityRef::CardsDiscardedThisTurn { .. }
         | QuantityRef::TokensCreatedThisTurn { .. } | QuantityRef::PlayerActionsThisTurn { .. }
         | QuantityRef::SacrificedThisTurn { .. } | QuantityRef::BattlefieldEntriesThisTurn { .. }
+        | QuantityRef::DestroyedThisTurn { .. }
         // Populations, filters, journals, and aggregates.
         | QuantityRef::ObjectCount { .. } | QuantityRef::ObjectCountDistinct { .. }
         | QuantityRef::ObjectCountBySharedQuality { .. } | QuantityRef::CountersOnObjects { .. }
@@ -20363,6 +20416,7 @@ impl Effect {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -20682,6 +20736,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
@@ -21214,6 +21269,15 @@ pub enum PtStat {
     Toughness,
     /// CR 208.1: The sum of the creature's power and toughness.
     TotalPowerToughness,
+}
+
+/// What two creatures exchange (`Effect::ExchangeStat`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ExchangedQuality {
+    /// CR 701.12g: a numerical value of each creature.
+    Stat(PtStat),
+    /// CR 701.12h + CR 612.5: all of the rules text of each creature.
+    TextBox,
 }
 
 /// CR 208.4b: Selects whether a `FilterProp::PtComparison` reads the creature's
@@ -26305,6 +26369,10 @@ pub enum RememberRetention {
     /// affected, so each record joins the earlier ones ("the Borg assimilated
     /// with this Saga" after a copied chapter I — The Best of Both Worlds).
     Accumulate,
+    /// CR 608.2c: records nothing (`target` is unread); drops every accumulated
+    /// record but the latest, so what follows reads "the last chosen card" of a
+    /// repeated process that remembered each one (Forgotten Lore).
+    KeepLatest,
 }
 
 impl RememberRetention {
@@ -31970,9 +32038,21 @@ pub enum Effect {
     /// may be beyond the spell's own legality ("The new target must be a
     /// player." — Rebound, Silver Wyvern, Reflecting Mirror); the chooser may
     /// pick only a legal target that also matches it (CR 115.7a).
+    /// `subjects` says which stack objects are retargeted: `Single` (the
+    /// default) is the one object `target` selects, a target or a context
+    /// reference; `All` makes `target` a non-targeting population filter and
+    /// offers the retarget for every matching spell and ability on the stack
+    /// ("you may choose new targets for any number of other spells and/or
+    /// abilities" — Boltbender), each of which may keep its targets
+    /// (CR 115.7d).
     ChangeTargets {
         #[serde(default = "default_target_filter_any")]
         target: TargetFilter,
+        #[serde(
+            default = "default_effect_scope_single",
+            skip_serializing_if = "EffectScope::is_single"
+        )]
+        subjects: EffectScope,
         scope: RetargetScope,
         #[serde(default)]
         forced_to: Option<TargetFilter>,
@@ -32383,6 +32463,14 @@ pub enum Effect {
         target: TargetFilter,
         amount: QuantityExpr,
     },
+    /// CR 106.4 + CR 614.1a: a player loses all unspent mana (Mana Short, Power
+    /// Sink) — the same event as a step's end empties (CR 703.4q), so "If you
+    /// would lose unspent mana, that mana becomes …" replaces it, while "you don't
+    /// lose this mana as steps and phases end" does not.
+    LoseUnspentMana {
+        #[serde(default = "default_target_filter_controller")]
+        target: TargetFilter,
+    },
     /// CR 701.12a: Exchange a player's life total with the source permanent's
     /// power or toughness. The player's life total becomes the stat's current
     /// value (CR 119.5 gain/lose-to-reach), and the source gains an indefinite
@@ -32398,19 +32486,20 @@ pub enum Effect {
         player: TargetFilter,
         stat: PtStat,
     },
-    /// CR 701.12g: exchange a power or toughness value between two
-    /// creatures — "exchange its power and the power of target creature it's
-    /// blocking" (Serene Master). Each value becomes the other's previous
+    /// CR 701.12g + CR 701.12h: exchange a power or toughness value, or the text
+    /// boxes, of two creatures — "exchange its power and the power of target
+    /// creature it's blocking" (Serene Master), "exchange the text boxes of those
+    /// creatures" (Exchange of Words). Each side becomes the other's previous
     /// value: both are read before either changes, and each creature gets a
-    /// layer-7b continuous effect setting that stat (CR 613.4b) for the
-    /// ability's duration (indefinite without one). All-or-nothing per
-    /// CR 701.12a: if either creature is gone or has no such value, neither
-    /// changes. `target` is the declared target; `other` is the creature named
-    /// by context (`SelfRef` for "its").
+    /// continuous effect (layer 7b for a stat, CR 613.4b; layer 3 for the text,
+    /// CR 613.1c) for the ability's duration (indefinite without one).
+    /// All-or-nothing per CR 701.12a: if either creature is gone or has no such
+    /// value, neither changes. `target` is the declared target or an anaphor to
+    /// one; `other` is the creature named by context (`SelfRef` for "its").
     ExchangeStat {
         target: TargetFilter,
         other: TargetFilter,
-        stat: PtStat,
+        quality: ExchangedQuality,
     },
     /// CR 701.12a: Two players exchange life totals. player_a/player_b each select a
     /// player (Controller for "you", Opponent filter for "target opponent", Player
@@ -33084,6 +33173,13 @@ pub fn counter_battlefield_rider(
 /// CR 115.1 + CR 702.26a: True when a `PhaseOut`/`PhaseIn` filter denotes a
 /// population to expand at resolution rather than a single declared target.
 pub fn phase_out_or_in_filter_is_mass(filter: &TargetFilter) -> bool {
+    // CR 608.2c + CR 702.26b: a population drawn from an earlier instruction's
+    // choices ("each permanent ... that wasn't chosen this way phases out" —
+    // Disciple of Caelus Nin) is read when that instruction has been followed,
+    // so it is expanded at resolution and never announced as a target.
+    if filter.references_tracked_set() {
+        return true;
+    }
     match filter {
         TargetFilter::Controller | TargetFilter::Player | TargetFilter::ScopedPlayer => true,
         TargetFilter::Typed(tf) => {
@@ -34194,6 +34290,7 @@ fn immediate_modification_target_slot_filter(
         | ContinuousModification::RemoveManaCost
         | ContinuousModification::CopyExceptionIf { .. }
         | ContinuousModification::SubstituteTextWord { .. }
+        | ContinuousModification::SetRulesText { .. }
         // CR 613.1b: designation-anchored control carries no quantity.
         | ContinuousModification::ChangeControllerToDesignation { .. } => None,
     }
@@ -34540,6 +34637,7 @@ pub fn quantity_ref_target_slot_spec(qty: &QuantityRef) -> Option<QuantitySlotDe
         // `PlayerScope`-carrying history refs.
         | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
         | QuantityRef::SacrificedThisTurn { filter, .. }
+        | QuantityRef::DestroyedThisTurn { filter, .. }
         | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
         | QuantityRef::ZoneChangeAggregateThisTurn { filter, .. }
         | QuantityRef::CounterAddedThisTurn { target: filter, .. }
@@ -34880,6 +34978,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::ObjectCountBySharedQuality { filter, .. }
         | QuantityRef::CountersOnObjects { filter, .. }
         | QuantityRef::EnteredThisTurn { filter }
+        | QuantityRef::DestroyedThisTurn { filter, .. }
         | QuantityRef::DistinctCounterKindsAmong { filter } => mode.nested(|| filter_recipient_read(filter)),
         QuantityRef::FilteredTrackedSetSize { filter, .. } => mode.nested(|| filter_recipient_read(filter)),
         // CR 109.4: a count scoped to the recipient's controller reads the
@@ -35285,7 +35384,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -35594,7 +35693,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::Suspected
@@ -36372,6 +36471,18 @@ pub enum PileSource {
     /// face-down cards exiled this way and pile B the face-up ones. The
     /// facing is what names each pile in the card's text.
     ExiledThisWayByFacing,
+    /// CR 700.3 + CR 701.20e: the controller looks at the top `count` cards of
+    /// their library and separates them "into a face-down pile and a face-up
+    /// pile" (Riddles in the Dark). Pile A is the face-down pile, which only the
+    /// controller knows; pile B is shown to every player once separated.
+    LookedAtLibraryTop { count: u32 },
+    /// CR 700.3 + CR 406.3: earlier instructions of the same resolution exiled
+    /// two piles the same way, one after the other (Hostile Negotiations), so
+    /// there is no partition step. The controller looks at both before the pile
+    /// choice. Pile A is the first `first_pile` cards exiled
+    /// this way and pile B the rest. The order they were exiled in is all that
+    /// tells the piles apart.
+    ExiledThisWayInOrder { first_pile: u32 },
     /// CR 404.1 + CR 700.3: the cards in the subject's own graveyard that match
     /// the object filter ("Separate all creature cards in your graveyard into
     /// two piles" — Death or Glory).
@@ -38894,6 +39005,7 @@ impl Effect {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -39156,6 +39268,7 @@ impl Effect {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -39306,7 +39419,11 @@ impl Effect {
             // target slot and so resolution-time re-validation (CR 608.2b) checks
             // it against the StackSpell/StackAbility filter instead of the
             // battlefield-only default (which would always fizzle a stack target).
-            | Effect::ChangeTargets { target, .. }
+            | Effect::ChangeTargets {
+                target,
+                subjects: EffectScope::Single,
+                ..
+            }
             // CR 702.55a: Haunt — "exile it haunting target creature". The
             // haunted creature is a real target chosen as the haunt trigger goes
             // on the stack, so it must be surfaced for the target-slot path.
@@ -39399,6 +39516,7 @@ impl Effect {
             | Effect::ExileTop { player, .. }
             | Effect::ExileFaceDownPile { player, .. }
             | Effect::ExchangeLifeWithStat { player, .. }
+            | Effect::LoseUnspentMana { target: player }
             | Effect::ExileFromTopUntil { player, .. }
             // CR 119.3: `GainLife.player` is a TargetFilter. `extract_target_filter_from_effect`
             // drops context-refs (Controller) via `.filter(|t| !t.is_context_ref())`, so the
@@ -39513,6 +39631,12 @@ impl Effect {
             // CR 506.4 + CR 115.1: likewise a mass removal from combat.
             Effect::RemoveFromCombat {
                 scope: EffectScope::All,
+                ..
+            } => None,
+            // CR 115.7d + CR 115.1: retargeting every matching stack object
+            // ("any number of other spells and/or abilities") targets none.
+            Effect::ChangeTargets {
+                subjects: EffectScope::All,
                 ..
             } => None,
 
@@ -40043,7 +40167,11 @@ impl Effect {
             | Effect::PutSticker { target, .. }
             | Effect::ApplySticker { target, .. }
             | Effect::ProliferateTarget { target, .. }
-            | Effect::ChangeTargets { target, .. }
+            | Effect::ChangeTargets {
+                target,
+                subjects: EffectScope::Single,
+                ..
+            }
             | Effect::ExileHaunting { target }
             | Effect::SetSchemeInMotion { target } => Some(target),
 
@@ -40104,6 +40232,7 @@ impl Effect {
             | Effect::ExileTop { player, .. }
             | Effect::ExileFaceDownPile { player, .. }
             | Effect::ExchangeLifeWithStat { player, .. }
+            | Effect::LoseUnspentMana { target: player }
             | Effect::ExileFromTopUntil { player, .. }
             | Effect::GainLife { player, .. }
             | Effect::Discover { player, .. }
@@ -40161,6 +40290,12 @@ impl Effect {
             // CR 506.4 + CR 115.1: likewise a mass removal from combat.
             Effect::RemoveFromCombat {
                 scope: EffectScope::All,
+                ..
+            } => None,
+            // CR 115.7d + CR 115.1: retargeting every matching stack object
+            // ("any number of other spells and/or abilities") targets none.
+            Effect::ChangeTargets {
+                subjects: EffectScope::All,
                 ..
             } => None,
 
@@ -41047,6 +41182,7 @@ impl Effect {
             | Effect::ExchangeControl { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::Exploit { .. }
             | Effect::ExtraTurn { .. }
@@ -41306,6 +41442,7 @@ impl Effect {
             | Effect::ExchangeControl { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExileFaceDownPile { .. }
             | Effect::ExileFromTopUntil { .. }
@@ -42168,6 +42305,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::CollectEvidence { .. }
             | Effect::BlightEffect { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -42545,6 +42683,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -42801,6 +42940,7 @@ impl Effect {
             | Effect::Endure { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::ExileFromTopUntil { .. }
@@ -43084,6 +43224,7 @@ impl Effect {
             | Effect::Endure { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::ExileFromTopUntil { .. }
@@ -43402,6 +43543,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::Seek { .. } => "Seek",
         Effect::SetLifeTotal { .. } => "SetLifeTotal",
         Effect::ExchangeLifeWithStat { .. } => "ExchangeLifeWithStat",
+        Effect::LoseUnspentMana { .. } => "LoseUnspentMana",
         Effect::ExchangeStat { .. } => "ExchangeStat",
         Effect::ExchangeLifeTotals { .. } => "ExchangeLifeTotals",
         Effect::SetDayNight { .. } => "SetDayNight",
@@ -43670,6 +43812,7 @@ pub enum EffectKind {
     Seek,
     SetLifeTotal,
     ExchangeLifeWithStat,
+    LoseUnspentMana,
     ExchangeStat,
     ExchangeLifeTotals,
     SetDayNight,
@@ -43976,6 +44119,7 @@ impl From<&Effect> for EffectKind {
             Effect::Seek { .. } => EffectKind::Seek,
             Effect::SetLifeTotal { .. } => EffectKind::SetLifeTotal,
             Effect::ExchangeLifeWithStat { .. } => EffectKind::ExchangeLifeWithStat,
+            Effect::LoseUnspentMana { .. } => EffectKind::LoseUnspentMana,
             Effect::ExchangeStat { .. } => EffectKind::ExchangeStat,
             Effect::ExchangeLifeTotals { .. } => EffectKind::ExchangeLifeTotals,
             Effect::SetDayNight { .. } => EffectKind::SetDayNight,
@@ -44451,6 +44595,12 @@ pub enum CastingRestriction {
     /// Parameterized over the allowed mana colors for paying {X}.
     SpendOnlyOnX {
         colors: Vec<ManaColor>,
+    },
+    /// CR 106.3 + CR 601.2h: "Spend only mana produced by <permanents> to cast
+    /// this spell." (Imperiosaur, Myr Superion). Restricts how the cost is paid,
+    /// never when the spell may be cast.
+    SpendOnlyManaProducedBy {
+        source: TargetFilter,
     },
     /// CR 107.3a + CR 601.2b: a bound the value of X the caster announces for
     /// this spell's {X} must meet — `X <comparator> bound`. "X can't be greater
@@ -53698,6 +53848,20 @@ pub struct CopiableValues {
     pub name_origin: CopiedNameOrigin,
 }
 
+/// CR 612.5 + CR 612.3: an object's rules text — the abilities its text box
+/// defines, without abilities other effects granted to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RulesText {
+    pub keywords: Vec<Keyword>,
+    pub abilities: Arc<Vec<AbilityDefinition>>,
+    pub trigger_definitions: Arc<Vec<TriggerDefinition>>,
+    /// One semantic printed origin per `trigger_definitions` slot, as on
+    /// [`CopiableValues::trigger_printed_origins`].
+    pub trigger_printed_origins: Arc<Vec<Option<TriggerPrintedOrigin>>>,
+    pub replacement_definitions: Arc<Vec<ReplacementDefinition>>,
+    pub static_definitions: Arc<Vec<StaticDefinition>>,
+}
+
 /// CR 707.9b: where a copy's NAME characteristic came from — the copied
 /// source's copiable name, or an "except its name is X" exception rider.
 /// The exception is the copy's FINAL name.
@@ -53785,6 +53949,12 @@ pub enum ContinuousModification {
     /// the Text pre-pass in `game::layers`, never by the per-modification apply loop.
     SubstituteTextWord {
         substitution: TextSubstitutionSpec,
+    },
+    /// CR 612.5 + CR 613.1c: replaces all of the recipient's rules text with
+    /// `text` (Layer 3), leaving its name, type line, colors and P/T alone.
+    /// Applied by the same Text pre-pass as `SubstituteTextWord`.
+    SetRulesText {
+        text: Box<RulesText>,
     },
     AddPower {
         value: i32,

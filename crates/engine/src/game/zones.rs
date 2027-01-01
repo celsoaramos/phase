@@ -2887,6 +2887,7 @@ fn list_slot_verb(kind: EffectKind) -> EffectKind {
         | EffectKind::Seek
         | EffectKind::SetLifeTotal
         | EffectKind::ExchangeLifeWithStat
+        | EffectKind::LoseUnspentMana
         | EffectKind::ExchangeStat
         | EffectKind::ExchangeLifeTotals
         | EffectKind::SetDayNight

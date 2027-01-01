@@ -1084,6 +1084,7 @@ pub fn parse_stack_object_target(input: &str) -> OracleResult<'_, TargetFilter> 
     let (rest, mut legs) = parse_stack_object_legs(input)?;
     let (rest, controller) = opt(preceded(tag(" "), parse_controller_suffix)).parse(rest)?;
     let (rest, source) = opt(parse_ability_source_suffix).parse(rest)?;
+    let (rest, chosen_target_count) = opt(parse_chosen_target_count_suffix).parse(rest)?;
     let (rest, mut properties) =
         match crate::parser::oracle_target::parse_that_clause_suffix(rest, None) {
             Some((properties, consumed)) => (&rest[consumed..], properties),
@@ -1094,6 +1095,7 @@ pub fn parse_stack_object_target(input: &str) -> OracleResult<'_, TargetFilter> 
             filter: Box::new(source),
         });
     }
+    properties.extend(chosen_target_count);
     if controller.is_some() || !properties.is_empty() {
         // CR 115.1 + CR 115.9b + CR 113.8 / CR 405.4: a trailing controller phrase and/or
         // "that targets …" clause restricts every leg; each leg stays a top-level
@@ -1115,6 +1117,34 @@ pub fn parse_stack_object_target(input: &str) -> OracleResult<'_, TargetFilter> 
         Err(filters) => TargetFilter::Or { filters },
     };
     Ok((rest, filter))
+}
+
+/// CR 115.9a: the " with [a number of] targets" qualifier of a stack-object
+/// phrase — " with a single target" (Misdirection, Bolt Bend) is exactly one,
+/// " with one or more targets" (Wyll's Reversal) and " with N or more targets"
+/// at least that many. The number counts what was chosen as a target when the
+/// spell or ability was put on the stack.
+pub fn parse_chosen_target_count_suffix(input: &str) -> OracleResult<'_, FilterProp> {
+    preceded(tag(" "), parse_chosen_target_count).parse(input)
+}
+
+/// CR 115.9a: "with [a number of] targets" — see [`parse_chosen_target_count_suffix`];
+/// this form starts at "with" (a cast trigger's spell qualifier, "Whenever you cast
+/// an instant or sorcery spell with a single target" — Spinerock Tyrant).
+pub fn parse_chosen_target_count(input: &str) -> OracleResult<'_, FilterProp> {
+    preceded(
+        tag("with "),
+        alt((
+            value(FilterProp::single_target(), tag("a single target")),
+            map(terminated(parse_number, tag(" or more targets")), |count| {
+                FilterProp::ChosenTargetCount {
+                    comparator: Comparator::GE,
+                    count,
+                }
+            }),
+        )),
+    )
+    .parse(input)
 }
 
 /// CR 113.7 + CR 109.2: the source qualifier of a stack-ability phrase —
@@ -1176,6 +1206,11 @@ fn parse_stack_object_legs(input: &str) -> OracleResult<'_, Vec<TargetFilter>> {
                 // spell and ability …" (Whirlwind Denial) names the same set
                 // of stack objects as the disjunction.
                 tag("spell and ability"),
+                // The plural spellings of a population ("any number of other
+                // spells and/or abilities" — Boltbender) name the same set.
+                tag("spells and/or abilities"),
+                tag("spells or abilities"),
+                tag("spells and abilities"),
             )),
         ),
         // Order-free disjunction of any mix of (type-restricted) spell legs and

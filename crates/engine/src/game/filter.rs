@@ -26,11 +26,11 @@ use crate::types::ability::{
     rewrite_player_filter_props, rewrite_quantity_expr_filter_props, AbilityCondition,
     AttachmentKind, AttachmentReferent, AttackDefenderMatch, AttackerBlockStatus,
     BlockPairDirection, CardTypeSetSource, CastManaSpentMetric, ChoiceValue, ChosenAttribute,
-    CombatRelation, CombatRelationSubject, ContinuousModification, ControllerRef, CountScope,
-    CrewRelation, FilterGrammarNode, FilterProp, LabelChoiceRecord, Parity, ParitySource,
-    PlayerFilter, PtStat, PtValueScope, QuantityExpr, QuantityRef, ReplacementDefinition,
-    ResolvedAbility, SharedQuality, SharedQualityRelation, TargetFilter, TargetRef,
-    ThisTurnCardAction, TypeFilter, TypedFilter,
+    CombatRelation, CombatRelationSubject, Comparator, ContinuousModification, ControllerRef,
+    CountScope, CrewRelation, FilterGrammarNode, FilterProp, LabelChoiceRecord, Parity,
+    ParitySource, PlayerFilter, PtStat, PtValueScope, QuantityExpr, QuantityRef,
+    ReplacementDefinition, ResolvedAbility, SharedQuality, SharedQualityRelation, TargetFilter,
+    TargetRef, ThisTurnCardAction, TypeFilter, TypedFilter,
 };
 use crate::types::attack_target::AttackTarget;
 use crate::types::card::CardFace;
@@ -398,7 +398,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         // CR 700.2: modality reads the object's own printed characteristic, not
         // the board population.
         | FilterProp::Modal
@@ -843,9 +843,10 @@ pub(crate) fn shared_quality_characteristic_reads(quality: &SharedQuality) -> Ch
             CharacteristicKinds::SUBTYPES.union(CharacteristicKinds::ABILITIES)
         }
         // CR 205.2.
-        SharedQuality::CardType | SharedQuality::CardTypeSet | SharedQuality::PermanentType => {
-            CharacteristicKinds::CORE_TYPES
-        }
+        SharedQuality::CardType
+        | SharedQuality::CardTypeSet
+        | SharedQuality::PermanentType
+        | SharedQuality::ListedCardType(_) => CharacteristicKinds::CORE_TYPES,
         // CR 205.3i: land types are subtypes.
         SharedQuality::LandType => CharacteristicKinds::SUBTYPES,
     }
@@ -1153,7 +1154,7 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         // CR 722.3d: zone plus the prepare-spell marker; neither is layer-writable.
         | FilterProp::PrepareSpell
@@ -1420,7 +1421,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         // CR 700.2: modality is candidate-local (the object's own printed
         // characteristic), so a board entry cannot perturb it.
         | FilterProp::Modal
@@ -3613,7 +3614,7 @@ fn filter_prop_contains_input(
             | FilterProp::IsColorItsControllerChose
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
-            | FilterProp::HasSingleTarget
+            | FilterProp::ChosenTargetCount { .. }
             | FilterProp::Modal
             | FilterProp::PrepareSpell
             | FilterProp::NotColor { .. }
@@ -3927,6 +3928,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::EnteredThisTurn { filter }
         | QuantityRef::Devoured { filter }
         | QuantityRef::SacrificedThisTurn { filter, .. }
+        | QuantityRef::DestroyedThisTurn { filter, .. }
         | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
         | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
         | QuantityRef::ZoneChangeAggregateThisTurn { filter, .. }
@@ -4506,7 +4508,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::NotColor { .. }
         | FilterProp::NotSupertype { .. }
@@ -5137,7 +5139,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::Prepared
@@ -8005,7 +8007,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -11470,7 +11472,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::IsColorItsControllerChose
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
-            | FilterProp::HasSingleTarget
+            | FilterProp::ChosenTargetCount { .. }
             | FilterProp::Modal
             | FilterProp::PrepareSpell
             | FilterProp::NotColor { .. }
@@ -12173,7 +12175,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
@@ -14383,11 +14385,12 @@ fn matches_filter_prop(
         // synthesized from a keyword (equip, cycling, …), optionally narrowed
         // to one `ActivatedAbilityKind` — the classification the
         // activated-ability grant already uses.
-        FilterProp::HasActivatedAbility { kind } => obj.abilities.iter().any(|ability| {
+        FilterProp::HasActivatedAbility { kind, tag } => obj.abilities.iter().any(|ability| {
             ability.kind == crate::types::ability::AbilityKind::Activated
                 && kind.is_none_or(|kind| {
                     crate::types::event_kinds::ActivatedAbilityKind::of_definition(ability) == kind
                 })
+                && tag.is_none_or(|tag| ability.ability_tag == Some(tag))
         }),
         FilterProp::HasManaAbility => {
             obj.abilities
@@ -15240,7 +15243,7 @@ fn matches_filter_prop(
                 .fold(0, |sum: u32, record| sum.saturating_add(record.count));
             comparator.evaluate(i32::try_from(total).unwrap_or(i32::MAX), *count as i32)
         }
-        FilterProp::HasSingleTarget => true,
+        FilterProp::ChosenTargetCount { .. } => true,
         // CR 700.2: The object is modal iff its printed modality is present. Read
         // from the static printed characteristic populated at object creation,
         // available at SpellCast-trigger match time (Riku, of Many Paths).
@@ -16246,7 +16249,7 @@ fn zone_change_record_matches_property(
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         // ZoneChangeRecord carries no modal field — conservative gap (CR 700.2
         // evaluated on the live stack object, not the snapshot).
         | FilterProp::Modal
@@ -16612,6 +16615,12 @@ fn shared_quality_values(
             .core_types
             .iter()
             .filter(|card_type| card_type.is_permanent_type())
+            .map(|card_type| format!("{card_type:?}").to_ascii_lowercase())
+            .collect(),
+        SharedQuality::ListedCardType(listed) => source
+            .core_types
+            .iter()
+            .filter(|card_type| listed.contains(&Some(**card_type)))
             .map(|card_type| format!("{card_type:?}").to_ascii_lowercase())
             .collect(),
         SharedQuality::LandType => source
@@ -17381,46 +17390,72 @@ pub(crate) fn extract_targets(filter: &TargetFilter) -> Option<TargetFilter> {
     }
 }
 
-/// How a `HasSingleTarget` requirement counts a stack entry's targets.
-pub(crate) enum SingleTargetCount {
-    /// CR 115.9a: "with a single target" counts each time an object or player
-    /// was chosen as a target.
+/// How a `ChosenTargetCount` requirement counts a stack entry's targets.
+#[derive(Clone, Copy)]
+pub(crate) enum TargetCounting {
+    /// CR 115.9a: "with [a number of] targets" counts each time an object or
+    /// player was chosen as a target.
     Instances,
     /// CR 115.9c: "that targets only a single …" counts the different objects
     /// and players chosen as targets.
     DifferentObjectsOrPlayers,
 }
 
-impl SingleTargetCount {
-    /// Whether `targets` count as a single target.
+/// CR 115.9a + CR 115.9c: a `ChosenTargetCount` requirement — how the chosen
+/// targets are counted, and the number they must compare to.
+#[derive(Clone, Copy)]
+pub(crate) struct ChosenTargetRequirement {
+    counting: TargetCounting,
+    comparator: Comparator,
+    count: u32,
+}
+
+impl ChosenTargetRequirement {
+    /// Whether `targets`, what was chosen as the entry's targets, meet the requirement.
     pub(crate) fn admits(self, targets: &[TargetRef]) -> bool {
-        match self {
-            Self::Instances => targets.len() == 1,
-            Self::DifferentObjectsOrPlayers => targets
-                .first()
-                .is_some_and(|first| targets.iter().all(|t| t == first)),
-        }
+        let chosen = match self.counting {
+            TargetCounting::Instances => targets.len(),
+            TargetCounting::DifferentObjectsOrPlayers => targets
+                .iter()
+                .enumerate()
+                .filter(|(index, target)| !targets[..*index].contains(target))
+                .count(),
+        };
+        self.comparator.evaluate(
+            i32::try_from(chosen).unwrap_or(i32::MAX),
+            i32::try_from(self.count).unwrap_or(i32::MAX),
+        )
     }
 }
 
-/// The `HasSingleTarget` requirement anywhere in `filter`'s tree, if any. It
+/// The `ChosenTargetCount` requirement anywhere in `filter`'s tree, if any. It
 /// counts as CR 115.9c's when its property list also carries `TargetsOnly`
 /// (`oracle_target.rs::parse_targets_only_constraint` writes both for "that
 /// targets only a single …"), and as CR 115.9a's otherwise.
-pub(crate) fn single_target_count(filter: &TargetFilter) -> Option<SingleTargetCount> {
+pub(crate) fn chosen_target_requirement(filter: &TargetFilter) -> Option<ChosenTargetRequirement> {
     match filter {
         TargetFilter::Typed(tf) => {
-            let has = |wanted: fn(&FilterProp) -> bool| tf.properties.iter().any(wanted);
-            has(|p| matches!(p, FilterProp::HasSingleTarget)).then(|| {
-                if has(|p| matches!(p, FilterProp::TargetsOnly { .. })) {
-                    SingleTargetCount::DifferentObjectsOrPlayers
-                } else {
-                    SingleTargetCount::Instances
-                }
+            let (comparator, count) = tf.properties.iter().find_map(|p| match p {
+                FilterProp::ChosenTargetCount { comparator, count } => Some((*comparator, *count)),
+                _ => None,
+            })?;
+            let counting = if tf
+                .properties
+                .iter()
+                .any(|p| matches!(p, FilterProp::TargetsOnly { .. }))
+            {
+                TargetCounting::DifferentObjectsOrPlayers
+            } else {
+                TargetCounting::Instances
+            };
+            Some(ChosenTargetRequirement {
+                counting,
+                comparator,
+                count,
             })
         }
         TargetFilter::Or { filters } | TargetFilter::And { filters } => {
-            filters.iter().find_map(single_target_count)
+            filters.iter().find_map(chosen_target_requirement)
         }
         TargetFilter::None
         | TargetFilter::Any
@@ -33188,7 +33223,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::IsColorItsControllerChose
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
-            | FilterProp::HasSingleTarget
+            | FilterProp::ChosenTargetCount { .. }
             | FilterProp::Modal
             | FilterProp::PrepareSpell
             | FilterProp::NotColor { .. }

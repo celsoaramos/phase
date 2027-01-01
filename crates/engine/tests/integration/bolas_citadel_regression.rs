@@ -15,7 +15,7 @@ use engine::types::game_state::CastPaymentMode;
 use engine::types::game_state::WaitingFor;
 use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
-use engine::types::statics::StaticMode;
+use engine::types::statics::{CastCostMode, StaticMode};
 
 const BOLAS_ORACLE: &str = "You may look at the top card of your library any time.\n\
 You may play lands and cast spells from the top of your library. If you cast a spell this way, pay life equal to its mana value rather than pay its mana cost.\n\
@@ -97,10 +97,12 @@ fn bolas_citadel_static_carries_library_alt_cost() {
         .find(|d| matches!(d.mode, StaticMode::TopOfLibraryCastPermission { .. }))
         .expect("TopOfLibraryCastPermission static");
     match &top_perm.mode {
-        StaticMode::TopOfLibraryCastPermission { alt_cost, .. } => {
+        StaticMode::TopOfLibraryCastPermission { extra_cost, .. } => {
             assert!(
-                alt_cost.is_some(),
-                "Bolas's Citadel must attach PayLife alt_cost to the library permission"
+                extra_cost
+                    .as_ref()
+                    .is_some_and(|extra| extra.mode == CastCostMode::Alternative),
+                "Bolas's Citadel must attach its PayLife alternative cost to the library permission"
             );
         }
         other => panic!("unexpected static mode: {other:?}"),

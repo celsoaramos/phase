@@ -9,10 +9,10 @@ use crate::types::ability::{
     BounceSelection, CastingPermission, ChosenCounterCountCondition, ContinuousEffectOnset,
     ContinuousModification, ControlWindow, ControllerRef, CopyRetargetPermission,
     CounterAdjustment, CounterKindChooser, CounterKindDomain, CounterSourceRider, DigRestOrder,
-    DoorLockOp, Duration, Effect, EffectScope, FaceDownProfile, ForceBlockAttackerRef,
-    GuardReading, LibraryInstructionActor, LibraryPosition, ManaProduction, ManaSpendRestriction,
-    ManaTargetRole, ModalSelectionConstraint, OutsideGameSourcePool, PlayerFilter, PtStat, PtValue,
-    QuantityExpr, SearchDestinationSplit, SearchSelectionConstraint,
+    DoorLockOp, Duration, Effect, EffectScope, ExchangedQuality, FaceDownProfile,
+    ForceBlockAttackerRef, GuardReading, LibraryInstructionActor, LibraryPosition, ManaProduction,
+    ManaSpendRestriction, ManaTargetRole, ModalSelectionConstraint, OutsideGameSourcePool,
+    PlayerFilter, PtStat, PtValue, QuantityExpr, SearchDestinationSplit, SearchSelectionConstraint,
     SpellStackToGraveyardReplacement, StaticCondition, StaticDefinition, SubAbilityLink,
     TargetFilter, ThisWayCause, TokenAttackDestination, UnloweredGuard,
 };
@@ -1242,13 +1242,13 @@ pub(crate) enum ImperativeFamilyAst {
         player: TargetFilter,
         stat: PtStat,
     },
-    /// CR 701.12g: two creatures exchange a power or toughness value
-    /// (Serene Master). `target` is the declared target, `other` the creature
-    /// named by context.
+    /// CR 701.12g + CR 701.12h: two creatures exchange a power or toughness value
+    /// (Serene Master) or their text boxes (Exchange of Words). `target` is the
+    /// declared target or an anaphor to one, `other` the creature named by context.
     ExchangeStat {
         target: TargetFilter,
         other: TargetFilter,
-        stat: PtStat,
+        quality: ExchangedQuality,
     },
     /// CR 701.12a: Two players exchange life totals (Soul Conduit, Axis of
     /// Mortality, Magus of the Mirror, Mirror Universe). `player_a`/`player_b`
@@ -1327,6 +1327,11 @@ pub(crate) enum ImperativeFamilyAst {
         target: TargetFilter,
         count: QuantityExpr,
         from_zone: Option<Zone>,
+        /// CR 701.58a + CR 608.2c: when `Some`, cloak this specific object with
+        /// no further selection — "cloak it" after a seek (Sleuth Instructor)
+        /// reads the card the earlier instruction found. Mirrors
+        /// `Manifest.object_source`; mutually exclusive with `from_zone`.
+        object_source: Option<TargetFilter>,
         /// CR 110.2a: The instruction subject who cloaks — the controller on
         /// entry for the cloaked card(s). Mirrors `Manifest.enters_under`.
         enters_under: Option<ControllerRef>,
@@ -4055,6 +4060,7 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }

@@ -2383,6 +2383,27 @@ impl EntryPopulationRewrites {
                             Some(modification)
                         })
                     }
+                    // CR 612.5: a replaced text box carries its statics the same way.
+                    ContinuousModification::SetRulesText { text } => {
+                        copy_recipient.and_then(|(recipient, controller)| {
+                            let rewrites = pin.definitions(
+                                &text.static_definitions,
+                                PinnedHolder::Carrier {
+                                    controller,
+                                    source_id: recipient,
+                                },
+                            );
+                            if rewrites.is_empty() {
+                                return None;
+                            }
+                            let mut text = text.clone();
+                            write_pinned_definitions(
+                                Arc::make_mut(&mut text.static_definitions).as_mut_slice(),
+                                rewrites,
+                            );
+                            Some(ContinuousModification::SetRulesText { text })
+                        })
+                    }
                     other => pin.grant(other),
                 };
                 if let Some(rewritten) = rewritten {
@@ -5425,6 +5446,7 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         | QuantityRef::SpellsCast { .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::SacrificedThisTurn { .. }
+        | QuantityRef::DestroyedThisTurn { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -5726,6 +5748,7 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
         | QuantityRef::EnteredThisTurn { filter }
         | QuantityRef::Devoured { filter }
         | QuantityRef::SacrificedThisTurn { filter, .. }
+        | QuantityRef::DestroyedThisTurn { filter, .. }
         | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
         | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
         | QuantityRef::ZoneChangeAggregateThisTurn { filter, .. }
@@ -6085,7 +6108,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -6802,6 +6825,7 @@ fn prepare_incremental_flush(
             matches!(
                 effect.modification,
                 ContinuousModification::SubstituteTextWord { .. }
+                    | ContinuousModification::SetRulesText { .. }
             ) && effect_can_reach_incremental_recipients(state, effect, &recipient_ids)
         })
     {
@@ -7441,7 +7465,8 @@ fn modification_characteristic_writes_at(
         | ContinuousModification::SetChosenName => CharacteristicKinds::NAME_TEXT,
 
         // CR 612.1 + CR 613.1c (layer 3): no kind set bounds the words a substitution can reach, so it over-approximates.
-        ContinuousModification::SubstituteTextWord { .. } => CharacteristicKinds::ALL,
+        ContinuousModification::SubstituteTextWord { .. }
+        | ContinuousModification::SetRulesText { .. } => CharacteristicKinds::ALL,
 
         // ---- CR 613.1e (layer 5): color. ----
         ContinuousModification::SetColor { .. }
@@ -8700,6 +8725,7 @@ fn bucket_effects_by_layer(
         if matches!(
             effect.modification,
             ContinuousModification::SubstituteTextWord { .. }
+                | ContinuousModification::SetRulesText { .. }
         ) {
             continue;
         }
@@ -13312,6 +13338,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::AssignNoCombatDamage
         | StaticMode::UntapsDuringEachOtherPlayersUntapStep
         | StaticMode::DrawsDuringEachOtherPlayersDrawStep
+        | StaticMode::TargetsMustInclude { .. }
         | StaticMode::MaxUntapPerType { .. }
         | StaticMode::EntersWithAdditionalCounters { .. }
         | StaticMode::CountersCantBeRemoved { .. }
@@ -14008,6 +14035,7 @@ pub(super) fn cast_may_change_layer_characteristics(state: &GameState, spell: &G
                 | ContinuousModification::ChangeController
                 | ContinuousModification::ChangeControllerToDesignation { .. }
                 | ContinuousModification::SubstituteTextWord { .. }
+                | ContinuousModification::SetRulesText { .. }
         )
     };
     if !state.transient_continuous_effects.is_empty() {
@@ -14949,7 +14977,8 @@ fn apply_continuous_effect_filtered(
                 }
             }
             // CR 612.1: exhaustiveness only, since the Layer 3 pre-pass applies `SubstituteTextWord` before this loop.
-            ContinuousModification::SubstituteTextWord { .. } => {}
+            ContinuousModification::SubstituteTextWord { .. }
+            | ContinuousModification::SetRulesText { .. } => {}
             ContinuousModification::AddPower { value } => {
                 if let Some(ref mut p) = obj.power {
                     *p = saturating_pt_add(*p, *value);
@@ -15837,6 +15866,7 @@ pub(crate) fn apply_type_or_color_modification(
         | ContinuousModification::SetName { .. }
         | ContinuousModification::SetTextName { .. }
         | ContinuousModification::SubstituteTextWord { .. }
+        | ContinuousModification::SetRulesText { .. }
         | ContinuousModification::AddPower { .. }
         | ContinuousModification::AddToughness { .. }
         | ContinuousModification::SetPower { .. }

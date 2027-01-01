@@ -1111,7 +1111,9 @@ pub(super) fn apply_empty_mana_pool_event(
     // the deck gate uses, and is deliberately independent of the Yurlok-class
     // query above: a card-granted static and an older rules set are different
     // reasons to lose life, and neither implies the other.
-    let burns = crate::game::mana_burn::applies(state);
+    // The rule names only mana a phase's end empties, so an effect's loss never burns.
+    let burns =
+        state.pending_phase_transition_progress.is_some() && crate::game::mana_burn::applies(state);
     let amount =
         crate::types::mana::apply_empty_mana_pool_decisions(state, player_id, &units, events);
     state.pending_step_end_mana_handlers.clear();
@@ -1143,6 +1145,62 @@ pub(super) fn apply_empty_mana_pool_event(
     }
 
     discharge_owed_life_losses(state, owed, events)
+}
+
+/// CR 106.4 + CR 614.1a: `player_id` loses all unspent mana because an effect says so. It is
+/// the event a step's end proposes, except that nothing which speaks only of steps and phases
+/// ending protects the mana: neither a unit's retention duration nor a retaining handler
+/// (Upwelling, "Players don't lose unspent mana as steps and phases end").
+pub(super) fn lose_all_unspent_mana(
+    state: &mut GameState,
+    player_id: PlayerId,
+    events: &mut Vec<GameEvent>,
+) {
+    use crate::types::mana::{StepEndManaAction, UnitDecision, UnitDisposition};
+
+    let mut handlers = scan_step_end_mana_handlers(state, player_id);
+    handlers.retain(|handler| matches!(handler.action, StepEndManaAction::Transform(_)));
+    state.pending_step_end_mana_handlers = handlers;
+
+    let disposition = if state.debug_infinite_mana.contains(&player_id)
+        || super::horde::has_horde_infinite_mana(state, player_id)
+    {
+        UnitDisposition::Keep
+    } else {
+        UnitDisposition::Drop
+    };
+    let units = state
+        .players
+        .iter()
+        .find(|player| player.id == player_id)
+        .map(|player| {
+            player
+                .mana_pool
+                .units()
+                .enumerate()
+                .map(|(pool_index, unit)| UnitDecision {
+                    pool_index,
+                    color: unit.color,
+                    disposition,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let proposed = ProposedEvent::EmptyManaPool {
+        player_id,
+        units,
+        applied: HashSet::new(),
+    };
+    match replacement::replace_event(state, proposed, events) {
+        ReplacementResult::Execute(event) => {
+            // A deferred life loss (Yurlok of Scorch Thrash) owns its own prompt.
+            apply_empty_mana_pool_event(state, event, events);
+        }
+        ReplacementResult::NeedsChoice(choosing_player) => {
+            state.waiting_for = replacement::replacement_choice_waiting_for(choosing_player, state);
+        }
+        ReplacementResult::Prevented => state.pending_step_end_mana_handlers.clear(),
+    }
 }
 
 /// Apply each life loss an empty-pool event owes, parking the remainder on the
@@ -2460,6 +2518,7 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     state.cards_discarded_this_turn_by_player.clear();
     state.players_who_sacrificed_artifact_this_turn.clear();
     state.sacrificed_permanents_this_turn.clear();
+    state.destroyed_permanents_this_turn = None;
     state.zone_changes_this_turn.clear();
     // CR 603.10: keyed by the ledger index cleared above.
     state.battlefield_entry_observations.clear();
@@ -4918,6 +4977,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::AssignNoCombatDamage
         | StaticMode::UntapsDuringEachOtherPlayersUntapStep
         | StaticMode::DrawsDuringEachOtherPlayersDrawStep
+        | StaticMode::TargetsMustInclude { .. }
         | StaticMode::MaxUntapPerType { .. }
         | StaticMode::EntersWithAdditionalCounters { .. }
         | StaticMode::CountersCantBeRemoved { .. }

@@ -5379,9 +5379,13 @@ fn starts_clause_text_lower(s: &str) -> bool {
     // (Hoarder's Greed) is its own instruction. CR 701.56a: so is "time
     // travel" — "Time travel, then time travel." (The Parting of the Ways) is
     // two instructions, not one with a swallowed tail.
+    // Digital-only (Alchemy) keyword action: "heist target opponent's library"
+    // is a complete instruction of its own, so "Discard a card, then heist …"
+    // (Impetuous Lootmonger, Axavar, Fate Thief) is two instructions in order.
     .or(alt((
         value((), tag("clash with ")),
         value((), tag("time travel")),
+        value((), tag("heist ")),
     )))
     .parse(s)
     .is_ok()
@@ -6667,6 +6671,19 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     .parse(s)
     {
         if next_token_is_player_action_count(rest) {
+            return true;
+        }
+    }
+    // CR 701.21a + CR 608.2c: "sacrifices <count> <permanent>" with the player
+    // subject elided ("Each player discards a card and sacrifices a creature of
+    // their choice." — Rankle, Pitiless Trickster). Only a player sacrifices, so
+    // the conjugated verb plus a count is a fresh player predicate, never a
+    // continuation of the noun phrase before the " and ".
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("sacrifices ").parse(s) {
+        if (nom_primitives::parse_number, multispace1)
+            .parse(rest.trim_start())
+            .is_ok()
+        {
             return true;
         }
     }
@@ -13467,6 +13484,7 @@ pub(super) fn clause_is_dig_lookback_transparent(effect: &Effect) -> bool {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }

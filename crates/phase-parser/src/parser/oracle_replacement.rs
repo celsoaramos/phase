@@ -61,7 +61,6 @@ use super::oracle_util::{
     parse_ordinal, rewrite_quantity_expr_rounding, strip_after, strip_reminder_text, TextPair,
 };
 use crate::types::ability::filter_contains_filter_prop;
-use crate::types::ability::ObjectScope;
 use crate::types::ability::TargetChoiceTiming;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{AbilityCondition, SiblingCondition, ThisWayCause};
@@ -80,9 +79,11 @@ use crate::types::ability::{
     TriggerDefinition, TypeFilter, TypedFilter,
 };
 use crate::types::ability::{CardPlayMode, CastingPermission, PlayerScope};
+use crate::types::ability::{ExchangedQuality, ObjectScope, ObjectSelectionCardinality};
 use crate::types::ability_visit::{visit_ability_def_scoped, ResolutionScope};
 use crate::types::card_type::Supertype;
 use crate::types::counter::{CounterMatch, CounterType, KEYWORD_COUNTERS};
+use crate::types::identifiers::TrackedSetId;
 use crate::types::keywords::Keyword;
 use crate::types::mana::{ManaColor, ManaCost, ManaType};
 use crate::types::replacements::ReplacementEvent;
@@ -177,6 +178,9 @@ fn parse_replacement_line_inner(
     // … . If you do, it enters with twice that many +1/+1 counters on it.")
     // reads both sentences into one replacement, so it dispatches above the
     // enters-with gate below.
+    if let Some(def) = parse_as_enters_exchange_text_box(&norm_lower, &text) {
+        return Some(def);
+    }
     if let Some(def) = parse_as_enters_mill(&norm_lower, &text) {
         return Some(def);
     }
@@ -711,6 +715,12 @@ fn parse_replacement_line_inner(
     });
     if let Some((draw_scope, threshold)) = draw_antecedent {
         let def = parse_draw_replacement_with_provenance(&text, &normalized, &lower, draw_scope)?;
+        // CR 608.2h: a targeted drawer is bound only by a resolving install
+        // (`parse_turn_scoped_target_draw_install`); hosted on the card it
+        // would watch no one.
+        if def.value.valid_player == Some(ReplacementPlayerScope::InstallTarget) {
+            return None;
+        }
         *history = def.history;
         let def = def.value;
         // CR 121.2a: the single composition step for a count-form antecedent's
@@ -1679,6 +1689,65 @@ fn parse_as_enters_exile_from_graveyards(
             .valid_card(TargetFilter::SelfRef)
             // CR 614.1c: battlefield-entry-scoped (see destination-gate note above).
             .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string()),
+    )
+}
+
+/// Classifier probe for [`parse_as_enters_exchange_text_box`].
+pub(crate) fn is_as_enters_exchange_text_box(lower: &str) -> bool {
+    parse_as_enters_exchange_text_box(lower, lower).is_some()
+}
+
+/// CR 614.1c + CR 614.12a + CR 701.12h: "As ~ enters, you may exchange his text box and another
+/// creature's" (Deadpool, Trading Card) — the other creature is chosen, not targeted (CR 115.10a),
+/// so the choice is the replacement's effect and the exchange follows it.
+fn parse_as_enters_exchange_text_box(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (_, creature) = all_consuming(delimited(
+        (
+            tag::<_, _, OracleError<'_>>("as ~ enters, you may exchange "),
+            alt((tag("his"), tag("her"), tag("its"), tag("their"), tag("~'s"))),
+            tag(" text box and "),
+        ),
+        take_until("'s"),
+        (tag("'s"), opt(tag(" text box")), opt(char('.'))),
+    ))
+    .parse(norm_lower.trim())
+    .ok()?;
+    let (filter, unread) = parse_type_phrase_folding(creature);
+    if !matches!(filter, TargetFilter::Typed(_)) || !unread.trim().is_empty() {
+        return None;
+    }
+    let execute = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::ChooseObjectsIntoTrackedSet {
+            chooser: TargetFilter::Controller,
+            filter,
+            min: 1,
+            max: Some(1),
+            cardinality: Some(ObjectSelectionCardinality::Exactly { count: 1 }),
+            eligibility: None,
+            constraint: None,
+        },
+    )
+    .sub_ability(AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::ExchangeStat {
+            target: TargetFilter::TrackedSet {
+                id: TrackedSetId(0),
+            },
+            other: TargetFilter::SelfRef,
+            quality: ExchangedQuality::TextBox,
+        },
+    ));
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(execute)
+            .valid_card(TargetFilter::SelfRef)
+            .destination_zone(Zone::Battlefield)
+            .mode(ReplacementMode::Optional { decline: None })
             .description(original_text.to_string()),
     )
 }
@@ -7619,6 +7688,7 @@ fn quoted_rider_grant_is_unsupported(modification: &ContinuousModification) -> b
         | ContinuousModification::SetName { .. }
         | ContinuousModification::SetTextName { .. }
         | ContinuousModification::SubstituteTextWord { .. }
+        | ContinuousModification::SetRulesText { .. }
         | ContinuousModification::SetChosenName
         | ContinuousModification::AddPower { .. }
         | ContinuousModification::AddToughness { .. }
@@ -11137,6 +11207,54 @@ fn parse_turn_scoped_target_lifegain_negation(lower: &str, description: &str) ->
         replacement: Box::new(replacement),
         target: TargetFilter::ParentTargetController,
     })
+}
+
+/// CR 614.1a + CR 611.2a + CR 121.6: "Until end of turn, if target player would
+/// draw a card, instead that player skips that draw and <effect>." (Plagiarize).
+/// The resolving spell targets the drawer and installs, for the rest of the
+/// turn, a draw replacement scoped to that player; every one of their draws
+/// that turn is replaced, not only the next. The replacement body is read by
+/// the shared draw-replacement lowering, so the skip conjunct and the
+/// substitute follow the printed static class (Notion Thief).
+///
+/// Returns the byte length of the target-declaring head ("until end of turn,
+/// if target player") with the replacement it installs; the caller declares
+/// the player target and binds the replacement to it.
+pub(crate) fn parse_turn_scoped_target_draw_install(
+    text: &str,
+) -> Option<(usize, ReplacementDefinition)> {
+    let lower = text.to_lowercase();
+    let (after_window, _) = tag::<_, _, OracleError<'_>>("until end of turn, ")
+        .parse(lower.as_str())
+        .ok()?;
+    let (after_subject, _) = (tag::<_, _, OracleError<'_>>("if "), tag("target player"))
+        .parse(after_window)
+        .ok()?;
+    let (_, _) = tag::<_, _, OracleError<'_>>(" would draw a card, ")
+        .parse(after_subject)
+        .ok()?;
+    // allow-noncombinator: structural offset into the original-case text (the
+    // `text.len() - rest.len()` idiom) so the body keeps its printed casing.
+    let body = &text[text.len() - after_window.len()..];
+    let lowered = parse_draw_replacement_with_provenance(
+        body,
+        body,
+        after_window,
+        DrawReplacementScope::IndividualDraw,
+    )?;
+    let mut replacement = lowered.value;
+    if replacement.valid_player != Some(ReplacementPlayerScope::InstallTarget)
+        || replacement
+            .execute
+            .as_deref()
+            .is_some_and(crate::parser::oracle::has_unimplemented)
+    {
+        return None;
+    }
+    // CR 514.2: "until end of turn" ends with the cleanup step.
+    replacement.expiry = Some(crate::types::ability::RestrictionExpiry::EndOfTurn);
+    replacement.description = Some(text.to_string());
+    Some((lower.len() - after_subject.len(), replacement))
 }
 
 /// CR 614.1a + CR 700.4 + CR 514.2: "If a creature [an opponent controls] would
@@ -15596,6 +15714,11 @@ fn apply_draw_player_scope(lower: &str, def: &mut ReplacementDefinition) {
         def.valid_player = Some(ReplacementPlayerScope::Opponent);
     } else if nom_primitives::scan_contains(lower, "a player would draw") {
         def.valid_player = Some(ReplacementPlayerScope::AnyPlayer);
+    } else if nom_primitives::scan_contains(lower, "target player would draw") {
+        // CR 115.1 + CR 608.2h: the player the creating spell targets; bound
+        // when a resolving effect installs the replacement. A printed static
+        // has no install to bind it, so the card-hosted route declines it.
+        def.valid_player = Some(ReplacementPlayerScope::InstallTarget);
     }
     // else: "you would draw" → valid_player stays None (controller-only).
 }

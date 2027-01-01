@@ -86,11 +86,12 @@ fn foreign_top_plays_land_and_repeatedly_casts_only_with_its_own_spend_rider() {
             library: ControllerRef::SpecificPlayer { id: P1 },
             play_mode: CardPlayMode::Play,
             frequency: CastFrequency::Unlimited,
-            alt_cost: None,
+            extra_cost: None,
             mana_spend_permission: Some(ManaSpendPermission::AnyColor),
             enters_modifications: Default::default(),
             enters_with_counter: None,
             when_used: None,
+            timing_permission: None,
         },
     );
     install_foreign_library_grant(

@@ -936,6 +936,30 @@ pub(crate) fn ensure_keyword_triggers_for_copiable_values(values: &mut CopiableV
     }
 }
 
+/// The trigger entries an effect's payload installs, each occurrence naming its slot in that
+/// payload and the printed trigger it came from.
+pub(crate) fn copied_trigger_entries(
+    definitions: &[TriggerDefinition],
+    printed_origins: &[Option<crate::types::ability::TriggerPrintedOrigin>],
+    copy_effect: crate::types::ability::CopyEffectInstanceRef,
+) -> crate::types::definitions::Definitions<crate::types::ability::TriggerEntry> {
+    definitions
+        .iter()
+        .cloned()
+        .enumerate()
+        .map(|(copied_slot, definition)| {
+            crate::types::ability::TriggerEntry::new(
+                crate::types::ability::TriggerDefinitionOccurrenceRef::CopiedValue {
+                    copy_effect,
+                    copied_slot,
+                    printed_origin: printed_origins.get(copied_slot).cloned().flatten(),
+                },
+                definition,
+            )
+        })
+        .collect()
+}
+
 /// Apply the winning Layer-1 copy effect. The caller supplies the exact
 /// continuous-effect occurrence; a copied payload never imports the source
 /// object's live trigger occurrences.
@@ -959,26 +983,11 @@ pub fn apply_copiable_values(
     obj.replace_keywords(values.keywords.clone());
     // All four ability sets are Arc-shared — refcount bumps, no deep copy.
     obj.abilities = Arc::clone(&values.abilities);
-    obj.trigger_definitions = values
-        .trigger_definitions
-        .iter()
-        .cloned()
-        .enumerate()
-        .map(|(copied_slot, definition)| {
-            crate::types::ability::TriggerEntry::new(
-                crate::types::ability::TriggerDefinitionOccurrenceRef::CopiedValue {
-                    copy_effect,
-                    copied_slot,
-                    printed_origin: values
-                        .trigger_printed_origins
-                        .get(copied_slot)
-                        .cloned()
-                        .flatten(),
-                },
-                definition,
-            )
-        })
-        .collect();
+    obj.trigger_definitions = copied_trigger_entries(
+        &values.trigger_definitions,
+        &values.trigger_printed_origins,
+        copy_effect,
+    );
     // CR 613.1a + CR 707.2: a copy effect applies COPIABLE VALUES —
     // "the values derived from the text printed on the object" (CR 707.2), which
     // closes "Other effects ..., status, counters, and stickers are not copied."

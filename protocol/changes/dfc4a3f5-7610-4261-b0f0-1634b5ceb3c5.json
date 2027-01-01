@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "FilterProp::HasSingleTarget becomes ChosenTargetCount { comparator, count } (\"with one or more targets\", Wyll's Reversal); old exports still read through the alias, but an older peer cannot read the new form"
+}

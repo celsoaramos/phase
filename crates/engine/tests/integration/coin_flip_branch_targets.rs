@@ -3489,6 +3489,7 @@ fn restored_retarget_changes_only_the_addressed_coin_or_later_occurrence() {
                         AbilityKind::Spell,
                         Effect::ChangeTargets {
                             target: TargetFilter::StackSpell,
+                            subjects: engine::types::ability::EffectScope::Single,
                             scope: RetargetScope::All,
                             forced_to: None,
                             new_target: None,

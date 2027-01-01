@@ -9871,6 +9871,7 @@ fn parse_zone_history_condition(input: &str) -> OracleResult<'_, StaticCondition
         ),
         parse_you_created_token_this_turn,
         parse_you_sacrificed_this_turn,
+        parse_permanent_destroyed_this_turn,
         // Fork (MagicFinder) — CR 603.6c + CR 700.4 + CR 110.1: "no permanents
         // left the battlefield this turn" (Sarevok, Deathbringer). Everything that
         // leaves the battlefield was a permanent, so the filter is `Any`: a typed
@@ -11293,6 +11294,7 @@ fn parse_played_a_land_this_turn(input: &str) -> OracleResult<'_, StaticConditio
 
 fn parse_creature_died_this_turn_conditions(input: &str) -> OracleResult<'_, StaticCondition> {
     alt((
+        parse_entered_and_died_this_turn,
         parse_creatures_died_this_turn_threshold,
         parse_died_under_control_this_turn,
         // CR 700.4: "no creatures died this turn" (Titan Hunter) → count == 0.
@@ -11315,6 +11317,41 @@ fn parse_creature_died_this_turn_conditions(input: &str) -> OracleResult<'_, Sta
         parse_filtered_creature_died_this_turn,
     ))
     .parse(input)
+}
+
+/// CR 603.4 + CR 700.4: "a <type> entered and a <type> died this turn"
+/// (Perennial Gravewarden) — two historical events of the turn, both required,
+/// sharing the one trailing "this turn". "Entered" names no controller, so the
+/// entry tally counts entries under any player's control (the sum over all
+/// players); the death half is the shared filtered Morbid gate.
+fn parse_entered_and_died_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = parse_article(input)?;
+    let (rest, entered_text) = take_until(" entered and ").parse(rest)?;
+    let (rest, _) = tag(" entered and ").parse(rest)?;
+    let (entered_filter, entered_rest) = parse_type_phrase_folding(entered_text.trim());
+    if !entered_rest.trim().is_empty() || matches!(entered_filter, TargetFilter::Any) {
+        return Err(oracle_err(input));
+    }
+    let (rest, died) = parse_filtered_creature_died_this_turn(rest)?;
+    Ok((
+        rest,
+        StaticCondition::And {
+            conditions: vec![
+                make_quantity_ge(
+                    QuantityRef::BattlefieldEntriesThisTurn {
+                        player: PlayerScope::AllPlayers {
+                            aggregate: AggregateFunction::Sum,
+                            exclude: None,
+                        },
+                        filter: entered_filter,
+                        window: TurnWindow::ThisTurn,
+                    },
+                    1,
+                ),
+                died,
+            ],
+        },
+    ))
 }
 
 /// CR 603.4 + CR 700.4: "N or more/fewer creatures died this turn" compares
@@ -12455,6 +12492,72 @@ fn parse_sacrificed_this_turn_tail(input: &str) -> OracleResult<'_, StaticCondit
             },
             1,
         ),
+    ))
+}
+
+/// CR 701.8a + CR 701.8b + CR 609.1: "[a | one or more] <type-phrase>
+/// [was | were] destroyed this turn [by a spell or ability <player>
+/// controlled]" — the destruction-history predicate (Cobra Trap: "a
+/// noncreature permanent under your control was destroyed this turn by a spell
+/// or ability an opponent controlled"). The type phrase carries the destroyed
+/// permanent's characteristics and controller as it was destroyed; the cause
+/// clause names who controlled the spell or ability that destroyed it, so a
+/// state-based destruction (CR 704.5g) never satisfies it.
+fn parse_permanent_destroyed_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = alt((value((), tag("one or more ")), parse_article)).parse(input)?;
+    let (rest, type_text) = alt((
+        terminated(
+            take_until(" was destroyed this turn"),
+            tag(" was destroyed this turn"),
+        ),
+        terminated(
+            take_until(" were destroyed this turn"),
+            tag(" were destroyed this turn"),
+        ),
+    ))
+    .parse(rest)?;
+    let (rest, caused_by) = opt(preceded(
+        tag(" by a spell or ability "),
+        alt((
+            value(ControllerRef::Opponent, tag("an opponent controlled")),
+            value(ControllerRef::You, tag("you controlled")),
+        )),
+    ))
+    .parse(rest)?;
+    // CR 109.4 + CR 109.5: "under your control" / "under an opponent's control"
+    // names the destroyed permanent's controller as it was destroyed, with the
+    // same possessor axis as the dies-history predicate.
+    let (type_text, possessor) = match (
+        take_until(" under "),
+        tag(" under "),
+        alt((
+            value(ControllerRef::You, tag("your control")),
+            value(
+                ControllerRef::Opponent,
+                preceded(parse_opponent_possessive, tag("control")),
+            ),
+        )),
+        eof,
+    )
+        .parse(type_text)
+    {
+        Ok((_, (subject, _, possessor, _))) => (subject, Some(possessor)),
+        Err(_) => (type_text, None),
+    };
+    let (filter, leftover) = parse_type_phrase_folding(type_text.trim());
+    if !leftover.trim().is_empty() || filter == TargetFilter::Any {
+        return Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::Fail,
+        )));
+    }
+    let filter = match possessor {
+        Some(possessor) => inject_controller(filter, possessor),
+        None => filter,
+    };
+    Ok((
+        rest,
+        make_quantity_ge(QuantityRef::DestroyedThisTurn { filter, caused_by }, 1),
     ))
 }
 
@@ -13797,6 +13900,9 @@ fn parse_there_are_conditions_with_quantity(
         return Ok((rest, make_quantity_comparison(qty, comparator, n)));
     }
     let (rest, _) = tag("there are ").parse(input)?;
+    if let Ok(parsed) = parse_more_cards_in_own_zone_than_own_zone(rest) {
+        return Ok(parsed);
+    }
     let (rest, (comparator, n)) = parse_cardinality_threshold(rest)?;
     match parse_filtered_zone_card_count(rest) {
         Ok((rest, qty)) => return Ok((rest, make_quantity_comparison(qty, comparator, n))),
@@ -14305,6 +14411,39 @@ fn parse_subject_first_card_subject(input: &str) -> OracleResult<'_, Vec<TypeFil
     };
     card_types.retain(|type_filter| *type_filter != TypeFilter::Card);
     Ok((rest, card_types))
+}
+
+/// CR 400.1 + CR 401.3 + CR 404.2: "[there are] more cards in your <zone> than
+/// [in] your <zone>" (Paradox Kraken: "more cards in your graveyard than your
+/// library") compares two of the controller's own zone counts, strictly greater.
+/// Only "your" on both sides: an opponent-scoped side would sum every opponent's
+/// zone, which is not what "an opponent's library" means.
+fn parse_more_cards_in_own_zone_than_own_zone(input: &str) -> OracleResult<'_, StaticCondition> {
+    let own_zone = |i| {
+        let (rest, _) = tag("your ").parse(i)?;
+        parse_zone_count_ref(rest)
+    };
+    let (rest, _) = tag("more cards in ").parse(input)?;
+    let (rest, lhs) = own_zone(rest)?;
+    let (rest, _) = tag(" than ").parse(rest)?;
+    let (rest, _) = opt(tag("in ")).parse(rest)?;
+    let (rest, rhs) = own_zone(rest)?;
+    let count = |zone| QuantityExpr::Ref {
+        qty: QuantityRef::ZoneCardCount {
+            zone,
+            card_types: Vec::new(),
+            filter: None,
+            scope: CountScope::Controller,
+        },
+    };
+    Ok((
+        rest,
+        StaticCondition::QuantityComparison {
+            lhs: count(lhs),
+            comparator: Comparator::GT,
+            rhs: count(rhs),
+        },
+    ))
 }
 
 fn parse_scoped_zone_count_ref(input: &str) -> OracleResult<'_, (ZoneRef, CountScope)> {
@@ -16628,15 +16767,17 @@ pub(crate) enum AffirmativeReflexiveConnector {
     BareControllerIf,
     OtherSubjectIf,
     EchoedDiscardIf,
+    EchoedRevealIf,
     ControllerWhen,
 }
 
 impl AffirmativeReflexiveConnector {
     fn condition(self) -> AbilityCondition {
         match self {
-            Self::BareControllerIf | Self::OtherSubjectIf | Self::EchoedDiscardIf => {
-                AbilityCondition::effect_performed()
-            }
+            Self::BareControllerIf
+            | Self::OtherSubjectIf
+            | Self::EchoedDiscardIf
+            | Self::EchoedRevealIf => AbilityCondition::effect_performed(),
             Self::ControllerWhen => AbilityCondition::WhenYouDo,
         }
     }
@@ -16688,8 +16829,39 @@ fn parse_affirmative_reflexive_connector_form(
         // CR 608.2c: "You may pay <cost>. If you pay, …" (Lightning Runner,
         // Cyclone) names the payment just offered exactly as "if you do" does.
         value(BareControllerIf, tag("if you pay, ")),
+        // CR 608.2c + CR 701.12a: the echoed form of "if you do" after an exchange
+        // (Gauntlets of Chaos) — the exchange is all or nothing.
+        value(
+            BareControllerIf,
+            tag("if those permanents are exchanged this way, "),
+        ),
         parse_discard_this_way_affirmative_connector,
+        value(
+            AffirmativeReflexiveConnector::EchoedRevealIf,
+            (tag("if "), parse_you_revealed_it_this_way, tag(", ")),
+        ),
     ))
+    .parse(input)
+}
+
+/// CR 608.2c + CR 701.20a: "you revealed it this way" — the echoed-verb form of
+/// "if you do" after an optional reveal of one named card ("You may reveal it
+/// if it's a land card. Create a 1/1 blue Fish creature token if you revealed
+/// it this way." — Fisher's Talent). The reveal was optional, so the gate reads
+/// whether that instruction was performed, exactly as "if you do" does. A
+/// described card ("if you reveal a creature card this way") is a filter on the
+/// found card and is read by `parse_you_reveal_this_way_condition` instead.
+pub(crate) fn parse_you_revealed_it_this_way(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            tag("you "),
+            alt((tag("revealed"), tag("reveal"))),
+            tag(" "),
+            alt((tag("it"), tag("that card"))),
+            tag(" this way"),
+        ),
+    )
     .parse(input)
 }
 
@@ -18130,12 +18302,42 @@ mod tests {
         }
     }
 
+    /// CR 608.2c + CR 701.20a: the echoed reveal names the one card an optional
+    /// reveal offered; a described card is a filter, not this gate.
+    #[test]
+    fn you_revealed_it_this_way_names_the_offered_card_only() {
+        for text in [
+            "you revealed it this way",
+            "you reveal it this way",
+            "you revealed that card this way",
+        ] {
+            assert!(
+                all_consuming(parse_you_revealed_it_this_way)
+                    .parse(text)
+                    .is_ok(),
+                "{text}"
+            );
+        }
+        for text in [
+            "you reveal a creature card this way",
+            "a creature card is revealed this way",
+            "you revealed it",
+        ] {
+            assert!(
+                all_consuming(parse_you_revealed_it_this_way)
+                    .parse(text)
+                    .is_err(),
+                "{text}"
+            );
+        }
+    }
+
     // --- parse_reflexive_conditional_connector (CR 603.12 / 608.2c) ---
 
     #[test]
     fn reflexive_connector_preserves_form_condition_and_remainder() {
         use AffirmativeReflexiveConnector::{
-            BareControllerIf, ControllerWhen, EchoedDiscardIf, OtherSubjectIf,
+            BareControllerIf, ControllerWhen, EchoedDiscardIf, EchoedRevealIf, OtherSubjectIf,
         };
         let effect = AbilityCondition::effect_performed();
         let not_effect = AbilityCondition::Not {
@@ -18155,6 +18357,11 @@ mod tests {
             (
                 "if you discard a card this way, ",
                 Some(EchoedDiscardIf),
+                &effect,
+            ),
+            (
+                "if you revealed it this way, ",
+                Some(EchoedRevealIf),
                 &effect,
             ),
             (

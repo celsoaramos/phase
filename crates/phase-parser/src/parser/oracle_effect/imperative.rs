@@ -65,15 +65,15 @@ use crate::types::ability::{
     CategoryChooserScope, ChoiceType, Chooser, CoinFlipResult, CoinFlipRun, ContinuousEffectOnset,
     ContinuousModification, ControlWindow, ControllerRef, CopyRetargetPermission, CountBinding,
     CountScope, CounterAdjustment, CounterKindChooser, CounterKindDomain, DigSource, DoorLockOp,
-    Duration, Effect, EffectScope, ExtraPhaseAnchor, ExtraPhaseRecipient, FaceDownProfile,
-    FilterProp, ForceBlockAttackerRef, GrantedAbilityScope, LibraryPosition, LibraryShuffleMode,
-    MultiTargetSpec, ObjectScope, ObjectSelectionCardinality, ObjectSelectionEligibility,
-    OutsideGameSourcePool, PerPlayerScope, PlayerFilter, PlayerRelation, PlayerScope,
-    PossessionAxis, PreventionAmount, PreventionScope, PtStat, PtValue, QuantityExpr, QuantityRef,
-    ReassembleControlMode, ReturnResultReadSpec, SearchSelectionConstraint, StaticDefinition,
-    StickerTicketCostPayment, TapCreaturesRequirement, TapStateChange, TargetChoiceTiming,
-    TargetFilter, TargetSelectionMode, ThisWayCause, TokenAttackDestination, TypeFilter,
-    TypedFilter, ZoneChoiceCandidateSource, ZoneOwner, ZoneRef,
+    Duration, Effect, EffectScope, ExchangedQuality, ExtraPhaseAnchor, ExtraPhaseRecipient,
+    FaceDownProfile, FilterProp, ForceBlockAttackerRef, GrantedAbilityScope, LibraryPosition,
+    LibraryShuffleMode, MultiTargetSpec, ObjectScope, ObjectSelectionCardinality,
+    ObjectSelectionEligibility, OutsideGameSourcePool, PerPlayerScope, PlayerFilter,
+    PlayerRelation, PlayerScope, PossessionAxis, PreventionAmount, PreventionScope, PtStat,
+    PtValue, QuantityExpr, QuantityRef, ReassembleControlMode, ReturnResultReadSpec,
+    SearchSelectionConstraint, StaticDefinition, StickerTicketCostPayment, TapCreaturesRequirement,
+    TapStateChange, TargetChoiceTiming, TargetFilter, TargetSelectionMode, ThisWayCause,
+    TokenAttackDestination, TypeFilter, TypedFilter, ZoneChoiceCandidateSource, ZoneOwner, ZoneRef,
 };
 use crate::types::ability::{ActivationPayment, ChoiceRepetition, DistributedZoneChoice};
 use crate::types::ability::{SharedQuality, SharedQualityRelation};
@@ -1618,6 +1618,7 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::LoseUnspentMana { .. }
             | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
@@ -2772,6 +2773,27 @@ fn strip_return_choice_constraint(
 /// CR 115.1d + CR 608.2d: a quantified descriptor return owns a resolution
 /// choice, not an announced target count. Keep its cardinality in the clause
 /// text until the return AST can bind it to the aggregate choice.
+/// CR 608.2d: "<each player> chooses up to <count> <objects> they control" is a
+/// resolution-time pick each seat makes in turn, not a target announcement, so
+/// the clause keeps its "up to <count>" for
+/// [`try_parse_choose_scoped_counted_objects`] instead of having the generic
+/// target-cardinality strip lift it into an announce-time `multi_target`.
+pub(super) fn is_scoped_up_to_object_choice(text: &str, ctx: &ParseContext) -> bool {
+    if ctx.clause_player_scope.is_none() {
+        return false;
+    }
+    let lower = text.to_ascii_lowercase();
+    let Some((_, rest)) = nom_on_lower(text, &lower, |input| {
+        value((), pair(tag("choose "), tag("up to "))).parse(input)
+    }) else {
+        return false;
+    };
+    let rest = &text[text.len() - rest.len() - "up to ".len()..];
+    let rest_lower = rest.to_ascii_lowercase();
+    let mut probe_ctx = ctx.clone_throwaway();
+    try_parse_choose_scoped_counted_objects(rest, &rest_lower, &mut probe_ctx).is_some()
+}
+
 pub(super) fn aggregate_return_choice_cardinality(
     text: &str,
     ctx: &ParseContext,
@@ -7544,13 +7566,18 @@ fn try_parse_choose_scoped_counted_objects(
     ctx: &mut ParseContext,
 ) -> Option<ChooseImperativeAst> {
     ctx.clause_player_scope.as_ref()?;
-    let (after_lower, count) = terminated(
-        nom_primitives::parse_number,
-        tag::<_, _, OracleError<'_>>(" "),
+    // CR 608.2d: "up to <count>" bounds the seat's pick from zero to `count`
+    // (Disciple of Caelus Nin: "each player chooses up to five permanents they
+    // control"); the bare count is an exact pick.
+    let (after_lower, (up_to, count)) = (
+        opt(tag::<_, _, OracleError<'_>>("up to ")).map(|up_to| up_to.is_some()),
+        terminated(nom_primitives::parse_number, tag(" ")),
     )
-    .parse(rest_lower)
-    .ok()?;
-    if count < 2 {
+        .parse(rest_lower)
+        .ok()?;
+    // The singular "a <object>" keeps its own reading; "up to one" is the
+    // bounded form of it, which this reader owns.
+    if count < if up_to { 1 } else { 2 } {
         return None;
     }
     let after = &rest[rest.len() - after_lower.len()..];
@@ -7580,15 +7607,19 @@ fn try_parse_choose_scoped_counted_objects(
     if !is_battlefield_object_class_filter(&TargetFilter::Typed(class)) {
         return None;
     }
-    let (min, max, selection) = (count, Some(count), CardSelectionMode::Chosen);
+    let (min, cardinality) = if up_to {
+        (0, ObjectSelectionCardinality::UpTo { count })
+    } else {
+        (count, ObjectSelectionCardinality::Exactly { count })
+    };
     *ctx = tentative;
     Some(ChooseImperativeAst::BattlefieldObject {
         filter,
         min,
-        max,
-        selection,
+        max: Some(count),
+        selection: CardSelectionMode::Chosen,
         chooser: TargetFilter::ScopedPlayer,
-        cardinality: Some(ObjectSelectionCardinality::Exactly { count }),
+        cardinality: Some(cardinality),
     })
 }
 
@@ -16628,8 +16659,23 @@ pub(super) fn parse_attached_to_declared_referent<'a>(
     let (after_relation, _) = tag::<_, _, OracleError<'_>>(" attached to ")
         .parse(lower.as_str())
         .ok()?;
+    let several_targets = matches!(
+        &ctx.chain_declared_slots,
+        super::DeclaredSlotRegistry::Known(entries) if entries.len() > 1
+    ) || ctx.chain_declared_slots
+        == super::DeclaredSlotRegistry::Indeterminate;
     let (to, rest) = match super::resolve_declared_slot_anaphor(after_relation, ctx) {
         Some((slot, rest)) => (AttachmentReferent::DeclaredTarget { slot }, rest),
+        // CR 608.2c: "them" after several targets ("Exchange control of … and …. … destroy
+        // all Auras attached to them", Gauntlets of Chaos) names every one of them.
+        None if several_targets => (
+            AttachmentReferent::Host {
+                filter: Box::new(TargetFilter::ParentTarget),
+            },
+            crate::parser::oracle_target::parse_word_bounded(after_relation, "them")
+                .ok()?
+                .0,
+        ),
         None => (
             AttachmentReferent::Source,
             parse_attached_source_referent(after_relation, ctx)?,
@@ -21427,6 +21473,27 @@ pub(super) fn parse_imperative_family_ast(
                     }),
                     enters_under: Some(ControllerRef::You),
                 })
+            } else if all_consuming((
+                alt((tag::<_, _, OracleError<'_>>("manifest "), tag("manifests "))),
+                tag("it"),
+                opt(tag(".")),
+            ))
+            .parse(lower.trim())
+            .is_ok()
+            {
+                // CR 701.40a + CR 608.2c: "manifest it" after a seek ("seek a
+                // creature card and manifest it" — Hamza, Might of the Yathan)
+                // manifests the card the earlier instruction found, which it
+                // publishes as the chain's tracked set.
+                Some(ImperativeFamilyAst::Manifest {
+                    target: TargetFilter::Controller,
+                    count: QuantityExpr::Fixed { value: 1 },
+                    from_zone: None,
+                    object_source: Some(TargetFilter::TrackedSet {
+                        id: crate::types::identifiers::TrackedSetId(0),
+                    }),
+                    enters_under: Some(ControllerRef::You),
+                })
             } else {
                 // CR 701.40a: "manifest a card from your hand" (Scroll of
                 // Fate) — the manifest twin of the cloak from-hand form below:
@@ -21476,11 +21543,33 @@ pub(super) fn parse_imperative_family_ast(
             .parse(trimmed)
             .is_ok();
 
-            if from_hand {
+            // CR 701.58a + CR 608.2c: "cloak it" after a seek ("seek a … card
+            // and cloak it" — Sleuth Instructor) cloaks the card the earlier
+            // instruction found, which it publishes as the chain's tracked set.
+            let cloak_it = all_consuming((
+                alt((tag::<_, _, OracleError<'_>>("cloak "), tag("cloaks "))),
+                tag("it"),
+                opt(tag(".")),
+            ))
+            .parse(trimmed)
+            .is_ok();
+
+            if cloak_it {
+                Some(ImperativeFamilyAst::Cloak {
+                    target: TargetFilter::Controller,
+                    count: QuantityExpr::Fixed { value: 1 },
+                    from_zone: None,
+                    object_source: Some(TargetFilter::TrackedSet {
+                        id: crate::types::identifiers::TrackedSetId(0),
+                    }),
+                    enters_under: Some(ControllerRef::You),
+                })
+            } else if from_hand {
                 Some(ImperativeFamilyAst::Cloak {
                     target: TargetFilter::Controller,
                     count: QuantityExpr::Fixed { value: 1 },
                     from_zone: Some(Zone::Hand),
+                    object_source: None,
                     // CR 110.2a: the imperative "you" subject cloaks, so the
                     // card enters under the instruction controller's control.
                     enters_under: Some(ControllerRef::You),
@@ -21521,6 +21610,7 @@ pub(super) fn parse_imperative_family_ast(
                         target,
                         count,
                         from_zone: None,
+                        object_source: None,
                         // CR 110.2a: both library-top surfaces are imperative
                         // "you" subjects — the cloaker controls the face-down
                         // entry even when the source is "that player's library"
@@ -22018,7 +22108,17 @@ pub(super) fn parse_imperative_family_ast(
                 return Some(ImperativeFamilyAst::ExchangeStat {
                     target,
                     other,
-                    stat,
+                    quality: ExchangedQuality::Stat(stat),
+                });
+            }
+            // CR 701.12h: "exchange the text boxes of those creatures".
+            if let Ok((_, (target, other))) =
+                all_consuming(parse_exchange_text_boxes).parse(lower.trim_end_matches(['.', ' ']))
+            {
+                return Some(ImperativeFamilyAst::ExchangeStat {
+                    target,
+                    other,
+                    quality: ExchangedQuality::TextBox,
                 });
             }
             let (rest, _) = tag::<_, _, OracleError<'_>>("exchange control of ")
@@ -22028,6 +22128,19 @@ pub(super) fn parse_imperative_family_ast(
             // parse_target sees clean input (parse_target is whitespace-tolerant
             // but stops on punctuation only via its own grammar).
             let span = rest.trim_end_matches(['.', ';']);
+            // CR 608.2c + CR 608.2k: in a trigger on a permanent, "those permanents" are
+            // that permanent and the target chosen for it (Confusion in the Ranks).
+            if ctx.in_trigger
+                && all_consuming(tag::<_, _, OracleError<'_>>("those permanents"))
+                    .parse(span.trim())
+                    .is_ok()
+            {
+                return Some(ImperativeFamilyAst::ExchangeControl {
+                    target_a: TargetFilter::TriggeringSource,
+                    target_b: TargetFilter::ParentTarget,
+                    multi_target: None,
+                });
+            }
             try_parse_exchange_control_targets(span).map(|(target_a, target_b, multi_target)| {
                 ImperativeFamilyAst::ExchangeControl {
                     target_a,
@@ -22129,6 +22242,8 @@ pub(super) fn parse_imperative_family_ast(
         "lose" | "loses" => {
             if nom_primitives::scan_contains(lower, "the game") {
                 Some(ImperativeFamilyAst::LoseTheGame)
+            } else if let Some(effect) = try_parse_lose_unspent_mana(lower, ctx) {
+                Some(ImperativeFamilyAst::GainKeyword(effect))
             } else if let Some(effect) = try_parse_lose_all_player_counters(text, lower) {
                 // CR 122.1: Player-scoped "lose all counters" —
                 // Suncleanser ("target opponent loses all counters") and
@@ -22306,6 +22421,19 @@ fn try_parse_exchange_stat(
     Some((target, TargetFilter::SelfRef, stat))
 }
 
+/// CR 701.12h: "exchange the text boxes of those creatures" (Exchange of Words) — the two
+/// creatures are the first two targets the sentence before chose.
+fn parse_exchange_text_boxes(input: &str) -> OracleResult<'_, (TargetFilter, TargetFilter)> {
+    value(
+        (
+            TargetFilter::ParentTargetSlot { index: 0 },
+            TargetFilter::ParentTargetSlot { index: 1 },
+        ),
+        tag("exchange the text boxes of those creatures"),
+    )
+    .parse(input)
+}
+
 /// CR 119: Parse the player whose life total is exchanged. "your" binds to the
 /// ability's controller (no target); "target opponent's" / "target player's"
 /// declare a player target. Returns the filter and the remaining text after the
@@ -22424,7 +22552,28 @@ fn try_parse_exchange_control_targets(
             .parse(span)
             .ok()?;
     let (target_a, spec_a) = parse_exchange_slot(left.trim())?;
+    // CR 205.2a + CR 601.2c: "… that shares one of those types with it" — the types
+    // slot A lists ("target artifact, creature, or land you control").
+    let (right, listed_types) = match all_consuming(terminated(
+        take_until::<_, _, OracleError<'_>>(" that shares one of those types with it"),
+        tag(" that shares one of those types with it"),
+    ))
+    .parse(right.trim())
+    {
+        Ok((_, slot)) => (slot, Some(listed_core_types(&target_a)?)),
+        Err(_) => (right, None),
+    };
     let (mut target_b, spec_b) = parse_exchange_slot(right.trim())?;
+    if let Some(types) = listed_types {
+        target_b = crate::parser::oracle_target::distribute_shared_properties(
+            target_b,
+            &[FilterProp::SharesQuality {
+                quality: SharedQuality::ListedCardType(types),
+                reference: Some(Box::new(TargetFilter::ParentTarget)),
+                relation: SharedQualityRelation::Shares,
+            }],
+        );
+    }
     // CR 115.6 + CR 601.2c: an "up to" count is an ability-wide zero-target
     // authority (targeting_is_optional), so it is admitted only when it is the
     // ability's sole declared slot; a quantified slot beside a declared
@@ -22448,6 +22597,63 @@ fn try_parse_exchange_control_targets(
         crate::parser::oracle_target::rebind_compound_slot_referent_to_prior_target(&mut target_b);
     }
     Some((target_a, target_b, multi_target))
+}
+
+/// The card types a slot lists as alternatives ("artifact, creature, or land"); `None` when
+/// it lists none, or something else.
+fn listed_core_types(slot: &TargetFilter) -> Option<[Option<CoreType>; 3]> {
+    fn collect(filter: &TypeFilter, types: &mut Vec<CoreType>) -> Option<()> {
+        match filter {
+            TypeFilter::AnyOf(any) => any.iter().try_for_each(|leg| collect(leg, types)),
+            TypeFilter::Artifact => {
+                types.push(CoreType::Artifact);
+                Some(())
+            }
+            TypeFilter::Creature => {
+                types.push(CoreType::Creature);
+                Some(())
+            }
+            TypeFilter::Enchantment => {
+                types.push(CoreType::Enchantment);
+                Some(())
+            }
+            TypeFilter::Land => {
+                types.push(CoreType::Land);
+                Some(())
+            }
+            TypeFilter::Planeswalker => {
+                types.push(CoreType::Planeswalker);
+                Some(())
+            }
+            _ => None,
+        }
+    }
+    let legs: Vec<&TypedFilter> = match slot {
+        TargetFilter::Typed(typed) => vec![typed],
+        TargetFilter::Or { filters } => filters
+            .iter()
+            .map(|leg| match leg {
+                TargetFilter::Typed(typed) => Some(typed),
+                _ => None,
+            })
+            .collect::<Option<_>>()?,
+        _ => return None,
+    };
+    let mut types = Vec::new();
+    for leg in legs {
+        let [only] = leg.type_filters.as_slice() else {
+            return None;
+        };
+        collect(only, &mut types)?;
+    }
+    let mut listed = [None; 3];
+    if types.is_empty() || types.len() > listed.len() {
+        return None;
+    }
+    for (slot, card_type) in listed.iter_mut().zip(types) {
+        *slot = Some(card_type);
+    }
+    Some(listed)
 }
 
 /// Parse a single exchange-control slot phrase. Returns the slot filter and the
@@ -22485,6 +22691,67 @@ fn parse_exchange_slot(phrase: &str) -> Option<(TargetFilter, Option<MultiTarget
         return Some((filter, multi_target));
     }
     None
+}
+
+/// CR 109.4 + CR 601.2c: "chooses target <permanent> another player controls that shares a
+/// card type with it", said of the controller of the permanent a trigger watches (Confusion in
+/// the Ranks) — "another" is another than that chooser, and "it" is the watched permanent.
+pub(super) fn parse_chooses_target_another_player_controls(input: &str) -> Option<TargetFilter> {
+    let (_, (noun, _, quality, _)) = all_consuming((
+        preceded(
+            alt((
+                tag::<_, _, OracleError<'_>>("chooses target "),
+                tag("choose target "),
+            )),
+            take_until(" another player controls "),
+        ),
+        tag(" another player controls that shares a "),
+        crate::parser::oracle_target::parse_shared_quality,
+        (tag(" with it"), opt(tag("."))),
+    ))
+    .parse(input.trim())
+    .ok()?;
+    let (filter, unread) = crate::parser::oracle_target::parse_type_phrase_folding(noun);
+    let TargetFilter::Typed(mut typed) = filter else {
+        return None;
+    };
+    if !unread.trim().is_empty() {
+        return None;
+    }
+    typed.properties.push(FilterProp::SharesQuality {
+        quality,
+        reference: Some(Box::new(TargetFilter::TriggeringSource)),
+        relation: SharedQualityRelation::Shares,
+    });
+    Some(TargetFilter::And {
+        filters: vec![
+            TargetFilter::Typed(typed),
+            TargetFilter::Not {
+                filter: Box::new(TargetFilter::Typed(
+                    TypedFilter::default().controller(ControllerRef::TriggeringPlayer),
+                )),
+            },
+        ],
+    })
+}
+
+/// CR 106.4: "lose(s) all unspent mana" (Mana Short, Power Sink). The clause's subject names
+/// the player. Without one it is the player an earlier "they" already named ("they tap all
+/// lands … and lose all unspent mana"), else the ability's controller.
+fn try_parse_lose_unspent_mana(lower: &str, ctx: &ParseContext) -> Option<Effect> {
+    all_consuming((
+        alt((tag::<_, _, OracleError<'_>>("loses "), tag("lose "))),
+        tag("all unspent mana"),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let target = match ctx.relative_player_scope {
+        Some(ControllerRef::ParentTargetController) => TargetFilter::ParentTargetController,
+        Some(ControllerRef::TriggeringPlayer) => TargetFilter::TriggeringPlayer,
+        _ => TargetFilter::Controller,
+    };
+    Some(Effect::LoseUnspentMana { target })
 }
 
 /// CR 122.1: Parse "lose(s) all counters" / "target opponent loses
@@ -24735,6 +25002,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
             target,
             count,
             from_zone: Some(zone),
+            object_source: _,
             enters_under,
         } => {
             let mut clause = parsed_clause(Effect::ChooseFromZone {
@@ -25096,11 +25364,11 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
         ImperativeFamilyAst::ExchangeStat {
             target,
             other,
-            stat,
+            quality,
         } => Effect::ExchangeStat {
             target,
             other,
-            stat,
+            quality,
         },
         // CR 701.12a: Two players exchange life totals. The two player filters
         // come from the parser; resolution reads ability.targets in declaration
@@ -25170,12 +25438,13 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
         ImperativeFamilyAst::Cloak {
             target,
             count,
+            object_source,
             enters_under,
             ..
         } => Effect::Cloak {
             target,
             count,
-            object_source: None,
+            object_source,
             enters_under,
         },
         // CR 406.3: Turn the exiled card(s) face up (Imprint flip cards).
@@ -35555,30 +35824,37 @@ mod tests {
         );
         assert!(
             filter_contains_filter_prop(&target, &|property| {
-                matches!(property, FilterProp::HasSingleTarget)
+                matches!(property, FilterProp::ChosenTargetCount { .. })
             }),
-            "the HasSingleTarget property must survive: {target:?}"
+            "the ChosenTargetCount property must survive: {target:?}"
         );
     }
 
-    /// The exact Wyll's Reversal clause has an unsupported trailing target
-    /// cardinality rider. It must not be claimed by the all-consuming stack
-    /// target arm; the positive `Some` guard proves the ordinary choose path
-    /// still reaches a real AST instead of failing before the boundary check.
+    /// CR 115.9a: Wyll's Reversal's trailing "with one or more targets" is a
+    /// counted target property on both stack legs, so the all-consuming stack
+    /// target arm claims the whole clause; the ordinary choose path still
+    /// reaches a real AST.
     #[test]
     fn choose_target_stack_grammar_respects_wyll_reversal_boundary() {
         let text = "Choose target spell or ability with one or more targets.";
         let lower = text.to_lowercase();
         let result = parse_choose_ast(text, &lower, &mut ParseContext::default())
             .expect("Wyll's Reversal target clause must reach a choose AST");
+        let ChooseImperativeAst::TargetOnly {
+            target: target @ TargetFilter::Or { .. },
+        } = result
+        else {
+            panic!("the Wyll's Reversal clause must be one Or target: {result:?}");
+        };
         assert!(
-            !matches!(
-                result,
-                ChooseImperativeAst::TargetOnly {
-                    target: TargetFilter::Or { .. }
+            filter_contains_filter_prop(&target, &|property| matches!(
+                property,
+                FilterProp::ChosenTargetCount {
+                    comparator: crate::types::ability::Comparator::GE,
+                    count: 1,
                 }
-            ),
-            "the unsupported Wyll's Reversal rider must not be swallowed as a complete Or target"
+            )),
+            "\"with one or more targets\" must be a counted target property: {target:?}"
         );
 
         let ordinary = "Choose target creature.";

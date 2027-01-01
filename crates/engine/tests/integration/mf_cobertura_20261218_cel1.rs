@@ -49263,3 +49263,542 @@ fn thieving_skydiver_kicked_x_cant_be_zero_and_steals_the_equipment() {
         }
     );
 }
+
+// Into the Pit — "You may look at the top card of your library any time. / You
+// may cast spells from the top of your library by sacrificing a nonland
+// permanent in addition to paying their other costs."
+
+/// What casting the top card under Into the Pit asked and did.
+#[derive(Debug, PartialEq, Eq)]
+struct PitOutcome {
+    /// The permanents offered for the sacrifice: (Into the Pit, the fodder
+    /// creature, a land).
+    offered: (bool, bool, bool),
+    fodder: Zone,
+    pit: Zone,
+    cast_giant: Zone,
+}
+
+/// P0 controls Into the Pit, a Hill Giant to sacrifice and four Mountains, and
+/// has a Hill Giant on top of the library. P0 casts the top giant with
+/// {3}{R} in the pool and sacrifices the fodder giant.
+fn into_the_pit_casts_the_top_card() -> Option<PitOutcome> {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    use engine::types::game_state::PayCostKind;
+    let db = super::support::shared_card_db()?;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let pit = s.add_real_card(P0, "Into the Pit", Zone::Battlefield, db);
+    let fodder = s.add_real_card(P0, "Hill Giant", Zone::Battlefield, db);
+    let mountain = s.add_real_card(P0, "Mountain", Zone::Battlefield, db);
+    for _ in 0..3 {
+        s.add_real_card(P0, "Mountain", Zone::Battlefield, db);
+    }
+    let top = s.add_real_card(P0, "Hill Giant", Zone::Library, db);
+    s.add_real_card(P0, "Mountain", Zone::Library, db);
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    assert_eq!(runner.state().players[0].library.front(), Some(&top));
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::Red, ManaType::Red, ManaType::Red, ManaType::Red],
+    );
+    assert!(try_cast(&mut runner, top), "the top card is castable");
+    let mut offered = None;
+    for _ in 0..10 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } => break,
+            WaitingFor::PayCost {
+                kind: PayCostKind::Sacrifice,
+                choices,
+                ..
+            } => {
+                offered = Some((
+                    choices.contains(&pit),
+                    choices.contains(&fodder),
+                    choices.contains(&mountain),
+                ));
+                GameAction::SelectCards {
+                    cards: vec![fodder],
+                }
+            }
+            other => panic!("unexpected prompt while casting from the top: {other:?}"),
+        };
+        runner.act(action).expect("answer the cast prompt");
+    }
+    resolve_stack(&mut runner);
+    let zone = |id: ObjectId| runner.state().objects[&id].zone;
+    Some(PitOutcome {
+        offered: offered.expect("the sacrifice is asked for"),
+        fodder: zone(fodder),
+        pit: zone(pit),
+        cast_giant: zone(top),
+    })
+}
+
+#[test]
+fn into_the_pit_casts_from_the_top_by_sacrificing_a_nonland_permanent() {
+    let Some(outcome) = into_the_pit_casts_the_top_card() else {
+        return;
+    };
+    assert_eq!(
+        outcome,
+        PitOutcome {
+            offered: (true, true, false),
+            fodder: Zone::Graveyard,
+            pit: Zone::Battlefield,
+            cast_giant: Zone::Battlefield,
+        }
+    );
+}
+
+#[derive(Debug, PartialEq)]
+struct FalcoOutcome {
+    /// The creatures offered for the removal: (the Grizzly Bears with a
+    /// +1/+1 counter, Falco Spara with the shield counter it enters with, a
+    /// Hill Giant with no counter).
+    offered: (bool, bool, bool),
+    bear_counters: u32,
+    cast_bear: Zone,
+}
+
+/// P0 controls Falco Spara, Pactweaver, a Grizzly Bears with a +1/+1 counter
+/// and a Hill Giant with none, and has a Grizzly Bears on top of the library. P0 casts the top
+/// bear with {1}{G} in the pool and removes the counter from the bear on the
+/// battlefield.
+fn falco_spara_casts_the_top_card() -> Option<FalcoOutcome> {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    use engine::types::counter::CounterType;
+    use engine::types::game_state::{CounterRemoveChoice, PayCostKind};
+    let db = super::support::shared_card_db()?;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let falco = s.add_real_card(P0, "Falco Spara, Pactweaver", Zone::Battlefield, db);
+    let bear = s.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
+    s.with_counter(bear, CounterType::Plus1Plus1, 1);
+    let giant = s.add_real_card(P0, "Hill Giant", Zone::Battlefield, db);
+    let top = s.add_real_card(P0, "Grizzly Bears", Zone::Library, db);
+    s.add_real_card(P0, "Mountain", Zone::Library, db);
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    assert_eq!(runner.state().players[0].library.front(), Some(&top));
+    assert_eq!(
+        runner.state().objects[&falco]
+            .counters
+            .get(&CounterType::Shield)
+            .copied(),
+        Some(1),
+        "Falco Spara enters with a shield counter"
+    );
+    give_mana(&mut runner, 0, &[ManaType::Green, ManaType::Green]);
+    assert!(try_cast(&mut runner, top), "the top card is castable");
+    let mut offered = None;
+    for _ in 0..10 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } => break,
+            WaitingFor::PayCost {
+                kind: PayCostKind::RemoveCounter { .. },
+                choices,
+                ..
+            } => {
+                offered = Some((
+                    choices.contains(&bear),
+                    choices.contains(&falco),
+                    choices.contains(&giant),
+                ));
+                GameAction::SelectCards { cards: vec![bear] }
+            }
+            WaitingFor::RemoveCountersChoice { .. } => GameAction::ChooseCountersToRemove {
+                selections: vec![CounterRemoveChoice {
+                    counter_type: CounterType::Plus1Plus1,
+                    count: 1,
+                }],
+            },
+            other => panic!("unexpected prompt while casting from the top: {other:?}"),
+        };
+        runner.act(action).expect("answer the cast prompt");
+    }
+    resolve_stack(&mut runner);
+    let state = runner.state();
+    Some(FalcoOutcome {
+        offered: offered.expect("the counter removal is asked for"),
+        bear_counters: state.objects[&bear]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0),
+        cast_bear: state.objects[&top].zone,
+    })
+}
+
+#[test]
+fn falco_spara_casts_from_the_top_by_removing_a_counter() {
+    let Some(outcome) = falco_spara_casts_the_top_card() else {
+        return;
+    };
+    assert_eq!(
+        outcome,
+        FalcoOutcome {
+            offered: (true, true, false),
+            bear_counters: 0,
+            cast_bear: Zone::Battlefield,
+        }
+    );
+}
+
+#[derive(Debug, PartialEq)]
+struct BoltbenderOutcome {
+    /// The spells offered new targets, in the order they were asked about.
+    offered: Vec<&'static str>,
+    p1_life: i32,
+    p1_bear: Zone,
+    p0_bear_power: i32,
+}
+
+/// P0 plays Boltbender face down, then casts Shock at P1 and Giant Growth on
+/// P0's Grizzly Bears, and turns Boltbender face up with both on the stack.
+/// The trigger offers each spell new targets: Giant Growth keeps its target
+/// and Shock moves to P1's Grizzly Bears.
+fn boltbender_retargets_the_stack() -> Option<BoltbenderOutcome> {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    let db = super::support::shared_card_db()?;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let boltbender = s.add_real_card(P0, "Boltbender", Zone::Hand, db);
+    let shock = s.add_real_card(P0, "Shock", Zone::Hand, db);
+    let growth = s.add_real_card(P0, "Giant Growth", Zone::Hand, db);
+    let p0_bear = s.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
+    let p1_bear = s.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 3]);
+    let card_id = runner.state().objects[&boltbender].card_id;
+    runner
+        .act(GameAction::PlayFaceDown {
+            object_id: boltbender,
+            card_id,
+        })
+        .expect("Boltbender is cast face down");
+    resolve_stack(&mut runner);
+    assert!(runner.state().objects[&boltbender].face_down);
+
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::Red, ManaType::Red, ManaType::Red, ManaType::Green],
+    );
+    cast_with_target(&mut runner, shock, TargetRef::Player(P1)).expect("Shock is cast");
+    cast_with_target(&mut runner, growth, TargetRef::Object(p0_bear)).expect("Growth is cast");
+    runner
+        .act(GameAction::TurnFaceUp {
+            object_id: boltbender,
+            x: 0,
+        })
+        .expect("Boltbender is turned face up for its disguise cost");
+
+    let mut offered = Vec::new();
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::RetargetChoice { stack_entry_id, .. } => {
+                if stack_entry_id == Some(shock) {
+                    offered.push("Shock");
+                    GameAction::RetargetSpell {
+                        new_targets: vec![Some(TargetRef::Object(p1_bear))],
+                    }
+                } else if stack_entry_id == Some(growth) {
+                    offered.push("Giant Growth");
+                    GameAction::RetargetSpell {
+                        new_targets: vec![None],
+                    }
+                } else {
+                    panic!("an unexpected stack object is offered: {stack_entry_id:?}");
+                }
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("answer the prompt");
+    }
+    let state = runner.state();
+    Some(BoltbenderOutcome {
+        offered,
+        p1_life: life(&runner, P1),
+        p1_bear: state.objects[&p1_bear].zone,
+        p0_bear_power: state.objects[&p0_bear].power.unwrap_or(0),
+    })
+}
+
+#[test]
+fn boltbender_offers_new_targets_for_each_spell_on_the_stack() {
+    let Some(outcome) = boltbender_retargets_the_stack() else {
+        return;
+    };
+    assert_eq!(
+        outcome,
+        BoltbenderOutcome {
+            offered: vec!["Giant Growth", "Shock"],
+            p1_life: 20,
+            p1_bear: Zone::Graveyard,
+            p0_bear_power: 5,
+        }
+    );
+}
+
+/// Cobra Trap com P0 segurando só {G}: quem conjura o Shatter no Sol Ring de P0
+/// decide se o custo alternativo aparece. Devolve se ele foi oferecido e
+/// quantas Snakes P0 controla no fim.
+fn cobra_trap(shatter_caster: PlayerId) -> (bool, usize) {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    let db = super::support::shared_card_db().expect("card db");
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let sol_ring = s.add_real_card(P0, "Sol Ring", Zone::Battlefield, db);
+    let shatter = s.add_real_card(shatter_caster, "Shatter", Zone::Hand, db);
+    let trap = s.add_real_card(P0, "Cobra Trap", Zone::Hand, db);
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    if shatter_caster == P1 {
+        let state = runner.state_mut();
+        state.active_player = P1;
+        state.priority_player = P1;
+        state.waiting_for = WaitingFor::Priority { player: P1 };
+    }
+    let caster_index = if shatter_caster == P1 { 1 } else { 0 };
+    give_mana(
+        &mut runner,
+        caster_index,
+        &[ManaType::Red, ManaType::Colorless],
+    );
+    cast_with_target(&mut runner, shatter, TargetRef::Object(sol_ring)).expect("Shatter");
+    resolve_stack(&mut runner);
+    assert_eq!(
+        runner.state().objects[&sol_ring].zone,
+        Zone::Graveyard,
+        "o Shatter destrói o Sol Ring"
+    );
+    {
+        let state = runner.state_mut();
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+    }
+    give_mana(&mut runner, 0, &[ManaType::Green]);
+    let mut offered = false;
+    if try_cast(&mut runner, trap) {
+        for _ in 0..40 {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::OptionalCostChoice { .. } => {
+                    offered = true;
+                    runner
+                        .act(GameAction::DecideOptionalCost { index: 0 })
+                        .expect("paga {G} em vez do custo de mana");
+                }
+                WaitingFor::ManaPayment { .. } if !offered => break,
+                WaitingFor::ManaPayment { .. } => {
+                    runner.act(GameAction::PassPriority).expect("paga");
+                }
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => {
+                    runner.act(GameAction::PassPriority).expect("passa");
+                }
+                _ => {
+                    let action = engine::ai_support::legal_actions(runner.state())
+                        .into_iter()
+                        .next()
+                        .expect("há uma ação legal");
+                    runner.act(action).expect("responde");
+                }
+            }
+        }
+    }
+    let snakes = runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let o = &runner.state().objects[id];
+            o.controller == P0 && o.card_types.subtypes.iter().any(|t| t == "Snake")
+        })
+        .count();
+    (offered, snakes)
+}
+
+/// CR 701.8a + CR 609.1 + CR 118.9: o Sol Ring de P0 destruído pelo Shatter
+/// do oponente libera o custo alternativo {G}, e o Cobra Trap cria quatro
+/// Snakes; destruído pelo Shatter do próprio P0, a condição falha e {G} não
+/// basta para conjurá-lo.
+#[test]
+fn cobra_trap_costs_g_after_an_opponent_destroys_your_noncreature_permanent() {
+    assert_eq!(cobra_trap(P1), (true, 4));
+    assert_eq!(cobra_trap(P0), (false, 0));
+}
+
+/// Aspiring Champion (3/3) ataca P1 sem bloqueio numa mesa de três; o único
+/// card do grimório de P0 é `revealed`. Devolve (vida de P1, vida de P2, zona do
+/// card revelado, zona da Champion).
+fn aspiring_champion(revealed: &str) -> (i32, i32, Zone, Zone) {
+    use engine::game::combat::AttackTarget;
+    use engine::game::scenario_db::GameScenarioDbExt;
+    let p2 = PlayerId(2);
+    let db = super::support::shared_card_db().expect("card db");
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    let champion = s.add_real_card(P0, "Aspiring Champion", Zone::Battlefield, db);
+    let card = s.add_real_card(P0, revealed, Zone::Library, db);
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    {
+        let turn = runner.state().turn_number;
+        let obj = runner.state_mut().objects.get_mut(&champion).unwrap();
+        obj.summoning_sick = false;
+        obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(champion, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("sem bloqueio");
+            }
+            WaitingFor::Priority { .. }
+                if runner.state().stack.is_empty() && runner.state().phase == Phase::End =>
+            {
+                break;
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+        if runner.state().phase == Phase::PostCombatMain && runner.state().stack.is_empty() {
+            break;
+        }
+    }
+    let st = runner.state();
+    (
+        st.players[1].life,
+        st.players[p2.0 as usize].life,
+        st.objects[&card].zone,
+        st.objects[&champion].zone,
+    )
+}
+
+/// CR 120.3 + CR 608.2c: sacrificada a Champion, o Demon revelado entra e é ele
+/// quem causa dano igual ao próprio poder (9) a cada oponente; P1 já levou os
+/// 3 do combate.
+#[test]
+fn aspiring_champion_revealed_demon_deals_its_power_to_each_opponent() {
+    assert_eq!(
+        aspiring_champion("Demon of Death's Gate"),
+        (8, 11, Zone::Battlefield, Zone::Graveyard)
+    );
+}
+
+/// Controle: a criatura revelada não é Demon, então ninguém leva dano extra.
+#[test]
+fn aspiring_champion_revealed_non_demon_deals_no_damage() {
+    assert_eq!(
+        aspiring_champion("Grizzly Bears"),
+        (17, 20, Zone::Battlefield, Zone::Graveyard)
+    );
+}
+
+/// Wyll's Reversal com Worldspine Wurm (poder 15) em jogo: o d20 mais 15 cai
+/// sempre em 15+. O Shock de P0 mirando P0 ganha alvo novo (P1) e é copiado,
+/// e a cópia também vai em P1. Devolve a vida de P0 e de P1 no fim.
+fn wyll_redirects_and_copies_a_shock() -> (i32, i32) {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    let db = super::support::shared_card_db().expect("card db");
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_real_card(P0, "Worldspine Wurm", Zone::Battlefield, db);
+    let shock = s.add_real_card(P0, "Shock", Zone::Hand, db);
+    let reversal = s.add_real_card(P0, "Wyll's Reversal", Zone::Hand, db);
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::Red,
+            ManaType::Red,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    cast_with_target(&mut runner, shock, TargetRef::Player(P0)).expect("Shock");
+    cast_with_target(&mut runner, reversal, TargetRef::Object(shock)).expect("Wyll's Reversal");
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::RetargetChoice { .. } => GameAction::RetargetSpell {
+                new_targets: vec![Some(TargetRef::Player(P1))],
+            },
+            // CR 707.10c: a cópia já mira P1 (copiou o Shock redirecionado).
+            WaitingFor::CopyRetarget { target_slots, .. } => {
+                assert_eq!(target_slots[0].current, Some(TargetRef::Player(P1)));
+                GameAction::KeepAllCopyTargets
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        };
+        runner.act(action).expect("responde");
+    }
+    (life(&runner, P0), life(&runner, P1))
+}
+
+#[test]
+fn wyll_s_reversal_redirects_and_copies_the_chosen_spell_at_15_or_more() {
+    assert_eq!(wyll_redirects_and_copies_a_shock(), (20, 16));
+}
+
+/// CR 115.9a: "with one or more targets" — uma Divination na pilha não tem
+/// alvo, então Wyll's Reversal não tem alvo legal e não pode ser conjurada.
+#[test]
+fn wyll_s_reversal_cannot_choose_a_spell_without_targets() {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    let db = super::support::shared_card_db().expect("card db");
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let divination = s.add_real_card(P0, "Divination", Zone::Hand, db);
+    let reversal = s.add_real_card(P0, "Wyll's Reversal", Zone::Hand, db);
+    let mut runner = s.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::Blue,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Red,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    assert!(
+        try_cast(&mut runner, divination),
+        "Divination vai para a pilha"
+    );
+    assert_eq!(runner.state().stack.len(), 1);
+    assert!(
+        cast_with_target(&mut runner, reversal, TargetRef::Object(divination)).is_err(),
+        "uma mágica sem alvos não é um alvo legal"
+    );
+}

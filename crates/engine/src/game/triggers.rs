@@ -15725,6 +15725,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::Seek { .. }
                 | Effect::SetLifeTotal { .. }
                 | Effect::ExchangeLifeWithStat { .. }
+                | Effect::LoseUnspentMana { .. }
                 | Effect::ExchangeStat { .. }
                 | Effect::ExchangeLifeTotals { .. }
                 | Effect::SetDayNight { .. }
@@ -19033,7 +19034,7 @@ fn latched_property_kind(
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::Suspected
@@ -20944,6 +20945,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::AbilitiesActivatedThisTurn { player, .. } => {
             player_scope_unbound(player, reader)
         }
+        QuantityRef::DestroyedThisTurn { filter, .. } => filter_binding_diverges(filter, reader),
         QuantityRef::SacrificedThisTurn { player, filter }
         | QuantityRef::TokensCreatedThisTurn { player, filter }
         | QuantityRef::BattlefieldEntriesThisTurn { player, filter, .. } => {
@@ -21787,7 +21789,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         // CR 115.9c: a permissive per-object predicate that reads no binding at
         // all — its reader is a bare `true`, and the real check runs against the
         // stack entry's own targets.
-        FilterProp::HasSingleTarget
+        FilterProp::ChosenTargetCount { .. }
         // CR 613.1 + CR 607.2d: choices PERSISTED on the source or on a player,
         // read live from the same place on both legs — the prop-level
         // counterpart of `TargetFilter::HasChosenName`.
@@ -40008,7 +40010,7 @@ pub mod tests {
             },
             FilterProp::SameName,
             FilterProp::IsChosenCreatureType,
-            FilterProp::HasSingleTarget,
+            FilterProp::single_target(),
             FilterProp::OtherThanTriggerObject,
             FilterProp::InZone {
                 zone: Zone::Graveyard,

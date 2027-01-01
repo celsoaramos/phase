@@ -11584,22 +11584,44 @@ fn effect_counter_unless_rejects_unparsed_dynamic_x_tail() {
     );
 }
 
+/// CR 118.12a + CR 201.2a: a trigger-relative {X} unless rider (Cephalid
+/// Shrine) counts the cards in every graveyard sharing a name with the
+/// triggering spell, so the counter carries the dynamic payment instead of
+/// degrading to a plain counter.
 #[test]
-fn effect_counter_unless_rejects_that_player_unparsed_dynamic_x_tail() {
+fn effect_counter_unless_reads_that_player_same_name_dynamic_x_tail() {
     let text = "counter that spell unless that player pays {X}, where X is the number of cards in all graveyards with the same name as the spell";
     let def = parse_effect_chain(text, AbilityKind::Spell);
-    let Effect::Unimplemented { name, .. } = def.effect.as_ref() else {
+    assert!(
+        matches!(def.effect.as_ref(), Effect::Counter { .. }),
+        "{:?}",
+        def.effect
+    );
+    let unless_pay = def.unless_pay.expect("the {X} payment rides the counter");
+    let AbilityCost::ManaDynamic {
+        quantity:
+            QuantityExpr::Ref {
+                qty:
+                    QuantityRef::ObjectCount {
+                        filter: TargetFilter::Typed(filter),
+                    },
+            },
+        ..
+    } = &unless_pay.cost
+    else {
         panic!(
-            "unparsed trigger-relative X unless rider must not become a plain counter: {:?}",
-            def.effect
+            "expected a graveyard name census, got {:?}",
+            unless_pay.cost
         );
     };
-    assert_eq!(name, "unless_payment");
-    assert!(
-        def.unless_pay.is_none(),
-        "unparsed trigger-relative X unless rider must not attach a partial cost: {:?}",
-        def.unless_pay
-    );
+    assert!(filter.properties.iter().any(|prop| matches!(
+        prop,
+        FilterProp::SharesQuality {
+            quality: crate::types::ability::SharedQuality::Name,
+            reference: Some(r),
+            ..
+        } if **r == TargetFilter::TriggeringSource
+    )));
 }
 
 #[test]
@@ -12207,8 +12229,7 @@ fn paid_unless_reflexive_continuation_keeps_its_condition() {
 /// with-arm via TapAll and must keep HasManaAbility on the tap target instead
 /// of silently dropping it; "they control" resolves to the declining
 /// unless-payer (the counter target's controller), not the caster. The "lose
-/// all unspent mana" tail stays an explicit Unimplemented node (honest gap, not
-/// a silent drop).
+/// all unspent mana" tail is the same player's (CR 106.4).
 #[test]
 fn power_sink_plural_mana_abilities_keeps_qualifier() {
     let parsed = parse_card(
@@ -12255,18 +12276,18 @@ fn power_sink_plural_mana_abilities_keeps_qualifier() {
         "Power Sink: CR 608.2c resolves \"they control\" to the declining \
          unless-payer (the counter target's controller, CR 109.4), not the caster"
     );
-    // Honesty reach-guard (deliberate non-fix): "and lose all unspent mana" has
-    // no mana-drain effect, so it must stay an explicit Unimplemented node —
-    // the suite would catch a re-silencing, and coverage stays red through the
-    // gap channel rather than confirmed_misparse.
     assert!(
-        parsed.abilities.iter().flat_map(chain_defs).any(
-            |def| matches!(def.effect.as_ref(), Effect::Unimplemented { description, .. }
-                if description
-                    .as_deref()
-                    .is_some_and(|d| d.contains("lose all unspent mana")))
-        ),
-        "Power Sink: the mana-drain tail must stay an explicit gap: {:#?}",
+        parsed
+            .abilities
+            .iter()
+            .flat_map(chain_defs)
+            .any(|def| matches!(
+                def.effect.as_ref(),
+                Effect::LoseUnspentMana {
+                    target: TargetFilter::ParentTargetController
+                }
+            )),
+        "Power Sink: the declining player loses the mana: {:#?}",
         parsed.abilities
     );
 }
@@ -41437,7 +41458,7 @@ fn change_targets_spell_or_ability_with_single_target() {
     assert!(forced_to.is_none());
     let single = || {
         TargetFilter::Typed(TypedFilter {
-            properties: vec![FilterProp::HasSingleTarget],
+            properties: vec![FilterProp::single_target()],
             ..TypedFilter::default()
         })
     };
@@ -67610,18 +67631,44 @@ fn search_for_survivors_opponent_chooses_at_random_in_your_graveyard() {
     );
 }
 
-/// Forgotten Lore / Shrouded Lore — "Target opponent chooses a card in your
-/// graveyard." `parse_target` lowers "target opponent" to the same bare
-/// opponent filter as "an opponent", but the subject carries a target slot:
-/// the chooser is a chosen TARGET, not "an opponent of the controller's
-/// choice", and `Chooser::Opponent` cannot represent that binding. The
-/// chooser rebind is therefore gated on `subject.target.is_none()`, and the
-/// targeted form must keep its honest `Unimplemented` fall-through rather
-/// than silently collapsing the target identity.
+/// CR 601.2c + CR 608.2d: "Target opponent chooses a card in your graveyard."
+/// (Forgotten Lore, Shrouded Lore) announces the opponent as the target, and that
+/// opponent chooses from the controller's graveyard as the spell resolves.
 #[test]
-fn target_opponent_chooses_in_your_graveyard_keeps_honest_fall_through() {
+fn target_opponent_chooses_in_your_graveyard_announces_the_chooser() {
     let def = parse_effect_chain(
         "target opponent chooses a card in your graveyard.",
+        AbilityKind::Spell,
+    );
+    let Effect::TargetOnly { target } = &*def.effect else {
+        panic!("the opponent is the announced target, got {:?}", def.effect);
+    };
+    assert!(target.denotes_player_target(), "{target:?}");
+    let choice = def.sub_ability.as_deref().expect("the nested choice");
+    assert!(
+        matches!(
+            &*choice.effect,
+            Effect::ChooseFromZone {
+                count: 1,
+                zone: Zone::Graveyard,
+                zone_owner: crate::types::ability::ZoneOwner::Controller,
+                chooser: ZoneChoiceChooser::Opponent,
+                candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Direct,
+                ..
+            }
+        ),
+        "{:?}",
+        choice.effect
+    );
+}
+
+/// "Target PLAYER chooses …" may name the controller, which
+/// `ZoneChoiceChooser::Opponent` cannot represent, so it keeps its honest
+/// `Unimplemented` fall-through.
+#[test]
+fn target_player_chooses_in_your_graveyard_keeps_honest_fall_through() {
+    let def = parse_effect_chain(
+        "target player chooses a card in your graveyard.",
         AbilityKind::Spell,
     );
     // Multi-authority: `"choose"` here is a CATEGORY key minted by this honesty gate,
@@ -67630,7 +67677,7 @@ fn target_opponent_chooses_in_your_graveyard_keeps_honest_fall_through() {
     // decode it — otherwise a later consumer would read the gate's key as a verdict.
     assert!(
         matches!(*def.effect, Effect::Unimplemented { ref name, .. } if name == "choose"),
-        "the targeted chooser form must stay on the honesty gate, got {:?}",
+        "got {:?}",
         def.effect
     );
     assert_eq!(
@@ -71624,7 +71671,7 @@ fn thundermane_static_route_carries_duration_rider() {
         });
     let StaticMode::TopOfLibraryCastPermission {
         play_mode,
-        alt_cost,
+        extra_cost: alt_cost,
         enters_modifications,
         ..
     } = &permission.mode
@@ -85087,7 +85134,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::SharesColorWithMostCommonColor
-        | FilterProp::HasSingleTarget
+        | FilterProp::ChosenTargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -85628,6 +85675,7 @@ fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
@@ -131230,4 +131278,159 @@ fn activation_limit_each_turn_reads_a_quantity() {
         limits("{B}: ~ deals 1 damage to each player. Activate no more than twice each turn."),
         vec![QuantityExpr::Fixed { value: 2 }]
     );
+}
+
+/// CR 608.2c + CR 701.20a: a trailing "if you revealed it this way" after an
+/// optional reveal gates the instruction on the reveal (Fisher's Talent), the
+/// same gate the leading "If you revealed it this way," form builds; the
+/// following "Then draw a card" stays unconditional.
+#[test]
+fn trailing_revealed_it_this_way_gates_on_the_optional_reveal() {
+    let text = "At the beginning of your upkeep, look at the top card of your library. You may reveal it if it's a land card. Create a 1/1 blue Fish creature token if you revealed it this way. Then draw a card.";
+    for leading in [false, true] {
+        let text = if leading {
+            text.replace(
+                "Create a 1/1 blue Fish creature token if you revealed it this way.",
+                "If you revealed it this way, create a 1/1 blue Fish creature token.",
+            )
+        } else {
+            text.to_string()
+        };
+        let parsed = parse_oracle_text(
+            &text,
+            "Fisher Probe",
+            &[],
+            &["Enchantment".to_string()],
+            &[],
+        );
+        let mut node = parsed.triggers[0].execute.as_deref();
+        let mut token = None;
+        let mut draw = None;
+        while let Some(def) = node {
+            match def.effect.as_ref() {
+                Effect::Token { .. } => token = Some(def),
+                Effect::Draw { .. } => draw = Some(def),
+                _ => {}
+            }
+            node = def.sub_ability.as_deref();
+        }
+        let token = token.expect("the Fish token instruction");
+        assert_eq!(
+            token.condition,
+            Some(AbilityCondition::effect_performed()),
+            "leading={leading}"
+        );
+        assert_eq!(draw.expect("the draw").condition, None, "leading={leading}");
+    }
+}
+
+/// CR 608.2d + CR 708.3 + CR 708.2a: "return ... to the battlefield face up
+/// or face down" (Deathmist Raptor) is a choice between the face-up return
+/// and the face-down return (vanilla 2/2 profile), both moving the same
+/// object; a plain face-down return stays a single face-down `ChangeZone`.
+#[test]
+fn entry_face_choice_offers_face_up_or_face_down_return() {
+    let def = parse_effect_chain(
+        "return this card from your graveyard to the battlefield face up or face down",
+        AbilityKind::Spell,
+    );
+    let Effect::ChooseOneOf {
+        branches, chooser, ..
+    } = &*def.effect
+    else {
+        panic!("expected a face choice, got {:?}", def.effect);
+    };
+    assert_eq!(*chooser, PlayerFilter::Controller);
+    let faces: Vec<_> = branches
+        .iter()
+        .map(|branch| match &*branch.effect {
+            Effect::ChangeZone {
+                origin,
+                destination,
+                target,
+                face_down_profile,
+                ..
+            } => {
+                assert_eq!(*origin, Some(Zone::Graveyard));
+                assert_eq!(*destination, Zone::Battlefield);
+                assert_eq!(*target, TargetFilter::SelfRef);
+                face_down_profile.clone()
+            }
+            other => panic!("expected a battlefield return, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        faces,
+        vec![
+            None,
+            Some(crate::types::ability::FaceDownProfile::vanilla_2_2())
+        ]
+    );
+
+    let control = parse_effect_chain(
+        "return this card from your graveyard to the battlefield face down",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(
+        &*control.effect,
+        Effect::ChangeZone {
+            face_down_profile: Some(_),
+            ..
+        }
+    ));
+}
+
+/// CR 608.2d: "each player chooses up to <count> <objects> they control" is a
+/// resolution-time pick each seat makes in turn, bounded from zero to `count`,
+/// not an announce-time target slot. Reverting the strip exemption returns the
+/// `TargetOnly` root with an up-to `multi_target`, where only the controller
+/// announces.
+#[test]
+fn scoped_up_to_object_choice_is_a_resolution_time_pick() {
+    // Synthetic minimal pair on the quantifier: the exact count already lowers
+    // to a per-seat pick, so the up-to form must reach the same head.
+    for (oracle, cardinality, min) in [
+        (
+            "Each player chooses up to six lands they control. Destroy all lands that weren't chosen this way.",
+            ObjectSelectionCardinality::UpTo { count: 6 },
+            0,
+        ),
+        (
+            "Each player chooses six lands they control. Destroy all lands that weren't chosen this way.",
+            ObjectSelectionCardinality::Exactly { count: 6 },
+            6,
+        ),
+        (
+            "Each player chooses up to one creature they control. Destroy all creatures that weren't chosen this way.",
+            ObjectSelectionCardinality::UpTo { count: 1 },
+            0,
+        ),
+    ] {
+        let parsed = sorcery(oracle, "Scoped pick");
+        let root = &parsed.abilities[0];
+        let Effect::ChooseObjectsIntoTrackedSet {
+            chooser: TargetFilter::ScopedPlayer,
+            filter: TargetFilter::Typed(filter),
+            min: got_min,
+            cardinality: Some(got),
+            ..
+        } = root.effect.as_ref()
+        else {
+            panic!("{oracle}: expected a per-seat pick, got {:?}", root.effect);
+        };
+        assert_eq!(*got, cardinality, "{oracle}");
+        assert_eq!(*got_min, min, "{oracle}");
+        assert_eq!(filter.controller, Some(ControllerRef::ScopedPlayer));
+        assert_eq!(root.player_scope, Some(PlayerFilter::All));
+        assert!(root.multi_target.is_none(), "{oracle}: no announced targets");
+    }
+    // Control: the singular "a creature" keeps its own zone-choice reading.
+    let single = sorcery(
+        "Each player chooses a creature they control. Destroy all creatures that weren't chosen this way.",
+        "Scoped single",
+    );
+    assert!(!matches!(
+        single.abilities[0].effect.as_ref(),
+        Effect::ChooseObjectsIntoTrackedSet { .. }
+    ));
 }

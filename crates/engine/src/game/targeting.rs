@@ -5014,9 +5014,9 @@ fn stack_ability_matches_filter(
                 // CR 115.9a / CR 115.9c: "with a single target" counts what was
                 // chosen as a target when the entry was put on the stack, as the
                 // requirement says, not what it holds (CR 115.10a). Shared with
-                // the spell arm (`single_target_count`).
-                FilterProp::HasSingleTarget => entry.ability().is_some_and(|ability| {
-                    super::filter::single_target_count(filter).is_some_and(|count| {
+                // the spell arm (`chosen_target_requirement`).
+                FilterProp::ChosenTargetCount { .. } => entry.ability().is_some_and(|ability| {
+                    super::filter::chosen_target_requirement(filter).is_some_and(|count| {
                         count.admits(&super::ability_utils::declared_targets_in_chain(ability))
                     })
                 }),
@@ -5480,7 +5480,7 @@ pub(crate) fn targetable_stack_spell_entries(
 /// target" requirement, if it has one, counting what was chosen as a target
 /// when the entry was put on the stack.
 fn entry_meets_single_target_requirement(entry: &StackEntry, filter: &TargetFilter) -> bool {
-    super::filter::single_target_count(filter).is_none_or(|count| {
+    super::filter::chosen_target_requirement(filter).is_none_or(|count| {
         let targets = entry
             .ability()
             .map(super::ability_utils::declared_targets_in_chain)

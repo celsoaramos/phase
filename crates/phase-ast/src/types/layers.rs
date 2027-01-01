@@ -124,7 +124,8 @@ impl ContinuousModification {
             // chosen card name is a text-changing effect — Layer 3.
             ContinuousModification::SetChosenName => Layer::Text,
             // CR 612.1 + CR 613.1c: replacing a word in rules text is Layer 3.
-            ContinuousModification::SubstituteTextWord { .. } => Layer::Text,
+            ContinuousModification::SubstituteTextWord { .. }
+            | ContinuousModification::SetRulesText { .. } => Layer::Text,
             ContinuousModification::AddPower { .. }
             | ContinuousModification::AddToughness { .. }
             | ContinuousModification::AddDynamicPower { .. }

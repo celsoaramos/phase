@@ -469,7 +469,7 @@ fn forged_permission_terms_are_refused() {
         .library_permission
         .as_mut()
         .expect("Citadel's option names its permission")
-        .alt_cost = None;
+        .extra_cost = None;
     let WaitingFor::CastingVariantChoice { options, .. } = &mut runner.state_mut().waiting_for
     else {
         unreachable!("the menu is open");
@@ -607,7 +607,7 @@ fn permission_menu_round_trips_through_serde() {
     assert_eq!(citadel_latch.source, citadel);
     assert_eq!(citadel_latch.frequency, CastFrequency::Unlimited);
     assert!(matches!(
-        citadel_latch.alt_cost,
+        citadel_latch.alternative_cost(),
         Some(AbilityCost::PayLife { .. })
     ));
     let assemble_latch = options[index_of(&options, assemble)]
@@ -616,7 +616,7 @@ fn permission_menu_round_trips_through_serde() {
         .expect("Assemble the Players' option names its permission");
     assert_eq!(assemble_latch.source, assemble);
     assert_eq!(assemble_latch.frequency, CastFrequency::OncePerTurn);
-    assert_eq!(assemble_latch.alt_cost, None);
+    assert_eq!(assemble_latch.extra_cost, None);
 
     choose_and_resolve(&mut runner, index_of(&options, citadel), bears);
     assert_eq!(

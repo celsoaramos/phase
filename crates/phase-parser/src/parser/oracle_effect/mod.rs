@@ -11210,11 +11210,12 @@ fn parse_standing_top_library_permission(input: &str) -> OracleResult<'_, Effect
                         library,
                         play_mode,
                         frequency: CastFrequency::Unlimited,
-                        alt_cost: None,
+                        extra_cost: None,
                         mana_spend_permission: None,
                         enters_modifications: Default::default(),
                         enters_with_counter: None,
                         when_used: None,
+                        timing_permission: None,
                     },
                     target,
                 )
@@ -13115,6 +13116,77 @@ fn try_parse_create_token_choice(
         branches,
         kind: ChooseOneOfKind::Ordinary,
     }))
+}
+
+/// CR 608.2d + CR 708.3: "<put or return ...> onto/to the battlefield face up
+/// or face down" (Deathmist Raptor) offers the entering face as a choice made
+/// while the instruction resolves. The instruction without the rider is the
+/// face-up branch; the same instruction with the " face down" rider is the
+/// face-down branch (turned face down before it enters, CR 708.3; vanilla 2/2
+/// unless the card says otherwise, CR 708.2a). Both halves are parsed by the
+/// ordinary battlefield-entry grammar, and the choice is declined unless both
+/// lower to a battlefield `ChangeZone` naming no announced target, so the
+/// entering object is the same whichever face is chosen.
+fn try_parse_entry_face_choice(
+    tp: TextPair<'_>,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let instruction = tp.original.trim().trim_end_matches('.');
+    let lower = instruction.to_lowercase();
+    let (offset, (), _) = nom_primitives::scan_last_at_word_boundaries_with_offset(&lower, |i| {
+        value(
+            (),
+            terminated(tag::<_, _, OracleError<'_>>("face up or face down"), eof),
+        )
+        .parse(i)
+    })?;
+    let face_up_text = instruction[..offset].trim_end();
+    if face_up_text.is_empty() {
+        return None;
+    }
+    let face_down_text = format!("{face_up_text} face down");
+
+    let diagnostics_snapshot = ctx.diagnostics.len();
+    let face_up = parse_effect_clause(face_up_text, ctx);
+    let face_down = parse_effect_clause(&face_down_text, ctx);
+    let battlefield_entry = |clause: &ParsedEffectClause, face_down_wanted: bool| {
+        matches!(
+            &clause.effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                target,
+                face_down_profile,
+                ..
+            } if target.is_context_ref() && face_down_profile.is_some() == face_down_wanted
+        )
+    };
+    if !battlefield_entry(&face_up, false) || !battlefield_entry(&face_down, true) {
+        ctx.diagnostics.truncate(diagnostics_snapshot);
+        return None;
+    }
+
+    let (mut face_up_def, face_up_history) =
+        ability_definition_from_clause(AbilityKind::Spell, face_up);
+    face_up_def.description = Some(format!("{face_up_text} face up"));
+    let (mut face_down_def, face_down_history) =
+        ability_definition_from_clause(AbilityKind::Spell, face_down);
+    face_down_def.description = Some(face_down_text);
+
+    let mut clause = parsed_clause(Effect::ChooseOneOf {
+        chooser: PlayerFilter::Controller,
+        branches: vec![face_up_def, face_down_def],
+        kind: ChooseOneOfKind::Ordinary,
+    });
+    // The choice container owns no printed population; each branch owns its text.
+    clause.head_text = Some(String::new());
+    for (index, history) in [face_up_history, face_down_history].into_iter().enumerate() {
+        carry_nested_clause_history(
+            &mut clause.history,
+            history,
+            crate::parser::oracle_ir::history_provenance::InstructionStep::ChoiceBranch(index),
+        );
+    }
+    Some(clause)
 }
 
 /// CR 701.7a + CR 608.2c: One creation verb governs all of the noun phrases.
@@ -15293,6 +15365,7 @@ fn rebind_controller_to_original(mut clause: ParsedEffectClause) -> ParsedEffect
     match &mut clause.effect {
         Effect::Draw { target, .. } => rebind(target),
         Effect::Mill { target, .. } => rebind(target),
+        Effect::LoseUnspentMana { target } => rebind(target),
         Effect::DiscardCard { target, .. } => rebind(target),
         Effect::GainLife { player, .. } => rebind(player),
         // CR 119.3: `LoseLife.target` is `Option<TargetFilter>` — only rebind the
@@ -19016,6 +19089,7 @@ fn rebind_opponent_player_recipient_to_chosen(
     match effect {
         Effect::Draw { target, .. }
         | Effect::Mill { target, .. }
+        | Effect::LoseUnspentMana { target }
         | Effect::Discard { target, .. } => {
             if filter_is_bare_opponent_player(target) {
                 *target = chosen;
@@ -19077,6 +19151,7 @@ fn retarget_effect_to_chosen_player(effect: &mut Effect, index: u8, original_cla
         Effect::Draw { target, .. } => rebind(target),
         Effect::Token { owner, .. } => rebind(owner),
         Effect::Mill { target, .. } => rebind(target),
+        Effect::LoseUnspentMana { target } => rebind(target),
         Effect::Scry { target, .. } => rebind(target),
         Effect::Surveil { target, .. } => rebind(target),
         Effect::LoseLife {
@@ -19901,6 +19976,12 @@ fn parse_effect_clause_inner_with_damage_context(
     // must run before the generic "A or B" splitter and before simple `tap`
     // verb dispatch, otherwise the second instruction can be swallowed.
     if let Some(clause) = try_parse_tap_or_untap_choice(tp, ctx) {
+        return clause;
+    }
+
+    // CR 608.2d + CR 708.3: "... to the battlefield face up or face down" —
+    // the controller chooses the entering face as the instruction resolves.
+    if let Some(clause) = try_parse_entry_face_choice(tp, ctx) {
         return clause;
     }
 
@@ -23655,6 +23736,7 @@ fn rebind_controller_to_triggering_source(mut clause: ParsedEffectClause) -> Par
         Effect::Draw { target, .. } => rebind(target),
         Effect::DiscardCard { target, .. } => rebind(target),
         Effect::Mill { target, .. } => rebind(target),
+        Effect::LoseUnspentMana { target } => rebind(target),
         // CR 119.3: `LoseLife.target` is `Option<TargetFilter>` — only rebind
         // the populated `Controller` case; `None` means "the controller of
         // the resolving ability" and that semantic is preserved by leaving it.
@@ -24576,6 +24658,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::EnteredThisTurn { .. }
         | QuantityRef::SacrificedThisTurn { .. }
+        | QuantityRef::DestroyedThisTurn { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -29836,6 +29919,61 @@ fn parse_windowed_graveyard_redirect_ir(
         )
         .push();
 
+    Some(EffectChainIr {
+        clauses: builder.finish(),
+        kind,
+        continuation_kind: Some(kind),
+        player_scope_rewrite: PlayerScopeRewrite::Apply,
+        chain_rounding: None,
+        actor: ctx.actor.clone(),
+        in_trigger: ctx.in_trigger,
+        repeat_until: None,
+        injected_color_choice: InjectedColorChoice::Permitted,
+    })
+}
+
+/// CR 115.1 + CR 614.1a + CR 611.2a: "Until end of turn, if target player would
+/// draw a card, instead …" (Plagiarize) as a two-clause chain: the head declares
+/// the player target (`TargetOnly`) and the rider installs the turn-long draw
+/// replacement on that player (`AddTargetReplacement { ParentTarget }`).
+/// `oracle_replacement::parse_turn_scoped_target_draw_install` owns the grammar.
+fn parse_turn_scoped_target_draw_install_ir(
+    text: &str,
+    kind: AbilityKind,
+    ctx: &ParseContext,
+) -> Option<EffectChainIr> {
+    let (head_len, replacement) =
+        super::oracle_replacement::parse_turn_scoped_target_draw_install(text)?;
+    let head_source = text.get(..head_len)?;
+    let rider_source = text.get(head_len..)?.trim();
+    let mut builder = ClauseIrBuilder::new(text);
+    builder
+        .clause(
+            head_source,
+            parsed_clause(Effect::TargetOnly {
+                target: TargetFilter::Player,
+            }),
+            None,
+            ClauseDisposition::Emit {
+                followup: None,
+                intrinsic: None,
+            },
+        )
+        .push();
+    builder
+        .clause(
+            rider_source,
+            parsed_clause(Effect::AddTargetReplacement {
+                replacement: Box::new(replacement),
+                target: TargetFilter::ParentTarget,
+            }),
+            None,
+            ClauseDisposition::Emit {
+                followup: None,
+                intrinsic: None,
+            },
+        )
+        .push();
     Some(EffectChainIr {
         clauses: builder.finish(),
         kind,
@@ -36555,6 +36693,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
             | QuantityRef::EnteredThisTurn { .. }
             | QuantityRef::SacrificedThisTurn { .. }
+            | QuantityRef::DestroyedThisTurn { .. }
             | QuantityRef::CrimesCommittedThisTurn
             | QuantityRef::RingTemptCount
             | QuantityRef::EnergyPaidOrLostThisTurn
@@ -39851,7 +39990,8 @@ fn rewrite_recipient_on_link(def: &mut AbilityDefinition, filter: &TargetFilter)
         }
         Effect::Draw { target, .. }
         | Effect::Discard { target, .. }
-        | Effect::Mill { target, .. } => {
+        | Effect::Mill { target, .. }
+        | Effect::LoseUnspentMana { target } => {
             *target = filter.clone();
             true
         }
@@ -42461,6 +42601,85 @@ fn bind_zone_change_reflexive_damage_subject(
     true
 }
 
+/// CR 608.2c + CR 120.1: "Reveal cards from the top of your library until you
+/// reveal a creature card. Put that card onto the battlefield, then shuffle the
+/// rest into your library. If that creature is a Demon, it deals damage equal to
+/// its power to each opponent." (Aspiring Champion). "That creature" and "it"
+/// name the card the reveal-until put onto the battlefield — an object an
+/// earlier instruction introduced, not a target — so the gate tests that object
+/// (`ObjectScope::Demonstrative`), the object deals the damage
+/// (`DamageSource::Referent`) and "its power" reads it too. Only a shuffle may
+/// stand between the reveal and the clause, because a shuffle introduces no
+/// object. Returns whether the clause was bound, so the caller skips the
+/// parent-target rewrite.
+fn bind_revealed_permanent_damage_subject(
+    clauses: &[ClauseIr],
+    lower: &str,
+    effect: &mut Effect,
+    condition: &mut Option<AbilityCondition>,
+) -> bool {
+    if tag::<_, _, OracleError<'_>>("it deals ")
+        .parse(lower)
+        .is_err()
+    {
+        return false;
+    }
+    // The reveal's "put that card onto the battlefield" is still its own clause
+    // here (folded into `RevealUntil::kept_destination` later), so the
+    // antecedent is that move of the revealed card, right after the reveal.
+    let mut prior = clauses
+        .iter()
+        .rev()
+        .map(|clause| &clause.parsed.effect)
+        .filter(|effect| !matches!(effect, Effect::Shuffle { .. }));
+    let revealed_onto_battlefield = match prior.next() {
+        Some(Effect::RevealUntil {
+            kept_destination: Zone::Battlefield,
+            ..
+        }) => true,
+        Some(Effect::ChangeZone {
+            destination: Zone::Battlefield,
+            target: TargetFilter::ParentTarget,
+            ..
+        }) => matches!(prior.next(), Some(Effect::RevealUntil { .. })),
+        _ => false,
+    };
+    if !revealed_onto_battlefield {
+        return false;
+    }
+    let (scope, damage_source) = match effect {
+        Effect::DamageEachPlayer {
+            amount:
+                QuantityExpr::Ref {
+                    qty: QuantityRef::Power { scope, .. },
+                },
+            damage_source: damage_source @ None,
+            ..
+        } => (scope, damage_source),
+        Effect::DealDamage {
+            amount:
+                QuantityExpr::Ref {
+                    qty: QuantityRef::Power { scope, .. },
+                },
+            target,
+            damage_source: damage_source @ None,
+            ..
+        } if target_filter_is_distinct_recipient(target) => (scope, damage_source),
+        _ => return false,
+    };
+    *scope = ObjectScope::Demonstrative;
+    *damage_source = Some(DamageSource::Referent { object: None });
+    if let Some(AbilityCondition::TargetMatchesFilter {
+        subject: subject @ ObjectScope::Target,
+        subject_slot: None,
+        ..
+    }) = condition
+    {
+        *subject = ObjectScope::Demonstrative;
+    }
+    true
+}
+
 /// CR 120.1 + CR 608.2c: For a "one-sided fight" anaphoric damage clause
 /// ("It deals damage equal to its power to target creature an opponent
 /// controls") whose recipient is a FRESH opponent target, attribute the damage
@@ -43928,6 +44147,9 @@ fn unless_payer_controller_antecedent(clauses: &[ClauseIr]) -> Option<Controller
 /// attach operands, damage sources, companion player slots, …). `Ok(None)` for
 /// a node that announces nothing.
 fn single_declared_slot_filter(effect: &Effect) -> Result<Option<&TargetFilter>, ()> {
+    if matches!(effect, Effect::ExchangeControl { .. }) {
+        return Err(());
+    }
     let Some(filter) = extract_target_filter_from_effect(effect) else {
         return Ok(None);
     };
@@ -47273,6 +47495,56 @@ fn names_each_of_a_population(clause: &str) -> bool {
     population.is_ok()
 }
 
+/// CR 601.2c + CR 608.2d: "target opponent chooses a card in your graveyard"
+/// (Forgotten Lore, Shrouded Lore) — the opponent is announced as the spell's
+/// target and makes the choice as the spell resolves, from the controller's own
+/// zone. The announced player is the parent target of the nested choice, which
+/// `ZoneChoiceChooser::Opponent` reads. Only the plain single-opponent target
+/// qualifies; a pool named by the target's own possessive is not this shape.
+fn targeted_opponent_zone_choice(
+    subject: &SubjectPhraseAst,
+    clause: &ParsedEffectClause,
+) -> Option<ParsedEffectClause> {
+    let target = subject.target.as_ref().filter(|target| {
+        subject.multi_target.is_none()
+            && matches!(
+                target,
+                TargetFilter::Typed(tf)
+                    if tf.controller == Some(ControllerRef::Opponent)
+                        && tf.type_filters.is_empty()
+                        && tf.properties.is_empty()
+            )
+    })?;
+    let mut choice = clause.effect.clone();
+    let Effect::ChooseFromZone {
+        zone_owner: crate::types::ability::ZoneOwner::Controller,
+        filter: Some(_),
+        chooser,
+        candidate_source,
+        reciprocal_role: None,
+        selection,
+        ..
+    } = &mut choice
+    else {
+        return None;
+    };
+    if selection.is_random() {
+        return None;
+    }
+    *chooser = ZoneChoiceChooser::Opponent;
+    // The clause names the zone itself, so an earlier published set never
+    // supplies the candidates.
+    *candidate_source = crate::types::ability::ZoneChoiceCandidateSource::Direct;
+    let mut sub = AbilityDefinition::new(AbilityKind::Spell, choice);
+    sub.sub_ability = clause.sub_ability.clone();
+    let mut wrapped = parsed_clause(Effect::TargetOnly {
+        target: target.clone(),
+    });
+    wrapped.sub_ability = Some(Box::new(sub));
+    wrapped.optional = subject.is_optional;
+    Some(wrapped)
+}
+
 /// The body of [`lower_subject_predicate_ast`]. `seeded` is the subject
 /// antecedent the entry wrote into the context (whichever field carries it), or
 /// `None` when the entry seeded nothing.
@@ -47844,6 +48116,17 @@ fn lower_subject_predicate_ast_body(
             if clause.multi_target.is_none() {
                 clause.multi_target = placement_target_set;
             }
+            // CR 109.4 + CR 601.2c: "its controller chooses target permanent another
+            // player controls …" excludes the chooser's own permanents.
+            if ctx.in_trigger && affected == TargetFilter::ParentTargetController {
+                if let Effect::TargetOnly { target } = &mut clause.effect {
+                    if let Some(relative) =
+                        imperative::parse_chooses_target_another_player_controls(&pred_lower)
+                    {
+                        *target = relative;
+                    }
+                }
+            }
             // CR 601.2c + CR 603.3d: a printed subject on the sentence that
             // ANNOUNCES this ability's target overrides the default announcer.
             // Recorded on the chunk's `ParseContext`, which `parse_effect_chain_ir`
@@ -47945,16 +48228,14 @@ fn lower_subject_predicate_ast_body(
             // typed or property-carrying subjects fall through to the honesty
             // gate below.
             //
-            // The targeted form ("target opponent chooses …" — Forgotten Lore,
-            // Shrouded Lore) is deliberately NOT rebound: `parse_target` lowers
-            // "target opponent" to the same bare opponent filter, but the
-            // subject then carries `target: Some(_)` — the chooser is bound to
-            // a chosen target slot, not "an opponent of the controller's
-            // choice", and `Chooser::Opponent` cannot represent that binding.
-            // Gating on `subject.target.is_none()` keeps those cards on the
-            // honesty gate below — the same fall-through the exiled-this-way
-            // anaphor keeps for its targeted form (imperative.rs
-            // `try_parse_choose_exiled_anaphor`).
+            // The targeted form ("target opponent chooses a card in your
+            // graveyard" — Forgotten Lore, Shrouded Lore) binds the chooser to
+            // an announced target slot instead, so it is lowered separately by
+            // `targeted_opponent_zone_choice`; every other targeted shape stays
+            // on the honesty gate below.
+            if let Some(choice) = targeted_opponent_zone_choice(&subject, &clause) {
+                return choice;
+            }
             if let Effect::ChooseFromZone { chooser, .. } = &mut clause.effect {
                 if subject.target.is_none()
                     && matches!(affected, TargetFilter::ParentTargetController)
@@ -49609,6 +49890,7 @@ fn lift_effect_player_class_to_scope(effect: &mut Effect) -> Option<PlayerFilter
         Effect::Draw { target, .. }
         | Effect::Discard { target, .. }
         | Effect::Mill { target, .. }
+        | Effect::LoseUnspentMana { target }
         | Effect::Scry { target, .. }
         | Effect::Surveil { target, .. }
         | Effect::Connive { target, .. } => lift_required_target(target),
@@ -50829,6 +51111,7 @@ fn bind_player_recipient_to_possessive_actor(effect: &mut Effect, actor: &Target
         | Effect::Draw { target, .. }
         | Effect::Discard { target, .. }
         | Effect::Mill { target, .. }
+        | Effect::LoseUnspentMana { target }
         | Effect::Scry { target, .. }
         | Effect::Surveil { target, .. }
             if matches!(target, TargetFilter::Any | TargetFilter::Controller) =>
@@ -51084,6 +51367,7 @@ fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, origin
         | Effect::Ungoad { target, .. }
         | Effect::Goad { target }
         | Effect::Mill { target, .. }
+        | Effect::LoseUnspentMana { target }
         | Effect::Discard { target, .. }
         | Effect::Draw { target, .. }
         | Effect::Scry { target, .. }
@@ -61063,6 +61347,7 @@ pub fn each_target_filter_mut(effect: &mut Effect, f: &mut impl FnMut(&mut Targe
         | Effect::Draw { target, .. }
         | Effect::Discard { target, .. }
         | Effect::Mill { target, .. }
+        | Effect::LoseUnspentMana { target }
         | Effect::Scry { target, .. }
         | Effect::Surveil { target, .. }
         | Effect::Dig { player: target, .. }
@@ -62885,6 +63170,7 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         | Effect::GainLife { .. }
         | Effect::LoseLife { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetTapState { .. }
@@ -64733,6 +65019,61 @@ fn try_parse_repeat_process_directive(
     Some(RepeatProcessOutcome::ConsumeOnly)
 }
 
+/// CR 608.2c: split the rider "except that opponent can't choose a card already
+/// chosen for ~" (Forgotten Lore, Shrouded Lore) off a "repeat this process"
+/// directive. Returns the directive alone and whether the rider was printed.
+fn strip_already_chosen_exception(text: &str) -> (&str, bool) {
+    let lower = text.to_lowercase();
+    let split = nom_on_lower(text, &lower, |i| {
+        let (i, _) = take_until::<_, _, OracleError<'_>>(" except that ").parse(i)?;
+        let head = lower.len() - i.len();
+        let (i, _) = (
+            tag(" except that "),
+            alt((tag("opponent"), tag("player"))),
+            tag(" can't choose a card already chosen for ~"),
+            opt(tag(".")),
+            eof,
+        )
+            .parse(i)?;
+        Ok((i, head))
+    });
+    match split {
+        Some((head, _)) => (&text[..head], true),
+        None => (text, false),
+    }
+}
+
+/// CR 608.2c + CR 608.2d: withhold the cards the process already chose from its
+/// zone choice. The record they are read from is written by
+/// [`lower::remember_repeated_zone_choices`] on the finished chain. Returns
+/// `false` when the process makes no such choice.
+fn exclude_already_chosen(clauses: &mut [ClauseIr]) -> bool {
+    let choice = clauses.iter_mut().find_map(|clause| {
+        if matches!(clause.parsed.effect, Effect::ChooseFromZone { .. }) {
+            return Some(&mut clause.parsed.effect);
+        }
+        clause
+            .parsed
+            .sub_ability
+            .as_deref_mut()
+            .map(|sub| &mut *sub.effect)
+            .filter(|effect| matches!(effect, Effect::ChooseFromZone { .. }))
+    });
+    let Some(Effect::ChooseFromZone { filter, .. }) = choice else {
+        return false;
+    };
+    let fresh = TargetFilter::Not {
+        filter: Box::new(TargetFilter::ChosenCard),
+    };
+    *filter = Some(match filter.take() {
+        Some(printed) => TargetFilter::And {
+            filters: vec![printed, fresh],
+        },
+        None => fresh,
+    });
+    true
+}
+
 /// Parse a compound effect chain into an `AbilityDefinition` sub-ability chain.
 ///
 /// Phase 1 keeps the existing clause/effect semantics but replaces the fragile
@@ -66325,6 +66666,16 @@ fn parse_ability_ir_with_damage_context(
     // sentence belongs to the replacement — both facts are only visible on the
     // whole body, so the recognizer runs here rather than in clause dispatch.
     if let Some(body) = parse_windowed_graveyard_redirect_ir(text, kind, ctx) {
+        return AbilityIr {
+            source_text: text.to_string(),
+            body,
+            shell: AbilityShellIr::default(),
+            die_results: vec![],
+            root_transforms: vec![],
+            modal: None,
+        };
+    }
+    if let Some(body) = parse_turn_scoped_target_draw_install_ir(text, kind, ctx) {
         return AbilityIr {
             source_text: text.to_string(),
             body,
@@ -69673,6 +70024,110 @@ fn faced_pile_choice_clauses(
     Some(Box::new(FacedPileChoice { choice, look }))
 }
 
+/// The reveal, the separation, the choice and the disposition; "Look at … and separate
+/// them" (Riddles in the Dark) stays one chunk.
+const CONTROLLER_SEPARATES_REVEALED_CHUNKS: [usize; 2] = [4, 3];
+
+/// CR 700.3 + CR 608.2d: the whole "reveal … and separate them into two piles … Put that pile
+/// into …" block starting at this chunk, with the number of chunks it spans. Kept out of `parse_effect_chain_ir_body`'s frame.
+#[inline(never)]
+fn controller_separates_revealed_clauses(
+    chunks: &[ClauseChunk],
+    chunk_idx: usize,
+    normalized_text: &str,
+    kind: AbilityKind,
+) -> Option<(Box<Effect>, usize)> {
+    CONTROLLER_SEPARATES_REVEALED_CHUNKS
+        .into_iter()
+        .find_map(|count| {
+            let joined = join_pile_chunks(chunks, chunk_idx, normalized_text, count)?;
+            crate::parser::oracle_separate_piles::try_parse_controller_separates_revealed(
+                &joined, kind,
+            )
+            .map(|effect| (Box::new(effect), count))
+        })
+}
+
+/// The reveal, the separation, the choice, the pick and the rest.
+const PICK_FROM_CHOSEN_PILE_CHUNKS: usize = 5;
+
+/// CR 700.3 + CR 608.2c: the "… Put a card from the chosen pile into your hand,
+/// then put all other cards revealed this way on the bottom …" block starting at
+/// this chunk (Truth or Tale). Kept out of `parse_effect_chain_ir_body`'s frame.
+#[inline(never)]
+fn pick_from_chosen_pile_clause(
+    chunks: &[ClauseChunk],
+    chunk_idx: usize,
+    normalized_text: &str,
+    kind: AbilityKind,
+) -> Option<Box<ParsedEffectClause>> {
+    let joined = join_pile_chunks(
+        chunks,
+        chunk_idx,
+        normalized_text,
+        PICK_FROM_CHOSEN_PILE_CHUNKS,
+    )?;
+    let def = crate::parser::oracle_separate_piles::try_parse_pick_from_chosen_pile(&joined, kind)?;
+    Some(Box::new(clause_from_pile_def(def)))
+}
+
+/// CR 700.3 + CR 406.3: "Look at the cards in each pile, then turn a pile of your
+/// choice face up." after two instructions that each exiled a face-down pile
+/// (Hostile Negotiations). The first of them says how many cards its pile holds.
+#[inline(never)]
+fn turn_a_pile_face_up_clause(
+    clauses: &[ClauseIr],
+    normalized_text: &str,
+    kind: AbilityKind,
+) -> Option<Box<ParsedEffectClause>> {
+    let mut piles = clauses
+        .iter()
+        .filter_map(|clause| match &clause.parsed.effect {
+            Effect::ExileTop {
+                count: QuantityExpr::Fixed { value },
+                face_down: true,
+                ..
+            } => u32::try_from(*value).ok(),
+            _ => None,
+        });
+    let (Some(first_pile), Some(_), None) = (piles.next(), piles.next(), piles.next()) else {
+        return None;
+    };
+    let def = crate::parser::oracle_separate_piles::try_parse_turn_a_pile_face_up(
+        normalized_text,
+        first_pile,
+        kind,
+    )?;
+    Some(Box::new(clause_from_pile_def(def)))
+}
+
+fn clause_from_pile_def(def: AbilityDefinition) -> ParsedEffectClause {
+    ParsedEffectClause {
+        sub_ability: def.sub_ability,
+        ..parsed_clause(*def.effect)
+    }
+}
+
+/// The text of `count` chunks from `chunk_idx` on, one sentence each.
+fn join_pile_chunks(
+    chunks: &[ClauseChunk],
+    chunk_idx: usize,
+    normalized_text: &str,
+    count: usize,
+) -> Option<String> {
+    let following = chunks.get(chunk_idx + 1..chunk_idx + count)?;
+    let joined = std::iter::once(normalized_text)
+        .chain(
+            following
+                .iter()
+                .map(|chunk| strip_leading_sequence_connector(&chunk.text)),
+        )
+        .map(|text| text.trim().trim_end_matches('.'))
+        .collect::<Vec<_>>()
+        .join(". ");
+    Some(joined)
+}
+
 /// CR 508.1d + CR 608.2c + CR 109.5: "For each <players>, [you] create
 /// <tokens> that attack(s) that <player|opponent> <window> if able." (Furygale
 /// Flocking, City of the Daleks). One repetition per counted player creates
@@ -70636,6 +71091,54 @@ fn parse_effect_chain_ir_body(
             continue;
         }
 
+        // CR 700.3 + CR 608.2d: "Reveal the top five cards of your library and separate them
+        // into two piles. An opponent chooses one of those piles. Put that pile into …"
+        // (Intrude on the Mind) is one instruction read across four chunks.
+        if let Some((effect, count)) =
+            controller_separates_revealed_clauses(&chunks, chunk_idx, normalized_text, kind)
+        {
+            let last = chunk_idx + count - 1;
+            builder
+                .clause(
+                    normalized_text,
+                    parsed_clause(*effect),
+                    chunks[last].boundary_after,
+                    ClauseDisposition::Emit {
+                        followup: None,
+                        intrinsic: None,
+                    },
+                )
+                .starting_with(starting_with.clone())
+                .push();
+            swallowed_chunk_indices.extend(chunk_idx + 1..=last);
+            continue;
+        }
+
+        // CR 700.3 + CR 608.2c: the pile blocks whose chosen or turned pile is
+        // read by the instructions after it (Truth or Tale, Hostile Negotiations).
+        let pile_block = pick_from_chosen_pile_clause(&chunks, chunk_idx, normalized_text, kind)
+            .map(|clause| (clause, chunk_idx + PICK_FROM_CHOSEN_PILE_CHUNKS - 1))
+            .or_else(|| {
+                turn_a_pile_face_up_clause(builder.clauses(), normalized_text, kind)
+                    .map(|clause| (clause, chunk_idx))
+            });
+        if let Some((clause, last)) = pile_block {
+            builder
+                .clause(
+                    normalized_text,
+                    *clause,
+                    chunks[last].boundary_after,
+                    ClauseDisposition::Emit {
+                        followup: None,
+                        intrinsic: None,
+                    },
+                )
+                .starting_with(starting_with.clone())
+                .push();
+            swallowed_chunk_indices.extend(chunk_idx + 1..=last);
+            continue;
+        }
+
         // CR 700.3 + CR 608.2c: Mid-chain pile-separation recognizer —
         // "An opponent separates those cards into two piles. Put all cards
         // from the pile of your choice onto the battlefield under your
@@ -71533,8 +72036,11 @@ fn parse_effect_chain_ir_body(
         //     gate); after a sentence break it is consumed without a predicate.
         // CR 608.2d: a named decider ("that opponent") is the player the
         // process targeted; with no targeted player the directive stays unread.
-        if let Some(outcome) =
-            try_parse_repeat_process_directive(normalized_text, ctx).filter(|outcome| {
+        // CR 608.2c: "… except that opponent can't choose a card already chosen for
+        // ~" changes how the process's own choice is made on each later pass.
+        let (directive_text, fresh_choice) = strip_already_chosen_exception(normalized_text);
+        if let Some(outcome) = try_parse_repeat_process_directive(directive_text, ctx)
+            .filter(|outcome| {
                 !matches!(
                     outcome,
                     RepeatProcessOutcome::Continuation(
@@ -71550,6 +72056,7 @@ fn parse_effect_chain_ir_body(
                         .is_some_and(TargetFilter::denotes_player_target)
                 })
             })
+            .filter(|_| !fresh_choice || exclude_already_chosen(builder.clauses_mut()))
         {
             match outcome {
                 RepeatProcessOutcome::Continuation(continuation) => {
@@ -75296,6 +75803,7 @@ fn parse_effect_chain_ir_body(
         let (text_no_qty, mut multi_target) =
             if imperative::aggregate_return_choice_cardinality(text_no_temporal, ctx).is_some()
                 || return_put_into_graveyard_this_way_choice(text_no_temporal).is_some()
+                || imperative::is_scoped_up_to_object_choice(text_no_temporal, ctx)
             {
                 (text_no_temporal.to_string(), None)
             } else {
@@ -76014,8 +76522,15 @@ fn parse_effect_chain_ir_body(
                 .is_ok_and(|(_, head)| {
                     scan_contains_phrase(head, "target") && !has_anaphoric_reference(head)
                 });
+        let revealed_permanent_subject = bind_revealed_permanent_damage_subject(
+            builder.clauses(),
+            &text_lower,
+            &mut clause.effect,
+            &mut condition,
+        );
         if condition.is_some()
             && !is_distributed_chunk
+            && !revealed_permanent_subject
             // CR 608.2c: an unattached-host anaphor (Akiri) is already bound to
             // the tracked host set, which is nearer than any parent target.
             && !prior_unattached_host
@@ -81538,6 +82053,7 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
         );
         return Some(Effect::ChangeTargets {
             target,
+            subjects: EffectScope::Single,
             scope: RetargetScope::Single,
             forced_to: Some(forced_to),
             new_target: None,
@@ -81562,6 +82078,31 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
     .parse(lower)
     .ok()?;
 
+    // CR 115.7d + CR 115.1: "any number of <spells and/or abilities>" offers the
+    // retarget for every matching object on the stack and targets none of them;
+    // the player keeps the targets of any object it does not mean to change.
+    // "other" excludes the ability doing the retargeting, which is resolving
+    // and so is never one of the objects it offers.
+    let (rest, subjects) = alt((
+        value(
+            EffectScope::All,
+            terminated(tag::<_, _, E>("any number of "), opt(tag("other "))),
+        ),
+        success(EffectScope::Single),
+    ))
+    .parse(rest)
+    .ok()?;
+    if subjects == EffectScope::All {
+        let target = scan_stack_object_target(rest.trim_end_matches('.'))?;
+        return Some(Effect::ChangeTargets {
+            target,
+            subjects,
+            scope,
+            forced_to: None,
+            new_target: None,
+        });
+    }
+
     // Split off trailing "to [target]" — forced retarget destination.
     let (spell_phrase, forced_to) =
         if let Ok((_, (before, after))) = nom_primitives::split_once_on(rest, " to ") {
@@ -81579,7 +82120,19 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
     let spell_phrase_clean = spell_phrase.replace(" with a single target", "");
     let spell_phrase_clean = spell_phrase_clean.trim();
 
-    let mut target = if let Some(stack_target) = scan_stack_object_target(spell_phrase_clean) {
+    // CR 608.2c: "that spell or ability" names the stack object an earlier
+    // instruction announced (Wyll's Reversal: "Choose target spell or ability …
+    // You may choose new targets for that spell or ability"), the same anaphor
+    // as a bare "that spell"; the kind words only restate what it is.
+    let names_earlier_stack_object = all_consuming(preceded(
+        tag::<_, _, E>("that "),
+        super::oracle_nom::target::parse_stack_object_target,
+    ))
+    .parse(spell_phrase_clean)
+    .is_ok();
+    let mut target = if names_earlier_stack_object {
+        TargetFilter::TriggeringSource
+    } else if let Some(stack_target) = scan_stack_object_target(spell_phrase_clean) {
         // CR 115.7a + CR 113.3b / CR 113.3c + CR 115.1: a changed target must be
         // another LEGAL target, so the kind spelling defines which stack
         // abilities may be retargeted. Reroute ("Change the target of target
@@ -81606,25 +82159,26 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
     // spell mentioned earlier in the same sequence; a triggered one keeps the
     // event-source binding.
     target = crate::parser::oracle_target::bind_spell_anaphor_to_context(ctx, target);
-    // Add HasSingleTarget property if "with a single target" was specified
+    // Add ChosenTargetCount property if "with a single target" was specified
     if has_single_target {
         target = add_single_target_constraint(target);
     }
 
     Some(Effect::ChangeTargets {
         target,
+        subjects,
         scope,
         forced_to,
         new_target: None,
     })
 }
 
-/// Add a `HasSingleTarget` property to a stack-entry filter.
+/// Add a `ChosenTargetCount` property to a stack-entry filter.
 /// CR 115.7: "with a single target" constrains which stack entries can be retargeted.
 fn add_single_target_constraint(filter: TargetFilter) -> TargetFilter {
     match filter {
         TargetFilter::Typed(mut tf) => {
-            tf.properties.push(FilterProp::HasSingleTarget);
+            tf.properties.push(FilterProp::single_target());
             TargetFilter::Typed(tf)
         }
         TargetFilter::Or { filters } => TargetFilter::Or {
@@ -81638,7 +82192,7 @@ fn add_single_target_constraint(filter: TargetFilter) -> TargetFilter {
             filters: vec![
                 other,
                 TargetFilter::Typed(TypedFilter {
-                    properties: vec![FilterProp::HasSingleTarget],
+                    properties: vec![FilterProp::single_target()],
                     ..TypedFilter::default()
                 }),
             ],
@@ -82935,7 +83489,7 @@ mod change_targets_stack_object_tests {
             "change the target of target activated ability with a single target",
         );
         let TargetFilter::And { filters } = &filter else {
-            panic!("expected And[StackAbility, Typed HasSingleTarget], got {filter:?}");
+            panic!("expected And[StackAbility, Typed ChosenTargetCount], got {filter:?}");
         };
         assert_eq!(filters.len(), 2, "both legs must survive: {filter:?}");
         assert_eq!(
@@ -82951,11 +83505,11 @@ mod change_targets_stack_object_tests {
         // not passing merely because the whole branch changed shape.
         let TargetFilter::Typed(tf) = &filters[1] else {
             panic!(
-                "second leg must be the HasSingleTarget Typed leg, got {:?}",
+                "second leg must be the ChosenTargetCount Typed leg, got {:?}",
                 filters[1]
             );
         };
-        assert_eq!(tf.properties, vec![FilterProp::HasSingleTarget]);
+        assert_eq!(tf.properties, vec![FilterProp::single_target()]);
     }
 
     /// CR 608.2c + CR 608.2k + CR 115.7: a bare "that spell" retarget binds through

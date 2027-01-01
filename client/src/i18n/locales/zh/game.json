@@ -2730,6 +2730,9 @@
     "pileALabel": "牌堆 A：",
     "pileAria": "{{name}} —— {{pile}} 号牌堆",
     "pileBLabel": "牌堆 B：",
+    "pileAFaceDownLabel": "牌堆 A（牌面朝下）：",
+    "pileBFaceUpLabel": "牌堆 B（牌面朝上）：",
+    "chooseTurnFaceUpSubtitle": "选择要翻为牌面朝上的牌堆。",
     "pileBadge": "牌堆 {{pile}}",
     "pileHeader": "牌堆 {{pile}}（{{count}}）"
   },

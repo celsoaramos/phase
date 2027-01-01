@@ -4296,6 +4296,7 @@ fn collect_activatable_mana_profiles(
         .battlefield
         .iter()
         .filter(|id| Some(**id) != exclude)
+        .filter(|id| payment_context.is_none_or(|ctx| ctx.permits_mana_source(**id)))
         .flat_map(|&id| {
             // `exclude` is the spell being cast when payment is planned for a cast.
             activatable_mana_profiles_for_object(state, id, player, payment_context, exclude)

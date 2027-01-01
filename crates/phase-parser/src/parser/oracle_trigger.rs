@@ -270,7 +270,7 @@ fn becomes_target_ability_relative_props(tail: &str) -> Option<Vec<FilterProp>> 
             prop,
             FilterProp::TargetsOnly { .. }
                 | FilterProp::Targets { .. }
-                | FilterProp::HasSingleTarget
+                | FilterProp::ChosenTargetCount { .. }
         )
     });
     (consumed == tail.len() && !props.is_empty() && targets_only).then_some(props)
@@ -353,6 +353,17 @@ pub(super) fn self_recursion_trigger_zone(
         // carried effect to surface it.
         crate::types::ability::Effect::CreateDelayedTrigger { effect, .. } => {
             self_recursion_trigger_zone(effect, source_lower)
+        }
+        // CR 608.2d + CR 113.6: a choice between self-returns that all move the
+        // source from one zone (Deathmist Raptor: "return this card from your
+        // graveyard to the battlefield face up or face down") fires while the
+        // source is in that zone, whichever branch is chosen.
+        crate::types::ability::Effect::ChooseOneOf { branches, .. } => {
+            let mut zones = branches
+                .iter()
+                .map(|branch| self_recursion_trigger_zone(branch, source_lower));
+            let first = zones.next().flatten()?;
+            zones.all(|zone| zone == Some(first)).then_some(first)
         }
         _ => ability
             .sub_ability
@@ -944,6 +955,7 @@ fn cost_x_sibling_slot_still_unbound(def: &crate::types::ability::AbilityDefinit
             | TargetSelectionConstraint::ObjectControllers { relation: _ }
             | TargetSelectionConstraint::SameZoneOwner { .. }
             | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+            | TargetSelectionConstraint::IncludesOneOf { .. }
             | TargetSelectionConstraint::SharesQualities { .. } => {}
         }
     }
@@ -11106,6 +11118,30 @@ fn scoped_you_cast_from_zone(zone: Zone) -> TriggerCondition {
     }
 }
 
+/// CR 601.2a + CR 603.2: the origin a self-cast trigger names after "from" —
+/// "your hand", "your graveyard", "exile", or "anywhere other than" one of
+/// them (Rory Williams: "from anywhere other than exile"). The spell is being
+/// cast, so only its origin zone is read.
+fn parse_self_cast_origin(input: &str) -> OracleResult<'_, TriggerCondition> {
+    fn origin_zone(input: &str) -> OracleResult<'_, Zone> {
+        alt((
+            value(Zone::Hand, tag("your hand")),
+            value(Zone::Graveyard, tag("your graveyard")),
+            value(Zone::Exile, tag("exile")),
+        ))
+        .parse(input)
+    }
+    alt((
+        map(preceded(tag("anywhere other than "), origin_zone), |zone| {
+            TriggerCondition::Not {
+                condition: Box::new(scoped_you_cast_from_zone(zone)),
+            }
+        }),
+        map(origin_zone, scoped_you_cast_from_zone),
+    ))
+    .parse(input)
+}
+
 /// CR 603.4 + CR 601.2: Parse "if you cast it from your hand/exile" or
 /// "if you cast it from your graveyard" — positive zone-specific cast
 /// provenance intervening-if (Myojin cycle enters-with-counter gate).
@@ -14454,14 +14490,14 @@ fn try_extract_spell_targets_intervening_if(
 
 /// CR 603.4 + CR 115.9a: "if it has a single target" on a spell-cast trigger —
 /// the triggering spell has exactly one instance of the word "target"
-/// (`FilterProp::HasSingleTarget`, the property "with a single target" writes).
+/// (`FilterProp::ChosenTargetCount { .. }`, the property "with a single target" writes).
 fn parse_triggering_spell_single_target_intervening_if(
     input: &str,
 ) -> OracleResult<'_, TriggerCondition> {
     value(
         TriggerCondition::TriggeringSpellMatchesFilter {
             filter: TargetFilter::Typed(
-                TypedFilter::card().properties(vec![FilterProp::HasSingleTarget]),
+                TypedFilter::card().properties(vec![FilterProp::single_target()]),
             ),
         },
         tag("if it has a single target"),
@@ -29078,24 +29114,28 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
     // anchoring the trigger to start-of-line. Per CLAUDE.md "Compose nom
     // combinators, don't enumerate permutations" this is a single composed
     // combinator rather than 6 sibling `tag` arms.
-    if nom_primitives::scan_at_word_boundaries(lower, |i| {
+    if let Some(origin) = nom_primitives::scan_at_word_boundaries(lower, |i| {
         preceded(
-            alt((tag::<_, _, OracleError<'_>>("when "), tag("whenever "))),
-            alt((
-                tag("you cast this spell"),
-                tag("you cast ~"),
-                tag("~ is cast"),
-            )),
+            preceded(
+                alt((tag::<_, _, OracleError<'_>>("when "), tag("whenever "))),
+                alt((
+                    tag("you cast this spell"),
+                    tag("you cast ~"),
+                    tag("~ is cast"),
+                )),
+            ),
+            opt(preceded(tag(" from "), parse_self_cast_origin)),
         )
         .parse(i)
-    })
-    .is_some()
-    {
+    }) {
         let mut def = make_base();
         def.mode = TriggerMode::SpellCast;
         def.valid_card = Some(TargetFilter::SelfRef);
         // CR 117.2a + CR 113.6: cast triggers fire while the spell is on the stack
         def.trigger_zones = vec![Zone::Stack];
+        // CR 601.2a + CR 603.2: "when you cast this spell from <zone>" triggers
+        // only for a cast from that origin (Banish into Fable, Rory Williams).
+        def.condition = origin;
         return Some((TriggerMode::SpellCast, def));
     }
 
@@ -30417,16 +30457,14 @@ pub(crate) fn parse_post_spell_modifier(modifier: &str) -> Option<TargetFilter> 
         }
     }
 
-    // CR 115.9b: "with one or more targets" (Voracious Bibliophile).
-    if all_consuming(tag::<_, _, OracleError<'_>>("with one or more targets"))
-        .parse(modifier)
-        .is_ok()
+    // CR 115.9a: "with one or more targets" (Voracious Bibliophile), "with a
+    // single target" (Spinerock Tyrant) — counted as the spell was cast.
+    if let Ok((_, requirement)) =
+        all_consuming(super::oracle_nom::target::parse_chosen_target_count).parse(modifier)
     {
-        return Some(TargetFilter::Typed(TypedFilter::default().properties(
-            vec![FilterProp::Targets {
-                filter: Box::new(TargetFilter::Any),
-            }],
-        )));
+        return Some(TargetFilter::Typed(
+            TypedFilter::default().properties(vec![requirement]),
+        ));
     }
 
     // CR 107.3a + CR 202.1: "with {X} in its mana cost" (Brass Infiniscope) /

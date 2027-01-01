@@ -3245,6 +3245,7 @@ fn optional_decline_exile_origin(
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::LoseUnspentMana { .. }
         | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
@@ -6573,6 +6574,9 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // CR 608.2c + CR 613.1f: persist a standalone "choose a [type] card exiled
     // with ~" pick as the host's last chosen card (Koh, the Face Stealer).
     append_remember_card_to_standalone_exiled_choice(&mut result);
+    // CR 608.2c: a repeated process that may not choose the same card twice
+    // records each pick (Forgotten Lore, Shrouded Lore).
+    super::lower::remember_repeated_zone_choices(&mut result);
     fold_search_choose_type_conditional_destination(&mut result);
     if matches!(&*result.effect, Effect::SearchOutsideGame { .. }) {
         result.optional = false;
