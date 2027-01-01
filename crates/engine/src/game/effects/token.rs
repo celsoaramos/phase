@@ -781,9 +781,11 @@ fn propose_token_member(
         token_statics,
         etb_counters,
         enters_blocking_filter,
+        mana_cost,
     ) = match effect {
         Effect::Token {
             name,
+            mana_cost,
             power,
             toughness,
             tapped,
@@ -805,6 +807,7 @@ fn propose_token_member(
             static_abilities.clone(),
             enter_with_counters.clone(),
             enters_blocking.as_ref(),
+            mana_cost.clone(),
         ),
         _ => unreachable!("token instructions only contain token members"),
     };
@@ -839,6 +842,7 @@ fn propose_token_member(
         token_statics,
         resolved_etb_counters,
         host_request,
+        mana_cost,
         ability,
         state,
     );
@@ -1095,7 +1099,7 @@ pub(crate) fn resolve_token_batch(
 /// The single authority for both `resolve` and its read-only mirror
 /// `resolve_token_spec`, so the live resolution, the bulk-run gate and the
 /// CR 614.1a substitute spec cannot disagree.
-fn resolve_token_entry_counters(
+pub(crate) fn resolve_token_entry_counters(
     state: &GameState,
     enter_with_counters: &[(CounterType, QuantityExpr)],
     ability: &ResolvedAbility,
@@ -1199,6 +1203,7 @@ fn build_token_spec(
     mut static_abilities: Vec<crate::types::ability::StaticDefinition>,
     enter_with_counters: Vec<(CounterType, u32)>,
     attach_to: TokenHostRequest,
+    mana_cost: Option<crate::types::mana::ManaCost>,
     ability: &ResolvedAbility,
     state: &GameState,
 ) -> TokenSpec {
@@ -1213,7 +1218,7 @@ fn build_token_spec(
         }
     }
 
-    let (display_name, power, toughness, core_types, subtypes, supertypes, colors, keywords) =
+    let (display_name, power, toughness, core_types, subtypes, supertypes, mut colors, keywords) =
         if let Some(attrs) = parsed {
             (
                 attrs.display_name.clone(),
@@ -1247,12 +1252,23 @@ fn build_token_spec(
             )
         };
 
+    // CR 202.2: an object is the colors of the mana symbols in its mana cost,
+    // so a token whose creating effect defines a cost is those colors too.
+    if let Some(cost) = &mana_cost {
+        for color in crate::game::printed_cards::derive_colors_from_mana_cost(cost) {
+            if !colors.contains(&color) {
+                colors.push(color);
+            }
+        }
+    }
+
     TokenSpec {
         characteristics: TokenCharacteristics {
             display_name,
             power,
             toughness,
             loyalty: None,
+            mana_cost,
             core_types,
             subtypes,
             supertypes,
@@ -2576,15 +2592,19 @@ pub(crate) fn materialize_token_spec_body(
     // call sites pass the recorded `token_image_ref` through this function,
     // and the copy seam (`materialize_token_copy_body`) is untouched — CR 707.2
     // copies carry the source's cost through the copiable values.
-    if let Some(cost) = object
-        .token_image_ref
-        .as_ref()
-        .and_then(|image_ref| {
-            crate::game::token_presets::known_token_preset_by_id(&image_ref.preset_id)
-        })
-        .and_then(|preset| preset.rules_text.as_deref())
-        .and_then(crate::game::token_presets::catalog_token_mana_cost)
-    {
+    // CR 111.3 + CR 202.1: a cost the creating effect itself defines ("She's a
+    // {5}{W}{W}{W} legendary 6/6 Angel creature") is the token's cost; the
+    // catalog reminder is the fallback for catalogued named tokens.
+    if let Some(cost) = ch.mana_cost.clone().or_else(|| {
+        object
+            .token_image_ref
+            .as_ref()
+            .and_then(|image_ref| {
+                crate::game::token_presets::known_token_preset_by_id(&image_ref.preset_id)
+            })
+            .and_then(|preset| preset.rules_text.as_deref())
+            .and_then(crate::game::token_presets::catalog_token_mana_cost)
+    }) {
         object.mana_cost = cost.clone();
         object.base_mana_cost = cost;
     }
@@ -4358,6 +4378,7 @@ fn condition_invariant_for_token(
 pub(crate) fn token_effect_is_source_independent(ability: &ResolvedAbility) -> bool {
     let Effect::Token {
         name: _,
+        mana_cost: _,
         power: _,
         toughness: _,
         types: _,
@@ -4578,11 +4599,15 @@ fn try_resolve_copy_batch(
         extra_keywords,
         additional_modifications,
         attach_to: _,
+        enter_with_counters,
     } = &sub.effect
     else {
         return false;
     };
-    if !extra_keywords.is_empty() || !additional_modifications.is_empty() {
+    if !extra_keywords.is_empty()
+        || !additional_modifications.is_empty()
+        || !enter_with_counters.is_empty()
+    {
         return false;
     }
 
@@ -4707,6 +4732,7 @@ pub(crate) fn copy_probe_spec_for(
             power: values.power,
             toughness: values.toughness,
             loyalty: None,
+            mana_cost: None,
             core_types: values.card_types.core_types.clone(),
             subtypes: values.card_types.subtypes.clone(),
             supertypes: values.card_types.supertypes.clone(),
@@ -4765,6 +4791,7 @@ pub(crate) fn resolve_token_spec(
 )> {
     let Effect::Token {
         name,
+        mana_cost,
         power,
         toughness,
         types,
@@ -4827,6 +4854,7 @@ pub(crate) fn resolve_token_spec(
         static_abilities.clone(),
         resolved_etb_counters,
         host_request,
+        mana_cost.clone(),
         ability,
         state,
     );
@@ -6665,6 +6693,7 @@ mod tests {
         Effect::Token {
             enters_blocking: None,
             name: name.to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: types
@@ -6812,6 +6841,7 @@ mod tests {
         Effect::Token {
             enters_blocking: None,
             name: "Goblin".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string(), "Goblin".to_string()],
@@ -6954,6 +6984,7 @@ mod tests {
                 power: Some(1),
                 toughness: Some(1),
                 loyalty: None,
+                mana_cost: None,
                 core_types: vec![CoreType::Creature],
                 subtypes: vec!["Goblin".to_string()],
                 supertypes: vec![],
@@ -7133,6 +7164,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: script.to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(0),
                 toughness: PtValue::Fixed(0),
                 types: vec![],
@@ -7582,6 +7614,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Soldier".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(1),
                 toughness: PtValue::Fixed(1),
                 types: vec![],
@@ -7674,6 +7707,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "w_1_1_soldier".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(0),
                 toughness: PtValue::Fixed(0),
                 types: vec![],
@@ -7723,6 +7757,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Treasure".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(0),
                 toughness: PtValue::Fixed(0),
                 types: vec!["Artifact".to_string(), "Treasure".to_string()],
@@ -7762,6 +7797,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Powerstone".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(0),
                 toughness: PtValue::Fixed(0),
                 types: vec!["Artifact".to_string(), "Powerstone".to_string()],
@@ -7799,6 +7835,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "r_1_1_warrior".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(0),
                 toughness: PtValue::Fixed(0),
                 types: vec![],
@@ -7862,6 +7899,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Map".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(0),
                 toughness: PtValue::Fixed(0),
                 types: vec!["Artifact".to_string(), "Map".to_string()],
@@ -9027,6 +9065,7 @@ mod tests {
                 power: Some(1),
                 toughness: Some(1),
                 loyalty: None,
+                mana_cost: None,
                 core_types: vec![CoreType::Artifact, CoreType::Creature],
                 subtypes: vec!["Food".to_string(), "Golem".to_string()],
                 supertypes: vec![],
@@ -9117,6 +9156,7 @@ mod tests {
             power: None,
             toughness: None,
             loyalty: None,
+            mana_cost: None,
             core_types: vec![CoreType::Artifact],
             subtypes: vec!["Treasure".to_string()],
             supertypes: vec![],
@@ -9437,6 +9477,7 @@ mod tests {
                 power: Some(1),
                 toughness: Some(1),
                 loyalty: None,
+                mana_cost: None,
                 core_types: vec![CoreType::Creature],
                 subtypes: vec!["Pest".to_string()],
                 supertypes: vec![],
@@ -9646,6 +9687,7 @@ mod tests {
                 power: Some(1),
                 toughness: Some(1),
                 loyalty: None,
+                mana_cost: None,
                 core_types: vec![CoreType::Creature],
                 subtypes: vec![name.to_string()],
                 supertypes: vec![],
@@ -9731,6 +9773,7 @@ mod tests {
                 power: None,
                 toughness: None,
                 loyalty: None,
+                mana_cost: None,
                 core_types: vec![CoreType::Artifact],
                 subtypes: vec!["Treasure".to_string()],
                 supertypes: vec![],
@@ -9806,6 +9849,7 @@ mod tests {
                 power: None,
                 toughness: None,
                 loyalty: None,
+                mana_cost: None,
                 core_types: vec![CoreType::Enchantment],
                 subtypes: vec!["Aura".to_string(), "Role".to_string()],
                 supertypes: vec![],
@@ -9890,6 +9934,7 @@ mod tests {
                 power: None,
                 toughness: None,
                 loyalty: None,
+                mana_cost: None,
                 core_types: vec![CoreType::Enchantment],
                 subtypes: vec!["Aura".to_string(), "Role".to_string()],
                 supertypes: vec![],
@@ -9977,6 +10022,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Monster Role".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(0),
                 toughness: PtValue::Fixed(0),
                 types: vec![
@@ -10093,6 +10139,7 @@ mod tests {
                 power: None,
                 toughness: None,
                 loyalty: None,
+                mana_cost: None,
                 core_types: vec![CoreType::Enchantment],
                 subtypes: vec!["Aura".to_string(), "Role".to_string()],
                 supertypes: vec![],
@@ -10660,6 +10707,7 @@ mod tests {
                 power: Some(0),
                 toughness: Some(0),
                 loyalty: None,
+                mana_cost: None,
                 core_types: vec![CoreType::Artifact, CoreType::Creature],
                 subtypes: vec!["Construct".to_string()],
                 supertypes: vec![],
@@ -10778,6 +10826,7 @@ mod tests {
                 power: Some(0),
                 toughness: Some(0),
                 loyalty: None,
+                mana_cost: None,
                 core_types: vec![CoreType::Artifact],
                 subtypes: vec!["Equipment".to_string()],
                 supertypes: vec![],
@@ -10840,6 +10889,7 @@ mod tests {
                 power: Some(0),
                 toughness: Some(0),
                 loyalty: None,
+                mana_cost: None,
                 core_types: vec![CoreType::Enchantment],
                 subtypes: vec!["Aura".to_string(), "Curse".to_string()],
                 supertypes: vec![],
@@ -10996,6 +11046,7 @@ mod tests {
                 power: Some(0),
                 toughness: Some(0),
                 loyalty: None,
+                mana_cost: None,
                 core_types: vec![CoreType::Artifact],
                 subtypes: vec!["Equipment".to_string()],
                 supertypes: vec![],
@@ -11077,6 +11128,7 @@ mod tests {
                 power: Some(0),
                 toughness: Some(0),
                 loyalty: None,
+                mana_cost: None,
                 core_types: vec![CoreType::Artifact],
                 subtypes: vec![],
                 supertypes: vec![],
@@ -11137,6 +11189,7 @@ mod tests {
                 power: Some(1),
                 toughness: Some(1),
                 loyalty: None,
+                mana_cost: None,
                 core_types: vec![CoreType::Creature],
                 subtypes: vec!["Hero".to_string()],
                 supertypes: vec![],
@@ -11207,6 +11260,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "soldier".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(1),
                 toughness: PtValue::Fixed(1),
                 types: vec!["Creature".to_string(), "Soldier".to_string()],
@@ -11755,6 +11809,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "treasure".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(0),
                 toughness: PtValue::Fixed(0),
                 types: vec!["Artifact".to_string(), "Treasure".to_string()],
@@ -11796,6 +11851,7 @@ mod tests {
         Effect::Token {
             enters_blocking: None,
             name: "Cursed Role".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(0),
             toughness: PtValue::Fixed(0),
             types: vec![
@@ -13296,6 +13352,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Ooze".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(0),
                 toughness: PtValue::Fixed(0),
                 types: vec!["Creature".to_string(), "Ooze".to_string()],

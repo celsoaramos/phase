@@ -108,6 +108,7 @@ fn jace_token_spec(controller: PlayerId, source_id: ObjectId) -> TokenSpec {
             power: None,
             toughness: None,
             loyalty: Some(0),
+            mana_cost: None,
             core_types: vec![CoreType::Planeswalker],
             subtypes: vec!["Jace".to_string()],
             supertypes: vec![],

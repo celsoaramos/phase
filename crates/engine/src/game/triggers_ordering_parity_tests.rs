@@ -1323,6 +1323,7 @@ fn token_power_src() -> Effect {
     Effect::Token {
         enters_blocking: None,
         name: "Elemental".into(),
+        mana_cost: None,
         power: crate::types::ability::PtValue::Fixed(1),
         toughness: crate::types::ability::PtValue::Fixed(1),
         types: vec!["Creature".into()],
@@ -1633,6 +1634,7 @@ fn n_d2_commander_intervening_if_is_fed_by_a_sibling_membership_write() {
         extra_keywords: vec![],
         additional_modifications: vec![],
         attach_to: None,
+        enter_with_counters: Vec::new(),
     };
     let ev = shared_etb_event();
 

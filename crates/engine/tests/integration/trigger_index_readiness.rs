@@ -21,6 +21,7 @@ fn token_batch_effect(name: &str, types: &[&str], keywords: Vec<Keyword>, count:
     Effect::Token {
         enters_blocking: None,
         name: name.to_string(),
+        mana_cost: None,
         power: PtValue::Fixed(1),
         toughness: PtValue::Fixed(1),
         types: types.iter().map(|t| (*t).to_string()).collect(),

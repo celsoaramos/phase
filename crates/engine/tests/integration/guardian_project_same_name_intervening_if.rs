@@ -193,6 +193,7 @@ fn creature_token_spec(controller: PlayerId) -> TokenSpec {
             power: Some(2),
             toughness: Some(2),
             loyalty: None,
+            mana_cost: None,
             core_types: vec![CoreType::Creature],
             subtypes: vec!["Zombie".to_string()],
             supertypes: Vec::new(),

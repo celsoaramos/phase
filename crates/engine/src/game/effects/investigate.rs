@@ -18,6 +18,7 @@ pub fn resolve(
     let clue_ability = ResolvedAbility::new(
         crate::types::ability::Effect::Token {
             name: "Clue".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(0),
             toughness: PtValue::Fixed(0),
             types: vec!["Artifact".to_string(), "Clue".to_string()],

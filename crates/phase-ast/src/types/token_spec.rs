@@ -5,7 +5,7 @@ use super::card_type::{CoreType, Supertype};
 use super::counter::CounterType;
 use super::identifiers::{ObjectId, ObjectIncarnationRef, LEGACY_INCARNATION};
 use super::keywords::Keyword;
-use super::mana::ManaColor;
+use super::mana::{ManaColor, ManaCost};
 use super::player::PlayerId;
 use crate::types::attack_target::AttackTarget;
 use crate::types::object_data::AttachTarget;
@@ -49,6 +49,10 @@ pub struct TokenCharacteristics {
     pub supertypes: Vec<Supertype>,
     pub colors: Vec<ManaColor>,
     pub keywords: Vec<Keyword>,
+    /// CR 111.3 + CR 202.1: the mana cost the creating effect defines for the
+    /// token, or `None` when it defines none (CR 202.3a: mana value 0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana_cost: Option<ManaCost>,
 }
 
 /// CR 111.1 + CR 111.4 + CR 111.10: Fully-resolved token creation specification.

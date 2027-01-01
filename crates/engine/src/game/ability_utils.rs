@@ -22818,6 +22818,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Treasure".to_string(),
+                mana_cost: None,
                 power: crate::types::ability::PtValue::Fixed(0),
                 toughness: crate::types::ability::PtValue::Fixed(0),
                 types: vec!["Artifact".to_string(), "Treasure".to_string()],
@@ -23498,6 +23499,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             ObjectId(1),
@@ -23577,6 +23579,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             ObjectId(1),
@@ -23601,6 +23604,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Spirit".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(1),
                 toughness: PtValue::Fixed(1),
                 types: vec!["Creature".to_string(), "Spirit".to_string()],
@@ -29308,6 +29312,7 @@ mod tests {
         let token_with_count = |count: QuantityExpr| Effect::Token {
             enters_blocking: None,
             name: "Warrior".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string(), "Warrior".to_string()],

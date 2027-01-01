@@ -3099,6 +3099,7 @@ fn optional_decline_exile_origin(
         | Effect::ExileTopCardContest { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
@@ -4043,7 +4044,20 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                                 if has_explicit_player_target(root.effect.as_ref()) {
                                     rewrite_player_anaphor_targets_in_definition(&mut instead);
                                 }
-                                instead.else_ability = root.sub_ability.take();
+                                let tail = root.sub_ability.take();
+                                // CR 614.15: an override of a later delivery ("put that
+                                // card onto the battlefield instead of putting it into
+                                // your hand") replaces only that instruction; the ones
+                                // after it ("then shuffle") run in both branches.
+                                let body = instead_override_body_mut(&mut instead);
+                                if base_index > 0
+                                    && (redelivers_found_cards(body.effect.as_ref())
+                                        || redelivers_chosen_cards(body.effect.as_ref()))
+                                {
+                                    offer_the_replaced_delivery(body, root.effect.as_ref());
+                                    append_to_deepest_sub_ability(body, tail.clone());
+                                }
+                                instead.else_ability = tail;
                                 root.sub_ability = Some(Box::new(instead));
                             }
                             defs.push(root);
@@ -6814,6 +6828,15 @@ fn bind_revealed_library_rest(def: &mut AbilityDefinition, pile: RevealedPile) {
 #[inline(never)]
 fn bind_revealed_dig_keep(def: &mut AbilityDefinition) {
     fn put_revealed(node: &mut AbilityDefinition) -> bool {
+        // CR 608.2d: a choice of where the chosen cards go ("onto the
+        // battlefield or into your hand") moves the same cards either way.
+        if let Effect::ChooseOneOf { branches, .. } = &mut *node.effect {
+            let mut moved = false;
+            for branch in branches.iter_mut() {
+                moved |= put_revealed(branch);
+            }
+            return moved;
+        }
         let Effect::ChangeZoneAll {
             origin,
             target: TargetFilter::TrackedSet { .. },
@@ -6830,7 +6853,7 @@ fn bind_revealed_dig_keep(def: &mut AbilityDefinition) {
     }
     if let Effect::Dig {
         destination: None,
-        rest_destination: None,
+        rest_destination,
         keep_count: Some(1..),
         reveal: true,
         second_keep: None,
@@ -6841,9 +6864,23 @@ fn bind_revealed_dig_keep(def: &mut AbilityDefinition) {
     {
         if let Some(next) = def.sub_ability.as_deref_mut() {
             if put_revealed(next) {
-                *rest_remainder = crate::types::ability::DigRestRemainder::StayInLibrary;
+                // A rest the look itself routes ("Put the rest on the bottom …")
+                // keeps its route; otherwise the unchosen cards were only
+                // looked at and stay in the library.
+                if rest_destination.is_none() {
+                    *rest_remainder = crate::types::ability::DigRestRemainder::StayInLibrary;
+                }
                 if let Some(otherwise) = next.else_ability.as_deref_mut() {
                     put_revealed(otherwise);
+                }
+                // CR 608.2c: an "instead" override of that move moves the same
+                // chosen cards elsewhere (Green Sun's Twilight).
+                if let Some(instead) = next.sub_ability.as_deref_mut().filter(|sub| {
+                    sub.condition
+                        .as_ref()
+                        .is_some_and(AbilityCondition::is_instead_override)
+                }) {
+                    put_revealed(instead);
                 }
             }
         }
@@ -7634,6 +7671,73 @@ fn redelivers_found_cards(effect: &Effect) -> bool {
     )
 }
 
+/// CR 614.15 + CR 608.2d: "You may put that card onto the battlefield instead
+/// of putting it into your hand" (Caravan Vigil) lets the player keep the
+/// delivery it replaces: when the override applies, the player chooses between
+/// the two destinations. Declining is not a skip — the card still goes where
+/// the replaced instruction puts it.
+fn offer_the_replaced_delivery(body: &mut AbilityDefinition, base: &Effect) {
+    let Effect::ChangeZone {
+        destination: replaced,
+        ..
+    } = base
+    else {
+        return;
+    };
+    let Effect::ChangeZone {
+        destination: replacing,
+        target: TargetFilter::ParentTarget,
+        ..
+    } = body.effect.as_ref()
+    else {
+        return;
+    };
+    if !body.optional || replaced == replacing {
+        return;
+    }
+    let branch = |zone: Zone| {
+        let mut effect = body.effect.as_ref().clone();
+        if let Effect::ChangeZone { destination, .. } = &mut effect {
+            *destination = zone;
+        }
+        let mut def = AbilityDefinition::new(body.kind, effect);
+        def.description = Some(
+            match zone {
+                Zone::Battlefield => "Put it onto the battlefield.",
+                Zone::Hand => "Put it into your hand.",
+                _ => "Put it where it was going.",
+            }
+            .to_string(),
+        );
+        def
+    };
+    let branches = vec![branch(*replacing), branch(*replaced)];
+    *body.effect = Effect::ChooseOneOf {
+        chooser: crate::types::ability::PlayerFilter::Controller,
+        branches,
+        kind: crate::types::ability::ChooseOneOfKind::Ordinary,
+    };
+    body.optional = false;
+}
+
+/// CR 608.2d: a delivery of the chosen cards, or a choice among such
+/// deliveries ("onto the battlefield or into your hand").
+fn redelivers_chosen_cards(effect: &Effect) -> bool {
+    match effect {
+        Effect::ChooseOneOf { branches, .. } => {
+            !branches.is_empty()
+                && branches
+                    .iter()
+                    .all(|branch| redelivers_found_cards(branch.effect.as_ref()))
+        }
+        Effect::ChangeZoneAll {
+            target: TargetFilter::TrackedSet { .. },
+            ..
+        } => true,
+        _ => false,
+    }
+}
+
 /// CR 608.2c + CR 701.23a: an override of a search's delivery moves the same
 /// found card(s) from the same zone as the delivery it replaces — only the
 /// destination (and how the card enters) is its own. The found card is the
@@ -7716,6 +7820,18 @@ fn instead_antecedent_index(
             None,
             OnMiss::Ignore,
         ) {
+            return index;
+        }
+    }
+    // CR 608.2c: an override that delivers the chosen cards elsewhere ("instead
+    // put the chosen cards onto the battlefield or into your hand" — Green Sun's
+    // Twilight) replaces the instruction that delivered them, never the reveal
+    // that offered them.
+    if redelivers_chosen_cards(instead_def.effect.as_ref()) {
+        if let Some(index) = defs
+            .iter()
+            .rposition(|def| redelivers_found_cards(def.effect.as_ref()))
+        {
             return index;
         }
     }

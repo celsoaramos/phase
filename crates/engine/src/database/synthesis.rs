@@ -891,6 +891,7 @@ fn build_mobilize_trigger(qty: &QuantityExpr) -> TriggerDefinition {
 
     let token_effect = Effect::Token {
         name: "Warrior".to_string(),
+        mana_cost: None,
         power: PtValue::Fixed(1),
         toughness: PtValue::Fixed(1),
         types: vec!["Creature".to_string(), "Warrior".to_string()],
@@ -1053,6 +1054,7 @@ fn synthesize_etb_token_attach_keyword(
 
     let token_effect = Effect::Token {
         name: token_name.to_string(),
+        mana_cost: None,
         power: PtValue::Fixed(power),
         toughness: PtValue::Fixed(toughness),
         types,
@@ -4070,6 +4072,7 @@ fn offspring_etb_copy_trigger_for_ordinal(origin_ordinal: u32) -> TriggerDefinit
                 ContinuousModification::SetToughness { value: 1 },
             ],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         },
     );
     TriggerDefinition::new(TriggerMode::ChangesZone)
@@ -4267,6 +4270,7 @@ fn install_etb_copy_on_additional_cost(face: &mut CardFace, spec: EtbCopyOnAddit
             extra_keywords: vec![],
             additional_modifications: spec.additional_modifications,
             attach_to: None,
+            enter_with_counters: Vec::new(),
         },
     );
     let trigger = TriggerDefinition::new(TriggerMode::ChangesZone)
@@ -4477,6 +4481,7 @@ fn build_fabricate_trigger(n: u32) -> TriggerDefinition {
         AbilityKind::Spell,
         Effect::Token {
             name: "Servo".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec![
@@ -5121,6 +5126,7 @@ fn build_afterlife_trigger(count: u32) -> TriggerDefinition {
     // multicolored).
     let token_effect = Effect::Token {
         name: "Spirit".to_string(),
+        mana_cost: None,
         power: PtValue::Fixed(1),
         toughness: PtValue::Fixed(1),
         types: vec!["Creature".to_string(), "Spirit".to_string()],
@@ -5815,6 +5821,7 @@ fn build_double_team_trigger() -> TriggerDefinition {
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         },
     )
     .description("Create a tapped attacking token copy of this creature".to_string());

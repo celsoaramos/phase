@@ -191,6 +191,7 @@ fn token_copy_ability(
         extra_keywords: vec![],
         additional_modifications: overrides,
         attach_to: None,
+        enter_with_counters: Vec::new(),
     };
 
     let mut def = AbilityDefinition::new(AbilityKind::Activated, effect)

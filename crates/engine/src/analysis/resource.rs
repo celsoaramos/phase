@@ -5708,6 +5708,7 @@ history_members! {
         CrewActivatedThisTurn => crew_activated_this_turn: false,
         CrewResolvedThisTurn => crew_resolved_this_turn: false,
         CrewHistoryThisTurn => crew_history_this_turn: false,
+        CrewPaymentSnapshotsThisTurn => crew_payment_snapshots_this_turn: false,
         ExileCastPermissionsUsed => exile_cast_permissions_used: false,
         ExilePlayPermissionsUsed => exile_play_permissions_used: false,
         GraveyardCastPermissionsUsed => graveyard_cast_permissions_used: false,
@@ -9338,6 +9339,7 @@ fn project_out_player_consumables(p: &mut Player) {
         noncombat_damage_taken_last_turn,
         opponent_spells_cast_since_own_last_turn,
         upkeeps_began_at,
+        combat_damage_taken_since_own_last_turn,
         // Strict-equality fields (NOT projected) — bound `_`, NO `..`:
         id: _,
         library: _,
@@ -9414,6 +9416,9 @@ fn project_out_player_consumables(p: &mut Player) {
     // CR 503.1a: timestamp-counter stamps grow with the game and say nothing about
     // the board; two cycles differ in them without being different positions.
     *upkeeps_began_at = [None; 2];
+    // CR 120.2a: the combat-damage since-window likewise grows inside a loop
+    // without changing the board configuration.
+    *combat_damage_taken_since_own_last_turn = 0;
 }
 
 /// CR 120 / CR 122.1 / CR 613.4c: project the monotone per-object resources out of one
@@ -9998,6 +10003,7 @@ fn projected_player_axes(p: &Player) -> Vec<i64> {
         noncombat_damage_taken_last_turn: _,
         opponent_spells_cast_since_own_last_turn: _,
         upkeeps_began_at: _,
+        combat_damage_taken_since_own_last_turn: _,
         descended_this_turn: _,
         speed: _,
         speed_trigger_used_this_turn: _,
@@ -10069,6 +10075,7 @@ fn projected_player_maps(
         noncombat_damage_taken_last_turn: _,
         opponent_spells_cast_since_own_last_turn: _,
         upkeeps_began_at: _,
+        combat_damage_taken_since_own_last_turn: _,
         descended_this_turn: _,
         speed: _,
         speed_trigger_used_this_turn: _,
@@ -27365,6 +27372,7 @@ mod tests {
                     extra_keywords: vec![],
                     additional_modifications: vec![],
                     attach_to: None,
+                    enter_with_counters: Vec::new(),
                 },
                 vec![],
                 member,

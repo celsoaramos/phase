@@ -5586,9 +5586,12 @@ fn parse_for_each_clause_with_they_controller(
 /// turn" (Luxurious Locomotive) is a population of the crew ledger, so a crewer
 /// that has since left the battlefield still counts; a live `ObjectCount` over
 /// the same filter would drop it. Only the bare crew relation over creatures
-/// maps here: any other restriction (a controller, a further property) cannot
-/// be checked against a departed crewer, so that count stays an `ObjectCount`
-/// and lowers to the unsupported residual (`crew_history_population_count`).
+/// maps here, plus a type restriction ("each Pilot that crewed it this turn"),
+/// which the ledger checks against the crewer as it was when it was tapped
+/// (CR 702.122b). Any other restriction (a controller, a further property) is
+/// a question about the object now, which a departed crewer cannot answer, so
+/// that count stays an `ObjectCount` and lowers to the unsupported residual
+/// (`crew_history_population_count`).
 fn crew_history_count(filter: &TargetFilter) -> Option<QuantityRef> {
     let TargetFilter::Typed(typed) = filter else {
         return None;
@@ -5599,11 +5602,19 @@ fn crew_history_count(filter: &TargetFilter) -> Option<QuantityRef> {
     else {
         return None;
     };
-    (typed.controller.is_none() && typed.type_filters == [TypeFilter::Creature]).then_some(
-        QuantityRef::CrewHistoryCount {
-            relation: CrewRelation::CrewedSource,
-        },
-    )
+    if typed.controller.is_some() || typed.type_filters.is_empty() {
+        return None;
+    }
+    let filter = (typed.type_filters != [TypeFilter::Creature]).then(|| {
+        TargetFilter::Typed(TypedFilter {
+            properties: Vec::new(),
+            ..typed.clone()
+        })
+    });
+    Some(QuantityRef::CrewHistoryCount {
+        relation: CrewRelation::CrewedSource,
+        filter,
+    })
 }
 
 fn for_each_anaphor_context(ctx: &ParseContext, antecedents: &PlayerAntecedents) -> ParseContext {
@@ -5778,8 +5789,17 @@ mod tests {
             parse_for_each_clause("creature that crewed it this turn"),
             Some(QuantityRef::CrewHistoryCount {
                 relation: CrewRelation::CrewedSource,
+                filter: None,
             })
         );
+        // A type restriction is checked against the crewer as it was tapped.
+        assert!(matches!(
+            parse_for_each_clause("pilot that crewed it this turn"),
+            Some(QuantityRef::CrewHistoryCount {
+                relation: CrewRelation::CrewedSource,
+                filter: Some(_),
+            })
+        ));
         assert!(matches!(
             parse_for_each_clause("creature you control that crewed it this turn"),
             Some(QuantityRef::ObjectCount { .. })

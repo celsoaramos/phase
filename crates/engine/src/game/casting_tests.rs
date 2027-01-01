@@ -27495,6 +27495,7 @@ fn modal_x_target_legality_chooses_x_before_targets() {
             Effect::Token {
                 enters_blocking: None,
                 name: "Eldrazi Spawn".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(0),
                 toughness: PtValue::Fixed(1),
                 types: vec![

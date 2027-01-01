@@ -1362,6 +1362,7 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
         Effect::Clash => {}
         Effect::Behold { .. } => {}
         Effect::EndTheTurn => {}
+        Effect::RestartGame { .. } => {}
         Effect::EndCombatPhase => {}
         Effect::SwitchPT { .. } => {}
         Effect::EpicCopy { .. } => {}

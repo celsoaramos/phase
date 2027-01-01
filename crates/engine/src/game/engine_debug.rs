@@ -797,6 +797,7 @@ pub fn apply_debug_action(
                         .into_iter()
                         .collect(),
                     attach_to: None,
+                    enter_with_counters: Vec::new(),
                 },
                 vec![TargetRef::Object(source_id)],
                 source_id,
@@ -2156,6 +2157,7 @@ mod tests {
             power: Some(0),
             toughness: Some(0),
             loyalty: None,
+            mana_cost: None,
             core_types: vec![CoreType::Creature],
             subtypes: Vec::new(),
             supertypes: Vec::new(),
