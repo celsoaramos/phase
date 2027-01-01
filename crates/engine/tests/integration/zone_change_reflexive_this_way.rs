@@ -1230,7 +1230,8 @@ fn reflexive_with_an_object_the_stack_cannot_carry_fails_closed() {
 /// CR 608.2c: the gate reads the zone change the instruction just before it
 /// published. A cost-shaped discard under a sacrifice or a delayed sacrifice
 /// leaves the gate reading the wrong cards, so the reflexive is not claimed. A
-/// draw or a seek in between keeps the earlier instruction's record (Summon: Kujata is claimed), and the
+/// draw or a seek in between keeps the earlier instruction's record (Summon:
+/// Kujata is claimed), and the
 /// discard-then-draw spells below are claimed too: their reflexive chooses its
 /// own declared target, and "that card" is read only by the damage amount.
 ///

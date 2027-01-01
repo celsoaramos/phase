@@ -91,6 +91,7 @@ pub fn create_token_copy(
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         },
         vec![TargetRef::Object(token_to_copy)],
         ability.source_id,

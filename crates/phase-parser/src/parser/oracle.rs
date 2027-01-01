@@ -3155,6 +3155,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         QuantityRef::ZoneCardCount { filter, .. }
         | QuantityRef::SpellsCast { filter, .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { filter, .. }
+        | QuantityRef::CrewHistoryCount { filter, .. }
         | QuantityRef::AttackedThisTurn { filter, .. }
         | QuantityRef::SpellsCastThisGame { filter, .. }
         | QuantityRef::TargetCount { filter } => filter
@@ -3223,7 +3224,6 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::TimesRegeneratedThisTurn
-        | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }
@@ -3257,6 +3257,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::CardsDrawnLastTurn { .. }
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
@@ -11732,7 +11733,17 @@ fn parse_normalized_oracle_ir(
                     break;
                 };
 
-                if next_prepared.has_ability_word_prefix
+                // CR 207.2c + CR 614.15: an ability word has no rules meaning, so an
+                // ability-word paragraph that replaces a delivery of this paragraph
+                // by name ("Morbid — You may put that card onto the battlefield
+                // instead of putting it into your hand if a creature died this
+                // turn") is read as the next instruction of this paragraph, where
+                // the override binds to the delivery it names.
+                let joins_as_delivery_override = next_prepared.has_ability_word_prefix
+                    && crate::parser::oracle_effect::conditions::replaces_named_hand_delivery(
+                        &next_prepared.effect_text,
+                    );
+                if (next_prepared.has_ability_word_prefix && !joins_as_delivery_override)
                     || starts_with_until_duration(&next_prepared.effect_text)
                     || ends_with_quoted_activated_ability(&prepared_line.effect_text)
                     || is_self_exile_cleanup_line(&next_prepared.effect_text, card_name)
@@ -13748,6 +13759,7 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::SwitchPT { .. }
         | Effect::EpicCopy { .. }
@@ -14096,44 +14108,91 @@ fn mf_die_named_oracle_text(oracle_text: &str, card_name: &str) -> Option<String
 
 /// MagicFinder + CR 111.4 + CR 111.10: a named token defined only by its reminder
 /// text — Arzakon's "Create a Black Lotus token. (It's a {0} artifact with
-/// "{T}, Sacrifice this token: Add three mana of any one color.")". The reminder is
-/// stripped before the clause parser sees it, so the token had no body. Rewrite
-/// the pair into the long-supported "create a colorless artifact token named …
-/// with …" form. Only a `{0}` cost is rewritten: the engine's token carries no
-/// mana cost, so any other cost would give the token the wrong mana value.
+/// "{T}, Sacrifice this token: Add three mana of any one color.")", Nivea's
+/// "Create an Akroma, Angel of Wrath token. (She's a {5}{W}{W}{W} legendary 6/6
+/// Angel creature with flying, ...)". The reminder is stripped before the clause
+/// parser sees it, so the token had no body. Rewrite the pair into the
+/// long-supported "create a <descriptor> token named … with …" form. A `{0}`
+/// cost keeps the colorless form; any other cost stays at the head of the
+/// descriptor, where the token grammar reads it as the token's mana cost
+/// (CR 111.3 + CR 202.1). A name the predefined-token catalog knows is left to
+/// that catalog body, which already carries its cost.
 fn mf_reminder_defined_token_text(oracle_text: &str) -> Option<String> {
-    fn one<'a>(input: &'a str) -> OracleResult<'a, (&'a str, &'a str, &'a str, &'a str)> {
+    struct ReminderToken<'a> {
+        verb: &'a str,
+        name: &'a str,
+        cost: &'a str,
+        types: &'a str,
+        with_tail: &'a str,
+    }
+    /// A token name is one or more title words; a comma may only join two
+    /// title-cased segments ("Akroma, Angel of Wrath"), so a clause comma
+    /// ("a Food token, then …") never reads as part of a name.
+    fn token_name(input: &str) -> OracleResult<'_, &str> {
+        fn segment(input: &str) -> OracleResult<'_, &str> {
+            recognize((
+                nom::character::complete::satisfy(|c| c.is_ascii_uppercase()),
+                take_till(|c: char| matches!(c, ',' | '.' | '"')),
+            ))
+            .parse(input)
+        }
+        recognize(separated_list1(tag(", "), segment)).parse(input)
+    }
+    fn one(input: &str) -> OracleResult<'_, ReminderToken<'_>> {
         let (input, verb) = alt((tag("Create "), tag("create "))).parse(input)?;
-        let (input, article) = alt((tag("a "), tag("an "))).parse(input)?;
+        let (input, _article) = alt((tag("a "), tag("an "))).parse(input)?;
         let (input, name) = take_until(" token. (").parse(input)?;
+        let (_, name) = all_consuming(token_name).parse(name)?;
         let (input, _) = tag(" token. (").parse(input)?;
-        let (input, _) = alt((tag("It's a "), tag("It's an "))).parse(input)?;
-        let (input, _) = tag("{0} ").parse(input)?;
+        let (input, _) = alt((tag("It's"), tag("She's"), tag("He's"))).parse(input)?;
+        let (input, _) = alt((tag(" a "), tag(" an "))).parse(input)?;
+        let (input, cost) = terminated(
+            recognize(super::oracle_nom::primitives::parse_mana_cost),
+            tag(" "),
+        )
+        .parse(input)?;
         let (input, body) = take_until(")").parse(input)?;
         let (input, _) = tag(")").parse(input)?;
-        Ok((input, (verb, article, name, body)))
+        // The body is "<types> with <abilities>".
+        let (with_tail, types) = take_until(" with ").parse(body)?;
+        if types.contains(['.', ',', '"']) {
+            return Err(oracle_err(body));
+        }
+        Ok((
+            input,
+            ReminderToken {
+                verb,
+                name,
+                cost,
+                types,
+                with_tail,
+            },
+        ))
     }
     let mut out = String::with_capacity(oracle_text.len());
     let mut rest = oracle_text;
     let mut changed = false;
     while !rest.is_empty() {
-        if let Ok((after, (verb, _article, name, body))) = one(rest) {
-            // The body is "<types> with <abilities>"; the token name must be a
-            // plain name (no clause punctuation) to be a named-token reminder.
-            if let Ok((with_tail, types)) =
-                take_until::<_, _, OracleError<'_>>(" with ").parse(body)
-            {
-                if !name.contains(['.', ',', '"']) && !types.contains(['.', ',', '"']) {
-                    out.push_str(verb);
+        if let Ok((after, token)) = one(rest) {
+            let zero_cost = token.cost == "{0}";
+            let catalogued =
+                crate::types::token_presets::known_token_body_by_name(token.name).is_some();
+            if zero_cost || !catalogued {
+                out.push_str(token.verb);
+                if zero_cost {
                     out.push_str("a colorless ");
-                    out.push_str(types);
-                    out.push_str(" token named ");
-                    out.push_str(name);
-                    out.push_str(with_tail);
-                    rest = after;
-                    changed = true;
-                    continue;
+                } else {
+                    out.push_str("a ");
+                    out.push_str(token.cost);
+                    out.push(' ');
                 }
+                out.push_str(token.types);
+                out.push_str(" token named ");
+                out.push_str(token.name);
+                out.push_str(token.with_tail);
+                rest = after;
+                changed = true;
+                continue;
             }
         }
         let mut chars = rest.chars();
@@ -14383,9 +14442,10 @@ fn demote_unreached_granter_references(parsed: &mut ParsedAbilities) {
 /// `QuantityRef` evaluates live membership, and a departed crewer is a new
 /// object that matches no ledger record. The bare relation ("for each creature
 /// that crewed it this turn", Luxurious Locomotive) reads the ledger itself
-/// (`QuantityRef::CrewHistoryCount`, which carries no filter and so is never
-/// caught here); every definition still holding a filtered population lowers to
-/// the unsupported residual rather than undercounting.
+/// (`QuantityRef::CrewHistoryCount`, whose optional filter describes the other
+/// end as it was at payment time and never names the crew relation, so it is
+/// not caught here); every definition still holding a filtered population
+/// lowers to the unsupported residual rather than undercounting.
 ///
 /// Reached on the serialized tree so every nesting position (effect counts,
 /// conditions, sub-abilities, granted statics) is covered by one walk; each
@@ -14970,6 +15030,7 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::SwitchPT { .. }
         | Effect::EpicCopy { .. }

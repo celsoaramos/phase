@@ -27,6 +27,20 @@ pub struct CrewHistoryPair {
     pub crewer: ObjectIncarnationRef,
 }
 
+/// CR 702.122b + CR 702.122c + CR 400.7: one crew payment's two ends as they
+/// were when the crewer was tapped to pay the Vehicle's crew cost. "If an
+/// Assassin crewed it this turn" (Adrestia) asks what the crewer was at that
+/// moment, so a crewer that has since left the battlefield or stopped being an
+/// Assassin still counts. Written beside its [`CrewHistoryPair`] by the single
+/// crew-payment authority and stored in
+/// `GameState::crew_payment_snapshots_this_turn`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CrewPaymentSnapshot {
+    pub pair: CrewHistoryPair,
+    pub vehicle: crate::types::game_state::LKISnapshot,
+    pub crewer: crate::types::game_state::LKISnapshot,
+}
+
 /// An engine-authored Crew announcement for the Priority preflight. The vehicle
 /// identity remains provider-owned until the Priority facade rebuilds the
 /// reducer primer.

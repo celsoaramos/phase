@@ -363,6 +363,15 @@ pub fn resolve(
     } else {
         raw_keep_count
     };
+    // CR 608.2d: a keep of one card per description fills no more descriptions
+    // than the selectable cards admit at once, and a mandatory one fills that
+    // many (the reading `ChooseFromZone` gives the same constraint).
+    let keep_count = match &constraint {
+        Some(ChooseFromZoneConstraint::MatchEachFilter { filters }) => keep_count.min(
+            super::search_library::max_each_filter_assignment(state, &selectable_cards, filters),
+        ),
+        _ => keep_count,
+    };
     // CR 701.20e + CR 608.2h: the count viewers without private access see —
     // the printed count clamped by the public pile size (`raw_keep_count`
     // is already pile-clamped above); the pile size for the unbounded

@@ -306,6 +306,7 @@ fn tracked_entry_counter_token_receives_discarded_count_counters() {
         Effect::Token {
             enters_blocking: None,
             name: "Zombie".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(2),
             toughness: PtValue::Fixed(2),
             types: vec!["Creature".to_string(), "Zombie".to_string()],

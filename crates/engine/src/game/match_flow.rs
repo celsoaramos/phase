@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use crate::game::deck_loading::{
-    add_deck_copies, hydrate_loaded_game_from_card_db, load_next_game_decks, DeckEntry,
-    DeckPayload, PlayerDeckPayload,
+    add_deck_copies, hydrate_loaded_game_from_card_db, load_next_game_decks,
+    load_restarted_game_decks, DeckEntry, DeckPayload, PlayerDeckPayload,
 };
 use crate::types::events::GameEvent;
 use crate::types::format::{CompanionSlot, SideboardPolicy};
@@ -231,6 +231,13 @@ fn deck_payload_from_current_pools(state: &GameState) -> Result<DeckPayload, Str
 
 pub fn handle_game_over_transition(state: &mut GameState) {
     if state.match_phase != MatchPhase::InGame {
+        return;
+    }
+
+    // CR 727.1: a restarted game has no result for the match to score; the new
+    // game replaces it.
+    if let Some(restart) = state.pending_game_restart.take() {
+        super::restart::restart_game(state, *restart);
         return;
     }
 
@@ -528,12 +535,55 @@ fn restart_between_games_with_starting_player(
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, String> {
     let payload = deck_payload_from_current_pools(state)?;
+    let seed = state.rng_seed.wrapping_add(state.game_number as u64 + 1);
+    Ok(rebuild_game(
+        state,
+        &payload,
+        GameRebuild {
+            seed,
+            chooser,
+            starting_player,
+            restart: None,
+        },
+        events,
+    ))
+}
 
-    let mut next_state = GameState::new(
-        state.format_config.clone(),
-        state.players.len() as u8,
-        state.rng_seed.wrapping_add(state.game_number as u64 + 1),
-    );
+/// How [`rebuild_game`] builds the game that replaces the current one.
+pub(super) struct GameRebuild {
+    pub(super) seed: u64,
+    /// CR 103.1: the player who chooses who plays first if the new game is drawn.
+    pub(super) chooser: PlayerId,
+    pub(super) starting_player: PlayerId,
+    /// CR 727: set when the new game is a restart of the current one.
+    pub(super) restart: Option<super::restart::RestartCarry>,
+}
+
+/// Replace the current game with a new one in place: the next game of a match
+/// (CR 100.4) or a restarted game (CR 727.1). The match continuity (revision,
+/// match config, debug capability, interaction session, card database, booster
+/// shelf, standing preferences) carries over; everything else is a fresh
+/// `GameState::new` loaded from `payload`.
+pub(super) fn rebuild_game(
+    state: &mut GameState,
+    payload: &DeckPayload,
+    rebuild: GameRebuild,
+    events: &mut Vec<GameEvent>,
+) -> WaitingFor {
+    let GameRebuild {
+        seed,
+        chooser,
+        starting_player,
+        restart,
+    } = rebuild;
+    let mut next_state =
+        GameState::new(state.format_config.clone(), state.players.len() as u8, seed);
+    if restart.is_some() {
+        // CR 727.2: a restart keeps the cards of the game, so the new game's
+        // objects take ids after every id the restarted game used; no object of
+        // the new game answers to an id of the old one.
+        next_state.next_object_id = state.next_object_id;
+    }
     // The next game replaces this one in place (same match, same client session): continue
     // the replaced state's revision, so no later snapshot repeats one already used.
     // `start_game_with_starting_player` and the outer action boundary then advance it.
@@ -594,7 +644,11 @@ fn restart_between_games_with_starting_player(
     // never rebuilt.
     next_state.card_db = state.card_db.clone();
 
-    load_next_game_decks(&mut next_state, &payload, &state.deck_pools);
+    if restart.is_some() {
+        load_restarted_game_decks(&mut next_state, payload, &state.deck_pools);
+    } else {
+        load_next_game_decks(&mut next_state, payload, &state.deck_pools);
+    }
     for (next, current) in next_state.players.iter_mut().zip(&state.players) {
         next.sleeve = current.sleeve;
     }
@@ -621,6 +675,9 @@ fn restart_between_games_with_starting_player(
     if let Some(db) = next_state.card_db.clone() {
         hydrate_loaded_game_from_card_db(&mut next_state, &db);
     }
+    if let Some(restart) = restart {
+        super::restart::prepare_restarted_game(&mut next_state, state, restart);
+    }
     // Standing preferences belong to the match's actors; interruption latches
     // and pending pass cycles belong only to the replaced game. Phase stops are
     // actor-keyed and carry over with the mode.
@@ -638,7 +695,7 @@ fn restart_between_games_with_starting_player(
         let bound = super::interaction::bind_interaction_authority(state, session);
         debug_assert!(bound.is_ok(), "between-games interaction rebind failed");
     }
-    Ok(waiting_for)
+    waiting_for
 }
 
 pub fn handle_choose_play_draw(
@@ -808,7 +865,7 @@ mod tests {
         let mut state = GameState::new_two_player(7);
         state.match_config.match_type = MatchType::Bo3;
         state.match_score.p0_wins = 1;
-        state.sideboard_submitted = vec![PlayerId(0)];
+        *state.sideboard_submitted = vec![PlayerId(0)];
         let before = state.state_revision;
 
         let events =

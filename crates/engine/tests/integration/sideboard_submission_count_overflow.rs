@@ -139,7 +139,7 @@ fn assert_rejected_unchanged(
 /// P1, and asserts P0's current partition holds the submitted copies per name.
 fn assert_accepted(state: &mut GameState, main: &[(&str, u32)], side: &[(&str, u32)]) {
     apply(state, P0, submit(main, side)).expect("a legal partition of the pool is accepted");
-    assert_eq!(state.sideboard_submitted, [P0]);
+    assert_eq!(*state.sideboard_submitted, [P0]);
     assert!(
         matches!(
             state.waiting_for,

@@ -2319,14 +2319,19 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         },
         QuantityRef::TimesMutated => "times this creature has mutated".into(),
         QuantityRef::TimesRegeneratedThisTurn => "times this regenerated this turn".into(),
-        QuantityRef::CrewHistoryCount { relation } => match relation {
-            crate::types::ability::CrewRelation::CrewedSource => {
-                "creatures that crewed it this turn".into()
+        QuantityRef::CrewHistoryCount { relation, filter } => {
+            let other = filter.as_ref().map(fmt_target);
+            match relation {
+                crate::types::ability::CrewRelation::CrewedSource => format!(
+                    "{} that crewed it this turn",
+                    other.unwrap_or_else(|| "creatures".into())
+                ),
+                crate::types::ability::CrewRelation::CrewedBySource => format!(
+                    "{} it crewed this turn",
+                    other.unwrap_or_else(|| "Vehicles".into())
+                ),
             }
-            crate::types::ability::CrewRelation::CrewedBySource => {
-                "Vehicles it crewed this turn".into()
-            }
-        },
+        }
         QuantityRef::PropertyAggregate(aggregate) => {
             let func = match aggregate.function() {
                 AggregateFunction::Max => "max",
@@ -2613,6 +2618,12 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::OpponentSpellsCastSinceLastTurn { player } => {
             format!(
                 "opponent spells cast since last turn ({})",
+                fmt_player_scope(player)
+            )
+        }
+        QuantityRef::CombatDamageTakenSinceLastTurn { player } => {
+            format!(
+                "combat damage taken since last turn ({})",
                 fmt_player_scope(player)
             )
         }
@@ -5600,6 +5611,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::SolveCase
         | Effect::Cleanup { .. }
@@ -13636,6 +13648,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::CardsDrawnLastTurn { .. }
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::BattlefieldEntriesThisTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
@@ -14321,6 +14334,9 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::OpponentSpellsCastSinceLastTurn { .. } => {
             ("OpponentSpellsCastSinceLastTurn", Handled)
         }
+        QuantityRef::CombatDamageTakenSinceLastTurn { .. } => {
+            ("CombatDamageTakenSinceLastTurn", Handled)
+        }
         // CR 608.2i: `Handled` only when the entry-record matcher can actually evaluate the
         // filter of this look-back read. `battlefield_entry_matches_filter` fails closed on
         // props the entry snapshot never captured (game/restrictions.rs), so such a card would
@@ -14733,6 +14749,10 @@ fn ability_places_counter(def: &AbilityDefinition, counter_type: &CounterType) -
             counter_type: None, ..
         } => true,
         Effect::Token {
+            enter_with_counters,
+            ..
+        }
+        | Effect::CopyTokenOf {
             enter_with_counters,
             ..
         }
@@ -20904,6 +20924,7 @@ mod tests {
                 power: Some(1),
                 toughness: Some(1),
                 loyalty: None,
+                mana_cost: None,
                 core_types: vec![],
                 subtypes: vec![],
                 supertypes: vec![],
@@ -20965,6 +20986,7 @@ mod tests {
         let token = |attack_destination| Effect::Token {
             enters_blocking: None,
             name: "Glimmer".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string()],
@@ -21010,6 +21032,7 @@ mod tests {
         let token = |name: &str| Effect::Token {
             enters_blocking: None,
             name: name.to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string(), name.to_string()],
@@ -21077,6 +21100,7 @@ mod tests {
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         };
 
         let unnamed = effect_details(&copy_token(TokenAttackDestination::ControllerChooses));
@@ -22821,6 +22845,7 @@ mod tests {
                 power,
                 toughness,
                 loyalty: None,
+                mana_cost: None,
                 core_types,
                 subtypes: Vec::new(),
                 supertypes: Vec::new(),
@@ -23799,6 +23824,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             Effect::Token {
                 enters_blocking: None,
                 name: "Coverage Token".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(1),
                 toughness: PtValue::Fixed(1),
                 types: vec!["Creature".to_string()],
@@ -29619,6 +29645,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 Effect::Token {
                     enters_blocking: None,
                     name: "Rat".to_string(),
+                    mana_cost: None,
                     power: PtValue::Fixed(1),
                     toughness: PtValue::Fixed(1),
                     types: vec!["Creature".to_string(), "Rat".to_string()],
@@ -29664,6 +29691,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 Effect::Token {
                     enters_blocking: None,
                     name: "Fractal".to_string(),
+                    mana_cost: None,
                     power: PtValue::Fixed(0),
                     toughness: PtValue::Fixed(0),
                     types: vec!["Creature".to_string(), "Fractal".to_string()],

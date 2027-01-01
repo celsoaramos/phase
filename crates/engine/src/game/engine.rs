@@ -8535,6 +8535,7 @@ fn seed_representative_fodder(
             double_faced: None,
             attach_to: None,
         }),
+        enter_with_counters: Vec::new(),
     };
     crate::game::effects::token_copy::drive_copy_token_batches(
         state,
@@ -20418,6 +20419,7 @@ fn apply_non_priority_pass_action(
                 destinations,
                 pending_effect,
                 gather,
+                min_total,
                 ..
             },
             GameAction::ChooseCounterMoveDistribution { selections },
@@ -20444,6 +20446,7 @@ fn apply_non_priority_pass_action(
                     *source_id,
                     available,
                     destinations,
+                    *min_total,
                     pending_effect,
                 )
                 .map_err(|err| EngineError::InvalidAction(err.to_string()))?;
@@ -20452,7 +20455,27 @@ fn apply_non_priority_pass_action(
             if finished {
                 state.waiting_for = WaitingFor::Priority { player: p };
                 state.priority_player = p;
+                let moves_start = events.len();
                 effects::counters::drain_pending_counter_moves(state, &mut events);
+                // CR 608.2c: the next instruction's "if you do" reads whether the
+                // chosen move put a counter anywhere (Goldberry, River-Daughter).
+                let moved = events[moves_start..]
+                    .iter()
+                    .any(|event| matches!(event, GameEvent::CounterAdded { .. }));
+                if let Some(frame) = state.active_ability_continuation_frame_mut() {
+                    if frame
+                        .pending
+                        .chain
+                        .condition
+                        .as_ref()
+                        .is_some_and(crate::types::ability::condition_depends_on_effect_performed)
+                    {
+                        frame
+                            .pending
+                            .chain
+                            .set_optional_effect_performed_recursive(moved);
+                    }
+                }
                 resume_pending_continuation_if_priority(state, &mut events)?;
             }
             state.waiting_for.clone()
@@ -23767,7 +23790,8 @@ pub(crate) fn record_crew_resolution(state: &mut GameState, vehicle_id: ObjectId
 
 /// CR 702.122b + CR 702.122c: record that each creature in `paid_creature_ids`
 /// crewed `vehicle_id` — they were tapped to pay its crew cost. Single
-/// authority for writing `GameState::crew_history_this_turn`, called from the
+/// authority for writing `GameState::crew_history_this_turn` and its
+/// payment-time snapshots (`crew_payment_snapshots_this_turn`), called from the
 /// crew announcement right after the tap-for-cost payment. Written at PAYMENT,
 /// not resolution: "crewed by" names the creatures tapped to pay the cost, so a
 /// crew ability that is countered afterwards still leaves the relation. Both
@@ -23786,12 +23810,31 @@ pub(crate) fn record_crew_payment(
     let Some(vehicle) = incarnation(state, vehicle_id) else {
         return;
     };
-    let pairs: Vec<_> = paid_creature_ids
+    let Some(vehicle_lki) = state
+        .objects
+        .get(&vehicle_id)
+        .map(|object| object.snapshot_public_characteristics())
+    else {
+        return;
+    };
+    // CR 702.122b + CR 400.7: each crewer's characteristics as it was tapped
+    // to pay the cost — "an Assassin crewed it" asks what it was then.
+    let snapshots: Vec<_> = paid_creature_ids
         .iter()
-        .filter_map(|&crewer_id| incarnation(state, crewer_id))
-        .map(|crewer| crate::game::crew_payment::CrewHistoryPair { vehicle, crewer })
+        .filter_map(|crewer_id| state.objects.get(crewer_id))
+        .map(|crewer| crate::game::crew_payment::CrewPaymentSnapshot {
+            pair: crate::game::crew_payment::CrewHistoryPair {
+                vehicle,
+                crewer: crate::types::identifiers::ObjectIncarnationRef::from_object(crewer),
+            },
+            vehicle: vehicle_lki.clone(),
+            crewer: crewer.snapshot_public_characteristics(),
+        })
         .collect();
-    state.crew_history_this_turn.extend(pairs);
+    state
+        .crew_history_this_turn
+        .extend(snapshots.iter().map(|snapshot| snapshot.pair));
+    state.crew_payment_snapshots_this_turn.extend(snapshots);
 }
 
 fn handle_crew_activation(
@@ -28315,6 +28358,7 @@ mod stage2_injector_tests {
                 Effect::Token {
                     enters_blocking: None,
                     name: "Cursed Role".to_string(),
+                    mana_cost: None,
                     power: PtValue::Fixed(1),
                     toughness: PtValue::Fixed(1),
                     types: vec!["Enchantment".to_string()],

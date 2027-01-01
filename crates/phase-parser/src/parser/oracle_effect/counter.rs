@@ -7,7 +7,7 @@ use nom::sequence::{preceded, terminated};
 use nom::Parser;
 
 use crate::types::ability::{
-    AbilityCost, ChosenCounterCountCondition, Comparator, CounterCostSelection,
+    AbilityCost, ChosenCounterCountCondition, Comparator, CounterCostSelection, CounterKindScope,
     CounterMoveSelection, CounterTransferMode, DoublePTMode, DoubleTarget, Effect, EffectScope,
     EventCounterReproductionCount, FilterProp, MultiTargetSpec, ObjectScope, QuantityExpr,
     QuantityRef, TargetFilter, XModification,
@@ -2011,17 +2011,22 @@ pub(super) fn try_parse_move_counters_from(lower: &str, ctx: &mut ParseContext) 
     let ((), after_move) = nom_on_lower(lower, lower, |i| value((), tag("move ")).parse(i))?;
     let after_move = after_move.trim();
 
-    // Parse quantity: "all", "any number of", or a count expression.
-    let (count, any_number, rest) = if let Some(((), rest)) =
+    // Parse quantity: "all", "any number of", "one or more", or a count
+    // expression. CR 608.2d: the chosen amounts carry their floor.
+    let (count, chosen_amount, rest) = if let Some(((), rest)) =
         nom_on_lower(after_move, after_move, |i| value((), tag("all ")).parse(i))
     {
-        (None, false, rest.trim_start())
-    } else if let Some(((), rest)) = nom_on_lower(after_move, after_move, |i| {
-        value((), tag("any number of ")).parse(i)
+        (None, None, rest.trim_start())
+    } else if let Some((floor, rest)) = nom_on_lower(after_move, after_move, |i| {
+        alt((
+            value(ChosenMoveAmount::AnyNumber, tag("any number of ")),
+            value(ChosenMoveAmount::OneOrMore, tag("one or more ")),
+        ))
+        .parse(i)
     }) {
-        (None, true, rest.trim_start())
+        (None, Some(floor), rest.trim_start())
     } else if let Some((qty, rest)) = parse_count_expr(after_move).ok()? {
-        (Some(qty), false, rest.trim_start())
+        (Some(qty), None, rest.trim_start())
     } else {
         // "move a +1/+1 counter" — article consumed by parse_count_expr("a" → 1)
         return None;
@@ -2045,6 +2050,21 @@ pub(super) fn try_parse_move_counters_from(lower: &str, ctx: &mut ParseContext) 
     };
     let after_counter_word = after_counter_word.trim_start();
 
+    // CR 122.1 + CR 122.5: "a counter of each kind [not on <object>]" moves one
+    // counter of each kind; the excluded object must be the destination.
+    let (kind_scope, after_counter_word) =
+        match nom_on_lower(after_counter_word, after_counter_word, |i| {
+            preceded(
+                tag("of each kind"),
+                opt(preceded(tag(" not on "), take_until(" from "))),
+            )
+            .map(|excluded: Option<&str>| excluded.map(str::to_string))
+            .parse(i)
+        }) {
+            Some((excluded, rest)) => (Some(excluded), rest.trim_start()),
+            None => (None, after_counter_word),
+        };
+
     // Expect "from "
     let ((), after_from) = nom_on_lower(after_counter_word, after_counter_word, |i| {
         value((), tag("from ")).parse(i)
@@ -2061,7 +2081,10 @@ pub(super) fn try_parse_move_counters_from(lower: &str, ctx: &mut ParseContext) 
     if let Some(((), population_text)) = nom_on_lower(source_text, source_text, |i| {
         value((), tag("among ")).parse(i)
     }) {
-        if !any_number || contains_target_word(population_text) {
+        if chosen_amount != Some(ChosenMoveAmount::AnyNumber)
+            || kind_scope.is_some()
+            || contains_target_word(population_text)
+        {
             return None;
         }
         let (source, remainder) = resolve_counter_target_with_remainder(population_text, ctx);
@@ -2082,14 +2105,39 @@ pub(super) fn try_parse_move_counters_from(lower: &str, ctx: &mut ParseContext) 
     }
     let source = resolve_counter_target(source_text, ctx);
     let target = resolve_counter_target(target_text, ctx);
-    let selection = if any_number {
-        if contains_target_word(target_text) {
-            CounterMoveSelection::StackTargetAnyNumber
-        } else {
-            CounterMoveSelection::ResolutionDistributionAnyNumber
+    let (selection, count) = match (chosen_amount, kind_scope) {
+        (Some(_), Some(_)) => return None,
+        (Some(ChosenMoveAmount::AnyNumber), None) if contains_target_word(target_text) => {
+            (CounterMoveSelection::StackTargetAnyNumber, count)
         }
-    } else {
-        CounterMoveSelection::StackTarget
+        (Some(ChosenMoveAmount::AnyNumber), None) => {
+            (CounterMoveSelection::ResolutionDistributionAnyNumber, count)
+        }
+        // CR 608.2d: a "one or more" move names its recipient as a target.
+        (Some(ChosenMoveAmount::OneOrMore), None) => {
+            if !contains_target_word(target_text) {
+                return None;
+            }
+            (CounterMoveSelection::StackTargetOneOrMore, count)
+        }
+        (None, None) => (CounterMoveSelection::StackTarget, count),
+        // "a counter of each kind": one of each kind, so the "a" carries no total.
+        (None, Some(excluded)) => {
+            if count != Some(QuantityExpr::Fixed { value: 1 }) || counter_type.is_some() {
+                return None;
+            }
+            let kinds = match excluded {
+                None => CounterKindScope::Every,
+                Some(excluded)
+                    if !contains_target_word(&excluded)
+                        && resolve_counter_target(excluded.trim(), ctx) == target =>
+                {
+                    CounterKindScope::AbsentFromDestination
+                }
+                Some(_) => return None,
+            };
+            (CounterMoveSelection::OneOfEachKind { kinds }, None)
+        }
     };
 
     Some(Effect::MoveCounters {
@@ -2100,6 +2148,14 @@ pub(super) fn try_parse_move_counters_from(lower: &str, ctx: &mut ParseContext) 
         selection,
         target,
     })
+}
+
+/// CR 608.2d: the player-chosen amount of a "move [any number of / one or
+/// more] counters" clause.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChosenMoveAmount {
+    AnyNumber,
+    OneOrMore,
 }
 
 fn split_move_counter_from_clause(input: &str) -> Option<(&str, &str)> {

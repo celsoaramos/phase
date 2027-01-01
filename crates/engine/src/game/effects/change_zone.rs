@@ -10828,6 +10828,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Illusion".to_string(),
+                mana_cost: None,
                 power: PtValue::Quantity(QuantityExpr::Ref {
                     qty: QuantityRef::CardsExiledBySource {
                         card_types: Vec::new(),
@@ -18071,6 +18072,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Plant".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(4),
                 toughness: PtValue::Fixed(2),
                 types: vec!["Creature".to_string()],

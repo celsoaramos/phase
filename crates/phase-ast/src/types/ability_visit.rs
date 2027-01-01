@@ -1063,6 +1063,7 @@ where
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Populate { .. }
         | Effect::Clash
@@ -1496,6 +1497,9 @@ fn effect(e: &$($mut_)? Effect, v: &mut impl FnMut(Symbol<'_>)) {
             filter(target, v);
         }
         Effect::GainLife { amount, .. } => quantity(amount, v),
+        Effect::RestartGame {
+            exempt: Some(exempt),
+        } => filter(exempt, v),
         Effect::ReduceNextSpellCost { amount, spell_filter, .. } => {
             quantity(amount, v);
             if let Some(spell_filter) = spell_filter {

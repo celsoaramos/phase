@@ -13080,6 +13080,9 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
                 parsed.parse_warnings
             );
         }
+        // Text-scoped: beside a restated "if", a bare "if" of its own still reports.
+        let gated = parse_named("You and target player exchange control of the creature you each control with the greatest mana value. Then exchange control of artifacts the same way. If two or more permanents a player controls are tied for greatest, their controller chooses one of them. If the moon is made of cheese, you gain 2 life.", "Juxtapose", &["Sorcery"]);
+        assert!(has_swallowed_detector(&gated, "Condition_If"));
         // Any other "if" of the unit keeps its expectation, and so does the clause without
         // the carrier that says the same.
         let clause = "if you cast a spell this way, you cast it without paying its mana cost.";

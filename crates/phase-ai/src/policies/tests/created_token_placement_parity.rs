@@ -68,6 +68,7 @@ pub(crate) fn token_effect(
         enters_blocking: None,
         attack_destination: engine::types::ability::TokenAttackDestination::ControllerChooses,
         name: "Fractal".to_string(),
+        mana_cost: None,
         power: PtValue::Fixed(power),
         toughness: PtValue::Fixed(toughness),
         types: vec!["Creature".to_string(), "Fractal".to_string()],

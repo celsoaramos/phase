@@ -409,6 +409,7 @@ mod tests {
         Effect::Token {
             enters_blocking: None,
             name: "Saproling".to_string(),
+            mana_cost: None,
             power: engine::types::ability::PtValue::Fixed(1),
             toughness: engine::types::ability::PtValue::Fixed(1),
             types: vec!["Creature".to_string()],
@@ -431,6 +432,7 @@ mod tests {
         Effect::Token {
             enters_blocking: None,
             name: "Treasure".to_string(),
+            mana_cost: None,
             power: engine::types::ability::PtValue::Fixed(0),
             toughness: engine::types::ability::PtValue::Fixed(0),
             types: vec!["Artifact".to_string()], // No "Creature"

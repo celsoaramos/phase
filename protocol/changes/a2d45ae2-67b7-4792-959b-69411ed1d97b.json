@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "QuantityRef gains CombatDamageTakenSinceLastTurn and Player gains combat_damage_taken_since_own_last_turn (Marchesa, Resolute Monarch)"
+}

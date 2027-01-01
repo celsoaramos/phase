@@ -316,9 +316,20 @@
 //! conditions) takes those 8 B back; the size check still holds at 16,928 B on
 //! x86_64 Linux.
 //!
-//! The once-each-turn sources that changed a die roll (`die_adjusters_used`,
-//! `Option<Box<Vec<_>>>`, 8 B inline) came with boxing `baxter_set_aside` (24 B → 8 B,
-//! filled only in a boss-deck game), so the size check still holds at 16,928 B.
+//! The CR 727 restart records (`pending_game_restart` and
+//! `restart_continuation`, each `Option<Box<_>>`, 8 B inline) measured
+//! 16,944 B on x86_64 Linux. Boxing `sideboard_submitted` (24 B → 8 B, filled
+//! only between the games of a match) brings it back to 16,928 B.
+//!
+//! The crew ledger's payment-time snapshots (`crew_payment_snapshots_this_turn`,
+//! `Box<Vec<_>>`, 8 B inline, read by "if an Assassin crewed it this turn") and
+//! the once-each-turn sources that changed a die roll (`die_adjusters_used`,
+//! `Option<Box<Vec<_>>>`, 8 B inline) each came with boxing `baxter_set_aside`
+//! (24 B → 8 B, filled only in a boss-deck game). Both branches boxed the
+//! same field, so in the merged tree that box saves its 16 B only once: the
+//! type measured 16,944 B on x86_64 Linux, and boxing `paradigm_primed`
+//! (24 B → 8 B, empty unless a Paradigm spell resolved) brings it back to
+//! 16,928 B.
 //!
 //! When one of these fires, re-run the measurement above and change the number
 //! deliberately — do not widen a ceiling to make a build pass.

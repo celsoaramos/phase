@@ -2855,6 +2855,7 @@ mod tests {
         Effect::Token {
             enters_blocking: None,
             name: "Servo".to_string(),
+            mana_cost: None,
             power: engine::types::ability::PtValue::Fixed(1),
             toughness: engine::types::ability::PtValue::Fixed(1),
             types: vec!["Artifact".to_string(), "Creature".to_string()],
