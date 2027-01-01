@@ -1185,6 +1185,14 @@ fn produce_mana_from_bound_ability(
                 _ => (Vec::new(), Vec::new(), Vec::new(), None, false),
             };
 
+        let produced_mana = super::replacement::collapse_tapped_production(
+            state,
+            source_id,
+            recipient,
+            tapped,
+            produced_mana,
+        );
+
         // CR 106.12a: `TappedForMana` is one source-level event for this
         // resolution. Its payload is the full aggregate produced by the
         // ability, including scoped recipients that exclude the activator.
