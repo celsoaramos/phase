@@ -19038,6 +19038,12 @@ pub enum AggregateFunction {
     /// aggregate (`AbilityCost::ExileWithAggregate`); the per-player reductions
     /// treat it like `Max` (they never receive it).
     DistinctCardTypes,
+    /// CR 120.1: the NUMBER of members of the reduced set, not their values:
+    /// "you've been dealt damage by two or more creatures this turn" (Inferno
+    /// Trap) counts the distinct sources among the turn's damage records — a
+    /// `DamageDealtThisTurn` grouped by source reduces to how many groups there
+    /// are. Over a plain value set it counts the values.
+    Count,
 }
 
 /// CR 608.2c: selects which object-id set a [`QuantityRef::TrackedSetAggregate`]

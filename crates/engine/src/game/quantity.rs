@@ -5466,6 +5466,8 @@ pub(crate) fn reduce_property_values(
         AggregateFunction::Max | AggregateFunction::DistinctCardTypes => values.max().unwrap_or(0),
         AggregateFunction::Min => values.min().unwrap_or(0),
         AggregateFunction::Sum => values.sum(),
+        // CR 120.1: how many values there are, not what they are.
+        AggregateFunction::Count => usize_to_i32_saturating(values.count()),
     }
 }
 
@@ -6696,6 +6698,8 @@ fn resolve_ref(
                     .map(HashSet::len)
                     .min()
                     .map_or(0, usize_to_i32_saturating),
+                // The number of distinct buckets (qualities present).
+                AggregateFunction::Count => usize_to_i32_saturating(buckets.len()),
                 AggregateFunction::Sum => {
                     let unique_objects: HashSet<ObjectId> = buckets
                         .values()
@@ -7640,6 +7644,7 @@ fn resolve_ref(
                             per_player.max().unwrap_or(total)
                         }
                         AggregateFunction::Min => per_player.min().unwrap_or(total),
+                        AggregateFunction::Count => usize_to_i32_saturating(per_player.count()),
                     }
                 }
                 // CR 120.10: only the damage dealt BEYOND lethal — "the amount of
@@ -8461,6 +8466,7 @@ fn resolve_ref(
                 }
                 AggregateFunction::Min => vals.min().unwrap_or(0),
                 AggregateFunction::Sum => vals.sum(),
+                AggregateFunction::Count => usize_to_i32_saturating(vals.count()),
             }
         }
         // CR 120.1 + CR 120.9 + CR 603.4: Damage dealt this turn matching the
@@ -9396,6 +9402,9 @@ fn aggregate_per_group<'a, K: Eq + std::hash::Hash>(
         }
         AggregateFunction::Min => totals.values().copied().min(),
         AggregateFunction::Sum => Some(totals.values().copied().sum()),
+        // CR 120.1: the number of distinct groups — with `group_by: SourceId`,
+        // how many different sources dealt the matching damage (Inferno Trap).
+        AggregateFunction::Count => Some(u32::try_from(totals.len()).unwrap_or(u32::MAX)),
     };
     aggregated.map(u32_to_i32_saturating).unwrap_or(0)
 }
@@ -12280,6 +12289,8 @@ where
         AggregateFunction::Max | AggregateFunction::DistinctCardTypes => values.max().unwrap_or(0),
         AggregateFunction::Min => values.min().unwrap_or(0),
         AggregateFunction::Sum => values.sum(),
+        // CR 120.1: how many values there are, not what they are.
+        AggregateFunction::Count => usize_to_i32_saturating(values.count()),
     }
 }
 
@@ -12408,6 +12419,7 @@ where
     match aggregate {
         AggregateFunction::Max | AggregateFunction::DistinctCardTypes => values.max().unwrap_or(0),
         AggregateFunction::Min => values.min().unwrap_or(0),
+        AggregateFunction::Count => usize_to_i32_saturating(values.count()),
         // CR 107.1: Individually representable tallies can overflow when summed.
         AggregateFunction::Sum => sum_saturating_i32(values),
     }

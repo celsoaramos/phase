@@ -421,7 +421,9 @@ pub fn has_die_roll_rank_this_way(
     let pick = |results: &mut dyn Iterator<Item = i32>| match function {
         AggregateFunction::Max => results.max(),
         AggregateFunction::Min => results.min(),
-        AggregateFunction::Sum | AggregateFunction::DistinctCardTypes => None,
+        AggregateFunction::Sum
+        | AggregateFunction::DistinctCardTypes
+        | AggregateFunction::Count => None,
     };
     let Some(rank) = pick(&mut rolls.iter().map(|roll| roll.result)) else {
         return false;
@@ -954,6 +956,7 @@ where
         }
         AggregateFunction::Min => team_sums.min().unwrap_or(0),
         AggregateFunction::Sum => team_sums.sum(),
+        AggregateFunction::Count => i64::try_from(team_sums.count()).unwrap_or(i64::MAX),
     };
     super::arithmetic::i64_to_i32_saturating(exact)
 }

@@ -1066,6 +1066,7 @@ fn parse_damage_dealt_this_turn_conditions(input: &str) -> OracleResult<'_, Stat
         parse_n_or_more_damage_was_dealt_to_source_this_turn,
         parse_player_was_dealt_damage_threshold_this_turn,
         parse_player_dealt_combat_damage_by_source_this_turn,
+        parse_you_dealt_damage_by_n_or_more_sources_this_turn,
         parse_source_dealt_n_or_more_damage_this_turn,
         parse_source_dealt_damage_this_turn,
         parse_source_was_dealt_damage_this_turn,
@@ -1439,6 +1440,50 @@ fn parse_player_dealt_combat_damage_by_source_this_turn(
                 channel: DamageChannel::Total,
             },
             1,
+        ),
+    ))
+}
+
+/// CR 120.1 + CR 608.2i: "you've been / you were dealt damage by N or more
+/// <sources> this turn" — Inferno Trap's alternative-cost gate ("If you've been
+/// dealt damage by two or more creatures this turn"). The threshold counts the
+/// DISTINCT sources that dealt you damage this turn, not the damage: the turn's
+/// records are grouped by source and `AggregateFunction::Count` reduces the
+/// groups to how many there are. The `by` qualifier is matched against each
+/// record's source snapshot taken at damage time (CR 608.2i), so a creature that
+/// has since left the battlefield still counts, and any damage counts — combat
+/// or not, whoever controlled the source.
+fn parse_you_dealt_damage_by_n_or_more_sources_this_turn(
+    input: &str,
+) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = alt((
+        (parse_youve, tag(" been dealt damage by ")),
+        (tag("you"), tag(" were dealt damage by ")),
+    ))
+    .parse(input)?;
+    let (rest, count) = parse_number(rest)?;
+    let (rest, _) = tag(" or more ").parse(rest)?;
+    // CR 608.2i: the `by` source qualifier — "creatures", "Zombies", etc.
+    let (source, after_source) = parse_type_phrase_folding(rest);
+    if matches!(source, TargetFilter::Any) {
+        return Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::Fail,
+        )));
+    }
+    let (rest, _) = tag(" this turn").parse(after_source)?;
+    Ok((
+        rest,
+        make_quantity_ge(
+            QuantityRef::DamageDealtThisTurn {
+                source: Box::new(source),
+                target: Box::new(player_recipient_filter(ControllerRef::You)),
+                aggregate: AggregateFunction::Count,
+                group_by: Some(DamageGroupKey::SourceId),
+                damage_kind: DamageKindFilter::Any,
+                channel: DamageChannel::Total,
+            },
+            count,
         ),
     ))
 }
@@ -5077,7 +5122,9 @@ fn parse_optional_tied_for_tail(
         AggregateFunction::Min => Comparator::LT,
         // Sum aggregate is not produced by this combinator; default to GT
         // for completeness (this arm is dead).
-        AggregateFunction::Sum | AggregateFunction::DistinctCardTypes => Comparator::GT,
+        AggregateFunction::Sum
+        | AggregateFunction::DistinctCardTypes
+        | AggregateFunction::Count => Comparator::GT,
     };
     // The leading clause may end here (no "or is tied for" tail) — return GT/LT.
     let Ok((rest, _)) = alt((
@@ -5265,9 +5312,9 @@ fn parse_agent_moved_superlative_among_chain_set(input: &str) -> OracleResult<'_
     let comparator = match function {
         AggregateFunction::Max => Comparator::GE,
         AggregateFunction::Min => Comparator::LE,
-        AggregateFunction::Sum | AggregateFunction::DistinctCardTypes => {
-            return Err(oracle_err(input))
-        }
+        AggregateFunction::Sum
+        | AggregateFunction::DistinctCardTypes
+        | AggregateFunction::Count => return Err(oracle_err(input)),
     };
     // CR 701.9a + CR 109.4: a moved card has no controller, so the agent is
     // read as the card's owner — a discarded card leaves its owner's hand.
@@ -5414,9 +5461,9 @@ pub(crate) fn parse_spell_target_has_superlative(
     let comparator = match aggregate {
         AggregateFunction::Min => Comparator::LE,
         AggregateFunction::Max => Comparator::GE,
-        AggregateFunction::Sum | AggregateFunction::DistinctCardTypes => {
-            return Err(oracle_err(rest))
-        }
+        AggregateFunction::Sum
+        | AggregateFunction::DistinctCardTypes
+        | AggregateFunction::Count => return Err(oracle_err(rest)),
     };
     Ok((
         remainder,
@@ -28632,6 +28679,45 @@ mod tests {
                 assert_player_recipient(&target, ControllerRef::You);
             }
             other => panic!("expected player damage threshold quantity, got {other:?}"),
+        }
+    }
+
+    /// CR 120.1 + CR 608.2i: Inferno Trap — "you've been dealt damage by two or
+    /// more creatures this turn" counts the distinct creature sources (records
+    /// grouped by source, reduced by `Count`), not the damage.
+    #[test]
+    fn test_youve_been_dealt_damage_by_two_or_more_creatures_this_turn() {
+        for text in [
+            "you've been dealt damage by two or more creatures this turn",
+            "you were dealt damage by two or more creatures this turn",
+        ] {
+            let (rest, c) = parse_inner_condition(text).unwrap();
+            assert_eq!(rest, "", "{text}");
+            match c {
+                StaticCondition::QuantityComparison {
+                    lhs:
+                        QuantityExpr::Ref {
+                            qty:
+                                QuantityRef::DamageDealtThisTurn {
+                                    source,
+                                    target,
+                                    aggregate: AggregateFunction::Count,
+                                    group_by: Some(DamageGroupKey::SourceId),
+                                    damage_kind: DamageKindFilter::Any,
+                                    channel: DamageChannel::Total,
+                                },
+                        },
+                    comparator: Comparator::GE,
+                    rhs: QuantityExpr::Fixed { value: 2 },
+                } => {
+                    assert!(
+                        matches!(&*source, TargetFilter::Typed(t) if t.type_filters.contains(&TypeFilter::Creature)),
+                        "{text}: the sources are creatures, got {source:?}"
+                    );
+                    assert_player_recipient(&target, ControllerRef::You);
+                }
+                other => panic!("{text}: expected a distinct-source count, got {other:?}"),
+            }
         }
     }
 

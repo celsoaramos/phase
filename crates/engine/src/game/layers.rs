@@ -3734,7 +3734,8 @@ fn evaluate_condition_inner(
                     }
                     crate::types::ability::AggregateFunction::Max
                     | crate::types::ability::AggregateFunction::Sum
-                    | crate::types::ability::AggregateFunction::DistinctCardTypes => {
+                    | crate::types::ability::AggregateFunction::DistinctCardTypes
+                    | crate::types::ability::AggregateFunction::Count => {
                         poisoned.any(std::convert::identity)
                     }
                 }

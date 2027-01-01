@@ -1895,6 +1895,7 @@ fn fmt_aggregate_function(f: AggregateFunction) -> &'static str {
         AggregateFunction::Min => "min",
         AggregateFunction::Sum => "sum",
         AggregateFunction::DistinctCardTypes => "distinct card types",
+        AggregateFunction::Count => "count",
     }
 }
 
@@ -1959,7 +1960,10 @@ fn fmt_player_is_poisoned(player: &PlayerScope) -> String {
         | PlayerScope::ParentObjectTarget { .. }
         | PlayerScope::Opponent {
             aggregate:
-                AggregateFunction::Min | AggregateFunction::Sum | AggregateFunction::DistinctCardTypes,
+                AggregateFunction::Min
+                | AggregateFunction::Sum
+                | AggregateFunction::DistinctCardTypes
+                | AggregateFunction::Count,
         }
         | PlayerScope::AllPlayers { .. } => {
             format!("{} is poisoned", fmt_player_scope(player))
@@ -2056,6 +2060,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 AggregateFunction::Max | AggregateFunction::DistinctCardTypes => "greatest",
                 AggregateFunction::Min => "fewest",
                 AggregateFunction::Sum => "total",
+                AggregateFunction::Count => "number of",
             };
             format!(
                 "{func} shared {:?} count among {}",
@@ -2328,6 +2333,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 AggregateFunction::Min => "min",
                 AggregateFunction::Sum => "total",
                 AggregateFunction::DistinctCardTypes => "distinct card types among",
+                AggregateFunction::Count => "number of",
             };
             let prop = match aggregate.property() {
                 ObjectProperty::Power => "power",
@@ -2509,6 +2515,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             ) => "greatest single player's amount from preceding effect".into(),
             (crate::types::ability::DamageChannel::Total, AggregateFunction::Min) => {
                 "least single player's amount from preceding effect".into()
+            }
+            (crate::types::ability::DamageChannel::Total, AggregateFunction::Count) => {
+                "number of players with an amount from preceding effect".into()
             }
             (crate::types::ability::DamageChannel::Excess, _) => {
                 "excess amount from preceding effect".into()
@@ -2847,6 +2856,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 AggregateFunction::Max | AggregateFunction::DistinctCardTypes => "most",
                 AggregateFunction::Min => "fewest",
                 AggregateFunction::Sum => "total",
+                AggregateFunction::Count => "number of players with",
             };
             let population = match relation {
                 PlayerRelation::Controller => "you",
@@ -3017,6 +3027,7 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
                 AggregateFunction::Min => "lowest",
                 AggregateFunction::Sum => "summed",
                 AggregateFunction::DistinctCardTypes => "distinct-card-type",
+                AggregateFunction::Count => "counted",
             };
             return format!("{who} with the {rank} die result this way");
         }
