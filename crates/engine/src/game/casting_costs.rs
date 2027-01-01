@@ -24802,7 +24802,49 @@ pub fn max_x_value(
     max_x_value_excluding(state, player, cost, object_id, &HashSet::new())
 }
 
+/// CR 601.2h: with "no more than one mana of each color may be spent" on {X} (Emblazoned
+/// Golem), X is at most the number of colors the player has or can make.
+fn colors_available_for_x(
+    state: &GameState,
+    player: PlayerId,
+    object_id: Option<ObjectId>,
+) -> Option<u32> {
+    let (allowed, _) = super::casting::spend_only_on_x_info(state, object_id?);
+    let allowed = allowed.filter(|allowed| allowed.one_of_each)?;
+    let pool = &state
+        .players
+        .iter()
+        .find(|seat| seat.id == player)?
+        .mana_pool;
+    let made: HashSet<ManaType> = state
+        .battlefield
+        .iter()
+        .flat_map(|source| mana_sources::activatable_mana_options(state, *source, player))
+        .flat_map(|option| {
+            std::iter::once(option.mana_type).chain(option.atomic_combination.unwrap_or_default())
+        })
+        .collect();
+    let colors = allowed
+        .colors
+        .iter()
+        .map(|color| ManaType::from(*color))
+        .filter(|color| pool.count_color(*color) > 0 || made.contains(color))
+        .count();
+    u32::try_from(colors).ok()
+}
+
 pub(super) fn max_x_value_excluding(
+    state: &GameState,
+    player: PlayerId,
+    cost: &ManaCost,
+    object_id: Option<ObjectId>,
+    excluded_sources: &HashSet<ObjectId>,
+) -> u32 {
+    let most = max_x_by_amount(state, player, cost, object_id, excluded_sources);
+    colors_available_for_x(state, player, object_id).map_or(most, |colors| most.min(colors))
+}
+
+fn max_x_by_amount(
     state: &GameState,
     player: PlayerId,
     cost: &ManaCost,

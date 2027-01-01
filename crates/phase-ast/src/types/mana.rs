@@ -278,7 +278,7 @@ pub struct SpellMeta {
     /// CR 601.2b / CR 601.2h: "Spend only [colors] mana on X."
     /// When present, `spend_only_on_x_generic_count` of the generic mana pips must be paid
     /// using only the specified `spend_only_on_x_colors`.
-    pub spend_only_on_x_colors: Option<Vec<ManaColor>>,
+    pub spend_only_on_x_colors: Option<ManaForX>,
     pub spend_only_on_x_generic_count: u32,
     /// CR 903.3 + CR 903.3d / CR 108.3: the caster's relation to the spell's
     /// card (own / own commander / not owned), consulted by
@@ -292,6 +292,14 @@ pub struct SpellMeta {
     /// case axis to parameterize, the same shape as `has_x_in_cost`,
     /// `is_face_down`, and `cant_spend_mana`.
     pub has_no_abilities: bool,
+}
+
+/// CR 601.2h: the mana a spell lets its {X} be paid with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManaForX {
+    pub colors: Vec<ManaColor>,
+    /// Whether one mana of each color is the most that may be spent (Emblazoned Golem).
+    pub one_of_each: bool,
 }
 
 /// CR 106.6: Context for a mana-payment decision. Distinguishes "paying for a

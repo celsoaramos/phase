@@ -23978,6 +23978,10 @@ pub enum RuntimeHandler {
     /// creatures fight each other" (Guild Feud) — the two the chain's earlier
     /// instructions put there.
     ThoseTwoFight,
+    /// "Until end of turn, for as long as that card remains on top of your library, play with the
+    /// top card of your library revealed and you may play that card without paying its mana
+    /// cost." (Temporal Aperture) — CR 401.5, CR 118.9.
+    PlayRevealedTopCard,
 }
 
 /// What an instruction does to the blocks already declared this combat.
@@ -44752,6 +44756,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
             RuntimeHandler::FeudUntilYourNextTurn => "RuntimeHandled:FeudUntilYourNextTurn",
             RuntimeHandler::DrawWithSpellHelper => "RuntimeHandled:DrawWithSpellHelper",
             RuntimeHandler::ThoseTwoFight => "RuntimeHandled:ThoseTwoFight",
+            RuntimeHandler::PlayRevealedTopCard => "RuntimeHandled:PlayRevealedTopCard",
         },
         Effect::Learn => "Learn",
         Effect::Forage => "Forage",
@@ -45878,6 +45883,9 @@ pub enum CastingRestriction {
     SpendOnlyOnX {
         colors: Vec<ManaColor>,
     },
+    /// CR 601.2h: "No more than one mana of each color may be spent this way." (Emblazoned
+    /// Golem), beside [`Self::SpendOnlyOnX`]: each mana spent on {X} has a color of its own.
+    OneManaOfEachColorOnX,
     /// CR 106.3 + CR 601.2h: "Spend only mana produced by <permanents> to cast
     /// this spell." (Imperiosaur, Myr Superion). Restricts how the cost is paid,
     /// never when the spell may be cast.

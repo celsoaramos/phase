@@ -925,6 +925,18 @@ pub(crate) fn parse_spend_only_on_x_clause(input: &str) -> OracleResult<'_, Cast
     Ok((rest, CastingRestriction::SpendOnlyOnX { colors }))
 }
 
+/// CR 601.2h: "No more than one mana of each color may be spent this way." (Emblazoned Golem),
+/// printed after the restriction on {X}.
+pub(crate) fn is_one_mana_of_each_color_line(line: &str) -> bool {
+    let lower = line.trim().to_lowercase();
+    let parsed: OracleResult<'_, _> = nom::combinator::all_consuming((
+        tag("no more than one mana of each color may be spent this way"),
+        opt(tag(".")),
+    ))
+    .parse(lower.as_str());
+    parsed.is_ok()
+}
+
 /// CR 106.3 + CR 601.2h: "Spend only mana produced by <permanents> to cast this spell"
 /// (Imperiosaur, Myr Superion).
 fn parse_spend_only_mana_produced_by(lower: &str) -> Option<CastingRestriction> {

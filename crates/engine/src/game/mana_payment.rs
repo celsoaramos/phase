@@ -1709,8 +1709,8 @@ impl PaymentContinuation<'_> {
         let restricted_x_wanted = self.generic > 0
             && matches!(spell,
             Some(PaymentContext::Spell(meta)) if meta.spend_only_on_x_generic_count > 0
-                && meta.spend_only_on_x_colors.as_ref().is_some_and(|colors|
-                    colors.iter().any(|&color| ManaType::from(color) == alternative)));
+                && meta.spend_only_on_x_colors.as_ref().is_some_and(|allowed|
+                    allowed.colors.iter().any(|&color| ManaType::from(color) == alternative)));
         if restricted_x_wanted {
             return preferred;
         }
@@ -2662,31 +2662,33 @@ fn reduce_cost_by_pool_from(
 
     // CR 107.4b + CR 601.2b/h: Generic may be paid with any eligible mana, except
     // for generic pips constrained by a "Spend only [colors] mana on X" restriction.
-    let (restricted_x_types, restricted_x_count) = match spell {
+    let (mut restricted_x_types, restricted_x_count, one_of_each) = match spell {
         Some(PaymentContext::Spell(meta)) => {
-            if let Some(colors) = &meta.spend_only_on_x_colors {
-                let types: Vec<ManaType> = colors.iter().copied().map(ManaType::from).collect();
+            if let Some(allowed) = &meta.spend_only_on_x_colors {
+                let types: Vec<ManaType> =
+                    allowed.colors.iter().copied().map(ManaType::from).collect();
                 let count = generic.min(meta.spend_only_on_x_generic_count) as usize;
-                (types, count)
+                (types, count, allowed.one_of_each)
             } else {
-                (Vec::new(), 0)
+                (Vec::new(), 0, false)
             }
         }
-        _ => (Vec::new(), 0),
+        _ => (Vec::new(), 0, false),
     };
 
     let mut paid_restricted = 0;
     for _ in 0..restricted_x_count {
-        if spend_restricted_x_generic_eligible(
+        if let Some(unit) = spend_restricted_x_generic_eligible(
             &mut scratch,
             &restricted_x_types,
             spell,
             mana_spend_permission,
             demand,
             &[],
-        )
-        .is_some()
-        {
+        ) {
+            if one_of_each {
+                restricted_x_types.retain(|color| *color != unit.color);
+            }
             residual_generic = residual_generic.saturating_sub(1);
             paid_restricted += 1;
         } else {
@@ -3580,17 +3582,18 @@ fn pay_cost_with_demand_and_choices_from(
 
     // CR 107.4b + CR 601.2b/h: Generic mana can be paid with any type of mana,
     // except for generic pips constrained by a "Spend only [colors] mana on X" restriction.
-    let (restricted_x_types, restricted_x_count) = match spell {
+    let (mut restricted_x_types, restricted_x_count, one_of_each) = match spell {
         Some(PaymentContext::Spell(meta)) => {
-            if let Some(colors) = &meta.spend_only_on_x_colors {
-                let types: Vec<ManaType> = colors.iter().copied().map(ManaType::from).collect();
+            if let Some(allowed) = &meta.spend_only_on_x_colors {
+                let types: Vec<ManaType> =
+                    allowed.colors.iter().copied().map(ManaType::from).collect();
                 let count = (generic).min(meta.spend_only_on_x_generic_count) as usize;
-                (types, count)
+                (types, count, allowed.one_of_each)
             } else {
-                (Vec::new(), 0)
+                (Vec::new(), 0, false)
             }
         }
-        _ => (Vec::new(), 0),
+        _ => (Vec::new(), 0, false),
     };
 
     for _ in 0..restricted_x_count {
@@ -3603,6 +3606,10 @@ fn pay_cost_with_demand_and_choices_from(
             pins,
         )
         .ok_or(PaymentError::InsufficientMana)?;
+        // CR 601.2h: a color spent on {X} is spent for that {X}.
+        if one_of_each {
+            restricted_x_types.retain(|color| *color != unit.color);
+        }
         spent.push(unit);
     }
     for _ in restricted_x_count..(generic as usize) {
@@ -8017,7 +8024,10 @@ mod tests {
                 .is_some());
         }
         let mut restricted = spell_meta(false);
-        restricted.spend_only_on_x_colors = Some(vec![ManaColor::Red, ManaColor::Black]);
+        restricted.spend_only_on_x_colors = Some(crate::types::mana::ManaForX {
+            colors: vec![ManaColor::Red, ManaColor::Black],
+            one_of_each: false,
+        });
         restricted.spend_only_on_x_generic_count = 2;
         let context = PaymentContext::Spell(&restricted);
         let mut failed = FailedPaymentStates::default();

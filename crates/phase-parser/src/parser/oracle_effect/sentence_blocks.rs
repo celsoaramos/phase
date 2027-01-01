@@ -171,6 +171,7 @@ pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefiniti
         .or_else(|| drawn_with_the_helper(&lower, kind))
         .or_else(|| toughness_from_its_opponent(&lower, kind))
         .or_else(|| both_libraries_send_a_fighter(&lower, kind))
+        .or_else(|| played_while_it_stays_on_top(&lower, kind))
         .or_else(|| counters_for_the_blocked_creature(text, &lower, kind))
         .or_else(|| countered_for_the_paid_name(&lower, kind))
         .or_else(|| thrown_with_its_creatures(&lower, kind))
@@ -6215,4 +6216,42 @@ fn counters_for_the_blocked_creature(
         Effect::TargetOnly { target: wall },
         Some(step(kind, counters, Some(grant))),
     ))
+}
+
+// ---------------------------------------------------------------------------
+// A card that may be played while it stays on top
+// ---------------------------------------------------------------------------
+
+/// "Shuffle your library, then reveal the top card. Until end of turn, for as long as that card
+/// remains on top of your library, play with the top card of your library revealed and you may
+/// play that card without paying its mana cost." (Temporal Aperture)
+fn played_while_it_stays_on_top(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    if !says_in_turn(
+        lower,
+        &[
+            "shuffle your library",
+            "reveal the top card",
+            "until end of turn",
+            "for as long as that card remains on top of your library",
+            "play with the top card of your library revealed",
+            "you may play that card without paying its mana cost",
+        ],
+    ) {
+        return None;
+    }
+    let mut shuffle = parse_effect_chain("shuffle your library", kind);
+    let mut reveal = parse_effect_chain("reveal the top card of your library", kind);
+    if shuffle.sub_ability.is_some() || reveal.sub_ability.is_some() {
+        return None;
+    }
+    reveal.sub_link = SubAbilityLink::SequentialSibling;
+    reveal.sub_ability = Some(Box::new(step(
+        kind,
+        Effect::RuntimeHandled {
+            handler: RuntimeHandler::PlayRevealedTopCard,
+        },
+        None,
+    )));
+    shuffle.sub_ability = Some(Box::new(reveal));
+    Some(shuffle)
 }

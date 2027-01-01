@@ -15389,12 +15389,22 @@ fn announced_x_bounds<'a>(
 pub(crate) fn spend_only_on_x_info(
     state: &GameState,
     object_id: ObjectId,
-) -> (Option<Vec<ManaColor>>, u32) {
+) -> (Option<crate::types::mana::ManaForX>, u32) {
     let Some(obj) = state.objects.get(&object_id) else {
         return (None, 0);
     };
     let colors = obj.casting_restrictions.iter().find_map(|r| match r {
-        crate::types::ability::CastingRestriction::SpendOnlyOnX { colors } => Some(colors.clone()),
+        crate::types::ability::CastingRestriction::SpendOnlyOnX { colors } => {
+            Some(crate::types::mana::ManaForX {
+                colors: colors.clone(),
+                one_of_each: obj.casting_restrictions.iter().any(|other| {
+                    matches!(
+                        other,
+                        crate::types::ability::CastingRestriction::OneManaOfEachColorOnX
+                    )
+                }),
+            })
+        }
         _ => None,
     });
     let Some(colors) = colors else {

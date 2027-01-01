@@ -233,6 +233,7 @@ pub mod paradigm;
 pub mod pay;
 pub mod phase_out;
 pub mod planeswalk;
+mod play_revealed_top_card;
 pub mod player_counter;
 mod player_feud;
 pub mod populate;
@@ -19364,6 +19365,9 @@ fn resolve_legacy_effect(
         Effect::RuntimeHandled {
             handler: crate::types::ability::RuntimeHandler::ThoseTwoFight,
         } => those_two_fight(state, ability, events),
+        Effect::RuntimeHandled {
+            handler: crate::types::ability::RuntimeHandler::PlayRevealedTopCard,
+        } => play_revealed_top_card::resolve(state, ability, events),
         Effect::RuntimeHandled { .. } => Ok(()), // Handled by dedicated engine path
         Effect::Learn => learn::resolve(state, ability, events),
         Effect::BlightEffect { .. } => blight::resolve(state, ability, events),
