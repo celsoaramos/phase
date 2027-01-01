@@ -2232,6 +2232,9 @@ pub fn resolve_add(
     {
         return resolve_undivided_counters(state, ability, events);
     }
+    if prompt_up_to_counter_count(state, ability) {
+        return Ok(());
+    }
     let additions = resolved_counter_additions(state, ability);
 
     let completion =
@@ -2270,6 +2273,75 @@ pub fn resolve_add(
     });
 
     Ok(())
+}
+
+/// Fork (MagicFinder) — CR 608.2d: "put up to three lore counters on it" (Esper
+/// Terra). How many is announced by the controller while the effect is applied,
+/// so the count is offered (0..=max) instead of read as its maximum. Each branch
+/// carries a plain count and re-enters `resolve_add`. Same shape as
+/// `draw::prompt_up_to_draw_count`; returns whether a choice was opened.
+///
+/// A maximum that reads the announced X (Clockwork Beast, "put up to X +1/+0
+/// counters") stays at the maximum: that player already picked the number when
+/// paying for X.
+fn prompt_up_to_counter_count(state: &mut GameState, ability: &ResolvedAbility) -> bool {
+    let Effect::PutCounter {
+        counter_type,
+        count,
+        target,
+    } = &ability.effect
+    else {
+        return false;
+    };
+    let (max_expr, true) = count.peel_up_to() else {
+        return false;
+    };
+    if ability.distribution.is_some()
+        || ability.distribute.is_some()
+        || max_expr.contains_x()
+        || resolve_defined_or_targets(state, ability).is_empty()
+    {
+        return false;
+    }
+    let max = crate::game::quantity::resolve_quantity_with_targets(state, max_expr, ability);
+    if max <= 0 {
+        return false;
+    }
+    let kind = counter_type.as_str();
+    let branches = (0..=max)
+        .map(|amount| {
+            let mut branch = crate::types::ability::AbilityDefinition::new(
+                ability.kind,
+                Effect::PutCounter {
+                    counter_type: counter_type.clone(),
+                    count: QuantityExpr::Fixed { value: amount },
+                    target: target.clone(),
+                },
+            );
+            branch.description = Some(match amount {
+                0 => "Put no counters".to_string(),
+                1 => format!("Put 1 {kind} counter"),
+                n => format!("Put {n} {kind} counters"),
+            });
+            branch
+        })
+        .collect();
+    super::choose_one_of::prompt_next(
+        state,
+        super::choose_one_of::PromptRequest {
+            controller: ability.controller,
+            source_id: ability.source_id,
+            branches,
+            parent_occurrences: crate::types::game_state::ParentTargetOccurrences::of(ability),
+            context: ability.context.clone(),
+            // CR 608.2c: the rest of the chain is parked by the generic pause path.
+            continuation: None,
+            trigger_context: None,
+            replacement_applied: ability.replacement_applied.clone(),
+            players: vec![ability.controller],
+        },
+    );
+    true
 }
 
 /// CR 608.2d + CR 115.10a: an untargeted counters division is chosen while the

@@ -4299,6 +4299,7 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     // on it, put a charge counter on it", the second "it" is the artifact,
     // not the spell that caused a SpellCast trigger.
     rebind_source_counter_condition_recipient(&mut def);
+    rebind_targeted_permanent_pronoun(&mut def);
 
     // CR 603.4 + CR 120.10: "if that creature was dealt excess damage this
     // turn, you get X {E}, where X is that excess damage" — the demonstrative
@@ -5292,6 +5293,36 @@ fn rebind_source_counter_condition_recipient(def: &mut TriggerDefinition) {
     };
     if matches!(target, TargetFilter::TriggeringSource) {
         *target = TargetFilter::SelfRef;
+    }
+}
+
+/// Fork (MagicFinder) — CR 608.2k: "Whenever you cast a spell that targets this
+/// creature, put a +1/+1 counter on it" (Lagonna-Band Trailblazer, Fabled Hero).
+/// The spell is the trigger's event object, so a bare "it" first resolves to it;
+/// an instruction only a battlefield permanent can take means the permanent the
+/// head names as the spell's target, which is the ability's source.
+fn rebind_targeted_permanent_pronoun(def: &mut TriggerDefinition) {
+    fn targets_source(prop: &FilterProp) -> bool {
+        matches!(prop,
+            FilterProp::Targets { filter } | FilterProp::TargetsOnly { filter }
+                if matches!(filter.as_ref(), TargetFilter::SelfRef))
+    }
+    if !matches!(
+        def.mode,
+        TriggerMode::SpellCast | TriggerMode::SpellCastOrCopy | TriggerMode::SpellCopy
+    ) || !matches!(&def.valid_card, Some(TargetFilter::Typed(typed))
+        if typed.properties.iter().any(targets_source))
+    {
+        return;
+    }
+    let mut node = def.execute.as_deref_mut();
+    while let Some(link) = node {
+        if let Some(target) = battlefield_permanent_target_mut(link.effect.as_mut()) {
+            if matches!(target, TargetFilter::TriggeringSource) {
+                *target = TargetFilter::SelfRef;
+            }
+        }
+        node = link.sub_ability.as_deref_mut();
     }
 }
 

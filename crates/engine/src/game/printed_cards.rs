@@ -52,9 +52,18 @@ pub enum CardDbRehydrationFinalization {
 /// CR 205.3m: Look up printed core types for a card name from deck-pool faces or
 /// the card-face registry when a runtime `GameObject` lacks characteristic data.
 pub fn printed_core_types_for_name<'a>(state: &'a GameState, name: &str) -> Option<&'a [CoreType]> {
+    printed_card_type_for_name(state, name).map(|card_type| card_type.core_types.as_slice())
+}
+
+/// Fork (MagicFinder): the printed type line of the card named `name`, from the
+/// same sources as [`printed_core_types_for_name`].
+pub(crate) fn printed_card_type_for_name<'a>(
+    state: &'a GameState,
+    name: &str,
+) -> Option<&'a crate::types::card_type::CardType> {
     let key = name.to_lowercase();
     if let Some(face) = state.card_face_registry.get(&key) {
-        return Some(&face.card_type.core_types);
+        return Some(&face.card_type);
     }
     for pool in &state.deck_pools {
         for entries in [
@@ -69,7 +78,7 @@ pub fn printed_core_types_for_name<'a>(state: &'a GameState, name: &str) -> Opti
         ] {
             for entry in entries {
                 if entry.card.name.eq_ignore_ascii_case(name) {
-                    return Some(&entry.card.card_type.core_types);
+                    return Some(&entry.card.card_type);
                 }
             }
         }
