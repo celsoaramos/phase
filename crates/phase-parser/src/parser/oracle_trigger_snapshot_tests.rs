@@ -681,21 +681,44 @@ fn trigger_becomes_attached_filtered_subject_and_object_host() {
     );
 }
 
-/// CR 701.3a: an attach host with an unconsumed qualifier fails closed
-/// (Eriette, the Beguiler's mana-value comparison against "that Aura").
+/// CR 701.3a + CR 202.3: Eriette, the Beguiler compares the host's mana value with "that
+/// Aura's" as the trigger event happens.
 #[test]
-fn trigger_becomes_attached_unconsumed_host_qualifier_stays_unknown() {
+fn trigger_becomes_attached_compares_host_and_aura_mana_value() {
     let def = parse_trigger_line(
         "Whenever an Aura you control becomes attached to a nonland permanent an opponent controls with mana value less than or equal to that Aura's mana value, gain control of that permanent for as long as that Aura is attached to it.",
         "Eriette, the Beguiler",
     );
+    assert_eq!(def.mode, TriggerMode::Attached);
+    let mana_value = |scope| QuantityExpr::Ref {
+        qty: QuantityRef::ObjectManaValue { scope },
+    };
+    assert_eq!(
+        def.condition,
+        Some(TriggerCondition::EventTime {
+            condition: Box::new(TriggerCondition::QuantityComparison {
+                lhs: mana_value(ObjectScope::EventTarget),
+                comparator: Comparator::LE,
+                rhs: mana_value(ObjectScope::EventSource),
+            }),
+        })
+    );
+}
+
+/// CR 701.3a: an attach host with an unconsumed qualifier fails closed.
+#[test]
+fn trigger_becomes_attached_unconsumed_host_qualifier_stays_unknown() {
+    let def = parse_trigger_line(
+        "Whenever an Aura you control becomes attached to a creature whose name begins with a vowel, draw a card.",
+        "Unread Host",
+    );
     assert!(
         matches!(def.mode, TriggerMode::Unknown(_)),
-        "Eriette's host qualifier must leave the trigger Unknown, got {:?}",
+        "an unread host qualifier must leave the trigger Unknown, got {:?}",
         def.mode
     );
 
-    // Reach: the host helper itself refuses Eriette's host and accepts Siona's,
+    // Reach: the host helper itself refuses a qualified host and accepts Siona's,
     // so the Unknown above comes from the host-remainder refusal.
     let ctx = ParseContext::default();
     assert_eq!(

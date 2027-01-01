@@ -42070,11 +42070,11 @@ mod tests {
             // silently read the controller's library.
             (
                 "look at the top card of each player's library",
-                TargetFilter::ScopedPlayer,
+                TargetFilter::AllPlayers,
             ),
             (
                 "look at the top two cards of each player's library",
-                TargetFilter::ScopedPlayer,
+                TargetFilter::AllPlayers,
             ),
             (
                 "look at the top card of each opponent's library",

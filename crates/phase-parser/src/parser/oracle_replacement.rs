@@ -40191,7 +40191,6 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         let parsed = parse_modal_card(
             "As ~ enters or is turned face up, it becomes your choice of 5/1 or 1/5.",
         );
-        assert_modal_shape(&parsed, &["5/1", "1/5"]);
         assert!(parsed.abilities.is_empty(), "{:?}", parsed.abilities);
         let events: Vec<_> = parsed
             .replacements
@@ -40206,6 +40205,10 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             parsed.replacements[0].execute,
             parsed.replacements[1].execute
         );
+        // Entering alone keeps the shape every modal entry has.
+        let mut entering = parsed;
+        entering.replacements.truncate(1);
+        assert_modal_shape(&entering, &["5/1", "1/5"]);
     }
 
     #[test]
