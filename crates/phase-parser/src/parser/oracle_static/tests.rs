@@ -32786,13 +32786,25 @@ fn static_ignore_this_effect_special_action_fails_closed() {
         "head activation lock should still parse, got {supported_head:?}"
     );
 
+    // CR 116.2d: the permission rides every restriction it lets that player ignore
+    // (Lost in Thought).
     let defs = parse_static_line_multi(
         "Enchanted creature can't attack or block, and its activated abilities can't be activated. \
          Its controller may exile three cards from their graveyard for that player to ignore this effect until end of turn.",
     );
+    assert_eq!(defs.len(), supported_head.len(), "{defs:?}");
+    assert!(
+        defs.iter().all(|def| def.ignore_permission.is_some()),
+        "no restriction may lose the permission, got {defs:?}"
+    );
+
+    let defs = parse_static_line_multi(
+        "Enchanted creature can't attack or block, and its activated abilities can't be activated. \
+         Its controller may hum a tune for that player to ignore this effect until end of turn.",
+    );
     assert!(
         defs.is_empty(),
-        "unimplemented ignore-this-effect special action must fail closed, got {defs:?}"
+        "an ignore-this-effect payment nothing reads must fail closed, got {defs:?}"
     );
 }
 

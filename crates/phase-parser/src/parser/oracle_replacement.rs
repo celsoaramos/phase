@@ -41816,14 +41816,15 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                 .is_some_and(|other| ability_chain_has(other, pred))
     }
 
-    /// CR 614.1c: Scaleguard Sentinels' enters-with gate cannot be carried, so
+    /// CR 614.1c: an enters-with gate that cannot be carried (Scaleguard Sentinels' second
+    /// line with a gate no card prints; its own is read) leaves
     /// the line is owned by an `Effect::unimplemented` and never reaches the
     /// effect-first route, whose `AddPendingETBCounters` reading is inert on the
     /// creature's own resolution.
     #[test]
     fn enters_with_gate_failure_is_owned_by_the_line() {
         let parsed = parse_oracle_text(
-            "As an additional cost to cast this spell, you may reveal a Dragon card from your hand.\nThis creature enters with a +1/+1 counter on it if you revealed a Dragon card or controlled a Dragon as you cast this spell.",
+            "As an additional cost to cast this spell, you may reveal a Dragon card from your hand.\nThis creature enters with a +1/+1 counter on it if you hummed a tune as you cast this spell.",
             "Scaleguard Sentinels",
             &[],
             &["Creature".to_string()],
@@ -41839,7 +41840,9 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         assert_eq!(gaps.len(), 1, "{:?}", parsed.abilities);
         assert_eq!(
             gaps[0].description.as_deref(),
-            Some("~ enters with a +1/+1 counter on it if you revealed a Dragon card or controlled a Dragon as you cast this spell.")
+            Some(
+                "~ enters with a +1/+1 counter on it if you hummed a tune as you cast this spell."
+            )
         );
         assert!(
             parsed.abilities.iter().all(|a| !ability_chain_has(a, &|e| {

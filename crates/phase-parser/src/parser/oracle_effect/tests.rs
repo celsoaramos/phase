@@ -54325,12 +54325,13 @@ fn knights_of_round_chapter_five_binds_counter_to_recorded_set() {
 /// tapped this way. Put a stun counter on each of them." — "each of them" names
 /// the chosen creatures): the mass tap is not the NEAREST
 /// antecedent clause, because the energy payment and the choice intervene, so
-/// the counter clause does not rebind to the tap's population. It keeps
-/// `ParentTarget`, and the upstream choice stays honestly unimplemented.
+/// the counter clause does not rebind to the tap's population. With a choice nothing
+/// reads it keeps `ParentTarget`, and that choice stays honestly unimplemented; the
+/// printed choice is read, and the counter reads the set it makes.
 #[test]
 fn suppression_ray_counter_keeps_parent_target_behind_its_choice() {
     let def = parse_effect_chain(
-        "Tap all creatures target player controls. You may pay any amount of {E}. If you do, choose up to that many creatures tapped this way. Put a stun counter on each of them. (If a permanent with a stun counter would become untapped, remove one from it instead.)",
+        "Tap all creatures target player controls. You may pay any amount of {E}. If you do, serenade up to that many creatures tapped this way. Put a stun counter on each of them. (If a permanent with a stun counter would become untapped, remove one from it instead.)",
         AbilityKind::Spell,
     );
     match def.effect.as_ref() {
@@ -54351,6 +54352,31 @@ fn suppression_ray_counter_keeps_parent_target_behind_its_choice() {
     let (targets, has_all) = put_counter_targets(&def);
     assert!(!has_all, "the far mass tap must not rebind the counter");
     assert_eq!(targets, vec![TargetFilter::ParentTarget]);
+
+    let printed = parse_effect_chain(
+        "Tap all creatures target player controls. You may pay any amount of {E}. If you do, choose up to that many creatures tapped this way. Put a stun counter on each of them.",
+        AbilityKind::Spell,
+    );
+    assert!(!tree_has_unimplemented(&printed), "{printed:?}");
+    let choice = printed
+        .sub_ability
+        .as_deref()
+        .and_then(|pay| pay.sub_ability.as_deref())
+        .expect("the choice follows the payment");
+    assert!(matches!(
+        &*choice.effect,
+        Effect::ChooseObjectsIntoTrackedSet {
+            filter: TargetFilter::TrackedSetFiltered { .. },
+            ..
+        }
+    ));
+    assert!(matches!(
+        choice.sub_ability.as_deref().map(|mark| &*mark.effect),
+        Some(Effect::PutCounterAll {
+            target: TargetFilter::TrackedSet { .. },
+            ..
+        })
+    ));
 }
 
 /// CR 508.5 + CR 205.2a: "exile up to one card of each card type from
@@ -83754,10 +83780,8 @@ fn possessive_search_zone_lists_remain_unimplemented() {
         // Fork: Pick the Brain left this list — "the same name as the exiled
         // card" names the card its first sentence exiled, so the interactive
         // multi-zone search reads it (`pick_the_brain_search_reads_the_exiled_cards_name`).
-        (
-            "Kotose, the Silent Spider",
-            "When Kotose enters, exile target card other than a basic land card from an opponent's graveyard. Search that player's graveyard, hand, and library for any number of cards with the same name as that card and exile them. Then that player shuffles. For as long as you control Kotose, you may play one of the exiled cards, and you may spend mana as though it were mana of any color to cast it.",
-        ),
+        // Fork: Kotose, the Silent Spider left this list — the whole block is read together
+        // (`sentence_blocks`), naming the player whose zones are searched.
     ];
 
     fn has_search_library(definition: &AbilityDefinition) -> bool {
@@ -85619,6 +85643,7 @@ fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
         | Effect::ExchangeZones { .. }
         | Effect::SplitBlockers { .. }
         | Effect::OfferFromOutside { .. }
+        | Effect::BidLife { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -107629,40 +107654,44 @@ fn sphinx_ambassador_search_choose_and_guarded_delivery() {
 }
 
 /// D8 (iv): a coordinated body whose verb is a gap surfaces the BODY's gap name
-/// over the whole clause — the subject is bound, the verb is the gap (Malik, Grim
-/// Manipulator's ETB).
+/// over the whole clause — the subject is bound, the verb is the gap. Where the verb
+/// reads and only its two actors can't be bound (Malik, Grim Manipulator's ETB, whose
+/// "secretly choose" one player can follow), the gap is the subject's.
 #[test]
 fn coordinated_body_gap_surfaces_the_body_gap_name() {
-    let parsed = parse_oracle_text(
-        "When Malik, Grim Manipulator enters, you and target opponent each secretly choose a creature that player controls. Then those choices are revealed, and that player sacrifices those creatures.\nWhenever an opponent sacrifices a creature, you create a Treasure token.",
-        "Malik, Grim Manipulator",
-        &[],
-        &["Creature".to_string()],
-        &["Human".to_string(), "Rogue".to_string()],
-    );
-    let execute = parsed
-        .triggers
-        .first()
-        .and_then(|trigger| trigger.execute.as_deref())
-        .expect("the ETB trigger's execute");
-    let Effect::Unimplemented { name, .. } = &*execute.effect else {
-        panic!(
-            "the clause must surface its body gap, got {:#?}",
-            execute.effect
+    for (verb, gap) in [
+        ("secretly sketch", "unrecognized_clause_head"),
+        ("secretly choose", "unbound_subject"),
+    ] {
+        let clause = format!("you and target opponent each {verb} a creature that player controls");
+        let parsed = parse_oracle_text(
+            &format!("When Malik, Grim Manipulator enters, {clause}. Then those choices are revealed, and that player sacrifices those creatures.\nWhenever an opponent sacrifices a creature, you create a Treasure token."),
+            "Malik, Grim Manipulator",
+            &[],
+            &["Creature".to_string()],
+            &["Human".to_string(), "Rogue".to_string()],
         );
-    };
-    assert_eq!(
-        name, "unrecognized_clause_head",
-        "the body's own gap, not `unbound_subject`: the subject is bound"
-    );
-    assert_eq!(
-        execute
-            .effect
-            .unimplemented_description()
-            .map(str::to_lowercase)
-            .as_deref(),
-        Some("you and target opponent each secretly choose a creature that player controls"),
-    );
+        let execute = parsed
+            .triggers
+            .first()
+            .and_then(|trigger| trigger.execute.as_deref())
+            .expect("the ETB trigger's execute");
+        let Effect::Unimplemented { name, .. } = &*execute.effect else {
+            panic!(
+                "{verb}: the clause must stay a gap, got {:#?}",
+                execute.effect
+            );
+        };
+        assert_eq!(name, gap, "{verb}");
+        assert_eq!(
+            execute
+                .effect
+                .unimplemented_description()
+                .map(str::to_lowercase)
+                .as_deref(),
+            Some(clause.as_str()),
+        );
+    }
 }
 
 /// Row 9 (card level): Eumidian Wastewaker's coordinated `ChooseOneOf` body binds
