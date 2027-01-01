@@ -2142,7 +2142,6 @@ face = [
   { key = "wingbright thief", class = "wrong_zone", clauses = ["When Wingbright Thief enters, target opponent reveals each nonland card in their hand.", "You choose one of them."] },
   { key = "winged temple of orazca", class = "wrong_object", clauses = ["{1}{G}{U}, {T}: Target creature you control gains flying and gets +X/+X until end of turn, where X is its power."] },
   { key = "wings of the guard", class = "wrong_duration", clauses = ["Melee"] },
-  { key = "winter, cynical opportunist", class = "condition_wrong", clauses = ["At the beginning of your end step, you may exile any number of cards from your graveyard with four or more card types among them.", "If you do, put a permanent card from among them onto the battlefield with a finality counter on it."] },
   { key = "winter, misanthropic guide", class = "wrong_count", clauses = ["As long as there are four or more card types among cards in your graveyard, each opponent's maximum hand size is equal to seven minus the number of those card types."] },
   { key = "wish", class = "missing_effect", clauses = ["You may play a card you own from outside the game this turn."] },
   { key = "witch engine", class = "other", clauses = ["{T}: Add {B}{B}{B}{B}. Target opponent gains control of this creature."] },
