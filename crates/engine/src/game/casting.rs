@@ -7612,6 +7612,11 @@ fn as_though_flash_permission(
     static_grant
         || transient_spell_grants(state, caster, spell_obj, origin_zone, fused)
             .contains(&&StaticMode::CastWithFlash)
+        // CR 601.3b + CR 702.8a: a top-of-library permission whose "this way"
+        // rider lets the spell be cast as though it had flash (Elsha of the
+        // Infinite) — only for the top card it authorizes.
+        || matching_top_of_library_grants(state, caster, spell_obj, CardPlayMode::Cast, None, None)
+            .any(|grant| grant.timing_permission == Some(CastTimingPermission::AsThoughHadFlash))
         || state.pending_next_spell_modifiers.iter().any(|entry| {
             entry.player == caster
                 && matches!(entry.modifier, NextSpellModifier::CastAsThoughFlash)
@@ -8690,6 +8695,9 @@ pub(crate) struct TopOfLibraryGrant<'a> {
     /// CR 607.2h: the permission's linked "When you do" trigger (The Fourth
     /// Doctor), part of the elected terms the latch keeps.
     pub(crate) when_used: Option<&'a crate::types::ability::AbilityDefinition>,
+    /// CR 601.3b + CR 702.8a: the permission's "you may cast it as though it
+    /// had flash" rider (Elsha of the Infinite).
+    pub(crate) timing_permission: Option<CastTimingPermission>,
 }
 
 impl<'a> TopOfLibraryGrant<'a> {
@@ -8807,6 +8815,7 @@ fn top_of_library_grants(
                 enters_modifications,
                 enters_with_counter,
                 when_used,
+                timing_permission,
             } = mode
             else {
                 return None;
@@ -8836,6 +8845,7 @@ fn top_of_library_grants(
                 enters_modifications,
                 enters_with_counter: enters_with_counter.as_ref(),
                 when_used: when_used.as_deref(),
+                timing_permission: *timing_permission,
             })
         })
 }
@@ -45297,6 +45307,7 @@ mod castable_zone_authority_tests {
             enters_modifications: Default::default(),
             enters_with_counter: None,
             when_used: None,
+            timing_permission: None,
         });
         def.affected = Some(crate::types::ability::TargetFilter::Any);
         def

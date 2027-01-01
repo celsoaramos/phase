@@ -17,9 +17,9 @@ use super::primitives::{
 };
 use super::quantity::{parse_number_disjunction, parse_quantity_expr_number, parse_quantity_ref};
 use crate::types::ability::{
-    AggregateFunction, Comparator, ControllerRef, FilterProp, ObjectProperty, ObjectScope, Parity,
-    ParitySource, PowerTargetSlot, PtStat, PtValueScope, QuantityExpr, QuantityRef,
-    SourceExclusion,
+    AbilityTag, AggregateFunction, Comparator, ControllerRef, FilterProp, ObjectProperty,
+    ObjectScope, Parity, ParitySource, PowerTargetSlot, PtStat, PtValueScope, QuantityExpr,
+    QuantityRef, SourceExclusion,
 };
 use crate::types::card_type::CoreType;
 #[cfg(test)]
@@ -307,13 +307,45 @@ pub fn parse_mana_ability(input: &str) -> OracleResult<'_, FilterProp> {
 /// ("activated abilities that aren't mana abilities") is refused here so the
 /// qualifier is never silently dropped.
 pub fn parse_activated_ability(input: &str) -> OracleResult<'_, FilterProp> {
-    value(
-        FilterProp::HasActivatedAbility { kind: None },
-        terminated(
-            alt((tag("an activated ability"), tag("activated abilities"))),
-            not(tag(" that ")),
+    alt((
+        value(
+            FilterProp::HasActivatedAbility {
+                kind: None,
+                tag: None,
+            },
+            terminated(
+                alt((tag("an activated ability"), tag("activated abilities"))),
+                not(tag(" that ")),
+            ),
         ),
-    )
+        // CR 702.177a + CR 602.1: "with an exhaust ability" (Sala, Deck Boss) —
+        // an activated ability that comes from that keyword.
+        map(
+            terminated(
+                preceded(
+                    alt((tag("an "), tag("a "))),
+                    terminated(parse_activated_keyword_tag, tag(" ability")),
+                ),
+                not(tag(" that ")),
+            ),
+            |tag| FilterProp::HasActivatedAbility {
+                kind: None,
+                tag: Some(tag),
+            },
+        ),
+    ))
+    .parse(input)
+}
+
+/// The activated-ability keywords that are not keyword kinds of their own, so
+/// the object's `ability_tag` is the only way to see them (CR 702.142a boast,
+/// CR 702.177a exhaust). Cycling, equip and outlast are keyword kinds and stay
+/// with `HasKeywordKind` ("with a cycling ability").
+fn parse_activated_keyword_tag(input: &str) -> OracleResult<'_, AbilityTag> {
+    alt((
+        value(AbilityTag::Exhaust, tag("exhaust")),
+        value(AbilityTag::Boast, tag("boast")),
+    ))
     .parse(input)
 }
 
