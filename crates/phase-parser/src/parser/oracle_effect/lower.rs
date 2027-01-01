@@ -5040,6 +5040,7 @@ impl ReflexiveGateParent {
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
             | Effect::ExchangeZones { .. }
+            | Effect::AuraSwap
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -5082,6 +5083,7 @@ impl ReflexiveGateParent {
             | Effect::Goad { .. }
             | Effect::GoadAll { .. }
             | Effect::Detain { .. }
+            | Effect::AdaptIgnoringCounters { .. }
             | Effect::SetRoomDoorLock { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
@@ -5110,6 +5112,11 @@ impl ReflexiveGateParent {
             | Effect::Forage
             | Effect::CompletePlayerAction { .. }
             | Effect::Harness
+            | Effect::OriginalSpell { .. }
+            | Effect::RollPlanarDie { .. }
+            | Effect::AssignSector { .. }
+            | Effect::CommandPlayer
+            | Effect::MaskedCast { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }
@@ -19896,6 +19903,7 @@ fn apply_where_x_to_ability_cost(
         // rewrite).
         AbilityCost::Mana { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::Tap
         | AbilityCost::Untap

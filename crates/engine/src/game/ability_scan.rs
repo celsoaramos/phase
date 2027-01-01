@@ -1536,7 +1536,8 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
                 |acc, e| acc.or(ability_definition_axes(e, mode)),
             )
         }
-        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
+        Effect::ExileTopCardContest { winner_effect, .. }
+        | Effect::BidLife { winner_effect, .. } => {
             Axes::CONSERVATIVE.or(ability_definition_axes(winner_effect, mode))
         }
         Effect::SeparateIntoPiles {
@@ -2846,7 +2847,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
         }
-        Effect::Detain { target, .. } => {
+        Effect::Detain { target, .. } | Effect::AdaptIgnoringCounters { target } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
@@ -3023,7 +3024,12 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         Effect::Learn => Axes::NONE,
         Effect::Forage => Axes::NONE,
         Effect::CompletePlayerAction { .. } => Axes::NONE,
-        Effect::Harness => Axes::NONE,
+        Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
+        | Effect::MaskedCast { .. } => Axes::NONE,
         Effect::CollectEvidence { amount: _ } => Axes::NONE,
         Effect::Endure { amount, subject } => {
             let mut acc = Axes::NONE;
@@ -3146,6 +3152,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         Effect::RedistributeLifeTotals => Axes::NONE,
         Effect::ReverseTurnOrder => Axes::NONE,
         Effect::ExchangeZones { .. }
+        | Effect::AuraSwap
         | Effect::SplitBlockers { .. }
         | Effect::OfferFromOutside { .. } => Axes::NONE,
         // CR 608.2d: a choice between branches reads what its chooser and each branch read.
@@ -3311,6 +3318,7 @@ fn scan_cast_permission_constraint(
             comparator: _,
             value,
         } => scan_quantity_expr(value, mode),
+        CastPermissionConstraint::DuringYourTurn => Axes::NONE,
     }
 }
 
@@ -3391,6 +3399,8 @@ fn scan_choice_type(choice: &ChoiceType, mode: ScanMode) -> Axes<'_> {
         | ChoiceType::LandType
         | ChoiceType::NonbasicLandType
         | ChoiceType::PlaneswalkerType
+        | ChoiceType::RevealedNonlandCardName
+        | ChoiceType::UnnotedCreatureType { .. }
         | ChoiceType::CardPredicate { options: _ }
         | ChoiceType::CardPredicateGuess { options: _ }
         | ChoiceType::Player {
@@ -3985,6 +3995,9 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             };
             scan_target_filter(filter, ctx, mode)
         }
+        QuantityRef::RepeatedProcessSetSize { filter } => {
+            scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode)
+        }
         QuantityRef::ExiledFromHandThisResolution => Axes::NONE,
         // CR 608.2c: the sticker this resolution's put-a-sticker instruction
         // placed — a resolution-local record, like the ref above.
@@ -4352,6 +4365,8 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc
         }
         QuantityRef::ChosenNumber | QuantityRef::NotedNumber => Axes::NONE,
+        // CR 607.2d: read off the object targeted by the same ability.
+        QuantityRef::NotedCreatureTypes => Axes::NONE,
         // CR 101.4 + CR 608.2d: the number a player chose this resolution. Like
         // its object-axis sibling `ChosenNumber` this is a bounded one-shot
         // answer, not an accumulating projected resource — a re-choose REPLACES
@@ -6787,6 +6802,7 @@ fn scan_static_condition(x: &StaticCondition, mode: ScanMode) -> Axes<'_> {
             that_player: false,
         },
         StaticCondition::ClassLevelGE { level: _ } => Axes::NONE,
+        StaticCondition::DefendingPlayerActedLastTurn => Axes::NONE,
         StaticCondition::DefendingPlayerControls { filter } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(
@@ -6887,7 +6903,11 @@ fn scan_static_condition(x: &StaticCondition, mode: ScanMode) -> Axes<'_> {
             payment: _,
             count: _,
             filter: _,
-        } => Axes::CONSERVATIVE,
+            defended,
+        } => Axes {
+            history: attack_defended_history(defended.as_ref()),
+            ..Axes::CONSERVATIVE
+        },
         StaticCondition::Unrecognized { text: _ } => Axes::NONE,
         StaticCondition::DuringYourTurn => Axes::NONE,
         StaticCondition::DuringOpponentsTurn => Axes::NONE,
@@ -7032,6 +7052,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -7119,7 +7140,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
@@ -7683,6 +7704,7 @@ fn scan_replacement_condition(x: &ReplacementCondition, mode: ScanMode) -> Axes<
         // placement) — event-scoped like `EffectCausedDiscard`'s flag, no board
         // census and no projected player resource.
         ReplacementCondition::EffectCausedPlacement => Axes::NONE,
+        ReplacementCondition::PlacedByTaggedAbility { .. } => Axes::NONE,
         // CR 728.1: reads only the life-loss event's own cause.
         ReplacementCondition::LifeLossFrom { .. } => Axes::NONE,
         ReplacementCondition::LifeWouldFallTo { .. } => Axes::NONE,
@@ -7697,6 +7719,7 @@ fn scan_replacement_condition(x: &ReplacementCondition, mode: ScanMode) -> Axes<
             acc
         }
         ReplacementCondition::ExceptFirstDrawInDrawStep => Axes::NONE,
+        ReplacementCondition::FirstDrawEachTurn => Axes::NONE,
         ReplacementCondition::IfControlsMatching { filter, minimum: _ } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(
@@ -8098,7 +8121,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::SetSchemeInMotion { .. }
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
-            | Effect::ExchangeZones { .. }
+            | Effect::ExchangeZones { .. } | Effect::AuraSwap
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -8139,7 +8162,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::GiftDelivery { .. }
             | Effect::Goad { .. }
             | Effect::GoadAll { .. }
-            | Effect::Detain { .. }
+            | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
             | Effect::SetRoomDoorLock { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
@@ -8169,6 +8192,11 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::Forage
             | Effect::CompletePlayerAction { .. }
             | Effect::Harness
+            | Effect::OriginalSpell { .. }
+            | Effect::RollPlanarDie { .. }
+            | Effect::AssignSector { .. }
+            | Effect::CommandPlayer
+            | Effect::MaskedCast { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }
@@ -8639,6 +8667,7 @@ fn scan_ability_cost(cost: &AbilityCost, mode: ScanMode) -> Axes<'_> {
         }
         | AbilityCost::Behold { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::KeywordCostOfCastSpell { .. }
         | AbilityCost::GetPlayerCounters { .. }
@@ -9851,6 +9880,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
             concession: _,
         } => census_opt(spell_filter, mode).or(census_opt(activation_source_filter, mode)),
         StaticMode::CantBeTargetedBy { .. }
+        | StaticMode::CantBeCounteredBy { .. }
         | StaticMode::Continuous
         | StaticMode::DamageNotRemovedDuringCleanup
         | StaticMode::LethalDamageDeterminedByPower
@@ -9873,6 +9903,13 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::GrantsExtraVote { .. }
         | StaticMode::GrantsExtraVillainousChoice
         | StaticMode::ReduceActionCost { .. }
+        | StaticMode::SpecialActionAnyTurn { .. }
+        | StaticMode::ExhaustAsUnactivated
+        | StaticMode::KeepsLastLoyaltyFromDamage
+        | StaticMode::ExtraPlanarDie
+        | StaticMode::SpaceSculptor
+        | StaticMode::AttackAsThoughHaste
+        | StaticMode::ExilesInsteadOfCountering
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantGainLife
@@ -9944,6 +9981,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::AdditionalLandDrop { .. }
         | StaticMode::EmblemStatic
         | StaticMode::NoMaximumHandSize
+        | StaticMode::CastFromLibraryWhileSearching
         | StaticMode::IncreaseDevotion { .. }
         | StaticMode::MayPlayAdditionalLand
         | StaticMode::CantWinTheGame
@@ -10683,7 +10721,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::PutOnTopOrBottom { .. }
         | Effect::GiftDelivery { .. }
         | Effect::Goad { .. }
-        | Effect::Detain { scope: EffectScope::Single, .. }
+        | Effect::Detain { scope: EffectScope::Single, .. } | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
@@ -10709,6 +10747,11 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -10731,7 +10774,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. }
+        | Effect::ExchangeZones { .. } | Effect::AuraSwap
         | Effect::ChooseOneOf { .. }
         | Effect::Unimplemented { .. } => FilterReadContext::SnapshotOrEvent,
     }
@@ -11121,7 +11164,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::LoseAllPlayerCounters { .. }
         | Effect::GiftDelivery { .. }
         | Effect::Goad { .. }
-        | Effect::Detain { scope: EffectScope::Single, .. }
+        | Effect::Detain { scope: EffectScope::Single, .. } | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
@@ -11147,6 +11190,11 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
         | Effect::SetLifeTotal { .. }
@@ -11164,7 +11212,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. }
+        | Effect::ExchangeZones { .. } | Effect::AuraSwap
         | Effect::ChooseOneOf { .. }
         | Effect::Unimplemented { .. } => CensusRole::Relax(RelaxReason::BoundedOrNoPopulation),
     }

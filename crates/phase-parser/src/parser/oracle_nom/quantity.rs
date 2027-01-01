@@ -3160,6 +3160,20 @@ fn parse_object_property_aggregate<'a>(
     }
 
     let (rest, (function, property)) = parse_object_property_aggregate_head(input)?;
+    // CR 115.1 + CR 601.2c: "the permanents this spell targets" (Urgent Necropsy) — the
+    // spell's own chosen targets.
+    if let (None, Ok((rest, _))) = (
+        antecedents,
+        tag::<_, _, OracleError<'_>>("the permanents this spell targets").parse(rest),
+    ) {
+        if let Ok(aggregate) = PropertyAggregate::new(
+            function,
+            property.clone(),
+            CardTypeSetSource::TargetedObjects { slot: None },
+        ) {
+            return Ok((rest, Ok(QuantityRef::PropertyAggregate(aggregate))));
+        }
+    }
     // CR 702.167c: "the total power of the exiled cards used to craft it" — the
     // craft-material aggregate (Mastercraft Raptor). Tried before the bare
     // "the exiled cards" tracked-set anaphor because the craft form shares that
@@ -4580,7 +4594,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -4590,6 +4604,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -5351,6 +5366,20 @@ fn parse_sacrifice_journal_source(input: &str) -> OracleResult<'_, CardTypeSetSo
             filter: None,
         },
     ))
+}
+
+/// "[noncreature] spells you've cast this turn" — the filter over those spells, `None` when
+/// any spell counts.
+pub(crate) fn parse_spells_cast_this_turn(input: &str) -> OracleResult<'_, Option<TargetFilter>> {
+    let (rest, source) = parse_cast_journal_source(input)?;
+    match source {
+        CardTypeSetSource::TurnJournal {
+            journal: TurnJournalKind::SpellsCast,
+            scope: CountScope::Controller,
+            filter,
+        } => Ok((rest, filter)),
+        _ => Err(oracle_err(input)),
+    }
 }
 
 /// CR 601.2a + CR 112.1: the per-turn cast journal as a population —

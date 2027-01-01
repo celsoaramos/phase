@@ -1340,6 +1340,7 @@ impl<'a> ZoneConditionNode<'a> {
             | StaticCondition::RecipientHasCounters { .. }
             | StaticCondition::ClassLevelGE { .. }
             | StaticCondition::DefendingPlayerControls { .. }
+            | StaticCondition::DefendingPlayerActedLastTurn
             | StaticCondition::SourceAttackingAlone
             | StaticCondition::SourceIsAttacking
             | StaticCondition::SourceIsBlocking
@@ -1482,6 +1483,7 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
         | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -1491,6 +1493,7 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -2992,6 +2995,9 @@ fn parse_source_exiled_object_nom(input: &str) -> OracleResult<'_, ()> {
         alt((
             tag::<_, _, OracleError<'_>>("a card exiled with ~"),
             tag("a card exiled with it"),
+            // CR 702.167c: the cards its craft exiled (Wretched Bonemass).
+            tag("an exiled card used to craft ~"),
+            tag("an exiled card used to craft it"),
         )),
     )
     .parse(input)
@@ -4366,7 +4372,25 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     if let Some(restated) = bind_condition_top_card_anaphor(&stripped) {
         return parse_static_line_multi_dispatch(&restated);
     }
+    if let Some(defs) = super::cost_mod::parse_foretelling_permission(&stripped) {
+        return defs;
+    }
     let lower = stripped.to_lowercase();
+    if let Some(defs) = super::cost_mod::parse_granted_entry_counter(&stripped, &lower) {
+        return defs;
+    }
+    if let Some(def) = super::cost_mod::parse_keeps_last_loyalty(&stripped, &lower)
+        .or_else(|| super::cost_mod::parse_chosen_planeswalkers_have(&stripped, &lower))
+        .or_else(|| super::cost_mod::parse_discard_for_any_spell(&stripped, &lower))
+        .or_else(|| super::cost_mod::parse_cast_while_searching(&stripped, &lower))
+        .or_else(|| super::cost_mod::parse_extra_planar_die(&stripped, &lower))
+        .or_else(|| super::cost_mod::parse_space_sculptor(&stripped, &lower))
+        .or_else(|| super::cost_mod::parse_play_from_outside_or_graveyard(&stripped, &lower))
+        .or_else(|| super::cost_mod::parse_exiles_instead_of_countering(&stripped, &lower))
+        .or_else(|| super::cost_mod::parse_attack_as_though_haste(&stripped, &lower))
+    {
+        return vec![def];
+    }
     let tp = TextPair::new(&stripped, &lower);
 
     // CR 401.5 + CR 601.2a: "You may look at the top card of your library any time,
@@ -6333,6 +6357,8 @@ pub(crate) struct CombatTaxParse {
     pub(super) mode: StaticMode,
     pub(super) affected: TargetFilter,
     pub(super) base_cost: ManaCost,
+    /// CR 119.4: "pays 2 life" in the place of a mana cost (Sivitri, Dragon Master).
+    pub(super) life: Option<u32>,
     pub(super) scaling: crate::types::ability::UnlessPayScaling,
     /// CR 506.3 + CR 508.1d: Which declared attacks this tax applies to. `None`
     /// for the block side and for tax-attack lines with no explicit defender
@@ -9135,6 +9161,13 @@ pub(crate) fn parse_cant_attack_rule_static_predicate_nom(
     let (rest, defended) = parse_cant_attack_defended_scope_nom(rest)?;
     let defended = if let Some(owner_restriction) = owner_restriction {
         Some(owner_restriction)
+    } else if peek(tag::<_, _, OracleError<'_>>(" unless that player "))
+        .parse(rest)
+        .is_ok()
+    {
+        // CR 508.1c: "a player unless that player …" (Arboria) is asked of whoever is
+        // attacked, by the condition.
+        None
     } else if a_player.is_some() {
         Some(AttackTargetFilter::Player)
     } else {

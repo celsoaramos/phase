@@ -960,6 +960,34 @@ fn open_linked_exile_cast_selection(
     Ok(())
 }
 
+/// CR 608.2g: "you may cast this card" in the middle of a resolution — `player` is offered `card`
+/// as an instruction of its own, for its mana cost or for free.
+pub(super) fn offer_during_resolution(
+    card: ObjectId,
+    player: crate::types::player::PlayerId,
+    free: bool,
+) -> ResolvedAbility {
+    let offer = crate::types::ability::AbilityDefinition::new(
+        crate::types::ability::AbilityKind::Spell,
+        Effect::CastFromZone {
+            caster: TargetFilter::Controller,
+            target: TargetFilter::SelfRef,
+            without_paying_mana_cost: free,
+            mode: crate::types::ability::CardPlayMode::Cast,
+            cast_transformed: false,
+            alt_ability_cost: None,
+            constraint: None,
+            duration: None,
+            driver: crate::types::ability::CastFromZoneDriver::DuringResolution,
+            mana_spend_permission: None,
+            additional_cost: None,
+            cast_cost_modifier: None,
+        },
+    )
+    .optional();
+    crate::game::ability_utils::build_resolved_from_def(&offer, card, player)
+}
+
 /// CR 601.2a + CR 118.9: Cast a card from a zone without paying its mana cost.
 ///
 /// Grants a `CastingPermission::ExileWithAltCost` on the target card(s),
@@ -1689,6 +1717,16 @@ fn resolve_as_caster(
             )
         });
     if paid_during_resolution_cast {
+        // CR 701.18b + CR 305.3: a land the player is made to play (Word of Command).
+        if state.objects.get(&target_ids[0]).is_some_and(|card| {
+            card.command_control.is_some()
+                && card
+                    .card_types
+                    .core_types
+                    .contains(&crate::types::card_type::CoreType::Land)
+        }) {
+            return play_land_during_resolution_instruction(state, ability, target_ids[0], events);
+        }
         events.push(GameEvent::EffectResolved {
             kind: EffectKind::CastFromZone,
             source_id: ability.source_id,
@@ -1727,6 +1765,21 @@ fn resolve_as_caster(
         if paid_alternative_cost.is_some()
             && (additional_cost.is_some() || mana_spend_permission.is_some())
         {
+            return Ok(());
+        }
+        // CR 101.3: "the player plays that card if able" (Word of Command) — a spell its player
+        // can't pay for isn't played.
+        let commanded = state.objects.get(&target_ids[0]).filter(|card| {
+            card.command_control.is_some()
+                && !crate::game::casting::cast_mana_affordable(
+                    state,
+                    ability.controller,
+                    card.id,
+                    &card.mana_cost,
+                    &crate::game::casting::CastPricing::OFFER,
+                )
+        });
+        if commanded.is_some() {
             return Ok(());
         }
         // Mint before publishing the offer. The ID is cleanup authority, not a
@@ -3741,7 +3794,14 @@ fn record_lingering_permissions(
                 // above this match.
                 None => in_place.then_some(Duration::UntilEndOfTurn),
             };
-            let permission = if let Some(cost) = alt_ability_cost.clone() {
+            let permission = if let Some(mut cost) = alt_ability_cost.clone() {
+                // CR 701.67a + CR 202.3: "waterbending {X} …, where X is its mana value" is a
+                // mana cost, so it is stated in full for the card the grant names.
+                if let crate::types::ability::AbilityCost::Waterbend { cost: mana } = &mut cost {
+                    if matches!(mana, ManaCost::SelfManaValue) {
+                        *mana = ManaCost::generic(obj.effective_mana_value());
+                    }
+                }
                 CastingPermission::ExileWithAltAbilityCost {
                     cost,
                     constraint: constraint.clone(),

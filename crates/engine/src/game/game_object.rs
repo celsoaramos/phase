@@ -2004,6 +2004,16 @@ pub struct GameObject {
     )]
     pub detained_by: std::collections::HashSet<PlayerId>,
 
+    /// CR 701.46a: the turn in which this permanent's next adaptation reads no +1/+1 counters
+    /// on it (Biomancer's Familiar).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adapts_ignoring_counters: Option<u32>,
+    /// CR 614.1a + CR 608.2n: this spell's card goes to its owner's hand rather than the
+    /// graveyard as it resolves (Soulfire Grand Master). Set as the spell is cast; a countered
+    /// or fizzled spell doesn't read it, and a zone change ends it (CR 400.7).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub returns_to_hand_as_it_resolves: bool,
+
     /// CR 701.60a: Whether this creature is currently suspected.
     /// The designation is the source of truth; menace and CantBlock are derived
     /// via `base_keywords`/`base_static_definitions` (Option C architecture).
@@ -2022,6 +2032,27 @@ pub struct GameObject {
     /// (CR 702.186b: "∞ — [Ability]" grants [Ability] as long as harnessed).
     #[serde(default, skip_serializing_if = "is_false")]
     pub harnessed: bool,
+
+    /// CR 702.158b: this creature's sector designation. Not copiable; kept until no player
+    /// controls a permanent, or an ability of one, with space sculptor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sector: Option<crate::types::ability::Sector>,
+
+    /// The creature card cast face down through Illusionary Mask: it is turned face up as it would
+    /// assign or deal damage, be dealt damage, or become tapped (CR 614.1a). Meaningful only while
+    /// it is face down.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub masked: bool,
+
+    /// CR 723.1: whom this object's resolution lets another player control (Word of Command and
+    /// the card it plays).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_control: Option<Box<crate::types::game_state::CommandControl>>,
+
+    /// CR 707.10: the spell this exiled card was, kept whole so that it can go back onto the
+    /// stack as it was (Ertai's Meddling). Public, as the spell's choices were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_spell: Option<Box<crate::types::game_state::StackEntry>>,
 
     /// CR 702.xxx: Prepared (Strixhaven) designation. Present only on a
     /// permanent whose printed-card layout is `CardLayout::Prepare(a, b)`.
@@ -2517,9 +2548,15 @@ fn _gameobject_partition_is_total(o: &GameObject) {
         goaded_by: _,
         noted_values: _,
         detained_by: _,
+        adapts_ignoring_counters: _,
+        returns_to_hand_as_it_resolves: _,
         is_suspected: _,
         monstrous: _,
         harnessed: _,
+        sector: _,
+        masked: _,
+        command_control: _,
+        original_spell: _,
         prepared: _,
         prepared_copy_source: _,
         is_saddled: _,
@@ -4000,9 +4037,15 @@ impl GameObject {
             goaded_by: std::collections::HashSet::new(),
             noted_values: Vec::new(),
             detained_by: std::collections::HashSet::new(),
+            adapts_ignoring_counters: None,
+            returns_to_hand_as_it_resolves: false,
             is_suspected: false,
             monstrous: false,
             harnessed: false,
+            sector: None,
+            masked: false,
+            command_control: None,
+            original_spell: None,
             prepared: None,
             prepared_copy_source: None,
             is_saddled: false,
@@ -4271,10 +4314,25 @@ impl GameObject {
         // by `combat::has_summoning_sickness`, so the flag is set
         // unconditionally here; the query short-circuits for non-creatures.
         self.summoning_sick = true;
+        // CR 702.30a: a permanent whose own static gives it echo ("This creature has echo {X},
+        // where X is your life total" — Volcano Hellion) has it from the moment it enters.
         self.echo_due = self
             .keywords
             .iter()
-            .any(|kw| matches!(kw, Keyword::Echo(_)));
+            .any(|kw| matches!(kw, Keyword::Echo(_)))
+            || self.static_definitions.iter_all().any(|def| {
+                matches!(
+                    def.affected,
+                    Some(crate::types::ability::TargetFilter::SelfRef)
+                ) && def.modifications.iter().any(|modification| {
+                    matches!(
+                        modification,
+                        crate::types::ability::ContinuousModification::AddKeyword {
+                            keyword: Keyword::Echo(_),
+                        }
+                    )
+                })
+            });
         self.tapped = false;
         self.damage_marked = 0;
         self.dealt_deathtouch_damage = false;
@@ -4288,6 +4346,7 @@ impl GameObject {
         self.monstrous = false;
         // CR 701.64b: Harnessed clears when a permanent leaves the battlefield.
         self.harnessed = false;
+        self.sector = None;
         self.foretold = false;
         // CR 702.xxx: Prepared (Strixhaven) is a new-object-on-entry reset, per
         // CR 400.7. A re-entering permanent has no memory of a prior prepared
@@ -4342,6 +4401,8 @@ impl GameObject {
         self.convoked_creatures.clear();
         self.goaded_by.clear();
         self.detained_by.clear();
+        self.adapts_ignoring_counters = None;
+        self.returns_to_hand_as_it_resolves = false;
 
         // CR 400.7: A Class that re-enters is a new object at level 1.
         if self.class_level.is_some() {
@@ -4781,6 +4842,8 @@ impl GameObject {
         // CR 701.15a / CR 701.35a: Goad and detain are battlefield-only designations.
         self.goaded_by.clear();
         self.detained_by.clear();
+        self.adapts_ignoring_counters = None;
+        self.returns_to_hand_as_it_resolves = false;
         // CR 400.7 + CR 607.2e: the numbers noted for the departing battlefield
         // object are not noted for the new object.
         self.noted_values.clear();

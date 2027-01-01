@@ -381,6 +381,16 @@ pub(crate) fn apply_zone_exit_cleanup(
     if from == Zone::Battlefield && to != Zone::Battlefield {
         outlast_departing_source(state, object_id);
     }
+    // CR 400.7: what was cast behind a mask stays behind it only on its way to the battlefield.
+    if !matches!(to, Zone::Stack | Zone::Battlefield) {
+        let masked = state
+            .objects
+            .get(&object_id)
+            .is_some_and(|object| object.masked);
+        if let Some(object) = masked.then(|| state.objects.get_mut(&object_id)).flatten() {
+            object.masked = false;
+        }
+    }
     // CR 122.2: its counters cease to exist as it leaves.
     if from == Zone::Battlefield && to == Zone::Graveyard {
         let kinds: Vec<_> = state
@@ -2879,6 +2889,7 @@ fn list_slot_verb(kind: EffectKind) -> EffectKind {
         | EffectKind::RedistributeLifeTotals
         | EffectKind::ReverseTurnOrder
         | EffectKind::ExchangeZones
+        | EffectKind::AuraSwap
         | EffectKind::OpenAttractions
         | EffectKind::RollToVisitAttractions
         | EffectKind::AssembleContraptions
@@ -2922,6 +2933,7 @@ fn list_slot_verb(kind: EffectKind) -> EffectKind {
         | EffectKind::Goad
         | EffectKind::GoadAll
         | EffectKind::Detain
+        | EffectKind::AdaptIgnoringCounters
         | EffectKind::SetRoomDoorLock
         | EffectKind::ExchangeControl
         | EffectKind::ChangeTargets
@@ -2949,6 +2961,11 @@ fn list_slot_verb(kind: EffectKind) -> EffectKind {
         | EffectKind::Forage
         | EffectKind::CompletePlayerAction
         | EffectKind::Harness
+        | EffectKind::OriginalSpell
+        | EffectKind::RollPlanarDie
+        | EffectKind::AssignSector
+        | EffectKind::CommandPlayer
+        | EffectKind::MaskedCast
         | EffectKind::CollectEvidence
         | EffectKind::Endure
         | EffectKind::BlightEffect

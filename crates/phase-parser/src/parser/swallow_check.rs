@@ -310,7 +310,15 @@ pub(crate) fn check_swallowed_clauses(
 /// - CR 120.4a: "if excess damage would be dealt …, instead that damage is dealt to that
 ///   creature's controller" (Megatron, Destructive Force) — the damage's excess recipient;
 /// - CR 400.11b + CR 700.3: a pair offered from outside the game (Extrapolate the
-///   Impossible) and blockers split in two (Raging River).
+///   Impossible) and blockers split in two (Raging River);
+/// - CR 702.177a: exhaust abilities used "as though they haven't been activated" (Elvish
+///   Refueler); CR 701.46a: the next adaptation (Biomancer's Familiar); CR 306.8: the last
+///   loyalty counter kept (Deification); CR 122.1: the copied permanent's counters (Dominion
+///   Saboteur); CR 608.2n: the next spell back to hand (Soulfire Grand Master);
+/// - CR 115.7: no change of targets on a tie (Psychic Battle);
+/// - CR 706.6: the extra planar die (Ichor Elixir);
+/// - CR 614.1a: the spell exiled in the place of being countered (Guile);
+/// - CR 723.7: what a commanded player may do (Word of Command).
 fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
     let picks_host = || {
         evidence.any_effect(|effect| {
@@ -368,7 +376,94 @@ fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
         || evidence.any_effect(|effect| matches!(effect, Effect::OfferFromOutside { .. }));
     let splits_blockers =
         || evidence.any_effect(|effect| matches!(effect, Effect::SplitBlockers { .. }));
-    let restated: [(&str, &dyn Fn() -> bool); 8] = [
+    let reuses_exhaust =
+        || evidence.any_static_mode(|mode| matches!(mode, StaticMode::ExhaustAsUnactivated));
+    let next_adaptation =
+        || evidence.any_effect(|effect| matches!(effect, Effect::AdaptIgnoringCounters { .. }));
+    let keeps_loyalty =
+        || evidence.any_static_mode(|mode| matches!(mode, StaticMode::KeepsLastLoyaltyFromDamage));
+    let copies_counters = || {
+        evidence.any_effect(|effect| {
+            matches!(
+                effect,
+                Effect::MoveCounters {
+                    source: TargetFilter::ParentTarget,
+                    counter_type: None,
+                    target: TargetFilter::SelfRef,
+                    ..
+                }
+            )
+        })
+    };
+    let back_to_hand = || {
+        evidence.any_effect(|effect| {
+            matches!(
+                effect,
+                Effect::GrantNextSpellAbility {
+                    modifier: crate::types::game_state_kinds::NextSpellModifier::ReturnsToHandAsItResolves,
+                    ..
+                }
+            )
+        })
+    };
+    let contests_targets = || {
+        evidence.any_effect(|effect| {
+            matches!(
+                effect,
+                Effect::ExileTopCardContest {
+                    contest: crate::types::ability::TopCardContest::RevealedOnce,
+                    ..
+                }
+            )
+        })
+    };
+    let adds_planar_die =
+        || evidence.any_static_mode(|mode| matches!(mode, StaticMode::ExtraPlanarDie));
+    let steals_countered =
+        || evidence.any_static_mode(|mode| matches!(mode, StaticMode::ExilesInsteadOfCountering));
+    let commands = || evidence.any_effect(|effect| matches!(effect, Effect::CommandPlayer));
+    let restated: [(&str, &dyn Fn() -> bool); 19] = [
+        ("the player plays that card if able", &commands),
+        (
+            "while doing so, the player can activate mana abilities only if they're from lands that player controls and only if mana they produce is spent to activate other mana abilities of lands the player controls and/or to play that card",
+            &commands,
+        ),
+        (
+            "if the chosen card is cast as a spell, you control the player while that spell is resolving",
+            &commands,
+        ),
+        (
+            "instead exile that spell and you may play that card without paying its mana cost",
+            &steals_countered,
+        ),
+        (
+            "instead roll that many planar dice plus one and ignore one",
+            &adds_planar_die,
+        ),
+        (
+            "if two or more cards are tied for greatest, the target or targets remain unchanged",
+            &contests_targets,
+        ),
+        (
+            "you may activate exhaust abilities as though they haven't been activated",
+            &reuses_exhaust,
+        ),
+        (
+            "adapts this turn, it adapts as though it had no +1/+1 counters on it",
+            &next_adaptation,
+        ),
+        (
+            "instead all but one of those counters are removed",
+            &keeps_loyalty,
+        ),
+        (
+            "equal to the same number and kinds of counters the copied permanent has on it",
+            &copies_counters,
+        ),
+        (
+            "from your hand this turn, put that card into your hand instead of into your graveyard as it resolves",
+            &back_to_hand,
+        ),
         (
             "exile that many cards from the top of your library instead",
             &pays_with_library,
@@ -1952,6 +2047,8 @@ fn static_mode_is_optional_permission(mode: &StaticMode) -> bool {
             }
             | StaticMode::MayPlayAdditionalLand
             | StaticMode::AdditionalLandDrop { .. }
+            // CR 608.2g: the searching player is offered the cast (Panglacial Wurm).
+            | StaticMode::CastFromLibraryWhileSearching
             | StaticMode::TopOfLibraryCastPermission { .. }
             // CR 702.170a grant + CR 702.170f permission: "The top card of your
             // library has plot" / "You may plot [filter] cards from the top of
@@ -4573,7 +4670,12 @@ fn detect_dynamic_qty(
     //   CR 508.1h + CR 509.1d  Ghostly Prison / Propaganda phrase their combat tax with
     //              "for each creature", but it is a typed scaling mode on
     //              `StaticCondition::UnlessPay`, not a `QuantityExpr`.
-    if evidence.any::<UnlessPayScaling>(|s| matches!(s, UnlessPayScaling::PerAffectedCreature)) {
+    // CR 508.1h + CR 509.1d: a cost of permanents or life is always asked for each creature.
+    if evidence.any::<UnlessPayScaling>(|s| matches!(s, UnlessPayScaling::PerAffectedCreature))
+        || evidence.any::<StaticCondition>(|condition| {
+            matches!(condition, StaticCondition::UnlessPermanentsPaid { .. })
+        })
+    {
         return;
     }
     //   CR 118.12a  "unless … pays {cost} for each <kind> counter on <self>" lowers to
@@ -7856,7 +7958,12 @@ fn detect_condition_unless(
         return;
     }
     // CR 118.12: `StaticCondition::UnlessPay` — the payment gate itself.
-    if evidence.any::<StaticCondition>(|c| matches!(c, StaticCondition::UnlessPay { .. })) {
+    if evidence.any::<StaticCondition>(|c| {
+        matches!(
+            c,
+            StaticCondition::UnlessPay { .. } | StaticCondition::UnlessPermanentsPaid { .. }
+        )
+    }) {
         return;
     }
     // CR 608.2c: "<mass instruction> unless it's <quality>" spares those members

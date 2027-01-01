@@ -1516,14 +1516,11 @@ fn shared_shield_card_faces_have_no_gap() {
 
 const AUTUMNS_VEIL: &str = "Spells you control can't be countered by blue or black spells this turn, and creatures you control can't be the targets of blue or black spells this turn.";
 
-/// CR 601.2c: Autumn's Veil's second clause has its own subject. Its restriction is not read
-/// onto the first clause's spells (which would drop "can't be countered" and leave the
-/// creatures targetable): the face keeps an honest gap until a counter prohibition can name
-/// the countering spell's colors.
+/// CR 601.2c: Autumn's Veil's second clause has its own subject, and both clauses are read.
 #[test]
-fn autumns_veil_keeps_an_honest_gap() {
+fn autumns_veil_has_no_gap() {
     let gaps = gaps_with_subtypes("Autumn's Veil", &[], &["Instant"], &[], AUTUMNS_VEIL);
-    assert!(!gaps.is_empty(), "Autumn's Veil must not read as supported");
+    assert!(gaps.is_empty(), "{gaps:?}");
 }
 
 const TANDEM_TAKEDOWN: &str = "Up to two target creatures you control each get +1/+0 until end of turn. They each deal damage equal to their power to another target creature, planeswalker, or battle.";

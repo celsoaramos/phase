@@ -10,8 +10,8 @@ use crate::game::topology;
 use crate::types::ability::{
     CardSelectionMode, ChoiceRepetition, ChooseFromZoneConstraint, Comparator, Effect, EffectError,
     EffectKind, ForEachCategoryAction, ForwardedResultContext, InstructionResultDeclaration,
-    ParentTargetMissingReason, PerPlayerScope, QuantityExpr, ReciprocalZoneChoiceRole,
-    ResolvedAbility, TargetFilter, TargetRef, TurnOrderAnchor, TypedFilter,
+    ParentTargetMissingReason, PerPlayerScope, QuantityExpr, QuantityRef, ReciprocalZoneChoiceRole,
+    ResolvedAbility, TargetFilter, TargetRef, TurnOrderAnchor, TypeFilter, TypedFilter,
     ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneChoiceGatherRole, ZoneOwner,
 };
 use crate::types::card_type::CoreType;
@@ -3161,12 +3161,71 @@ pub(crate) fn fix_choice_constraint_bound(
                 }),
             }
         }
+        ChooseFromZoneConstraint::DistinctCardTypesOfSpellsCast { spells } => {
+            ChooseFromZoneConstraint::DistinctCardTypes {
+                categories: card_types_of_spells_cast(state, ability, spells.as_deref()),
+            }
+        }
         ChooseFromZoneConstraint::DistinctCardTypes { .. }
         | ChooseFromZoneConstraint::MatchEachFilter { .. }
         | ChooseFromZoneConstraint::SharesQualities { .. }
         | ChooseFromZoneConstraint::SameOwner
         | ChooseFromZoneConstraint::SameNumberPerController => constraint.clone(),
     })
+}
+
+fn type_filter_of(core: CoreType) -> TypeFilter {
+    match core {
+        CoreType::Artifact => TypeFilter::Artifact,
+        CoreType::Battle => TypeFilter::Battle,
+        CoreType::Creature => TypeFilter::Creature,
+        CoreType::Enchantment => TypeFilter::Enchantment,
+        CoreType::Instant => TypeFilter::Instant,
+        CoreType::Land => TypeFilter::Land,
+        CoreType::Planeswalker => TypeFilter::Planeswalker,
+        _ => TypeFilter::Sorcery,
+    }
+}
+
+/// CR 205.2a: the card types among the spells matching `spells` that the ability's
+/// controller has cast this turn.
+fn card_types_of_spells_cast(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    spells: Option<&TargetFilter>,
+) -> Vec<CoreType> {
+    use crate::types::ability::{CardTypeSetSource, CountScope, TurnJournalKind};
+    [
+        CoreType::Artifact,
+        CoreType::Battle,
+        CoreType::Creature,
+        CoreType::Enchantment,
+        CoreType::Instant,
+        CoreType::Land,
+        CoreType::Planeswalker,
+        CoreType::Sorcery,
+    ]
+    .into_iter()
+    .filter(|core| {
+        let of_type = TargetFilter::Typed(TypedFilter::new(type_filter_of(*core)));
+        let filter = match spells {
+            Some(spells) => TargetFilter::And {
+                filters: vec![spells.clone(), of_type],
+            },
+            None => of_type,
+        };
+        let count = QuantityExpr::Ref {
+            qty: QuantityRef::DistinctCardTypes {
+                source: CardTypeSetSource::TurnJournal {
+                    journal: TurnJournalKind::SpellsCast,
+                    scope: CountScope::Controller,
+                    filter: Some(filter),
+                },
+            },
+        };
+        crate::game::quantity::resolve_quantity_with_targets(state, &count, ability) > 0
+    })
+    .collect()
 }
 
 pub fn selection_satisfies_constraint(
@@ -3179,6 +3238,8 @@ pub fn selection_satisfies_constraint(
         Some(ChooseFromZoneConstraint::DistinctCardTypes { categories }) => {
             selected_cards_cover_distinct_card_types(state, chosen, categories)
         }
+        // Fixed to its categories before any choice is offered.
+        Some(ChooseFromZoneConstraint::DistinctCardTypesOfSpellsCast { .. }) => chosen.is_empty(),
         // CR 608.2d: each chosen card stands for a different printed
         // description — the same assignment a library search's
         // `MatchEachFilter` makes (single authority in `search_library`).

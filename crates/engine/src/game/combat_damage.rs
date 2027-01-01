@@ -144,6 +144,29 @@ fn process_combat_damage_triggers(
     );
 }
 
+/// CR 510.1 + CR 614.1a: a masked creature in a combat where damage is about to be assigned assigns it
+/// face up, and a blocked or blocking one is dealt damage face up (Illusionary Mask).
+fn unmask_combatants(state: &mut GameState, events: &mut Vec<GameEvent>) {
+    let Some(combat) = state.combat.as_ref() else {
+        return;
+    };
+    let masked: Vec<ObjectId> = combat
+        .attackers
+        .iter()
+        .map(|attacker| attacker.object_id)
+        .chain(combat.blocker_to_attacker.keys().copied())
+        .filter(|id| {
+            state
+                .objects
+                .get(id)
+                .is_some_and(|object| object.masked && object.face_down)
+        })
+        .collect();
+    for id in masked {
+        super::effects::turn_face_up::unmask(state, id, events);
+    }
+}
+
 /// Resolve combat damage with first strike / double strike support (CR 510.1).
 /// CR 702.7b: If any creature has first strike or double strike, two damage sub-steps run.
 /// Between sub-steps: SBAs are checked, triggers processed, and (CR 510.3) the active
@@ -196,6 +219,7 @@ pub fn resolve_combat_damage(
         return resume_pending_combat_lifelink(state, events.len(), None, events);
     }
 
+    unmask_combatants(state, events);
     let combat = state.combat.as_ref()?.clone();
 
     // Guard: regular damage already applied (re-entry from triggers during regular step).

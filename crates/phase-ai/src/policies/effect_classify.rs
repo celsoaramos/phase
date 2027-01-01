@@ -570,7 +570,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::CreatePlaneswalkReplacement { .. }
         | Effect::CreateTokenCopyFromPool { .. }
         | Effect::DamageEachPlayer { .. }
-        | Effect::Detain { .. }
+        | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
         | Effect::Dig { .. }
         | Effect::Discard { .. }
         | Effect::Discover { .. }
@@ -614,6 +614,11 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::GrantExtraLoyaltyActivations { .. }
         | Effect::GrantNextSpellAbility { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::Heist { .. }
         | Effect::HeistExile
         | Effect::HideawayConceal { .. }
@@ -673,7 +678,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::RevealTop { .. }
         | Effect::RevealUntil { .. }
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. }
+        | Effect::ExchangeZones { .. } | Effect::AuraSwap
         | Effect::RingTemptsYou
         | Effect::Ripple { .. }
         | Effect::RollDie { .. }
@@ -2848,6 +2853,7 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::CantBeBlockedByMoreThan { .. }
         | StaticMode::CanAttackWithDefender => true,
         StaticMode::CantBeTargetedBy { .. }
+        | StaticMode::CantBeCounteredBy { .. }
         | // Exhaustive: classify each new StaticMode explicitly here to decide
         // whether it rides a trick.
         StaticMode::Continuous
@@ -2881,6 +2887,8 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::GrantSpellAdditionalCost { .. }
         | StaticMode::ReduceAbilityCost { .. }
         | StaticMode::ReduceActionCost { .. }
+        | StaticMode::SpecialActionAnyTurn { .. }
+        | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor | StaticMode::AttackAsThoughHaste | StaticMode::ExilesInsteadOfCountering | StaticMode::CastFromLibraryWhileSearching
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantPayCost { .. }

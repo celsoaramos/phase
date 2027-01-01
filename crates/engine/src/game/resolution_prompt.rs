@@ -498,7 +498,7 @@ pub(crate) fn effect_offers_choice(e: &Effect) -> bool {
         | Effect::GiftDelivery { .. }
         | Effect::Goad { .. }
         | Effect::GoadAll { .. }
-        | Effect::Detain { .. }
+        | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
@@ -532,6 +532,11 @@ pub(crate) fn effect_offers_choice(e: &Effect) -> bool {
         | Effect::Learn
         | Effect::Forage
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -554,7 +559,7 @@ pub(crate) fn effect_offers_choice(e: &Effect) -> bool {
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. }
+        | Effect::ExchangeZones { .. } | Effect::AuraSwap
         | Effect::ChooseOneOf { .. }
         | Effect::Unimplemented { .. } => true,
     }

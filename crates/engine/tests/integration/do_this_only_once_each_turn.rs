@@ -2412,6 +2412,15 @@ fn priority_boarding_empty_library_reveal_is_not_offered_and_does_not_spend_the_
 #[test]
 fn priority_boarding_remembered_accept_does_not_spend_the_limit_on_an_empty_library() {
     let mut board = boarding_board();
+    // A mana value no die reaches: the remembered answer is for the whole trigger, so it would
+    // also exile a card that could be exiled.
+    board
+        .runner
+        .state_mut()
+        .objects
+        .get_mut(&board.card_a)
+        .expect("a card")
+        .mana_cost = engine::types::mana::ManaCost::generic(20);
 
     // Turn 1: remember "always accept" on a real reveal.
     assert_eq!(

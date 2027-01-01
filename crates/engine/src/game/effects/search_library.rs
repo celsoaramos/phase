@@ -6,8 +6,9 @@ use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::game::quantity::resolve_quantity_with_targets;
 use crate::game::static_abilities::prohibition_scope_matches_player;
 use crate::types::ability::{
-    ControllerRef, Effect, EffectError, EffectKind, LibraryPosition, ParentTargetMissingReason,
-    QuantityExpr, ResolvedAbility, SearchOrderingHint, SearchSelectionConstraint, SharedQuality,
+    AbilityDefinition, AbilityKind, CardPlayMode, CastFromZoneDriver, ControllerRef, Effect,
+    EffectError, EffectKind, LibraryPosition, ParentTargetMissingReason, QuantityExpr,
+    ResolvedAbility, SearchOrderingHint, SearchSelectionConstraint, SharedQuality,
     SharedQualityRelation, SubAbilityLink, TargetFilter, TargetRef,
 };
 use crate::types::card_type::is_land_subtype;
@@ -16,7 +17,7 @@ use crate::types::game_state::{
     ActiveLibrarySearch, ActiveSearchDecisionAuthority, ActiveSearchDecisionControl, GameState,
     WaitingFor,
 };
-use crate::types::identifiers::ObjectIncarnationRef;
+use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use crate::types::player::PlayerId;
 use crate::types::statics::{SearchProhibitionSubject, StaticMode};
 use crate::types::zones::Zone;
@@ -977,6 +978,60 @@ pub(crate) fn prepare_effective_search(
             authority: ActiveSearchDecisionAuthority::LatchedController { controller },
         },
     }))
+}
+
+/// CR 601.3b + CR 608.2g: "While you're searching your library, you may cast this card from your
+/// library." (Panglacial Wurm) — a search with the next such card of the library offered ahead of
+/// it. `None` when `ability` is no search, or no such card its player can pay for is left to offer.
+pub(super) fn with_cast_offered_first(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> Option<ResolvedAbility> {
+    if !matches!(ability.effect, Effect::SearchLibrary { .. }) {
+        return None;
+    }
+    let offered = &ability.context.library_casts_offered;
+    let allows = |id: &ObjectId| {
+        !offered.contains(id)
+            && state.objects.get(id).is_some_and(|object| {
+                object
+                    .static_definitions
+                    .iter_all()
+                    .any(|definition| definition.mode == StaticMode::CastFromLibraryWhileSearching)
+            })
+    };
+    if !state
+        .players
+        .iter()
+        .any(|player| player.library.iter().any(allows))
+    {
+        return None;
+    }
+    let prepared = prepare_effective_search(state, ability).ok()??;
+    let player = prepared.searcher;
+    if prepared.effective_library_owner != Some(player) {
+        return None;
+    }
+    let card = state.library_of(player).iter().copied().find(|id| {
+        allows(id)
+            && crate::game::casting::cast_mana_affordable(
+                state,
+                player,
+                *id,
+                &state.objects[id].mana_cost,
+                &crate::game::casting::CastPricing::OFFER,
+            )
+    })?;
+    let mut search = ability.clone();
+    search.condition = None;
+    search.optional = false;
+    search.sub_link = SubAbilityLink::SequentialSibling;
+    search.context.library_casts_offered.push(card);
+    let mut offer = super::cast_from_zone::offer_during_resolution(card, player, false);
+    // The next instruction takes over this one's context, the list of offers included.
+    offer.context = search.context.clone();
+    offer.sub_ability = Some(Box::new(search));
+    Some(offer)
 }
 
 /// CR 701.23a + CR 401.2: Search a library — look through it, find card(s) matching criteria, then shuffle.

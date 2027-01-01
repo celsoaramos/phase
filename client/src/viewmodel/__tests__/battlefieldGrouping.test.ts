@@ -218,6 +218,13 @@ describe("partitionByType", () => {
 });
 
 describe("groupByName", () => {
+  it("keeps creatures in different sectors apart", () => {
+    const grouped = (sectors: GameObject["sector"][]) =>
+      groupByName(sectors.map((sector, index) => makeGameObject({ id: index + 1, sector }))).length;
+    expect(grouped(["Alpha", "Beta"])).toBe(2);
+    expect(grouped(["Gamma", "Gamma"])).toBe(1);
+  });
+
   it("never folds a melded permanent into a same-named group", () => {
     const objects = [
       makeGameObject({ id: 1, name: "Brisela, Voice of Nightmares" }),

@@ -1200,6 +1200,14 @@ fn produce_mana_from_bound_ability(
                 _ => (Vec::new(), Vec::new(), Vec::new(), None, false),
             };
 
+        let produced_mana = super::replacement::collapse_tapped_production(
+            state,
+            source_id,
+            recipient,
+            tapped,
+            produced_mana,
+        );
+
         // CR 106.12a: `TappedForMana` is one source-level event for this
         // resolution. Its payload is the full aggregate produced by the
         // ability, including scoped recipients that exclude the activator.
@@ -2587,7 +2595,8 @@ impl ManaActivationGates {
 
     pub fn compute_for(state: &GameState, purpose: ManaActivationPurpose) -> Self {
         ManaActivationGates {
-            has_cant_be_activated: static_kind_present(state, StaticModeKind::CantBeActivated),
+            has_cant_be_activated: static_kind_present(state, StaticModeKind::CantBeActivated)
+                || super::turn_control::command_in_force(state),
             has_cant_activate_during: static_kind_present(
                 state,
                 StaticModeKind::CantActivateDuring,
@@ -3037,7 +3046,7 @@ fn can_activate_mana_ability_by_simulation(
 // CR 701.59: collect-evidence amount inside a (possibly composite) mana-ability cost.
 pub(crate) fn collect_evidence_cost_amount(cost: &AbilityCost) -> Option<u32> {
     match cost {
-        AbilityCost::CollectEvidence { amount } => Some(*amount),
+        AbilityCost::CollectEvidence { amount } => amount.fixed(),
         AbilityCost::Composite { costs } => costs.iter().find_map(collect_evidence_cost_amount),
         _ => None,
     }
@@ -5602,8 +5611,10 @@ pub(crate) fn finish_mana_root_after_deferred_life_payment(
         // CR 116.2i + CR 118.3b: the deferred life component finished, so the
         // paid roll commits once with its locked cost.
         ManaAbilityResume::PlanarDieRoll { player, .. } => {
-            super::planechase::finish_paid_planar_die_roll(state, player, events);
-            Ok(WaitingFor::Priority { player })
+            match super::planechase::finish_paid_planar_die_roll(state, player, events) {
+                Some(_) => Ok(WaitingFor::Priority { player }),
+                None => Ok(state.waiting_for.clone()),
+            }
         }
         ManaAbilityResume::ManaAbilityManaPayment {
             pending_mana_ability,

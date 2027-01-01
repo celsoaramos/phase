@@ -1330,6 +1330,7 @@ pub(crate) fn tap_permanent_for_cost(
             "This permanent can't become tapped".to_string(),
         ));
     }
+    crate::game::effects::turn_face_up::unmask(state, id, events);
     if crate::game::object_state::resolve_and_apply_object_edit(
         state,
         id,
@@ -1572,6 +1573,24 @@ fn activation_limit_from_statics(
         }
     }
     limit
+}
+
+/// CR 702.177a + CR 702.177b: an exhaust ability `player` may activate as though it hadn't
+/// been activated (Elvish Refueler).
+fn exhaust_reads_unactivated(
+    state: &crate::types::game_state::GameState,
+    player: PlayerId,
+    source_id: ObjectId,
+    ability_index: usize,
+) -> bool {
+    state
+        .objects
+        .get(&source_id)
+        .and_then(|object| object.abilities.get(ability_index))
+        .is_some_and(|ability| ability.ability_tag == Some(AbilityTag::Exhaust))
+        && super::functioning_abilities::battlefield_active_statics(state).any(|(source, def)| {
+            source.controller == player && def.mode == StaticMode::ExhaustAsUnactivated
+        })
 }
 
 /// CR 602.5b: Compute the effective per-game activation limit for
@@ -1905,6 +1924,7 @@ fn activation_restriction_applies(
                     ability_index,
                     gates,
                 )
+                || exhaust_reads_unactivated(state, player, source_id, ability_index)
         }
         // CR 602.5b: Per-turn activation count limit ("Activate no more than twice
         // each turn"), or a limit read from the game as the ability is activated

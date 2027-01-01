@@ -58,6 +58,21 @@ pub fn resolve(
         .stack
         .iter()
         .position(|e| e.id == stack_entry_id)
+        // CR 113.8 + CR 608.2k: a targeting event names an ability by its source (Psychic
+        // Battle), as a countering of "that ability" does.
+        .or_else(|| {
+            matches!(
+                state.current_trigger_event,
+                Some(GameEvent::BecomesTarget { .. })
+            )
+            .then(|| {
+                state
+                    .stack
+                    .iter()
+                    .rposition(|e| e.source_id == stack_entry_id)
+            })
+            .flatten()
+        })
         .ok_or_else(|| {
             EffectError::MissingParam("ChangeTargets: targeted entry not on stack".to_string())
         })?;

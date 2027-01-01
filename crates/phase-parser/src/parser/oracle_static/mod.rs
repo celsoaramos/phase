@@ -171,7 +171,7 @@ mod support {
 
 pub(crate) use coin_flip::is_win_first_coin_flip_set_each_turn_static;
 pub(crate) use cost_mod::{
-    parse_activated_ability_cost_head, parse_alt_cost_frequency_prefix,
+    is_space_sculptor, parse_activated_ability_cost_head, parse_alt_cost_frequency_prefix,
     parse_alternative_keyword_cost, parse_cast_spells_alternative_cost_multi,
     parse_collect_evidence_alt_cost, parse_spells_alternative_cost, ActivatedAbilityCostHead,
 };

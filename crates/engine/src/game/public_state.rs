@@ -776,6 +776,7 @@ mod tests {
                     attacks: Vec::new(),
                     bands: Vec::new(),
                 },
+                life: 0,
             }),
             None,
         );

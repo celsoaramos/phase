@@ -1899,6 +1899,7 @@ fn cast_permission_constraint_is_cast_stable_for_pre_cast(
         CastPermissionConstraint::ManaValue { value, .. } => {
             quantity_is_cast_stable_for_pre_cast(value)
         }
+        CastPermissionConstraint::DuringYourTurn => true,
     }
 }
 
@@ -2872,6 +2873,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
         | QuantityRef::FilteredTrackedSetSize { .. }
+        | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
@@ -2911,6 +2913,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
         | QuantityRef::LifePaidThisWay { .. }
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
@@ -3129,6 +3132,7 @@ pub(crate) fn static_condition_uses_unspent_mana(condition: &StaticCondition) ->
         | StaticCondition::RecipientHasCounters { .. }
         | StaticCondition::ClassLevelGE { .. }
         | StaticCondition::DefendingPlayerControls { .. }
+        | StaticCondition::DefendingPlayerActedLastTurn
         | StaticCondition::SourceAttackingAlone
         | StaticCondition::SourceIsAttacking
         | StaticCondition::SourceIsBlocking
@@ -3320,7 +3324,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::ZoneCardCount { .. }
         | QuantityRef::TrackedSetSize
-        | QuantityRef::FilteredTrackedSetSize { .. }
+        | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
@@ -3357,6 +3361,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
         | QuantityRef::LifePaidThisWay { .. }
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
@@ -3533,7 +3538,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
             target_filter_characteristic_reads_at(filter, depth)
         }
         // CR 608.2c: tracked-set members are addressed by identity and matched live.
-        QuantityRef::FilteredTrackedSetSize { filter, .. } => {
+        QuantityRef::FilteredTrackedSetSize { filter, .. } | QuantityRef::RepeatedProcessSetSize { filter } => {
             target_filter_characteristic_reads_at(filter, depth)
         }
         // CR 201.2 + CR 603.4: dedupe key is a characteristic read of its own.
@@ -3734,6 +3739,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
         | QuantityRef::LifePaidThisWay { .. }
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::PlayerChosenNumber { .. }
         // CR 508.1: declaration-time attacker snapshots.
         | QuantityRef::AttackedThisTurn { .. }
@@ -4035,7 +4041,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::ZoneCardCount { .. }
         | QuantityRef::TrackedSetSize
-        | QuantityRef::FilteredTrackedSetSize { .. }
+        | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
@@ -4072,6 +4078,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
         | QuantityRef::LifePaidThisWay { .. }
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
@@ -7662,7 +7669,9 @@ fn resolve_ref(
                 return v;
             }
             match channel {
-                DamageChannel::Total => {
+                // The absorbed share is a fact of a damage record, not of a scalar; this
+                // whole-effect read has only the total.
+                DamageChannel::Total | DamageChannel::Absorbed => {
                     let total = state.last_effect_amount.unwrap_or(0);
                     let per_player = state.last_effect_counts_by_player.values().copied();
                     match aggregate {
@@ -7830,6 +7839,30 @@ fn resolve_ref(
                 *destination,
                 &filter_ctx,
             )
+        }
+        // CR 608.2c: the finished passes' populations and the current pass's.
+        QuantityRef::RepeatedProcessSetSize { filter } => {
+            let mut members: Vec<ObjectId> = Vec::new();
+            let passes = state
+                .repeated_process
+                .iter()
+                .flat_map(|process| process.passes.iter().copied())
+                .chain(state.chain_tracked_set_id);
+            for set in passes {
+                for &id in state.tracked_object_sets.get(&set).into_iter().flatten() {
+                    if !members.contains(&id)
+                        && crate::game::filter::matches_target_filter(
+                            state,
+                            id,
+                            filter,
+                            &filter_ctx,
+                        )
+                    {
+                        members.push(id);
+                    }
+                }
+            }
+            usize_to_i32_saturating(members.len())
         }
         // CR 400.7 + CR 608.2c: Read the per-resolution counter populated by
         // ChangeZoneAll when it exiles cards from a hand. Used by "draws a card
@@ -8601,6 +8634,18 @@ fn resolve_ref(
             .and_then(|a| a.context.boon_captured_noted_number)
             .or_else(|| player.as_ref().and_then(|p| p.noted_number))
             .unwrap_or(0),
+        QuantityRef::NotedCreatureTypes => ability
+            .into_iter()
+            .flat_map(|ability| &ability.targets)
+            .find_map(|target| match target {
+                TargetRef::Object(id) => state.objects.get(id),
+                TargetRef::Player(_) => None,
+            })
+            .map_or(0, |object| {
+                usize_to_i32_saturating(
+                    crate::game::effects::choose::noted_creature_types(object).count(),
+                )
+            }),
         // CR 101.4 + CR 608.2d: the number a PLAYER secretly chose this
         // resolution, read off `Player::chosen_attributes`. `AllPlayers { Max }`
         // / `{ Min }` fold to "the highest/lowest number" over the players who
@@ -9550,7 +9595,7 @@ fn resolve_damage_dealt_this_turn(
         // CR 120.10: the Excess channel gates on the per-record excess amount
         // captured at damage time, so a "was dealt excess damage" query never
         // double-counts separate non-overkill hits to the same target.
-        (matches!(channel, DamageChannel::Total) || record.excess > 0)
+        (!matches!(channel, DamageChannel::Excess) || record.excess > 0)
             && damage_record_matches_kind(record, damage_kind)
             && source_matches(record)
             && damage_record_target_matches(
@@ -9571,6 +9616,7 @@ fn resolve_damage_dealt_this_turn(
     let counted = |record: &DamageRecord| match channel {
         DamageChannel::Total => record.amount,
         DamageChannel::Excess => record.excess,
+        DamageChannel::Absorbed => record.absorbed.unwrap_or(record.amount),
     };
     match group_by {
         // No grouping: every matching record is a single bucket, so `aggregate`
@@ -9677,10 +9723,7 @@ fn damage_record_target_matches(
             // (a tracked-set continuation) keeps the generic filter reading.
             if let (TargetFilter::ParentTarget, Some(ability)) = (filter, ability) {
                 if ability.target_incarnations.is_empty() {
-                    return ability
-                        .targets
-                        .iter()
-                        .any(|target| *target == TargetRef::Object(object_id))
+                    return ability.targets.contains(&TargetRef::Object(object_id))
                         && state.objects.get(&object_id).is_some_and(|object| {
                             record
                                 .target_incarnation

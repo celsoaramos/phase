@@ -4141,6 +4141,11 @@ pub struct DamageRecord {
     /// "was dealt excess damage this turn" intervening-if condition class.
     #[serde(default)]
     pub excess: u32,
+    /// CR 120.3 + CR 608.2h: how much of `amount` the recipient had to lose — at most the
+    /// player's life total or the planeswalker's loyalty before the damage, and the creature's
+    /// toughness. `None` in a record written before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub absorbed: Option<u32>,
 }
 
 /// The five-field damage event/journal join (CR 400.7 + CR 608.2k).
@@ -4239,6 +4244,7 @@ impl Default for DamageRecord {
             source_owner: PlayerId(0),
             source_zone: Zone::Battlefield,
             excess: 0,
+            absorbed: None,
         }
     }
 }
@@ -9164,6 +9170,16 @@ impl<'de> Deserialize<'de> for ActiveLibrarySearch {
 pub enum ActiveSearchDecisionAuthority {
     LatchedController { controller: PlayerId },
     SearcherFallback,
+}
+
+/// CR 723.1 + CR 723.5: control of a player while an object resolves, kept on that object
+/// (`GameObject::command_control`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandControl {
+    pub controller: PlayerId,
+    pub controlled: PlayerId,
+    /// The card the controlled player plays, while it resolves as a spell.
+    pub played: ObjectId,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -19286,6 +19302,13 @@ pub struct AttackPaymentResume {
         crate::game::combat::AttackTarget,
     )>,
     pub bands: Vec<Vec<crate::types::identifiers::ObjectIncarnationRef>>,
+    /// CR 509.1d: the blocks (blocker, attacker) when it is a block declaration that waits,
+    /// whose `attacks` are then empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<(
+        crate::types::identifiers::ObjectIncarnationRef,
+        crate::types::identifiers::ObjectIncarnationRef,
+    )>,
     /// CR 508.1j: a mana tax on the same declaration was already paid, so the
     /// declaration can no longer be taken back.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -30299,6 +30322,10 @@ pub enum WaitingFor {
         total_cost: crate::types::mana::ManaCost,
         per_creature: Vec<(ObjectId, crate::types::mana::ManaCost)>,
         pending: CombatTaxPending,
+        /// CR 119.4: the life paid with it ("unless their controller pays 2 life for each of
+        /// those creatures").
+        #[serde(default, skip_serializing_if = "is_zero_u32")]
+        life: u32,
     },
     /// CR 107.4f + CR 601.2f + CR 601.2h: Caster must approve every Phyrexian shard
     /// that would deduct life — either by choosing between mana and 2 life
@@ -51375,6 +51402,7 @@ impl GameState {
                     ChosenAttribute::Color(_)
                     | ChosenAttribute::CreatureType(_)
                     | ChosenAttribute::BasicLandType(_)
+                    | ChosenAttribute::PlaneswalkerType(_)
                     | ChosenAttribute::CardType(_)
                     | ChosenAttribute::OddOrEven(_)
                     | ChosenAttribute::CardName(_)
@@ -85885,6 +85913,7 @@ mod legacy_damage_each_player_source_restore_tests {
             source_owner: PlayerId(0),
             source_zone: Zone::Stack,
             excess: 0,
+            absorbed: None,
         });
 
         // Cloudshift Nighthawk to incarnation 2, then record an identical Shock hit.
@@ -85915,6 +85944,7 @@ mod legacy_damage_each_player_source_restore_tests {
             source_owner: PlayerId(0),
             source_zone: Zone::Stack,
             excess: 0,
+            absorbed: None,
         });
 
         let entry_id = ObjectId(state.next_object_id);

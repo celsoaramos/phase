@@ -4922,7 +4922,9 @@ pub(crate) fn parse_static_line_inner(
     // above — plot/unlock payments carry no `AbilityTag`, so routing them
     // through `ReduceAbilityCost { keyword: "activated" }` would never fire and
     // would wrongly let "activated abilities cost less" reduce plot costs.
-    if let Some(def) = parse_action_cost_reduction(&text, &lower) {
+    if let Some(def) = parse_action_cost_reduction(&text, &lower)
+        .or_else(|| super::cost_mod::parse_exhaust_as_unactivated(&text, &lower))
+    {
         return Some(def);
     }
 

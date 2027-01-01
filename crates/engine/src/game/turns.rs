@@ -2635,6 +2635,14 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     for player in &mut state.players {
         if window_reset.contains(&player.id) {
             player.opponent_spells_cast_since_own_last_turn = 0;
+            // CR 508.1c: what "during their last turn" asks of this player until their next
+            // turn ends (Arboria). Both ledgers were latched above.
+            player.acted_during_last_turn = player.spells_cast_last_turn > 0
+                || state.battlefield_entries_last_turn.iter().any(|entry| {
+                    entry.controller == player.id
+                        && entry.token_status
+                            != Some(crate::types::game_state::EntryTokenStatus::Token)
+                });
             // CR 120.2a + CR 603.4: the combat-damage window restarts too.
             player.combat_damage_taken_since_own_last_turn = 0;
         }
@@ -3216,7 +3224,9 @@ fn return_as_you_untap(
         .retain(|_| kept.next().unwrap_or(true));
     let requests = returning
         .into_iter()
-        .map(|id| super::zone_pipeline::ZoneMoveRequest::effect(id, crate::types::zones::Zone::Hand, id))
+        .map(|id| {
+            super::zone_pipeline::ZoneMoveRequest::effect(id, crate::types::zones::Zone::Hand, id)
+        })
         .collect();
     let _ = super::zone_pipeline::move_objects_simultaneously(state, requests, events);
 }
@@ -4921,6 +4931,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
             HandSizeModification::AdjustedBy(n) => HandSizeEffect::Adjustment(*n),
         }),
         StaticMode::CantBeTargetedBy { .. }
+        | StaticMode::CantBeCounteredBy { .. }
         | StaticMode::IncreaseDevotion { .. }
         | StaticMode::Continuous
         | StaticMode::DamageNotRemovedDuringCleanup
@@ -4945,6 +4956,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::GrantsExtraVote { .. }
         | StaticMode::GrantsExtraVillainousChoice
         | StaticMode::CastWithKeyword { .. }
+        | StaticMode::CastFromLibraryWhileSearching
         | StaticMode::CastWithAlternativeCost { .. }
         | StaticMode::AlternativeKeywordCost { .. }
         | StaticMode::ModifyCost { .. }
@@ -4952,6 +4964,13 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::GrantSpellAdditionalCost { .. }
         | StaticMode::ReduceAbilityCost { .. }
         | StaticMode::ReduceActionCost { .. }
+        | StaticMode::SpecialActionAnyTurn { .. }
+        | StaticMode::ExhaustAsUnactivated
+        | StaticMode::KeepsLastLoyaltyFromDamage
+        | StaticMode::ExtraPlanarDie
+        | StaticMode::SpaceSculptor
+        | StaticMode::AttackAsThoughHaste
+        | StaticMode::ExilesInsteadOfCountering
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantPayCost { .. }

@@ -116,6 +116,7 @@ fn payment_is_deferred_selection(cost: &AbilityCost) -> bool {
         | AbilityCost::Behold { .. }
         | AbilityCost::Composite { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::EffectCost { .. }
         | AbilityCost::PerCounter { .. }

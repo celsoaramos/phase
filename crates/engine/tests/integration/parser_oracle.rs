@@ -810,13 +810,22 @@ fn render_net_effect_carrier_census() {
     // choices stand, object and player ids, which reach no `description`.
     // 254: + `Effect::OfferFromOutside` (CR 400.11b; Extrapolate the Impossible). Likewise only
     // where the choices stand: card names and a player id.
-    // 255: + `Effect::RestartGame` (CR 727.1; Karn Liberated). Its only field is an
+    // 255: + `Effect::AuraSwap` (CR 702.65a; Arcanum Wings). It has no field.
+    // 257: + `Effect::OriginalSpell` (CR 707.10; Ertai's Meddling). Its only field names which half
+    // of the instruction it is.
+    // 258: + `Effect::RollPlanarDie` (CR 901.9; Fractured Powerstone). Its only field is the face a
+    // die landed on.
+    // 259: + `Effect::AssignSector` (CR 702.158c; Space Beleren). Never printed; an object id.
+    // 260: + `Effect::RestartGame` (CR 727.1; Karn Liberated). Its only field is an
     // optional `TargetFilter` (the exempt cards), which reaches no `description`, so no
     // RENDER_DESCEND arm.
-    // 256: + `Effect::EnterWithNotedCounters` (CR 607.2e + CR 122.6; Tawnos's Coffin).
+    // 261: + `Effect::CommandPlayer` (CR 723.1; Word of Command). It has no field.
+    // 262: + `Effect::MaskedCast` (CR 708.4; Illusionary Mask). Its only field names which half of
+    // the instruction it is.
+    // 263: + `Effect::EnterWithNotedCounters` (CR 607.2e + CR 122.6; Tawnos's Coffin).
     // Its fields are a `TargetFilter` and the noted counters, which reach no
     // `description`, so no RENDER_DESCEND arm.
-    const EFFECT_VARIANT_PIN: usize = 256;
+    const EFFECT_VARIANT_PIN: usize = 263;
     /// `(enum header, pinned variant count, the ONE variant the net destructures)`.
     const PAYLOAD_ENUM_PINS: &[(&str, usize, &str)] = &[
         ("pub enum CastingPermission {", 7, "ExileWithAltCost"),

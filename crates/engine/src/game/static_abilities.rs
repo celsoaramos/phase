@@ -404,6 +404,7 @@ pub fn build_static_registry() -> HashMap<StaticMode, StaticAbilityHandler> {
     // is via is_data_carrying_static().
     // CR 402.2: NoMaximumHandSize — player has no maximum hand size.
     registry.insert(StaticMode::NoMaximumHandSize, handle_rule_mod);
+    registry.insert(StaticMode::CastFromLibraryWhileSearching, handle_rule_mod);
     // CR 305.2: MayPlayAdditionalLand — player may play additional lands.
     registry.insert(StaticMode::MayPlayAdditionalLand, handle_rule_mod);
     // CR 502.3: MayChooseNotToUntap — player may choose not to untap a permanent.

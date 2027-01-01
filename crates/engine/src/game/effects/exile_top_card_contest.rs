@@ -1,6 +1,6 @@
 use crate::game::ability_utils::build_resolved_from_def_with_chain_root;
 use crate::game::zone_pipeline::{self, BatchMoveResult, ZoneMoveRequest};
-use crate::types::ability::{Effect, EffectError, EffectKind, ResolvedAbility};
+use crate::types::ability::{Effect, EffectError, EffectKind, ResolvedAbility, TopCardContest};
 use crate::types::events::GameEvent;
 use crate::types::game_state::{BatchCompletion, GameState};
 use crate::types::identifiers::ObjectId;
@@ -33,10 +33,56 @@ pub fn resolve(
 
     // CR 101.4: "each player" — every living player, in APNAP order.
     let contenders = crate::game::players::apnap_order(state);
+    if matches!(
+        ability.effect,
+        Effect::ExileTopCardContest {
+            contest: TopCardContest::RevealedOnce,
+            ..
+        }
+    ) {
+        let winner = reveal_round(state, &contenders, events);
+        let _ = finish(state, ability, winner, events);
+        return Ok(());
+    }
     // A replacement-choice pause parks the round with its typed completion; the
     // batch drain resumes the contest from there.
     let _ = exile_round(state, Box::new(ability.clone()), &contenders, events);
     Ok(())
+}
+
+/// CR 701.20a + CR 202.3: Each of `contenders` reveals the top card of their library, which
+/// stays there. The one whose card alone has the greatest mana value wins; a tie, or no card at
+/// all, leaves nobody.
+fn reveal_round(
+    state: &mut GameState,
+    contenders: &[PlayerId],
+    events: &mut Vec<GameEvent>,
+) -> Option<PlayerId> {
+    let mut shown: Vec<(PlayerId, u32)> = Vec::new();
+    for &player in contenders {
+        let Some(card) = state.library_of(player).front().copied() else {
+            continue;
+        };
+        let Some(object) = state.objects.get(&card) else {
+            continue;
+        };
+        shown.push((player, object.effective_mana_value()));
+        let name = object.name.clone();
+        events.push(GameEvent::CardsRevealed {
+            player,
+            occurrences: state.disclosed_occurrences(&[card]),
+            card_ids: vec![card],
+            card_names: vec![name],
+        });
+    }
+    let greatest = shown.iter().map(|&(_, mana_value)| mana_value).max()?;
+    let mut leaders = shown
+        .into_iter()
+        .filter(|&(_, mana_value)| mana_value == greatest);
+    match (leaders.next(), leaders.next()) {
+        (Some((winner, _)), None) => Some(winner),
+        _ => None,
+    }
 }
 
 /// CR 701.13a + CR 608.2e: Each of `contenders` exiles the top card of their
@@ -128,7 +174,7 @@ fn finish(
     winner: Option<PlayerId>,
     events: &mut Vec<GameEvent>,
 ) -> BatchMoveResult {
-    let Effect::ExileTopCardContest { winner_effect } = &ability.effect else {
+    let Effect::ExileTopCardContest { winner_effect, .. } = &ability.effect else {
         unreachable!("contest rounds carry their ExileTopCardContest ability");
     };
     if let Some(winner) = winner {
@@ -179,6 +225,7 @@ mod tests {
         ResolvedAbility::new(
             Effect::ExileTopCardContest {
                 winner_effect: Box::new(winner_effect),
+                contest: Default::default(),
             },
             vec![],
             ObjectId(100),

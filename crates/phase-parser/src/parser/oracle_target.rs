@@ -6177,6 +6177,10 @@ fn parse_type_phrase_folding_unbound<'a>(
                 Some(
                     ChoiceType::LandType | ChoiceType::NonbasicLandType | ChoiceType::BasicLandType,
                 ) if matches!(card_type, Some(TypeFilter::Land)) => FilterProp::IsChosenLandType,
+                // CR 205.3j: a planeswalker's "chosen type" is a planeswalker type.
+                _ if matches!(card_type, Some(TypeFilter::Planeswalker)) => {
+                    FilterProp::IsChosenPlaneswalkerType
+                }
                 _ => FilterProp::IsChosenCardType,
             }
         } else {
@@ -7575,7 +7579,7 @@ pub(crate) fn scope_target_spell_phrase(filter: TargetFilter, phrase: &str) -> T
     scope_spell_targets_to_stack(filter, target_phrase_uses_spell_suffix(phrase))
 }
 
-fn target_phrase_mentions_spell_word(phrase: &str) -> bool {
+pub(crate) fn target_phrase_mentions_spell_word(phrase: &str) -> bool {
     // CR 109.2 + CR 109.2b: the word "spell" makes a head descriptor mean a spell
     // on the stack, but "this spell" / "that spell" is an anaphoric self-reference
     // to the source object inside a relative clause — NOT the target's head
@@ -8179,6 +8183,7 @@ pub(crate) fn is_adjective_prefix_prop(prop: &FilterProp) -> bool {
             | FilterProp::Tapped
             | FilterProp::Untapped
             // CR 702.171b: "saddled [type]" adjective prefix.
+            | FilterProp::InSector { .. }
             | FilterProp::IsSaddled
             | FilterProp::ProtectorMatches { .. }
             // CR 509.1h: combat-status prefixes "attacking/blocking/unblocked".
@@ -8317,7 +8322,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -8327,6 +8332,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -35567,7 +35573,7 @@ mod protection_quality_tests {
             "snow-covered plainswalk",
             // text left over / timing words
             "creatures your",
-            "permanents that were cast this turn",
+            "permanents that were cast last turn",
         ] {
             assert_eq!(
                 routed(text),

@@ -457,7 +457,9 @@ fn ward_cost_to_ability_cost(ward_cost: &WardCost) -> AbilityCost {
         },
         // CR 702.21a + CR 701.59a: the paying player collects evidence from
         // their own graveyard.
-        WardCost::CollectEvidence(amount) => AbilityCost::CollectEvidence { amount: *amount },
+        WardCost::CollectEvidence(amount) => AbilityCost::CollectEvidence {
+            amount: (*amount).into(),
+        },
         WardCost::GetPlayerCounters {
             counter_kind,
             count,
@@ -2512,7 +2514,10 @@ fn occurrence_trigger_events(
         // attacked player, each firing bound to its own attacked player. Ordered
         // after the event-source force-block arm, whose attacker demonstrative
         // needs one event per ATTACKER, which this per-player grouping strands.
-        TriggerMode::YouAttack if m::you_attack_binds_attacked_player(trig_def) => {
+        TriggerMode::YouAttack
+            if m::you_attack_binds_attacked_player(trig_def)
+                || m::you_attack_binds_destination(trig_def) =>
+        {
             Some(m::matching_you_attack_events_by_attacked_player(
                 event,
                 trig_def,
@@ -15818,6 +15823,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::ChaosEnsues
                 | Effect::ReverseTurnOrder
                 | Effect::ExchangeZones { .. }
+                | Effect::AuraSwap
                 | Effect::RedistributeLifeTotals
                 | Effect::OpenAttractions { .. }
                 | Effect::RollToVisitAttractions
@@ -15859,6 +15865,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::Goad { .. }
                 | Effect::GoadAll { .. }
                 | Effect::Detain { .. }
+                | Effect::AdaptIgnoringCounters { .. }
                 | Effect::SetRoomDoorLock { .. }
                 | Effect::ExchangeControl { .. }
                 | Effect::ChangeTargets { .. }
@@ -15888,6 +15895,11 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::Forage
                 | Effect::CompletePlayerAction { .. }
                 | Effect::Harness
+                | Effect::OriginalSpell { .. }
+                | Effect::RollPlanarDie { .. }
+                | Effect::AssignSector { .. }
+                | Effect::CommandPlayer
+                | Effect::MaskedCast { .. }
                 | Effect::CollectEvidence { .. }
                 | Effect::Endure { .. }
                 | Effect::BlightEffect { .. }
@@ -19166,7 +19178,7 @@ fn latched_property_kind(
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -19176,6 +19188,7 @@ fn latched_property_kind(
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -21283,7 +21296,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
                 bindings.tracked_set == HypotheticalTrackedSet::Unpublished
             }
         },
-        QuantityRef::FilteredTrackedSetSize { filter, .. } => match reader {
+        QuantityRef::FilteredTrackedSetSize { filter, .. } | QuantityRef::RepeatedProcessSetSize { filter } => match reader {
             BindingReader::DelayedTriggerFireTime => true,
             BindingReader::HypotheticalResolution(bindings) => {
                 bindings.tracked_set == HypotheticalTrackedSet::Unpublished
@@ -21387,6 +21400,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::DescendedThisTurn
         | QuantityRef::DungeonsCompleted
         | QuantityRef::CostXPaid
@@ -22021,7 +22035,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::WithKeyword { .. }
         | FilterProp::WithoutKeyword { .. }
         | FilterProp::HasKeywordKind { .. }
@@ -22044,6 +22058,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::Modified
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
@@ -27519,10 +27534,13 @@ pub(crate) fn indicated_action_limit(
 }
 
 /// CR 603.2h + CR 608.2d: has this instance's controller already taken the indicated
-/// action this turn? Then its instruction is no longer an option for this instance.
+/// action this turn? Then its instruction is no longer an option for this instance. An option
+/// that follows one this same instance took is not the indicated action: taking the first is
+/// what spent the limit (Priority Boarding's "you may exile it").
 pub(crate) fn indicated_action_already_taken(state: &GameState, ability: &ResolvedAbility) -> bool {
-    indicated_action_limit(ability)
-        .is_some_and(|key| indicated_action_taken_by(state, &key, ability.controller))
+    !ability.context.optional_effect_performed
+        && indicated_action_limit(ability)
+            .is_some_and(|key| indicated_action_taken_by(state, &key, ability.controller))
 }
 
 /// CR 603.2h + CR 603.3a: the "Do this only once each turn" limit this resolving

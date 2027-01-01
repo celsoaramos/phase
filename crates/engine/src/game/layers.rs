@@ -2507,7 +2507,8 @@ fn condition_uses_recipient_context(condition: &StaticCondition) -> bool {
         // CR 508.5: the defending player is resolved from the RECIPIENT (the attacking
         // creature this static applies to), not the source, so this condition is
         // recipient-relative regardless of what its filter reads.
-        StaticCondition::DefendingPlayerControls { .. } => true,
+        StaticCondition::DefendingPlayerControls { .. }
+        | StaticCondition::DefendingPlayerActedLastTurn => true,
         // CR 508.5: the identity anchor resolves from the recipient attacker
         // exactly like `DefendingPlayerControls`' — recipient-relative
         // regardless of the subject scope.
@@ -2605,7 +2606,8 @@ fn static_condition_uses_object_population(condition: &StaticCondition) -> bool 
         // dependent regardless of whether `filter` is `Some`/`None`.
         StaticCondition::IsPresent { .. } => true,
         // Per-player board-count gate (defending player controls a [filter]).
-        StaticCondition::DefendingPlayerControls { .. } => true,
+        StaticCondition::DefendingPlayerControls { .. }
+        | StaticCondition::DefendingPlayerActedLastTurn => true,
         // "you control a/your commander" — membership of a commander on the
         // battlefield, board-population dependent.
         StaticCondition::ControlsCommander { .. } => true,
@@ -2766,7 +2768,8 @@ fn static_condition_characteristic_reads_at(
         // CR 508.5: the identity anchor reads the attack target's controller
         // (planeswalker/battle targets), like `DefendingPlayerControls`' —
         // CONTROLLER, not EMPTY.
-        StaticCondition::IsDefendingPlayer { .. } => CharacteristicKinds::CONTROLLER,
+        StaticCondition::IsDefendingPlayer { .. }
+        | StaticCondition::DefendingPlayerActedLastTurn => CharacteristicKinds::CONTROLLER,
         // CR 903.3 + CR 613.1b: commander designation is fixed at deck
         // construction; only the control scope is layer-writable.
         StaticCondition::ControlsCommander { .. }
@@ -2932,6 +2935,8 @@ fn entered_object_perturbs_static_condition(
         StaticCondition::DefendingPlayerControls { filter } => {
             matches_target_filter(state, entered_id, filter, ctx)
         }
+        // Settled when that player's turn ended.
+        StaticCondition::DefendingPlayerActedLastTurn => false,
         // Commander presence — conservatively perturb (a commander entering can
         // flip it; not worth a precise commander membership test here).
         StaticCondition::ControlsCommander { .. } => true,
@@ -3661,6 +3666,22 @@ fn evaluate_condition_inner(
                 crate::game::filter::player_controls_matching(state, defending, filter, &ctx)
             })
         }
+        StaticCondition::DefendingPlayerActedLastTurn => {
+            use crate::game::combat::AttackTarget;
+            let attacking = context.recipient.unwrap_or(source_id);
+            let attacked = match context.declared_attack {
+                Some(AttackTarget::Player(player)) => Some(player),
+                // An attack on a planeswalker or a battle attacks no player.
+                Some(AttackTarget::Planeswalker(_) | AttackTarget::Battle(_)) => return true,
+                None => crate::game::combat::defending_player_for_attacker(state, attacking),
+            };
+            attacked.is_some_and(|defending| {
+                state
+                    .players
+                    .iter()
+                    .any(|player| player.id == defending && player.acted_during_last_turn)
+            })
+        }
         // CR 506.5: True when the source creature is the only attacking creature.
         StaticCondition::SourceAttackingAlone => state.combat.as_ref().is_some_and(|combat| {
             combat.attackers.len() == 1
@@ -3769,17 +3790,19 @@ fn evaluate_condition_inner(
             payment,
             count,
             filter,
+            defended,
         } => {
-            super::attack_payments::payment_choices(
-                state,
-                controller,
-                source_id,
-                *payment,
-                filter,
-                &[],
-            )
-            .len()
-                < *count as usize
+            // CR 109.5 + CR 611.3a: the cost is the affected creature's controller's.
+            let creature = context.recipient.unwrap_or(source_id);
+            let payer = state
+                .objects
+                .get(&creature)
+                .map_or(controller, |object| object.controller);
+            // A cost for some attacks only is weighed once the attack is declared.
+            defended.is_none()
+                && !super::attack_payments::can_pay(
+                    state, payer, source_id, creature, *payment, *count, filter,
+                )
         }
         // CR 702.166a: True when an optional additional cost (Bargain) was paid for the
         // spell being cast. `source_id` is the spell whose self-spell `ReduceCost` static
@@ -5475,7 +5498,7 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::TrackedSetSize
-        | QuantityRef::FilteredTrackedSetSize { .. }
+        | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
@@ -5515,6 +5538,7 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::ConvokedCreatureCount
@@ -5811,7 +5835,7 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
             ..
         }
         | QuantityRef::TargetObjectManaValue { filter }
-        | QuantityRef::FilteredTrackedSetSize { filter, .. } => {
+        | QuantityRef::FilteredTrackedSetSize { filter, .. } | QuantityRef::RepeatedProcessSetSize { filter } => {
             target_filter_reads_life_total(filter)
         }
 
@@ -5945,6 +5969,7 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
         | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::DescendedThisTurn
         | QuantityRef::CardsCycled { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
@@ -6094,6 +6119,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
         | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -6103,6 +6129,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -6360,6 +6387,7 @@ fn static_condition_reads_life(condition: &StaticCondition) -> bool {
         | StaticCondition::SourceIsBlocking
         | StaticCondition::SourceIsBlocked
         | StaticCondition::IsMonarch { .. }
+        | StaticCondition::DefendingPlayerActedLastTurn
         | StaticCondition::IsDefendingPlayer { .. }
         | StaticCondition::HasBoon { .. }
         // CR 122.1f: poison counters are player state, never a layer-writable
@@ -6482,6 +6510,7 @@ fn static_condition_reads_monarch(condition: &StaticCondition) -> bool {
         | StaticCondition::QuantityComparison { .. }
         | StaticCondition::QuantityQuality { .. }
         | StaticCondition::DefendingPlayerControls { .. }
+        | StaticCondition::DefendingPlayerActedLastTurn
         | StaticCondition::SourceMatchesFilter { .. }
         | StaticCondition::TopOfLibraryMatches { .. }
         | StaticCondition::RecipientMatchesFilter { .. } => false,
@@ -13249,6 +13278,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         // creatures you control").
         StaticMode::BlockRestriction { filter } => target_filter_controller_is_relative(filter),
         StaticMode::CantBeTargetedBy { .. }
+        | StaticMode::CantBeCounteredBy { .. }
         | // Exhaustive: each new StaticMode must decide here whether its "you"
         // refers to the installing player (CR 109.5).
         StaticMode::Continuous
@@ -13286,6 +13316,8 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::GrantSpellAdditionalCost { .. }
         | StaticMode::ReduceAbilityCost { .. }
         | StaticMode::ReduceActionCost { .. }
+        | StaticMode::SpecialActionAnyTurn { .. }
+        | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor | StaticMode::AttackAsThoughHaste | StaticMode::ExilesInsteadOfCountering
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantPayCost { .. }
@@ -13372,6 +13404,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::AdditionalLandDrop { .. }
         | StaticMode::EmblemStatic
         | StaticMode::NoMaximumHandSize
+        | StaticMode::CastFromLibraryWhileSearching
         | StaticMode::MaximumHandSize { .. }
         | StaticMode::IncreaseDevotion { .. }
         | StaticMode::MayPlayAdditionalLand

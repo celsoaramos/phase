@@ -17806,12 +17806,10 @@ fn reversed_life_pair_with_swallowed_leg_fences_explicitly() {
     );
 }
 
-/// CR 705.2 + CR 608.2c: Game of Chaos — verbatim Oracle text. The win branch
-/// keeps its life exchange; the loss branch is explicitly unsupported (its
-/// life pair names a cross-branch opponent no announcement supplies, and the
-/// repeat/stakes machinery is unimplemented), so a lost flip moves no life.
+/// CR 705.2 + CR 608.2c: Game of Chaos — verbatim Oracle text. Both outcomes move the same
+/// stake between the two players and end by asking whoever won the flip for another one.
 #[test]
-fn game_of_chaos_loss_outcome_explicitly_unsupported() {
+fn game_of_chaos_reads_both_outcomes() {
     let parsed = parse_oracle_text(
         "Flip a coin. If you win the flip, you gain 1 life and target opponent loses 1 life, and you decide whether to flip again. If you lose the flip, you lose 1 life and that opponent gains 1 life, and that player decides whether to flip again. Double the life stakes with each flip.",
         "Game of Chaos",
@@ -17821,26 +17819,30 @@ fn game_of_chaos_loss_outcome_explicitly_unsupported() {
     );
     assert_eq!(parsed.abilities.len(), 1, "one spell ability");
     let head = &parsed.abilities[0];
-    let Effect::FlipCoins {
-        win_effect,
-        lose_effect,
-        ..
-    } = head.effect.as_ref()
-    else {
-        panic!("head must be FlipCoins, got {:?}", head.effect);
+    assert!(!ability_chain_has_unimplemented(head), "{head:#?}");
+    assert!(
+        matches!(
+            head.repeat_until,
+            Some(RepeatContinuation::WhileCondition { .. })
+        ),
+        "{head:#?}"
+    );
+    let flip = collect_chain_effects(head)
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::FlipCoins {
+                win_effect,
+                lose_effect,
+                ..
+            } => Some((win_effect, lose_effect)),
+            _ => None,
+        })
+        .expect("a coin is flipped");
+    let (Some(win), Some(lose)) = flip else {
+        panic!("both outcomes must exist: {flip:?}");
     };
-    let win = win_effect.as_ref().expect("the win branch must exist");
-    assert!(
-        matches!(win.effect.as_ref(), Effect::GainLife { .. }),
-        "win head must be GainLife, got {:?}",
-        win.effect
-    );
-    let lose = lose_effect.as_ref().expect("the lose branch must exist");
-    assert!(
-        matches!(lose.effect.as_ref(), Effect::Unimplemented { .. }),
-        "the loss outcome must report unsupported, got {:?}",
-        lose.effect
-    );
+    assert!(matches!(win.effect.as_ref(), Effect::GainLife { .. }));
+    assert!(matches!(lose.effect.as_ref(), Effect::LoseLife { .. }));
 }
 
 /// CR 705: Prior flip-coin chunks must not poison win-branch retarget absorption.
@@ -78429,9 +78431,9 @@ fn suspend_cost_rider_recognized() {
 }
 
 /// CR 118.9: a cast grant whose "rather than paying its mana cost" rider names
-/// a cost the rider parser cannot read (Hama, the Bloodbender: "by waterbending
-/// {X} …, where X is its mana value") is an honest gap, never a cast grant for
-/// the printed mana cost.
+/// a cost the rider parser cannot read is an honest gap, never a cast grant for
+/// the printed mana cost. Hama, the Bloodbender's "by waterbending {X} …, where X
+/// is its mana value" is read.
 #[test]
 fn unreadable_alt_cost_rider_is_a_gap_not_a_printed_cost_cast() {
     let hama = crate::parser::oracle::parse_oracle_text(
@@ -78443,8 +78445,20 @@ fn unreadable_alt_cost_rider_is_a_gap_not_a_printed_cost_cast() {
     );
     let s = format!("{:?}", hama.triggers);
     assert!(
+        s.contains("Waterbend") && !s.contains("Unimplemented"), // allow-noncombinator: Debug-string assertion
+        "the waterbend rider is the cost of the cast: {s}"
+    );
+    let other = crate::parser::oracle::parse_oracle_text(
+        "When this creature enters, target opponent mills three cards. Exile up to one noncreature, nonland card from that player's graveyard. For as long as you control this creature, you may cast the exiled card during your turn by humming {X} rather than paying its mana cost, where X is its mana value.",
+        "Other Bender",
+        &[],
+        &["Creature".to_string()],
+        &["Human".to_string()],
+    );
+    let s = format!("{:?}", other.triggers);
+    assert!(
         s.contains("unrepresentable_alt_cost_rider"), // allow-noncombinator: Debug-string assertion
-        "the waterbend rider is a gap: {s}"
+        "an unreadable rider is a gap: {s}"
     );
     assert!(
         !s.contains("CastFromZone"), // allow-noncombinator: Debug-string assertion
@@ -85262,6 +85276,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
         | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -85271,6 +85286,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -85798,6 +85814,7 @@ fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
         | Effect::ExchangeZones { .. }
+        | Effect::AuraSwap
         | Effect::SplitBlockers { .. }
         | Effect::OfferFromOutside { .. }
         | Effect::BidLife { .. }
@@ -85843,6 +85860,7 @@ fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
         | Effect::Goad { .. }
         | Effect::GoadAll { .. }
         | Effect::Detain { .. }
+        | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
@@ -85871,6 +85889,11 @@ fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -96046,34 +96069,26 @@ fn compound_choice_controller_object_and_player_chain_keeps_resolution_timing() 
 /// choice stays at cast because `TargetOnly` cannot prompt that player as the
 /// effect is applied, so the controller's choice beside it keeps the `Stack` timing
 /// it had before the producer existed (pinned as the unchanged baseline, not as a
-/// rules claim). Printed cards: Sculpted Sunburst, whose opponents' choice depends
-/// on the controller's ("with equal or lesser power"), and Tunnel of Love. The
+/// rules claim). Printed card: Tunnel of Love. (Sculpted
+/// Sunburst, whose opponents' choice depends on the controller's, is read whole.) The
 /// matched control is a synthetic chain of two controller choices (Final
 /// Showdown's mode twice), which both move.
 #[test]
 fn bare_choose_beside_a_cast_time_choice_keeps_base_timing() {
+    // Sculpted Sunburst's choices are one resolution-time instruction, in turn order from you.
     let sunburst = parse_card(
         "Choose a creature you control, then each opponent chooses a creature they control with equal or lesser power. If you chose a creature this way, exile each creature not chosen by any player this way.",
         "Sculpted Sunburst",
         &[],
         &["Sorcery"],
     );
-    let head = &sunburst.abilities[0];
-    let opponents = head
+    let choice = sunburst.abilities[0]
         .sub_ability
         .as_deref()
-        .expect("Sculpted Sunburst: the opponents' choice follows the controller's");
+        .expect("the choice follows its head");
     assert!(
-        matches!(
-            (head.effect.as_ref(), opponents.effect.as_ref()),
-            (Effect::TargetOnly { .. }, Effect::TargetOnly { .. })
-        ),
-        "Sculpted Sunburst: reach guard for the two bare choices: {head:#?}"
-    );
-    assert_eq!(
-        (head.target_choice_timing, opponents.target_choice_timing),
-        (TargetChoiceTiming::Stack, TargetChoiceTiming::Stack),
-        "Sculpted Sunburst: the controller's choice is not moved past the opponents'"
+        matches!(*choice.effect, Effect::ChooseFromZone { .. }) && choice.starting_with.is_some(),
+        "{choice:#?}"
     );
 
     // The Visit-trigger gate requires the Attraction subtype.
@@ -106830,26 +106845,31 @@ fn milled_shared_quality_gate_is_recognized_by_the_general_cascade() {
     );
 }
 
-/// A multi-clause process is never stamped on the root: the runtime repeats only
-/// the root instruction of a `repeat_for` chain whose following sentences are
-/// independent siblings, so stamping the count there would repeat the wrong scope.
-/// The dropped cap is surfaced as the named `repeat_process_multi_clause` gap so the
-/// card cannot count as supported while running the process once.
+/// CR 608.2c: "Repeat this process once" after several sentences runs all of them again,
+/// so the whole chain carries the loop, capped at one more pass.
 #[test]
-fn repeat_process_once_after_a_multi_clause_process_fails_closed() {
+fn repeat_process_once_after_a_multi_clause_process_repeats_all_of_it() {
     let def = parse_effect_chain(
         "Draw a card. Each opponent loses 1 life. Repeat this process once.",
         AbilityKind::Spell,
     );
     assert!(def.repeat_for.is_none(), "{def:?}");
-    let gaps: Vec<_> = collect_chain_effects(&def)
-        .into_iter()
-        .filter_map(|effect| match effect {
-            Effect::Unimplemented { name, .. } => Some(name.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(gaps, vec!["repeat_process_multi_clause"], "{def:?}");
+    assert!(
+        matches!(
+            def.repeat_until,
+            Some(RepeatContinuation::WhileCondition {
+                max_iterations: Some(1),
+                ..
+            })
+        ),
+        "{def:?}"
+    );
+    assert!(
+        !collect_chain_effects(&def)
+            .into_iter()
+            .any(|effect| matches!(effect, Effect::Unimplemented { .. })),
+        "{def:?}"
+    );
 }
 
 /// CR 608.2c + CR 118.12a: the counted repeat lands on the ROOT ability as
@@ -112343,12 +112363,12 @@ fn life_count_slot_cells() {
 /// an `Unimplemented` branch instead of collapsing the choice.
 #[test]
 fn villainous_choice_keeps_unparsed_option_as_gap() {
-    let missy = parse_named_face(
-        "Whenever another nonartifact creature dies, return it to the battlefield under your control face down and tapped. It's a 2/2 Cyberman artifact creature.\nAt the beginning of your end step, each opponent faces a villainous choice — Each artifact creature you control deals 1 damage to that opponent, or you draw a card and chaos ensues.",
-        "Missy",
+    let nemesis = parse_named_face(
+        "Whenever another nonartifact creature dies, return it to the battlefield under your control face down and tapped. It's a 2/2 Cyberman artifact creature.\nAt the beginning of your end step, each opponent faces a villainous choice — Each artifact creature you control deals 1 damage to that opponent, or you glorp the florb.",
+        "Quiet Nemesis",
         &["Creature"],
     );
-    let execute = missy.triggers[1].execute.as_deref().expect("end step");
+    let execute = nemesis.triggers[1].execute.as_deref().expect("end step");
     let Effect::ChooseOneOf {
         chooser,
         branches,
@@ -120090,10 +120110,14 @@ fn counter_prohibition_rejects_unrepresented_restrictions() {
         "Creature spells you cast this turn can't be countered.",
         AbilityKind::Spell,
     )));
+    assert!(!ability_chain_has_unimplemented(&parse_effect_chain(
+        "Spells you control can't be countered by blue or black spells this turn, and creatures you control can't be the targets of blue or black spells this turn.",
+        AbilityKind::Spell,
+    )));
     for text in [
         "Creature spells you cast this turn yesterday can't be countered.",
-        "Spells you control can't be countered by blue or black spells this turn.",
-        "Spells you control can't be countered by blue or black spells this turn, and creatures you control can't be the targets of blue or black spells this turn.",
+        "Spells you control can't be countered by blue or black spells this turn yesterday.",
+        "Spells you control can't be countered by loud or quiet spells this turn.",
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
         assert!(ability_chain_has_unimplemented(&def), "{text}: {def:#?}");
