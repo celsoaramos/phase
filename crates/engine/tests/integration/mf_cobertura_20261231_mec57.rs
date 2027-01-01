@@ -909,3 +909,99 @@ fn alaundo_casts_the_exiled_card_when_its_last_time_counter_is_removed() {
         .contains(&Keyword::Haste));
     assert_eq!(runner.state().objects[&old].zone, Zone::Exile, "control");
 }
+
+// ---------------------------------------------------------------------------
+// Herigast, Erupting Nullkite
+// ---------------------------------------------------------------------------
+
+const HERIGAST_GRANT: &str =
+    "Flying\nEach creature spell you cast has emerge. The emerge cost is equal to its mana cost.";
+
+/// P0 has six Forests, "Fodder" ({2}{G}, a creature) on the battlefield and
+/// "Big" ({4}{G}{G}, a creature card) in hand; Herigast too when `herigast`.
+/// Casts Big, taking the alternative cost when one is offered and sacrificing
+/// Fodder. Returns whether emerge was offered, Fodder's zone and how many
+/// Forests were tapped.
+fn herigast_cast(herigast: bool) -> (bool, Zone, usize) {
+    use engine::types::actions::AlternativeCastDecision;
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new_n_player(3, 57);
+    s.at_phase(Phase::PreCombatMain);
+    if herigast {
+        s.add_creature_from_oracle(P0, "Herigast, Erupting Nullkite", 6, 6, HERIGAST_GRANT);
+    }
+    let forests: Vec<ObjectId> = (0..6)
+        .map(|_| s.add_basic_land(P0, ManaColor::Green))
+        .collect();
+    let fodder = s
+        .add_creature_from_oracle(P0, "Fodder", 2, 2, "")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 2,
+        })
+        .id();
+    let big = s
+        .add_creature_to_hand_from_oracle(P0, "Big", 6, 6, "")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green, ManaCostShard::Green],
+            generic: 4,
+        })
+        .id();
+    let mut runner = s.build();
+    let card_id = runner.state().objects[&big].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: big,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast Big");
+    let mut offered = false;
+    for _ in 0..10 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => break,
+            WaitingFor::AlternativeCastChoice { .. } => {
+                offered = true;
+                GameAction::ChooseAlternativeCast {
+                    choice: AlternativeCastDecision::Alternative,
+                }
+            }
+            WaitingFor::PayCost { .. } => GameAction::SelectCards {
+                cards: vec![fodder],
+            },
+            WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
+            other => panic!("unexpected {other:?}"),
+        };
+        runner.act(action).expect("answer the prompt");
+    }
+    assert_eq!(
+        runner.state().objects[&big].zone,
+        Zone::Stack,
+        "Big was cast"
+    );
+    let tapped = forests
+        .iter()
+        .filter(|id| runner.state().objects[id].tapped)
+        .count();
+    (offered, runner.state().objects[&fodder].zone, tapped)
+}
+
+/// CR 702.119a + CR 601.2f: with Herigast, Big has emerge at its own mana cost
+/// {4}{G}{G}; sacrificing Fodder (mana value 3) leaves {1}{G}{G} to pay.
+#[test]
+fn herigast_gives_creature_spells_emerge_at_their_mana_cost() {
+    let (offered, fodder_zone, tapped) = herigast_cast(true);
+    assert!(offered, "emerge is offered");
+    assert_eq!(fodder_zone, Zone::Graveyard);
+    assert_eq!(tapped, 3);
+}
+
+/// Control: without Herigast, Big has no emerge and costs all six Forests.
+#[test]
+fn herigast_absent_creature_spells_have_no_emerge() {
+    let (offered, fodder_zone, tapped) = herigast_cast(false);
+    assert!(!offered);
+    assert_eq!(fodder_zone, Zone::Battlefield);
+    assert_eq!(tapped, 6);
+}

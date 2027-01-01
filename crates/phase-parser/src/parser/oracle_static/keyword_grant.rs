@@ -250,6 +250,8 @@ pub(crate) fn parse_spells_have_keyword_for_test(text: &str) -> Option<StaticDef
 /// keywords the casting flow already surfaces from `effective_spell_keywords`
 /// belong here, so the grant actually functions:
 ///   - `blitz` (Henzie "Toolbox" Torre) → granted `CastingVariant::Blitz`.
+///   - `emerge` (Herigast, Erupting Nullkite) → granted `CastingVariant::Emerge`,
+///     its `SelfManaCost` concretized by `effective_emerge_cost`.
 ///   - `replicate` (Hatchery Sliver: "Each Sliver spell you cast has replicate.
 ///     The replicate cost is equal to its mana cost.") — CR 702.56a: the granted
 ///     `CastWithKeyword { Replicate(SelfManaCost) }` is read as a repeatable
@@ -275,6 +277,13 @@ fn parse_granted_self_cost_keyword(keyword_str: &str) -> Option<Keyword> {
         // off-zone keyword view, not as a spell keyword (see Pattern 2).
         ("madness", |cost| {
             Keyword::Madness(crate::types::ability::AbilityCost::Mana { cost })
+        }),
+        // CR 702.119a: Herigast, Erupting Nullkite — "Each creature spell you
+        // cast has emerge. The emerge cost is equal to its mana cost." Plain
+        // emerge sacrifices a creature; the casting flow reads the granted
+        // keyword through `effective_spell_keywords`.
+        ("emerge", |cost| {
+            Keyword::Emerge(crate::types::keywords::EmergeCost::creature(cost))
         }),
     ]
     .into_iter()

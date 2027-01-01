@@ -3925,7 +3925,10 @@ pub(crate) fn effective_spell_keywords(
 }
 
 /// CR 702.119a-b: The active Emerge keyword supplies both the mana cost and
-/// permanent quality for its required sacrifice cost.
+/// permanent quality for its required sacrifice cost. A granted emerge whose
+/// cost "is equal to its mana cost" (Herigast, Erupting Nullkite) carries the
+/// `SelfManaCost` placeholder, concretized here against the spell's own mana
+/// cost (CR 601.2f) so no reader sees the placeholder.
 fn effective_emerge_cost(
     state: &GameState,
     caster: PlayerId,
@@ -3936,6 +3939,11 @@ fn effective_emerge_cost(
         .find_map(|keyword| match keyword {
             Keyword::Emerge(cost) => Some(cost),
             _ => None,
+        })
+        .map(|mut cost| {
+            cost.mana_cost =
+                super::keywords::resolve_keyword_mana_cost(state, object_id, &cost.mana_cost);
+            cost
         })
 }
 
