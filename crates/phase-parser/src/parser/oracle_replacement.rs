@@ -27986,13 +27986,41 @@ mod tests {
         .unwrap();
         let execute = def.execute.as_ref().unwrap();
         assert!(matches!(
-            *execute.effect,
+            &*execute.effect,
             Effect::Choose {
-                choice_type: ChoiceType::TwoColors,
+                choice_type,
                 persist: true,
                 ..
-            }
+            } if *choice_type == ChoiceType::two_colors()
         ));
+    }
+
+    /// CR 105.2 + CR 608.2d: "choose up to two colors from among cards in your
+    /// hand" (Desert Cenote) — an up-to count over the chooser's hand colors.
+    #[test]
+    fn as_enters_choose_up_to_two_colors_from_among_cards_in_hand() {
+        use crate::types::ability::{ColorChoiceCount, ColorChoicePool};
+        let def = parse_replacement_line(
+            "As this land enters, choose up to two colors from among cards in your hand.",
+            "Desert Cenote",
+        )
+        .unwrap();
+        let execute = def.execute.as_ref().unwrap();
+        let Effect::Choose {
+            choice_type,
+            persist: true,
+            ..
+        } = &*execute.effect
+        else {
+            panic!("expected a persisted choice, got {:?}", execute.effect);
+        };
+        assert_eq!(
+            *choice_type,
+            ChoiceType::Colors {
+                count: ColorChoiceCount::UpTo(2),
+                among: ColorChoicePool::CardsInChoosersHand,
+            }
+        );
     }
 
     #[test]

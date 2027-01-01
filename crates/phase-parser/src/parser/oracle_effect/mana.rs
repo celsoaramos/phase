@@ -1640,13 +1640,19 @@ fn scan_mana_production_type(
                     fixed_alternative: Some(fixed),
                 },
             ),
+            // CR 106.1: "mana of a chosen color" reads one of the source's
+            // chosen colors (Desert Cenote's "choose up to two colors").
             value(
                 ManaProduction::ChosenColor {
                     count: count.clone(),
                     contribution,
                     fixed_alternative: None,
                 },
-                alt((tag("mana of the chosen color"), tag("mana of that color"))),
+                alt((
+                    tag("mana of the chosen color"),
+                    tag("mana of a chosen color"),
+                    tag("mana of that color"),
+                )),
             ),
             // CR 106.1b: "mana of ~'s last noted type" (Jeweled Amulet: "Add
             // one mana of this artifact's last noted type" — `~` normalized

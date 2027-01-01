@@ -24447,24 +24447,19 @@ pub(crate) fn production_override_for_option(
         | crate::types::ability::ManaProduction::AnyInCommandersColorIdentity { .. } => Some(
             crate::types::game_state::ProductionOverride::SingleColor(option.mana_type),
         ),
-        // CR 605.3b + CR 106.1a-b: fixed-alternative chosen-color producers
-        // (Thriving lands / Gates) expose one concrete row per legal mana type
-        // during auto-tap; replay the selected row into immediate resolution.
-        crate::types::ability::ManaProduction::ChosenColor {
-            fixed_alternative: Some(_),
-            ..
-        } => Some(crate::types::game_state::ProductionOverride::SingleColor(
-            option.mana_type,
-        )),
+        // CR 605.3b + CR 106.1a-b: chosen-color producers with a fixed
+        // alternative (Thriving lands / Gates) or two chosen colors (Desert
+        // Cenote) expose one concrete row per legal mana type during auto-tap;
+        // replay the selected row into immediate resolution. CR 106.5: the
+        // override is honored only for one of the production's own options
+        // (`resolve_single_color_override`), so a preview row of a producer
+        // with nothing chosen still makes no mana.
+        crate::types::ability::ManaProduction::ChosenColor { .. } => Some(
+            crate::types::game_state::ProductionOverride::SingleColor(option.mana_type),
+        ),
         crate::types::ability::ManaProduction::Fixed { .. }
         | crate::types::ability::ManaProduction::Colorless { .. }
         | crate::types::ability::ManaProduction::Mixed { .. }
-        // CR 106.5: a pure chosen-color producer with no chosen value must
-        // still produce no mana, even if preview code enumerates colors.
-        | crate::types::ability::ManaProduction::ChosenColor {
-            fixed_alternative: None,
-            ..
-        }
         | crate::types::ability::ManaProduction::ChoiceAmongCombinations { .. }
         | crate::types::ability::ManaProduction::DistinctColorsAmongPermanents { .. }
         // CR 106.1b + CR 106.5: like `ChosenColor { fixed_alternative: None }`,

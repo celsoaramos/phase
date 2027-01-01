@@ -2568,6 +2568,7 @@
       "landType": "土地タイプを選択",
       "opponent": "対戦相手を選択",
       "player": "プレイヤーを選択",
+      "colors": "色を選択",
       "twoColors": "2色を選択",
       "numberRange": "数を選択",
       "labeled": "選択する",

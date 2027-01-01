@@ -5104,6 +5104,23 @@ impl GameObject {
         self.chosen_attributes.splice(0..0, seeded);
     }
 
+    /// CR 106.1 + CR 608.2d: the colors "one mana of a chosen color" may be —
+    /// the chosen color, or else the chosen pair (Desert Cenote's "choose up to
+    /// two colors"). Empty when no color was chosen (CR 106.5).
+    pub fn chosen_mana_colors(&self) -> Vec<ManaColor> {
+        if let Some(color) = self.chosen_color() {
+            return vec![color];
+        }
+        self.chosen_attributes
+            .iter()
+            .rev()
+            .find_map(|a| match a {
+                ChosenAttribute::TwoColors(colors) => Some(colors.to_vec()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
     pub fn chosen_color(&self) -> Option<ManaColor> {
         self.chosen_attributes.iter().find_map(|a| match a {
             ChosenAttribute::Color(c) => Some(*c),

@@ -1390,10 +1390,26 @@ fn resolve_single_color_override(
     ability: &ResolvedAbility,
     color: ManaType,
 ) -> Vec<ManaType> {
-    let previous_choice = if matches!(produced, ManaProduction::ChosenColor { .. }) {
+    let previous_choice = if let ManaProduction::ChosenColor {
+        fixed_alternative, ..
+    } = produced
+    {
         let Some(chosen_color) = mana_type_to_color(color) else {
             return Vec::new();
         };
+        // CR 106.1 + CR 106.5: an override names one of the production's own
+        // options — the fixed color or a chosen color, or any color while the
+        // color is still to be chosen (at activation: Nykthos); any other
+        // color is not one this ability can make.
+        let chosen = super::effects::mana::chosen_colors_for_mana(state, ability.source_id);
+        let open_choice = chosen.is_empty()
+            && super::mana_sources::chosen_color_preview_fallback(state, ability.source_id);
+        if *fixed_alternative != Some(chosen_color)
+            && !chosen.contains(&chosen_color)
+            && !open_choice
+        {
+            return Vec::new();
+        }
         let previous = state.last_named_choice.take();
         state.last_named_choice = Some(ChoiceValue::Color(chosen_color));
         Some(previous)
@@ -1864,35 +1880,32 @@ pub(crate) fn mana_choice_prompt(
                     return None;
                 }
             }
-            let chosen = super::effects::mana::chosen_color_for_mana(state, source_id);
-            match (fixed_alternative, chosen) {
-                // CR 106.1: "Add {fixed} or one mana of the chosen color" — once
-                // a color is chosen, the player still picks between the fixed
-                // color and the chosen color. Dedupe defensively: identical
-                // options collapse to a 1-element set (no prompt).
-                (Some(fixed), Some(chosen)) => {
-                    let mut options = vec![mana_color_to_type(fixed)];
-                    let chosen_type = mana_color_to_type(&chosen);
-                    if !options.contains(&chosen_type) {
-                        options.push(chosen_type);
-                    }
-                    if options.len() > 1 {
-                        Some(ManaChoicePrompt::SingleColor { options })
-                    } else {
-                        None
-                    }
-                }
+            let chosen = super::effects::mana::chosen_colors_for_mana(state, source_id);
+            if chosen.is_empty()
+                && super::mana_sources::chosen_color_preview_fallback(state, source_id)
+            {
                 // CR 106.1: no color chosen yet (cannot occur for Gate lands —
                 // the as-enters Choose always fires first — but the field makes
                 // it representable). The fixed color is a subset of ALL, so a
                 // full five-color prompt loses nothing.
-                (Some(_), None) | (None, None) => Some(ManaChoicePrompt::SingleColor {
+                return Some(ManaChoicePrompt::SingleColor {
                     options: ManaColor::ALL.iter().map(mana_color_to_type).collect(),
-                }),
-                // CR 106.1: pure chosen-color production with a color already
-                // chosen — no prompt (Utopia Sprawl class).
-                (None, Some(_)) => None,
+                });
             }
+            // CR 106.1: "Add {fixed} or one mana of the chosen color" — the
+            // player picks between the fixed color and the chosen color; "one
+            // mana of a chosen color" with two chosen colors (Desert Cenote)
+            // picks between them. Identical options collapse, and a single
+            // option (Utopia Sprawl class) needs no prompt.
+            let mut options: Vec<ManaType> =
+                fixed_alternative.iter().map(mana_color_to_type).collect();
+            for color in &chosen {
+                let chosen_type = mana_color_to_type(color);
+                if !options.contains(&chosen_type) {
+                    options.push(chosen_type);
+                }
+            }
+            (options.len() > 1).then_some(ManaChoicePrompt::SingleColor { options })
         }
         // CR 106.7 + CR 106.1b / CR 105.1: Reflecting Pool / Plaza of Harmony
         // class (types, `Colorless` included) and Exotic Orchard / Gond Gate

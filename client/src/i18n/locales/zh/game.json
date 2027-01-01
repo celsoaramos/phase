@@ -2251,6 +2251,7 @@
       "oddOrEven": "选择奇数或偶数",
       "opponent": "选择对手",
       "player": "选择牌手",
+      "colors": "选择颜色",
       "twoColors": "选择两种颜色"
     }
   },

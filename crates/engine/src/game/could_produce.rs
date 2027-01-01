@@ -1473,13 +1473,16 @@ fn production_reading(
         ManaProduction::ChosenColor {
             fixed_alternative, ..
         } => {
-            let chosen = state
+            let own = state
                 .objects
                 .get(&node.source_id)
-                .and_then(GameObject::chosen_color)
-                .map(|color| ManaTypeSet::of(ManaType::from(color)))
-                .or(frame.resolution_color_choice)
-                .unwrap_or(ManaTypeSet::EMPTY);
+                .map(GameObject::chosen_mana_colors)
+                .unwrap_or_default();
+            let chosen = if own.is_empty() {
+                frame.resolution_color_choice.unwrap_or(ManaTypeSet::EMPTY)
+            } else {
+                own.into_iter().map(ManaType::from).collect()
+            };
             let options = match fixed_alternative {
                 Some(color) => chosen.with(ManaType::from(*color)),
                 None => chosen,

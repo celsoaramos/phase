@@ -1427,23 +1427,51 @@ pub(crate) fn linked_exiled_ids(
     })
 }
 
+/// CR 106.1 + CR 608.2d: the colors a chosen-color production may make — the
+/// source's own chosen color or chosen pair, else a color an earlier `Choose`
+/// of this resolution named (Radiant Lotus). Empty when none was chosen
+/// (CR 106.5).
+pub(crate) fn chosen_colors_for_mana(
+    state: &GameState,
+    source_id: crate::types::identifiers::ObjectId,
+) -> Vec<ManaColor> {
+    let own = state
+        .objects
+        .get(&source_id)
+        .map(|obj| obj.chosen_mana_colors())
+        .unwrap_or_default();
+    if !own.is_empty() {
+        return own;
+    }
+    named_color_choice(state).into_iter().collect()
+}
+
+fn named_color_choice(state: &GameState) -> Option<ManaColor> {
+    state
+        .last_named_choice
+        .as_ref()
+        .and_then(|choice| match choice {
+            ChoiceValue::Color(color) => Some(*color),
+            _ => None,
+        })
+}
+
+/// CR 106.1: the color a chosen-color production makes when it is not
+/// prompted. With two chosen colors ("one mana of a chosen color"), the color
+/// the activation named (an auto-tap override) when it is one of them, else
+/// the first.
 pub(crate) fn chosen_color_for_mana(
     state: &GameState,
     source_id: crate::types::identifiers::ObjectId,
 ) -> Option<ManaColor> {
-    state
-        .objects
-        .get(&source_id)
-        .and_then(|obj| obj.chosen_color())
-        .or_else(|| {
-            state
-                .last_named_choice
-                .as_ref()
-                .and_then(|choice| match choice {
-                    ChoiceValue::Color(color) => Some(*color),
-                    _ => None,
-                })
-        })
+    let chosen = chosen_colors_for_mana(state, source_id);
+    match chosen.as_slice() {
+        [] => None,
+        [only] => Some(*only),
+        [first, ..] => named_color_choice(state)
+            .filter(|color| chosen.contains(color))
+            .or(Some(*first)),
+    }
 }
 
 /// CR 700.5 + CR 608.2d: Whether an any-one-color production's amount reads

@@ -2527,6 +2527,7 @@
       "landType": "Escolha um Tipo de Terreno",
       "opponent": "Escolha um Oponente",
       "player": "Escolha um Jogador",
+      "colors": "Escolha Cores",
       "twoColors": "Escolha Duas Cores",
       "numberRange": "Escolha um Número",
       "labeled": "Faça uma Escolha",

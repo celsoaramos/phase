@@ -2568,6 +2568,7 @@
       "landType": "Choose a Land Type",
       "opponent": "Choose an Opponent",
       "player": "Choose a Player",
+      "colors": "Choose Colors",
       "twoColors": "Choose Two Colors",
       "numberRange": "Choose a Number",
       "labeled": "Make a Choice",

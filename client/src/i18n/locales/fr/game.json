@@ -2527,6 +2527,7 @@
       "landType": "Choisir un type de terrain",
       "opponent": "Choisir un adversaire",
       "player": "Choisir un joueur",
+      "colors": "Choisir des couleurs",
       "twoColors": "Choisir deux couleurs",
       "numberRange": "Choisir un nombre",
       "labeled": "Faire un choix",

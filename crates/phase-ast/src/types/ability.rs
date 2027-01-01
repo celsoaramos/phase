@@ -1571,6 +1571,25 @@ pub enum PlayerChoiceDistinctness {
     DistinctFromPriorChoices,
 }
 
+/// CR 608.2d: how many colors a `ChoiceType::Colors` prompt selects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ColorChoiceCount {
+    /// "choose two colors".
+    Exactly(u8),
+    /// "choose up to two colors" — zero is a legal answer.
+    UpTo(u8),
+}
+
+/// CR 105.1 + CR 105.2: which colors a `ChoiceType::Colors` prompt offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ColorChoicePool {
+    /// Any of the five colors.
+    AllColors,
+    /// CR 105.2: the colors of the cards in the chooser's hand ("from among
+    /// cards in your hand").
+    CardsInChoosersHand,
+}
+
 /// What kind of named choice the player must make at resolution time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChoiceType {
@@ -1703,8 +1722,17 @@ pub enum ChoiceType {
         restriction: Option<Box<PlayerFilter>>,
         distinctness: PlayerChoiceDistinctness,
     },
-    /// "Choose two colors" — selects two distinct mana colors.
-    TwoColors,
+    /// CR 105.1 + CR 608.2d: a choice of distinct colors — "choose two colors"
+    /// (`Exactly(2)` from every color, serialized as the legacy unit
+    /// `"TwoColors"`) or "choose up to two colors from among cards in your
+    /// hand" (Desert Cenote: `UpTo(2)` from the colors of the chooser's hand).
+    /// Each option is one unordered set of colors, the empty set included for
+    /// an "up to" count. One chosen color persists as `ChoiceValue::Color`, two
+    /// as `ChoiceValue::TwoColors`, none as nothing.
+    Colors {
+        count: ColorChoiceCount,
+        among: ColorChoicePool,
+    },
     /// "Choose a word" — names any English word (Un-set and silver-border cards).
     Word,
     /// "Choose an artist" — selects a Magic card artist name.
@@ -1795,6 +1823,17 @@ impl ChoiceType {
     pub fn creature_type_from(options: Vec<String>) -> Self {
         Self::CreatureType { options }
     }
+
+    /// CR 105.1: "choose two colors" — exactly two distinct colors, any of the five.
+    pub fn two_colors() -> Self {
+        Self::Colors {
+            count: ColorChoiceCount::Exactly(2),
+            among: ColorChoicePool::AllColors,
+        }
+    }
+
+    /// The option label of the empty set in an "up to N colors" choice.
+    pub const NO_COLOR_LABEL: &'static str = "No color";
 
     pub fn color() -> Self {
         Self::Color {
@@ -2251,7 +2290,17 @@ impl Serialize for ChoiceType {
                     variant.end()
                 }
             }
-            Self::TwoColors => serializer.serialize_unit_variant("ChoiceType", 11, "TwoColors"),
+            Self::Colors { count, among } => {
+                if *self == Self::two_colors() {
+                    serializer.serialize_unit_variant("ChoiceType", 11, "TwoColors")
+                } else {
+                    let mut variant =
+                        serializer.serialize_struct_variant("ChoiceType", 19, "Colors", 2)?;
+                    variant.serialize_field("count", count)?;
+                    variant.serialize_field("among", among)?;
+                    variant.end()
+                }
+            }
             Self::Word => serializer.serialize_unit_variant("ChoiceType", 12, "Word"),
             Self::Artist => serializer.serialize_unit_variant("ChoiceType", 13, "Artist"),
             Self::DieResult => serializer.serialize_unit_variant("ChoiceType", 16, "DieResult"),
@@ -2367,6 +2416,10 @@ impl<'de> Deserialize<'de> for ChoiceType {
             CounterKind {
                 options: Vec<CounterKind>,
             },
+            Colors {
+                count: ColorChoiceCount,
+                among: ColorChoicePool,
+            },
         }
 
         fn default_keyword_choice_count() -> usize {
@@ -2386,7 +2439,7 @@ impl<'de> Deserialize<'de> for ChoiceType {
                 "PlaneswalkerType" => Ok(Self::PlaneswalkerType),
                 "Opponent" => Ok(Self::opponent()),
                 "Player" => Ok(Self::player()),
-                "TwoColors" => Ok(Self::TwoColors),
+                "TwoColors" => Ok(Self::two_colors()),
                 "Word" => Ok(Self::Word),
                 "Artist" => Ok(Self::Artist),
                 "DieResult" => Ok(Self::DieResult),
@@ -2413,6 +2466,7 @@ impl<'de> Deserialize<'de> for ChoiceType {
             },
             ChoiceTypeRepr::Data(data) => match data {
                 ChoiceTypeData::CreatureType { options } => Ok(Self::CreatureType { options }),
+                ChoiceTypeData::Colors { count, among } => Ok(Self::Colors { count, among }),
                 ChoiceTypeData::CardName {
                     options,
                     distinctness,
@@ -3952,11 +4006,19 @@ impl ChoiceValue {
                 .parse::<u8>()
                 .ok()
                 .map(|id| Self::Player(PlayerId(id))),
-            ChoiceType::TwoColors => {
-                let (a, b) = value.split_once(", ")?;
-                let c1 = a.parse::<ManaColor>().ok()?;
-                let c2 = b.parse::<ManaColor>().ok()?;
-                Some(Self::TwoColors([c1, c2]))
+            // CR 105.1: a set of distinct colors, comma-joined; one color is a
+            // `Color`, two a `TwoColors`, and the empty set names no value.
+            ChoiceType::Colors { .. } => {
+                let colors = value
+                    .split(", ")
+                    .filter(|part| !part.is_empty() && *part != ChoiceType::NO_COLOR_LABEL)
+                    .map(|part| part.parse::<ManaColor>().ok())
+                    .collect::<Option<Vec<_>>>()?;
+                match colors.as_slice() {
+                    [color] => Some(Self::Color(*color)),
+                    [c1, c2] if c1 != c2 => Some(Self::TwoColors([*c1, *c2])),
+                    _ => None,
+                }
             }
             ChoiceType::Word | ChoiceType::Artist => Some(Self::Label(value.to_string())),
             // CR 706.2: a die result is a number the dice showed.

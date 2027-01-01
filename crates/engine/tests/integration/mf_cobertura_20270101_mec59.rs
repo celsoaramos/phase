@@ -719,3 +719,198 @@ fn fasting_does_not_offer_an_opponents_draw_step() {
     assert_eq!(runner.state().players[1].hand.len(), 1, "P1 drew");
     assert_eq!(runner.state().players[0].life, 20);
 }
+
+// ---------------------------------------------------------------------------
+// Desert Cenote
+// ---------------------------------------------------------------------------
+
+const DESERT_CENOTE: &str = "If you were the starting player, this land enters tapped.\nAs this land enters, choose up to two colors from among cards in your hand.\n{T}: Add {C}.\n{T}: Add one mana of a chosen color.";
+
+/// Three players, P1 the starting player. P0, in its first main phase, holds
+/// Desert Cenote, a white creature, a red creature and a white-and-blue
+/// creature, and plays the land; it stops at the as-enters color choice.
+fn cenote_played(starting: PlayerId) -> (GameRunner, ObjectId) {
+    let mut s = GameScenario::new_n_player(3, 59);
+    s.at_phase(Phase::PreCombatMain);
+    let land = s
+        .add_land_to_hand(P0, "Desert Cenote")
+        .from_oracle_text(DESERT_CENOTE)
+        .id();
+    s.add_creature_to_hand(P0, "White Bear", 2, 2)
+        .with_color(vec![ManaColor::White]);
+    s.add_creature_to_hand(P0, "Red Bear", 2, 2)
+        .with_color(vec![ManaColor::Red]);
+    s.add_creature_to_hand(P0, "Azorius Bear", 2, 2)
+        .with_color(vec![ManaColor::White, ManaColor::Blue]);
+    // A green card in another player's hand is not among P0's cards.
+    s.add_creature_to_hand(P1, "Green Bear", 2, 2)
+        .with_color(vec![ManaColor::Green]);
+    let mut runner = s.build();
+    runner.state_mut().current_starting_player = starting;
+    let card_id = runner.state().objects[&land].card_id;
+    runner
+        .act(GameAction::PlayLand {
+            object_id: land,
+            card_id,
+        })
+        .expect("the land is played");
+    (runner, land)
+}
+
+fn cenote_options(runner: &GameRunner) -> Vec<String> {
+    let WaitingFor::NamedChoice {
+        player, options, ..
+    } = &runner.state().waiting_for
+    else {
+        panic!(
+            "the as-enters color choice must be asked, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(*player, P0, "the land's controller chooses");
+    options.clone()
+}
+
+fn cenote_choose(runner: &mut GameRunner, choice: &str) {
+    runner
+        .act(GameAction::ChooseOption {
+            choice: choice.to_string(),
+        })
+        .expect("the color choice is accepted");
+}
+
+/// The mana types P0 may tap Desert Cenote's second ability for.
+fn cenote_chosen_color_offers(runner: &GameRunner, land: ObjectId) -> Vec<ManaType> {
+    let (_, _, grouped) = engine::ai_support::legal_actions_full(runner.state());
+    let mut types: Vec<ManaType> = grouped
+        .get(&land)
+        .into_iter()
+        .flatten()
+        .filter_map(|action| match action {
+            GameAction::TapLandForMana { selection }
+            | GameAction::ActivateManaSource { selection }
+                if selection.ability_index == Some(1) =>
+            {
+                Some(selection.mana_type)
+            }
+            _ => None,
+        })
+        .collect();
+    types.sort_by_key(|t| format!("{t:?}"));
+    types.dedup();
+    types
+}
+
+fn pool_of(runner: &GameRunner, color: ManaType) -> usize {
+    runner.state().players[0].mana_pool.count_color(color)
+}
+
+/// CR 105.2 + CR 608.2d: "choose up to two colors from among cards in your
+/// hand" offers every set of at most two of the colors of P0's own hand —
+/// white, blue and red here, never another player's green — the empty set
+/// included.
+#[test]
+fn desert_cenote_offers_up_to_two_colors_among_its_controllers_hand() {
+    let (runner, _) = cenote_played(P1);
+    let mut options = cenote_options(&runner);
+    options.sort();
+    let mut expected = vec![
+        "No color",
+        "White",
+        "Blue",
+        "Red",
+        "White, Blue",
+        "White, Red",
+        "Blue, Red",
+    ];
+    expected.sort();
+    assert_eq!(options, expected);
+}
+
+/// CR 106.1: with white and red chosen, "one mana of a chosen color" makes
+/// either — and only those; P0 taps it for red.
+#[test]
+fn desert_cenote_taps_for_either_chosen_color() {
+    let (mut runner, land) = cenote_played(P1);
+    cenote_choose(&mut runner, "White, Red");
+    assert!(on_battlefield(&runner, land));
+    assert!(
+        !runner.state().objects[&land].tapped,
+        "a player who didn't start plays it untapped"
+    );
+    assert_eq!(
+        cenote_chosen_color_offers(&runner, land),
+        vec![ManaType::Red, ManaType::White]
+    );
+    let (_, _, grouped) = engine::ai_support::legal_actions_full(runner.state());
+    let action = grouped
+        .get(&land)
+        .into_iter()
+        .flatten()
+        .find(|action| match action {
+            GameAction::TapLandForMana { selection }
+            | GameAction::ActivateManaSource { selection } => {
+                selection.ability_index == Some(1) && selection.mana_type == ManaType::Red
+            }
+            _ => false,
+        })
+        .cloned()
+        .expect("the red row is offered");
+    runner.act(action).expect("tap for red");
+    if let WaitingFor::ChooseManaColor { .. } = runner.state().waiting_for {
+        runner
+            .act(GameAction::ChooseManaColor {
+                choice: engine::types::game_state::ManaChoice::SingleColor(ManaType::Red),
+                count: 1,
+            })
+            .expect("answer red");
+    }
+    assert_eq!(pool_of(&runner, ManaType::Red), 1);
+    assert_eq!(pool_of(&runner, ManaType::White), 0);
+    assert!(runner.state().objects[&land].tapped);
+}
+
+/// CR 106.1: one chosen color taps for that color alone.
+#[test]
+fn desert_cenote_with_one_chosen_color_makes_that_color() {
+    let (mut runner, land) = cenote_played(P1);
+    cenote_choose(&mut runner, "Blue");
+    assert_eq!(
+        cenote_chosen_color_offers(&runner, land),
+        vec![ManaType::Blue]
+    );
+}
+
+/// CR 106.5: choosing no color leaves "one mana of a chosen color" with no
+/// type to make, so only {C} is offered.
+#[test]
+fn desert_cenote_with_no_chosen_color_makes_only_colorless() {
+    let (mut runner, land) = cenote_played(P1);
+    cenote_choose(&mut runner, "No color");
+    assert!(on_battlefield(&runner, land));
+    assert!(cenote_chosen_color_offers(&runner, land).is_empty());
+    let (_, _, grouped) = engine::ai_support::legal_actions_full(runner.state());
+    assert!(
+        grouped
+            .get(&land)
+            .into_iter()
+            .flatten()
+            .any(|action| matches!(
+                action,
+                GameAction::TapLandForMana { selection }
+                    | GameAction::ActivateManaSource { selection }
+                    if selection.mana_type == ManaType::Colorless
+            )),
+        "the {{C}} ability still works"
+    );
+}
+
+/// CR 614.1d + CR 103.1: the starting player's Cenote enters tapped; the
+/// choice is still made.
+#[test]
+fn desert_cenote_enters_tapped_for_the_starting_player() {
+    let (mut runner, land) = cenote_played(P0);
+    cenote_choose(&mut runner, "White, Blue");
+    assert!(on_battlefield(&runner, land));
+    assert!(runner.state().objects[&land].tapped);
+}
