@@ -5242,8 +5242,7 @@ fn emit_source_rows(
             && state
                 .objects
                 .get(&object_id)
-                .and_then(|obj| obj.chosen_color())
-                .is_none() =>
+                .is_none_or(|obj| obj.chosen_mana_colors().is_empty()) =>
         {
             Vec::new()
         }

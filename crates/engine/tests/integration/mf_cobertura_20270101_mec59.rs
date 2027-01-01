@@ -739,7 +739,7 @@ fn cenote_played(starting: PlayerId) -> (GameRunner, ObjectId) {
     s.add_creature_to_hand(P0, "White Bear", 2, 2)
         .with_color(vec![ManaColor::White]);
     s.add_creature_to_hand(P0, "Red Bear", 2, 2)
-        .with_color(vec![ManaColor::Red]);
+        .with_mana_cost(cost(vec![ManaCostShard::Red], 0));
     s.add_creature_to_hand(P0, "Azorius Bear", 2, 2)
         .with_color(vec![ManaColor::White, ManaColor::Blue]);
     // A green card in another player's hand is not among P0's cards.
@@ -868,6 +868,35 @@ fn desert_cenote_taps_for_either_chosen_color() {
     assert_eq!(pool_of(&runner, ManaType::Red), 1);
     assert_eq!(pool_of(&runner, ManaType::White), 0);
     assert!(runner.state().objects[&land].tapped);
+}
+
+/// CR 106.1 + CR 601.2g: paying a spell's cost, the auto-tap uses Cenote for a
+/// chosen color — red pays Red Bear's {R} — and not for one that wasn't
+/// chosen.
+#[test]
+fn desert_cenote_pays_a_spell_of_a_chosen_color_only() {
+    for (choice, payable) in [("White, Red", true), ("White, Blue", false)] {
+        let (mut runner, land) = cenote_played(P1);
+        cenote_choose(&mut runner, choice);
+        let bear = runner.state().players[0]
+            .hand
+            .iter()
+            .copied()
+            .find(|id| runner.state().objects[id].name == "Red Bear")
+            .expect("Red Bear in hand");
+        let card_id = runner.state().objects[&bear].card_id;
+        let cast = runner
+            .act(GameAction::CastSpell {
+                object_id: bear,
+                card_id,
+                targets: Vec::new(),
+                payment_mode: Default::default(),
+            })
+            .is_ok()
+            && runner.state().stack.iter().any(|entry| entry.id == bear);
+        assert_eq!(cast, payable, "{choice}");
+        assert_eq!(runner.state().objects[&land].tapped, payable, "{choice}");
+    }
 }
 
 /// CR 106.1: one chosen color taps for that color alone.
