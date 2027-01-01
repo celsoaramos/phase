@@ -9969,3 +9969,102 @@ fn back_for_seconds_bargained_rider_picks_one_returned_card() {
         );
     }
 }
+
+/// CR 603.10a + CR 614.1c + CR 107.1a: Ochre Jelly's split gate compares the
+/// look-back count of +1/+1 counters, and the delayed copy enters with half of
+/// that same count, rounded down.
+#[test]
+fn ochre_jelly_split_reads_the_counters_it_had() {
+    use crate::types::ability::{
+        Comparator, DelayedTriggerCondition, ObjectScope, QuantityRef, RoundingMode,
+        TriggerCondition,
+    };
+    use crate::types::counter::CounterType;
+    let text = "Trample\nThis creature enters with X +1/+1 counters on it.\nSplit — When this creature dies, if it had two or more +1/+1 counters on it, create a token that's a copy of it at the beginning of the next end step. The token enters with half that many +1/+1 counters on it, rounded down.";
+    let parsed = parse(
+        text,
+        "Ochre Jelly",
+        &[crate::types::keywords::Keyword::Trample],
+        &["Creature"],
+        &["Ooze"],
+    );
+    let counters = QuantityRef::CountersOn {
+        scope: ObjectScope::EventSource,
+        counter_type: Some(CounterType::Plus1Plus1),
+    };
+    assert_eq!(parsed.triggers.len(), 1);
+    let trigger = &parsed.triggers[0];
+    assert_eq!(
+        trigger.condition,
+        Some(TriggerCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: counters.clone()
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 2 },
+        })
+    );
+    let execute = trigger.execute.as_deref().expect("body");
+    let Effect::CreateDelayedTrigger {
+        condition, effect, ..
+    } = &*execute.effect
+    else {
+        panic!("a delayed copy, got {:?}", execute.effect);
+    };
+    assert!(matches!(
+        condition,
+        DelayedTriggerCondition::AtNextPhase { .. }
+    ));
+    let Effect::CopyTokenOf {
+        target,
+        enter_with_counters,
+        ..
+    } = &*effect.effect
+    else {
+        panic!(
+            "the delayed payload copies the jelly, got {:?}",
+            effect.effect
+        );
+    };
+    assert_eq!(*target, TargetFilter::ParentTarget);
+    assert_eq!(
+        *enter_with_counters,
+        vec![(
+            CounterType::Plus1Plus1,
+            QuantityExpr::DivideRounded {
+                inner: Box::new(QuantityExpr::Ref { qty: counters }),
+                divisor: 2,
+                rounding: RoundingMode::Down,
+            },
+        )]
+    );
+}
+
+/// CR 603.10a + CR 122.1: the past-tense counter gate takes a threshold over
+/// any counter kind; "one or more" stays the plain look-back gate.
+#[test]
+fn had_counters_gate_reads_an_n_or_more_threshold() {
+    use crate::types::ability::{Comparator, ObjectScope, QuantityRef, TriggerCondition};
+    let gate = |text: &str| {
+        parse(text, "Probe", &[], &["Creature"], &[]).triggers[0]
+            .condition
+            .clone()
+    };
+    assert_eq!(
+        gate("When this creature dies, if it had three or more counters on it, draw a card."),
+        Some(TriggerCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::CountersOn {
+                    scope: ObjectScope::EventSource,
+                    counter_type: None,
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 3 },
+        })
+    );
+    assert_eq!(
+        gate("When this creature dies, if it had one or more counters on it, draw a card."),
+        Some(TriggerCondition::HadCounters { counter_type: None })
+    );
+}

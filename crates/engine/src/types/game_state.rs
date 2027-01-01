@@ -6971,6 +6971,12 @@ pub struct PendingCopyTokenBatch {
     pub owner: PlayerId,
     pub copy: Box<CopyTokenSpec>,
     pub count: u32,
+    /// CR 614.1c + CR 122.6: the creating effect's own entry counters for each
+    /// copy in this batch, resolved once at the instruction ("The token enters
+    /// with half that many +1/+1 counters on it" — Ochre Jelly). The batch's
+    /// `CreateToken` event carries them so replacements see and modify them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub enter_with_counters: Vec<(crate::types::counter::CounterType, u32)>,
 }
 
 /// CR 732.2a: one deferred finite-N materialization of an accepted unbounded loop's
@@ -57036,6 +57042,7 @@ mod tests {
                         double_faced: None,
                         attach_to: None,
                     }),
+                    enter_with_counters: Vec::new(),
                 }]),
                 effect_kind: EffectKind::CopyTokenOf,
                 source_id: ObjectId(42),
@@ -67224,6 +67231,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         };
         a.stack.push_back(entry(20, copy_effect.clone()));
         a.lki_copiable_values_by_incarnation
@@ -67327,6 +67335,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         };
         let fixture = |effect: Effect| {
             let mut state = GameState::new_two_player(7);

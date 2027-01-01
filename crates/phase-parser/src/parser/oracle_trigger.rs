@@ -5430,6 +5430,20 @@ fn positive_count_gate_qty(condition: &TriggerCondition) -> Option<QuantityRef> 
             scope: ObjectScope::EventSource,
             counter_type: counter_type.clone(),
         }),
+        // CR 603.10a + CR 122.1: the thresholded past-tense counter gate ("if it
+        // had two or more +1/+1 counters on it") measures the same look-back count.
+        TriggerCondition::QuantityComparison {
+            lhs:
+                QuantityExpr::Ref {
+                    qty:
+                        qty @ QuantityRef::CountersOn {
+                            scope: ObjectScope::EventSource,
+                            ..
+                        },
+                },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value },
+        } if *value >= 1 => Some(qty.clone()),
         TriggerCondition::QuantityQuality {
             quantity: QuantityExpr::Ref { qty },
             quality: _,
@@ -15554,10 +15568,28 @@ fn try_extract_had_counter_condition(
     let pos = tp.find(prefix)?;
     let after = &lower[pos + prefix.len()..];
 
-    let (rest, (negated, counter_type)) = parse_had_counters_body(after).ok()?;
+    let (rest, (negated, minimum, counter_type)) = parse_had_counters_body(after).ok()?;
     let clause_len = prefix.len() + (after.len() - rest.len());
 
-    let mut condition = TriggerCondition::HadCounters { counter_type };
+    // CR 603.10a + CR 122.1: "at least one" is the `HadCounters` look-back; a
+    // larger threshold ("if it had two or more +1/+1 counters on it" — Ochre
+    // Jelly) compares the same look-back count of the event object.
+    let mut condition = if minimum > 1 {
+        TriggerCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::CountersOn {
+                    scope: ObjectScope::EventSource,
+                    counter_type,
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed {
+                value: i32::try_from(minimum).ok()?,
+            },
+        }
+    } else {
+        TriggerCondition::HadCounters { counter_type }
+    };
     if negated {
         condition = TriggerCondition::Not {
             condition: Box::new(condition),
@@ -15570,23 +15602,24 @@ fn try_extract_had_counter_condition(
 }
 
 /// Parse the body that follows `"if it had "`: an optional `"no "` negation, an
-/// optional positive quantifier (`"one or more "` / `"a "` / `"an "`, only on
-/// the un-negated form), an optional `"<type> "` type discriminator, then
-/// `"counter(s)[ on it]"`. Returns `(negated, counter_type)` where
-/// `counter_type` is `Some` only for the typed form.
-fn parse_had_counters_body(input: &str) -> OracleResult<'_, (bool, Option<CounterType>)> {
+/// optional positive quantifier (`"one or more "` / `"a "` / `"an "` / `"<N> or
+/// more "`, only on the un-negated form), an optional `"<type> "` type
+/// discriminator, then `"counter(s)[ on it]"`. Returns `(negated, minimum,
+/// counter_type)` where `minimum` is the least count the quantifier asserts (1
+/// without one) and `counter_type` is `Some` only for the typed form.
+fn parse_had_counters_body(input: &str) -> OracleResult<'_, (bool, u32, Option<CounterType>)> {
     let (input, negated) = opt(tag("no ")).parse(input)?;
     let negated = negated.is_some();
 
     // CR 122.1: positive quantity axis. "one or more" / "a" / "an" each assert
-    // at least one counter — the same predicate `HadCounters` already tests —
-    // so the quantifier is consumed without changing the condition. It never
-    // follows "no ".
-    let (input, _) = if negated {
+    // at least one counter — the same predicate `HadCounters` already tests;
+    // "<N> or more" raises the least count. It never follows "no ".
+    let (input, minimum) = if negated {
         (input, None)
     } else {
         opt(parse_had_counters_positive_quantifier).parse(input)?
     };
+    let minimum = minimum.unwrap_or(1);
 
     // Typed form: "<type> counter(s) [on it]". `take_until(" counter")` is
     // anchored on the literal " counter" so the type token cannot bleed past it.
@@ -15596,19 +15629,24 @@ fn parse_had_counters_body(input: &str) -> OracleResult<'_, (bool, Option<Counte
             // it so `parse_counter_word_tail` starts on the bare word.
             let (rest, _) = tag(" ").parse(rest)?;
             let (rest, _) = parse_counter_word_tail(rest)?;
-            return Ok((rest, (negated, Some(counter_type))));
+            return Ok((rest, (negated, minimum, Some(counter_type))));
         }
     }
 
     // Any-counter form: "counter(s) [on it]".
     let (rest, _) = parse_counter_word_tail(input)?;
-    Ok((rest, (negated, None)))
+    Ok((rest, (negated, minimum, None)))
 }
 
-/// CR 122.1: the positive "at least one" quantifier before a past-tense counter
-/// noun — `"one or more "`, or the singular article `"a "` / `"an "`.
-fn parse_had_counters_positive_quantifier(input: &str) -> OracleResult<'_, ()> {
-    value((), alt((tag("one or more "), tag("a "), tag("an ")))).parse(input)
+/// CR 122.1: the positive quantifier before a past-tense counter noun, as the
+/// least count it asserts — `"one or more "` or the singular article `"a "` /
+/// `"an "` (1), or `"<N> or more "` (N).
+fn parse_had_counters_positive_quantifier(input: &str) -> OracleResult<'_, u32> {
+    alt((
+        value(1, alt((tag("one or more "), tag("a "), tag("an ")))),
+        terminated(nom_primitives::parse_number, tag(" or more ")),
+    ))
+    .parse(input)
 }
 
 /// CR 603.4 + CR 122.1: Extract source-scoped present-tense counter conditions —

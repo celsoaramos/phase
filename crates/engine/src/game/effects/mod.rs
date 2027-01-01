@@ -18130,7 +18130,6 @@ fn collect_effect_quantity_exprs<'a>(effect: &'a Effect, out: &mut Vec<&'a Quant
         | Effect::SearchLibrary { count: amount, .. }
         | Effect::SearchOutsideGame { count: amount, .. }
         | Effect::ExileTop { count: amount, .. }
-        | Effect::CopyTokenOf { count: amount, .. }
         | Effect::PutCounter { count: amount, .. }
         | Effect::PutCounterAll { count: amount, .. }
         | Effect::AddPendingETBCounters { count: amount, .. }
@@ -18165,6 +18164,11 @@ fn collect_effect_quantity_exprs<'a>(effect: &'a Effect, out: &mut Vec<&'a Quant
         // Only `Exactly` carries a flip-count expression; `UntilLoss` carries none.
         Effect::FlipCoins { flips, .. } => out.extend(flips.count_expr()),
         Effect::Token {
+            count,
+            enter_with_counters,
+            ..
+        }
+        | Effect::CopyTokenOf {
             count,
             enter_with_counters,
             ..
@@ -62815,6 +62819,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![TargetRef::Object(equipped)],
             helm,
@@ -62904,6 +62909,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             copied_sources
                 .iter()
@@ -62978,6 +62984,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![TargetRef::Object(copied_source)],
             source,
@@ -63063,6 +63070,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             source,

@@ -4078,12 +4078,16 @@ fn legacy_effect(x: &Effect) -> bool {
             owner,
             source_filter,
             count,
+            enter_with_counters,
             ..
         } => {
             legacy_target_filter(target)
                 || legacy_target_filter(owner)
                 || otf(source_filter)
                 || legacy_quantity_expr(count)
+                || enter_with_counters
+                    .iter()
+                    .any(|(_, q)| legacy_quantity_expr(q))
         }
         Effect::CreateTokenCopyFromPool {
             owner,
@@ -6593,6 +6597,7 @@ fn rw_effect(
             extra_keywords: _,
             additional_modifications: _,
             attach_to: _,
+            enter_with_counters,
         } => {
             let mut p = RwProfile::empty();
             p.writes_external.set(StateKind::SetMembership);
@@ -6631,6 +6636,9 @@ fn rw_effect(
             // D5: an event-context write target (e.g. `CopyTokenOf{TriggeringSource}`)
             // retains the batch prompt (CR 603.10a).
             flag_legacy_write_target(&mut p, target);
+            for (_ct, q) in enter_with_counters {
+                p.merge(rw_quantity_expr(q));
+            }
             p.merge(rw_quantity_expr(count));
             p.merge(rw_token_attack_destination(attack_destination));
             (p, Some(WriteScope::Created))
@@ -9686,6 +9694,7 @@ mod tests {
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         };
 
         for (label, build) in [
@@ -9745,6 +9754,7 @@ mod tests {
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         };
 
         for (label, build) in [

@@ -2769,6 +2769,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             ObjectId(10),

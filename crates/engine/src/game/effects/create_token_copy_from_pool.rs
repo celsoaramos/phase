@@ -186,6 +186,7 @@ pub fn resolve(
             double_faced: None,
             attach_to: None,
         }),
+        enter_with_counters: Vec::new(),
     });
 
     drive_copy_token_batches(

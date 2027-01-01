@@ -17122,6 +17122,7 @@ fn try_parse_for_each_host_copy_token(
         extra_keywords,
         additional_modifications,
         attach_to: None,
+        enter_with_counters,
     } = token::try_parse_token(copy_lower, copy_original, &mut body_ctx)?
     else {
         return None;
@@ -17145,6 +17146,7 @@ fn try_parse_for_each_host_copy_token(
         extra_keywords,
         additional_modifications,
         attach_to: Some(TargetFilter::ParentTarget),
+        enter_with_counters,
     }))
 }
 
@@ -17162,6 +17164,7 @@ fn try_parse_for_each_copy_token_source(
         extra_keywords,
         additional_modifications,
         attach_to,
+        enter_with_counters,
         ..
     } = body_effect
     else {
@@ -17178,6 +17181,7 @@ fn try_parse_for_each_copy_token_source(
         extra_keywords,
         additional_modifications,
         attach_to,
+        enter_with_counters,
     }))
 }
 
@@ -17258,6 +17262,7 @@ fn try_parse_for_each_target_copy_token(
         extra_keywords,
         additional_modifications,
         attach_to: _,
+        enter_with_counters,
     } = effect
     else {
         return None;
@@ -17274,6 +17279,7 @@ fn try_parse_for_each_target_copy_token(
         extra_keywords,
         additional_modifications,
         attach_to: None,
+        enter_with_counters,
     });
     clause.multi_target = Some(MultiTargetSpec::exact(target_count));
     Some(clause)
@@ -63093,6 +63099,10 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         Effect::Token {
             enter_with_counters,
             ..
+        }
+        | Effect::CopyTokenOf {
+            enter_with_counters,
+            ..
         } => {
             for (_, count) in enter_with_counters.iter_mut() {
                 count.rebind_event_context_amount(gate_qty);
@@ -63165,7 +63175,6 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         | Effect::CopySpell { .. }
         | Effect::EpicCopy { .. }
         | Effect::CastCopyOfCard { .. }
-        | Effect::CopyTokenOf { .. }
         | Effect::CreateTokenCopyFromPool { .. }
         | Effect::Myriad
         | Effect::Encore

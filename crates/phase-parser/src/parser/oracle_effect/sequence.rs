@@ -10656,6 +10656,10 @@ pub(super) fn apply_clause_continuation(
             } = &mut *previous.effect
             {
                 enter_with_counters.push((counter_type, count));
+            } else if let Some(enter_with_counters) =
+                copy_token_entry_counters_mut(&mut previous.effect)
+            {
+                enter_with_counters.push((counter_type, count));
             }
         }
         ContinuationAst::TypedEntryCounterRiders { riders } => {
@@ -15586,6 +15590,60 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
             })
             .or_else(|| try_parse_token_enters_with_counters(&lower))
             .or_else(|| try_parse_put_counters_on_token_followup(&lower)),
+        // CR 614.1c + CR 122.6: "The token enters with N counters on it" after a
+        // copy-token instruction — including one a delayed trigger performs later
+        // ("create a token that's a copy of it at the beginning of the next end
+        // step. The token enters with half that many +1/+1 counters on it" —
+        // Ochre Jelly): the copy's own entry counters.
+        Effect::CopyTokenOf { .. } | Effect::CreateDelayedTrigger { .. }
+            if copy_token_entry_counters(previous_effect).is_some() =>
+        {
+            try_parse_token_enters_with_counters(&lower)
+        }
+        _ => None,
+    }
+}
+
+/// CR 614.1c + CR 603.7a: the entry counters of the copy-token instruction a
+/// "The token enters with …" rider names — the instruction itself, or the single
+/// copy-token instruction a delayed trigger's payload performs when it fires.
+fn copy_token_entry_counters(effect: &Effect) -> Option<&Vec<(CounterType, QuantityExpr)>> {
+    match effect {
+        Effect::CopyTokenOf {
+            enter_with_counters,
+            ..
+        } => Some(enter_with_counters),
+        Effect::CreateDelayedTrigger { effect, .. } if effect.sub_ability.is_none() => {
+            match &*effect.effect {
+                Effect::CopyTokenOf {
+                    enter_with_counters,
+                    ..
+                } => Some(enter_with_counters),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Mutable twin of [`copy_token_entry_counters`].
+fn copy_token_entry_counters_mut(
+    effect: &mut Effect,
+) -> Option<&mut Vec<(CounterType, QuantityExpr)>> {
+    match effect {
+        Effect::CopyTokenOf {
+            enter_with_counters,
+            ..
+        } => Some(enter_with_counters),
+        Effect::CreateDelayedTrigger { effect, .. } if effect.sub_ability.is_none() => {
+            match &mut *effect.effect {
+                Effect::CopyTokenOf {
+                    enter_with_counters,
+                    ..
+                } => Some(enter_with_counters),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
@@ -16011,6 +16069,15 @@ fn try_parse_token_enters_with_counters(lower: &str) -> Option<ContinuationAst> 
     .parse(lower)
     .ok()?;
 
+    // CR 107.1a: "half that many <type> counters on it, rounded down" — a
+    // fraction of the preceding count, whose rounding trails the counter noun.
+    let (rest, fraction) = opt(terminated(
+        super::super::oracle_nom::quantity::parse_fraction_divisor,
+        tag::<_, _, OracleError<'_>>("that many "),
+    ))
+    .parse(rest)
+    .ok()?;
+
     // Parse count: could be "x", a number, or "a number of"
     let (rest, count_prefix) = alt((
         // "x " — variable resolved later via "where X is"
@@ -16047,6 +16114,25 @@ fn try_parse_token_enters_with_counters(lower: &str) -> Option<ContinuationAst> 
     ))
     .parse(rest)
     .ok()?;
+
+    if let Some(divisor) = fraction {
+        let (_, rounding) = all_consuming(terminated(
+            super::super::oracle_nom::quantity::parse_explicit_rounding_suffix,
+            opt(tag(".")),
+        ))
+        .parse(rest)
+        .ok()?;
+        return Some(ContinuationAst::TokenEntersWithCounters {
+            counter_type,
+            count: QuantityExpr::DivideRounded {
+                inner: Box::new(QuantityExpr::Ref {
+                    qty: QuantityRef::EventContextAmount,
+                }),
+                divisor,
+                rounding,
+            },
+        });
+    }
 
     // Parse optional ", where x is [quantity]"
     let quantity = if let Ok((rest_where, _)) =

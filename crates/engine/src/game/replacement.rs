@@ -23133,6 +23133,7 @@ mod tests {
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         };
 
         // Positive 1 — Moonlit Meditation's shape: the copy is the root effect.

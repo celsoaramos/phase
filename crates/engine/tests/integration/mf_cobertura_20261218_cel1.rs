@@ -50883,3 +50883,102 @@ fn back_for_seconds_unbargained_returns_both_to_hand() {
         Ok((Zone::Hand, Zone::Hand))
     );
 }
+
+// Ochre Jelly — Trample. This creature enters with X +1/+1 counters on it.
+// Split — When this creature dies, if it had two or more +1/+1 counters on it,
+// create a token that's a copy of it at the beginning of the next end step. The
+// token enters with half that many +1/+1 counters on it, rounded down.
+const OCHRE_JELLY: &str = "Trample\nThis creature enters with X +1/+1 counters on it.\nSplit — When this creature dies, if it had two or more +1/+1 counters on it, create a token that's a copy of it at the beginning of the next end step. The token enters with half that many +1/+1 counters on it, rounded down.";
+
+/// A copy token the split made: its +1/+1 counters, its power and whether it
+/// carries the split trigger of its own.
+#[derive(Debug, PartialEq)]
+struct JellyCopy {
+    counters: u32,
+    power: i32,
+    splits_again: bool,
+}
+
+/// Destroys an Ochre Jelly holding `counters` +1/+1 counters, then plays on
+/// through the end step. Returns every copy token on the battlefield.
+fn ochre_jelly_split(counters: u32) -> Vec<JellyCopy> {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let jelly = scenario
+        .add_creature(P0, "Ochre Jelly", 0, 0)
+        .from_oracle_text_with_keywords(&["Trample"], OCHRE_JELLY)
+        .id();
+    scenario.with_counter(jelly, CounterType::Plus1Plus1, counters);
+    let spell = scenario
+        .add_spell_to_hand(P0, "Ruína", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Destroy target creature.")
+        .id();
+    let mut runner = scenario.build();
+    runner
+        .cast(spell)
+        .target_objects(&[jelly])
+        .try_resolve()
+        .expect("destroy resolves");
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.state().objects[&jelly].zone, Zone::Graveyard);
+    assert!(
+        runner
+            .state()
+            .battlefield
+            .iter()
+            .all(|id| runner.state().objects[id].name != "Ochre Jelly"),
+        "the copy waits for the end step"
+    );
+    runner.advance_to_end_step();
+    runner.advance_until_stack_empty();
+    let st = runner.state();
+    assert_eq!(st.phase, Phase::End);
+    st.battlefield
+        .iter()
+        .map(|id| &st.objects[id])
+        .filter(|obj| obj.name == "Ochre Jelly")
+        .map(|obj| JellyCopy {
+            counters: obj
+                .counters
+                .get(&CounterType::Plus1Plus1)
+                .copied()
+                .unwrap_or(0),
+            power: obj.power.unwrap_or(0),
+            splits_again: !obj.trigger_definitions.is_empty(),
+        })
+        .collect()
+}
+
+/// CR 603.10a + CR 614.1c: five counters at death make a copy that enters
+/// with two (the ruling's example) and splits again when it dies.
+#[test]
+fn ochre_jelly_copy_enters_with_half_the_counters_rounded_down() {
+    assert_eq!(
+        ochre_jelly_split(5),
+        vec![JellyCopy {
+            counters: 2,
+            power: 2,
+            splits_again: true,
+        }]
+    );
+}
+
+/// CR 107.1a: three counters round down to one.
+#[test]
+fn ochre_jelly_three_counters_make_a_copy_with_one() {
+    assert_eq!(
+        ochre_jelly_split(3),
+        vec![JellyCopy {
+            counters: 1,
+            power: 1,
+            splits_again: true,
+        }]
+    );
+}
+
+/// CR 603.4: with fewer than two counters the trigger does nothing.
+#[test]
+fn ochre_jelly_with_one_counter_does_not_split() {
+    assert_eq!(ochre_jelly_split(1), vec![]);
+}

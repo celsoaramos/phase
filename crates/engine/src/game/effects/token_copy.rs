@@ -450,8 +450,12 @@ pub fn resolve(
     // Extract the owner filter from the effect; the entry state (and the
     // per-source count) resolves through the shared `CopyEntryState::resolve`
     // so an in-event substitute reads the same values.
-    let owner_filter = match &ability.effect {
-        Effect::CopyTokenOf { owner, .. } => owner,
+    let (owner_filter, enter_with_counters) = match &ability.effect {
+        Effect::CopyTokenOf {
+            owner,
+            enter_with_counters,
+            ..
+        } => (owner, enter_with_counters),
         _ => return Err(EffectError::MissingParam("CopyTokenOf".to_string())),
     };
     let Some((count, entry)) = CopyEntryState::resolve(state, ability) else {
@@ -472,6 +476,11 @@ pub fn resolve(
     // Steps 1–2 (copy-source resolution + spec build) are the shared
     // `resolve_copy_token_specs`, also read by the in-event token substitutes.
     let specs = resolve_copy_token_specs(state, ability, entry)?;
+    // CR 614.1c + CR 122.6: the instruction's own entry counters ("The token
+    // enters with half that many +1/+1 counters on it"), resolved once through
+    // the token entry-counter authority, like `Effect::Token`'s.
+    let enter_with_counters =
+        super::token::resolve_token_entry_counters(state, enter_with_counters, ability);
 
     // CR 609.3 + CR 101.3: "Do as much as possible" — when the copy source
     // resolves empty, `CopyTokenOf` is a clean zero-token no-op rather than an
@@ -505,6 +514,7 @@ pub fn resolve(
             owner: token_owner,
             count,
             copy: Box::new(spec),
+            enter_with_counters: enter_with_counters.clone(),
         });
     }
 
@@ -1334,6 +1344,9 @@ fn propose_copy_batch(state: &mut GameState, mut batch: PendingCopyTokenBatch) -
         }
     }
     let mut spec = copy_entry_probe_spec(&batch.copy, &state.all_creature_types);
+    // CR 614.1c + CR 122.6: the creating instruction's entry counters ride the
+    // event, where replacements may modify them and the commit places them.
+    spec.enter_with_counters.extend(batch.enter_with_counters);
     spec.tapped = batch.copy.tapped;
     spec.enters_attacking = batch.copy.enters_attacking;
     spec.set_blocking_attacker_ref(batch.copy.blocking_attacker);
@@ -4368,6 +4381,7 @@ mod tests {
                     },
                 ],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             source_id,
@@ -4445,6 +4459,7 @@ mod tests {
                     core_types: vec![CoreType::Enchantment],
                 }],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             source_id,
@@ -4543,6 +4558,7 @@ mod tests {
                         core_type: CoreType::Creature,
                     }],
                     attach_to: None,
+                    enter_with_counters: Vec::new(),
                 },
                 vec![],
                 source_id,
@@ -4690,6 +4706,7 @@ mod tests {
                         extra_keywords: vec![],
                         additional_modifications: vec![modification.clone()],
                         attach_to: None,
+                        enter_with_counters: Vec::new(),
                     },
                     vec![],
                     source_id,
@@ -4776,6 +4793,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             source_id,
@@ -4858,6 +4876,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             source_id,
@@ -4953,6 +4972,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             source_id,
@@ -5076,6 +5096,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             source_id,
@@ -5212,6 +5233,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             source_id,
@@ -5271,6 +5293,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             source_id,
@@ -5324,6 +5347,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             source_id,
@@ -5392,6 +5416,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![TargetRef::Object(target_id)],
             source_id,
@@ -5472,6 +5497,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![TargetRef::Object(food)],
             source_id,
@@ -5523,6 +5549,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             // The chosen opponent target.
             vec![TargetRef::Player(PlayerId(1))],
@@ -5574,6 +5601,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             source_id,
@@ -5615,6 +5643,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             source_id,
@@ -5691,6 +5720,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             source_id,
@@ -5761,6 +5791,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             source_id,
@@ -5824,6 +5855,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             source_id,
@@ -5864,6 +5896,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -5920,6 +5953,7 @@ mod tests {
                 extra_keywords: vec![Keyword::Haste],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -5989,6 +6023,7 @@ mod tests {
                 extra_keywords: vec![Keyword::Haste],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![TargetRef::Object(bear_a), TargetRef::Object(bear_b)],
             twinflame_src,
@@ -6052,6 +6087,7 @@ mod tests {
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         };
         let ability = ResolvedAbility::new(effect, targets, vat, PlayerId(0));
         let (_, entry) = CopyEntryState::resolve(&state, &ability).unwrap();
@@ -6129,6 +6165,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             source_id,
@@ -6202,6 +6239,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             source_id,
@@ -6305,6 +6343,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             source_id,
@@ -6393,6 +6432,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             source_id,
@@ -6453,6 +6493,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             source_id,
@@ -6534,6 +6575,7 @@ mod tests {
                     supertype: Supertype::Legendary,
                 }],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -6602,6 +6644,7 @@ mod tests {
                     supertype: Supertype::Legendary,
                 }],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -6667,6 +6710,7 @@ mod tests {
                     supertype: Supertype::Legendary,
                 }],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -6973,6 +7017,7 @@ mod tests {
                     if_type: None,
                 }],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -7052,6 +7097,7 @@ mod tests {
                     if_type: None,
                 }],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![TargetRef::Object(source_id)],
             ObjectId(100),
@@ -7173,6 +7219,7 @@ mod tests {
                     if_type: Some(CoreType::Creature),
                 }],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -7239,6 +7286,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -7316,6 +7364,7 @@ mod tests {
                     ContinuousModification::SetStartingLoyalty { value: 1 },
                 ],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -7438,6 +7487,7 @@ mod tests {
                     supertype: Supertype::Legendary,
                 }],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![TargetRef::Object(equipped_id)],
             helm_id,
@@ -7551,6 +7601,7 @@ mod tests {
                     ContinuousModification::SetToughness { value: 1 },
                 ],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             parent_id,
@@ -7667,6 +7718,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             parent_id,
@@ -7764,6 +7816,7 @@ mod tests {
                     },
                 ],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             source_id,
@@ -8082,6 +8135,7 @@ mod tests {
                     extra_keywords: vec![],
                     additional_modifications: vec![],
                     attach_to: None,
+                    enter_with_counters: Vec::new(),
                 },
                 vec![],
                 source,
@@ -8423,6 +8477,7 @@ mod tests {
                         owner: P0,
                         copy: Box::new(copy.clone()),
                         count: 1,
+                        enter_with_counters: Vec::new(),
                     })
                     .collect(),
                 effect_kind: EffectKind::CopyTokenOf,
@@ -8524,6 +8579,7 @@ mod tests {
                     owner: P0,
                     copy: Box::new(copy),
                     count: 1,
+                    enter_with_counters: Vec::new(),
                 }]),
                 effect_kind: EffectKind::CopyTokenOf,
                 source_id,
@@ -8694,6 +8750,7 @@ mod tests {
                     owner: P0,
                     copy: Box::new(copy),
                     count: 1,
+                    enter_with_counters: Vec::new(),
                 }]),
                 effect_kind: EffectKind::CopyTokenOf,
                 source_id: voice,

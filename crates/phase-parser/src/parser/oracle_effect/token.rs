@@ -186,6 +186,7 @@ pub fn try_parse_token(_lower: &str, text: &str, ctx: &mut ParseContext) -> Opti
             extra_keywords,
             additional_modifications,
             attach_to: None,
+            enter_with_counters: Vec::new(),
         });
     }
 

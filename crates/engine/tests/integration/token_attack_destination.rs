@@ -521,6 +521,7 @@ fn copy_effect(
         extra_keywords: Vec::new(),
         additional_modifications,
         attach_to: None,
+        enter_with_counters: Vec::new(),
     }
 }
 

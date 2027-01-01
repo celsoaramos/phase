@@ -49349,6 +49349,7 @@ pub mod tests {
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         };
         assert!(
             extract_target_filter_from_effect(&effect).is_none(),

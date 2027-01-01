@@ -6256,6 +6256,7 @@ pub(super) fn lower_search_and_creation_ast(ast: SearchCreationImperativeAst) ->
             extra_keywords,
             additional_modifications,
             attach_to: None,
+            enter_with_counters: Vec::new(),
         },
         SearchCreationImperativeAst::Token { token } => Effect::Token {
             name: token.name,

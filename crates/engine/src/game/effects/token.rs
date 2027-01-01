@@ -1095,7 +1095,7 @@ pub(crate) fn resolve_token_batch(
 /// The single authority for both `resolve` and its read-only mirror
 /// `resolve_token_spec`, so the live resolution, the bulk-run gate and the
 /// CR 614.1a substitute spec cannot disagree.
-fn resolve_token_entry_counters(
+pub(crate) fn resolve_token_entry_counters(
     state: &GameState,
     enter_with_counters: &[(CounterType, QuantityExpr)],
     ability: &ResolvedAbility,
@@ -4578,11 +4578,15 @@ fn try_resolve_copy_batch(
         extra_keywords,
         additional_modifications,
         attach_to: _,
+        enter_with_counters,
     } = &sub.effect
     else {
         return false;
     };
-    if !extra_keywords.is_empty() || !additional_modifications.is_empty() {
+    if !extra_keywords.is_empty()
+        || !additional_modifications.is_empty()
+        || !enter_with_counters.is_empty()
+    {
         return false;
     }
 

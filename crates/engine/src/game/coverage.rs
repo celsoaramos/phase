@@ -14689,6 +14689,10 @@ fn ability_places_counter(def: &AbilityDefinition, counter_type: &CounterType) -
             enter_with_counters,
             ..
         }
+        | Effect::CopyTokenOf {
+            enter_with_counters,
+            ..
+        }
         | Effect::ChangeZone {
             enter_with_counters,
             ..
@@ -21018,6 +21022,7 @@ mod tests {
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         };
 
         let unnamed = effect_details(&copy_token(TokenAttackDestination::ControllerChooses));

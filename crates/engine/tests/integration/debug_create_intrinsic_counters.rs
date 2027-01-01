@@ -1952,6 +1952,7 @@ fn raw_debug_token_leaves_a_parked_aura_authority_alone() {
             extra_keywords: Vec::new(),
             additional_modifications: Vec::new(),
             attach_to: None,
+            enter_with_counters: Vec::new(),
         })
         .id();
     let host_0 = scenario.add_creature(P0, "Host 0", 2, 2).id();

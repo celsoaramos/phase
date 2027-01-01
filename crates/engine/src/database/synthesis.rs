@@ -4070,6 +4070,7 @@ fn offspring_etb_copy_trigger_for_ordinal(origin_ordinal: u32) -> TriggerDefinit
                 ContinuousModification::SetToughness { value: 1 },
             ],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         },
     );
     TriggerDefinition::new(TriggerMode::ChangesZone)
@@ -4267,6 +4268,7 @@ fn install_etb_copy_on_additional_cost(face: &mut CardFace, spec: EtbCopyOnAddit
             extra_keywords: vec![],
             additional_modifications: spec.additional_modifications,
             attach_to: None,
+            enter_with_counters: Vec::new(),
         },
     );
     let trigger = TriggerDefinition::new(TriggerMode::ChangesZone)
@@ -5815,6 +5817,7 @@ fn build_double_team_trigger() -> TriggerDefinition {
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         },
     )
     .description("Create a tapped attacking token copy of this creature".to_string());

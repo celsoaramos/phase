@@ -11882,6 +11882,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             };
             let mut sub = ResolvedAbility::new(copy_effect, vec![], src, PlayerId(0));
             sub.condition = Some(AbilityCondition::ConditionInstead {
@@ -13939,6 +13940,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             };
             let mut sub = ResolvedAbility::new(copy_effect, vec![], src, PlayerId(0));
             sub.condition = Some(AbilityCondition::ConditionInstead {
@@ -14208,6 +14210,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             };
             let mut sub = ResolvedAbility::new(copy_effect, vec![], src, PlayerId(0));
             sub.condition = Some(AbilityCondition::ConditionInstead {

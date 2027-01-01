@@ -1964,6 +1964,7 @@ fn copy_token_effect(additional_modifications: Vec<ContinuousModification>) -> E
         extra_keywords: Vec::new(),
         additional_modifications,
         attach_to: None,
+        enter_with_counters: Vec::new(),
     }
 }
 

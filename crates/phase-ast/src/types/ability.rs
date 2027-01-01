@@ -29568,6 +29568,12 @@ pub enum Effect {
         /// `None` = the instruction names no host.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         attach_to: Option<TargetFilter>,
+        /// CR 614.1c + CR 122.6: counters each copy enters with ("The token
+        /// enters with half that many +1/+1 counters on it" — Ochre Jelly).
+        /// Each entry is `(counter_type, count)`. Mirrors
+        /// `Effect::Token.enter_with_counters`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        enter_with_counters: Vec<(CounterType, QuantityExpr)>,
     },
     /// CR 707.2 + CR 111.1 + CR 701.9b (analogous): Create a token that's a copy
     /// of a creature card chosen from a format-defined pool whose mana value
@@ -41620,7 +41626,8 @@ macro_rules! define_effect_quantity_walk {
     /// Visits every `QuantityExpr` carried by this effect —
     /// including the secondary quantity slots that `count_expr()` (the
     /// PRIMARY count/amount accessor) intentionally does not expose, such as
-    /// `Token::enter_with_counters` entry-counter quantities,
+    /// `Token::enter_with_counters` / `CopyTokenOf::enter_with_counters`
+    /// entry-counter quantities,
     /// `Dig::keep_count_expr`, `PutSticker::max_ticket_cost`, dynamic
     /// `PtValue::Quantity` power/toughness, and `ChangeZone`'s
     /// (conditional) entry counters — and recurses through variants that
@@ -41823,8 +41830,15 @@ macro_rules! define_effect_quantity_walk {
                     f(q);
                 }
             }
-            Effect::CopyTokenOf { count, .. } => {
+            Effect::CopyTokenOf {
+                count,
+                enter_with_counters,
+                ..
+            } => {
                 f(count);
+                for (_, q) in enter_with_counters {
+                    f(q);
+                }
             }
             Effect::CreateTokenCopyFromPool {
                 mv_bound, count, ..
@@ -54827,6 +54841,7 @@ mod tests {
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         }
     }
 

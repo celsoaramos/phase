@@ -1602,10 +1602,14 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             attack_destination,
             tapped: _,
             attach_to: _,
+            enter_with_counters,
         } => match mode {
             ScanMode::Conservative => Axes::CONSERVATIVE,
             ScanMode::LoopFirewall => {
                 let mut acc = scan_target_filter(target, target_ctx, mode);
+                for (_, q) in enter_with_counters {
+                    acc = acc.or(scan_quantity_expr(q, mode));
+                }
                 acc = acc.or(scan_token_attack_destination(attack_destination, mode));
                 acc = acc.or(scan_target_filter(
                     owner,
@@ -12317,6 +12321,7 @@ mod tests {
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         };
 
         for (label, build) in [
@@ -12380,6 +12385,7 @@ mod tests {
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         };
 
         for (label, build) in [
@@ -16499,6 +16505,7 @@ mod tests {
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         }
     }
 

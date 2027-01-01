@@ -3464,6 +3464,7 @@ mod tests {
                 extra_keywords: Vec::new(),
                 additional_modifications: Vec::new(),
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             Effect::CreateTokenCopyFromPool {
                 owner: TargetFilter::Controller,

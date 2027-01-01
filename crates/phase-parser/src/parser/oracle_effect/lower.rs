@@ -5541,6 +5541,7 @@ pub(crate) fn rewrite_those_tokens_from_antecedent(cur: &mut Effect, antecedent:
             tapped,
             extra_keywords,
             additional_modifications,
+            enter_with_counters,
             ..
         } => Some(Effect::CopyTokenOf {
             target: target.clone(),
@@ -5553,6 +5554,7 @@ pub(crate) fn rewrite_those_tokens_from_antecedent(cur: &mut Effect, antecedent:
             extra_keywords: extra_keywords.clone(),
             additional_modifications: additional_modifications.clone(),
             attach_to: None,
+            enter_with_counters: enter_with_counters.clone(),
         }),
         Effect::Token {
             name,
@@ -25129,6 +25131,7 @@ mod token_anaphor_rewrite_tests {
             extra_keywords: Vec::new(),
             additional_modifications: Vec::new(),
             attach_to: None,
+            enter_with_counters: Vec::new(),
         };
         let mut cur = Effect::unimplemented("create", "create two of those tokens");
         rewrite_those_tokens_from_antecedent(&mut cur, &antecedent);
