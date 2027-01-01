@@ -914,3 +914,86 @@ fn desert_cenote_enters_tapped_for_the_starting_player() {
     assert!(on_battlefield(&runner, land));
     assert!(runner.state().objects[&land].tapped);
 }
+
+// ---------------------------------------------------------------------------
+// Primal Prayers
+// ---------------------------------------------------------------------------
+
+const PRIMAL_PRAYERS: &str = "When this enchantment enters, you get {E}{E} (two energy counters).\nYou may cast creature spells with mana value 3 or less by paying {E} rather than paying their mana costs. If you cast a spell this way, you may cast it as though it had flash.";
+
+/// Three players; P0 in its upkeep, with no mana, `energy` energy, Primal
+/// Prayers on the battlefield and a creature spell of mana value `mana_value`
+/// in hand. Reports whether P0 can cast it now, and P0's energy afterwards.
+fn prayers_upkeep_cast(energy: u32, mana_value: u32) -> (bool, u32) {
+    let mut s = GameScenario::new_n_player(3, 59);
+    s.at_phase(Phase::Upkeep);
+    s.add_enchantment_from_oracle(P0, "Primal Prayers", PRIMAL_PRAYERS);
+    let spell = s
+        .add_creature_to_hand(P0, "Green Beast", 2, 2)
+        .with_mana_cost(cost(vec![ManaCostShard::Green], mana_value - 1))
+        .id();
+    let mut runner = s.build();
+    runner.state_mut().players[0].energy = energy;
+    let card_id = runner.state().objects[&spell].card_id;
+    let cast = runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .is_ok()
+        && runner.state().stack.iter().any(|entry| entry.id == spell);
+    (cast, runner.state().players[0].energy)
+}
+
+/// CR 118.9 + CR 601.3b: paying {E} instead of the mana cost casts a creature
+/// spell of mana value 3 or less in the upkeep, as though it had flash.
+#[test]
+fn primal_prayers_casts_a_small_creature_at_instant_speed_for_energy() {
+    assert_eq!(prayers_upkeep_cast(2, 2), (true, 1));
+    assert_eq!(prayers_upkeep_cast(1, 3), (true, 0));
+}
+
+/// Control: a creature of mana value 4 isn't covered, and with no energy the
+/// cost can't be paid — neither gets flash.
+#[test]
+fn primal_prayers_needs_energy_and_mana_value_three_or_less() {
+    assert_eq!(prayers_upkeep_cast(2, 4), (false, 2));
+    assert_eq!(prayers_upkeep_cast(0, 2), (false, 0));
+}
+
+/// CR 603.2: entering gives its controller two energy, and no one else.
+#[test]
+fn primal_prayers_entering_gives_two_energy() {
+    let mut s = GameScenario::new_n_player(3, 59);
+    s.at_phase(Phase::PreCombatMain);
+    let prayers = s
+        .add_enchantment_to_hand_from_oracle(P0, "Primal Prayers", PRIMAL_PRAYERS)
+        .with_mana_cost(cost(vec![ManaCostShard::Green], 0))
+        .id();
+    s.with_mana_pool(
+        P0,
+        vec![engine::types::mana::ManaUnit::new(
+            ManaType::Green,
+            ObjectId(9_900),
+            false,
+            vec![],
+        )],
+    );
+    let mut runner = s.build();
+    let card_id = runner.state().objects[&prayers].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: prayers,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("cast Primal Prayers");
+    runner.advance_until_stack_empty();
+    assert!(on_battlefield(&runner, prayers));
+    assert_eq!(runner.state().players[0].energy, 2);
+    assert_eq!(runner.state().players[1].energy, 0);
+    assert_eq!(runner.state().players[2].energy, 0);
+}
