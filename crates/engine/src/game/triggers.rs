@@ -15727,6 +15727,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::Goad { .. }
                 | Effect::GoadAll { .. }
                 | Effect::Detain { .. }
+                | Effect::AdaptIgnoringCounters { .. }
                 | Effect::SetRoomDoorLock { .. }
                 | Effect::ExchangeControl { .. }
                 | Effect::ChangeTargets { .. }
@@ -19029,7 +19030,7 @@ fn latched_property_kind(
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -21882,7 +21883,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::WithKeyword { .. }
         | FilterProp::WithoutKeyword { .. }
         | FilterProp::HasKeywordKind { .. }
@@ -27376,10 +27377,13 @@ pub(crate) fn indicated_action_limit(
 }
 
 /// CR 603.2h + CR 608.2d: has this instance's controller already taken the indicated
-/// action this turn? Then its instruction is no longer an option for this instance.
+/// action this turn? Then its instruction is no longer an option for this instance. An option
+/// that follows one this same instance took is not the indicated action: taking the first is
+/// what spent the limit (Priority Boarding's "you may exile it").
 pub(crate) fn indicated_action_already_taken(state: &GameState, ability: &ResolvedAbility) -> bool {
-    indicated_action_limit(ability)
-        .is_some_and(|key| indicated_action_taken_by(state, &key, ability.controller))
+    !ability.context.optional_effect_performed
+        && indicated_action_limit(ability)
+            .is_some_and(|key| indicated_action_taken_by(state, &key, ability.controller))
 }
 
 /// CR 603.2h + CR 603.3a: the "Do this only once each turn" limit this resolving

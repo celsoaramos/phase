@@ -6173,6 +6173,10 @@ fn parse_type_phrase_folding_unbound<'a>(
                 Some(
                     ChoiceType::LandType | ChoiceType::NonbasicLandType | ChoiceType::BasicLandType,
                 ) if matches!(card_type, Some(TypeFilter::Land)) => FilterProp::IsChosenLandType,
+                // CR 205.3j: a planeswalker's "chosen type" is a planeswalker type.
+                _ if matches!(card_type, Some(TypeFilter::Planeswalker)) => {
+                    FilterProp::IsChosenPlaneswalkerType
+                }
                 _ => FilterProp::IsChosenCardType,
             }
         } else {
@@ -8313,7 +8317,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource

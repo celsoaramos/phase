@@ -8183,7 +8183,7 @@ pub fn synthesize_modular(face: &mut CardFace) {
         // snapshot captured by `apply_zone_exit_cleanup` — capturing any
         // counters added by Hardened Scales, removed by -1/-1 annihilation,
         // etc. before death.
-        let transfer = AbilityDefinition::new(
+        let mut transfer = AbilityDefinition::new(
             AbilityKind::Spell,
             Effect::PutCounter {
                 counter_type: CounterType::Plus1Plus1,
@@ -8204,6 +8204,7 @@ pub fn synthesize_modular(face: &mut CardFace) {
         // CR 603.5: "you may" — optional triggered abilities go on the stack
         // and the controller is prompted to skip the option during resolution.
         .optional();
+        transfer.ability_tag = Some(crate::types::ability::AbilityTag::Modular);
 
         let trigger = TriggerDefinition::new(TriggerMode::ChangesZone)
             .origin(Zone::Battlefield)

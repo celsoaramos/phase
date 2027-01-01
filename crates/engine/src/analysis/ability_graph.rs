@@ -1196,7 +1196,7 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::GiftDelivery { .. }
         | Effect::Goad { .. }
         | Effect::GoadAll { .. }
-        | Effect::Detain { .. }
+        | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }

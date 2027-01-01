@@ -366,7 +366,9 @@ pub(crate) fn is_live_object_rule_effect(modification: &ContinuousModification) 
         modification,
         ContinuousModification::AddStaticMode {
             mode: StaticMode::CantBeTargeted { .. }
+                | StaticMode::CantBeTargetedBy { .. }
                 | StaticMode::CantBeCountered
+                | StaticMode::CantBeCounteredBy { .. }
                 | StaticMode::LegendRuleDoesntApply
                 | StaticMode::CantUntap,
         }

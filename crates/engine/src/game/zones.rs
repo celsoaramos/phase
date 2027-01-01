@@ -2921,6 +2921,7 @@ fn list_slot_verb(kind: EffectKind) -> EffectKind {
         | EffectKind::Goad
         | EffectKind::GoadAll
         | EffectKind::Detain
+        | EffectKind::AdaptIgnoringCounters
         | EffectKind::SetRoomDoorLock
         | EffectKind::ExchangeControl
         | EffectKind::ChangeTargets

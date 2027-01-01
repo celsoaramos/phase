@@ -13904,6 +13904,7 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
         | Effect::Goad { .. }
         | Effect::GoadAll { .. }
         | Effect::Detain { .. }
+        | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
@@ -15127,7 +15128,7 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
         | Effect::GiftDelivery { .. }
         | Effect::Goad { .. }
         | Effect::GoadAll { .. }
-        | Effect::Detain { .. }
+        | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }

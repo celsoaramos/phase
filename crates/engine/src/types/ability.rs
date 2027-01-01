@@ -47,6 +47,9 @@ pub enum ChosenAttribute {
     Color(ManaColor),
     CreatureType(String),
     BasicLandType(BasicLandType),
+    /// CR 205.3j + CR 607.2d: the planeswalker type chosen as the permanent entered
+    /// (Deification). Read by `FilterProp::IsChosenPlaneswalkerType`.
+    PlaneswalkerType(String),
     CardType(CoreType),
     OddOrEven(Parity),
     CardName(String),
@@ -191,6 +194,7 @@ impl ChosenAttribute {
             Self::TwoColors(colors) => Some(colors),
             Self::CreatureType(_)
             | Self::BasicLandType(_)
+            | Self::PlaneswalkerType(_)
             | Self::CardType(_)
             | Self::OddOrEven(_)
             | Self::CardName(_)
@@ -216,6 +220,7 @@ impl ChosenAttribute {
             Self::CreatureType(chosen) => Some(chosen.as_str()),
             Self::Color(_)
             | Self::BasicLandType(_)
+            | Self::PlaneswalkerType(_)
             | Self::CardType(_)
             | Self::OddOrEven(_)
             | Self::CardName(_)
@@ -242,6 +247,7 @@ impl ChosenAttribute {
             Self::Color(_) => ChoiceType::color(),
             Self::CreatureType(_) => ChoiceType::creature_type(),
             Self::BasicLandType(_) => ChoiceType::BasicLandType,
+            Self::PlaneswalkerType(_) => ChoiceType::PlaneswalkerType,
             Self::CardType(_) => ChoiceType::card_type(),
             Self::OddOrEven(_) => ChoiceType::OddOrEven,
             Self::CardName(_) => ChoiceType::card_name(),
@@ -340,7 +346,7 @@ impl ChosenAttribute {
             ChoiceValue::Counter(counter_type) => Some(Self::Counter(counter_type)),
             ChoiceValue::CardPredicate(_) => None,
             ChoiceValue::LandType(_) => None,
-            ChoiceValue::PlaneswalkerType(_) => None,
+            ChoiceValue::PlaneswalkerType(value) => Some(Self::PlaneswalkerType(value)),
         }
     }
 }
@@ -1007,7 +1013,7 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::GiftDelivery { .. }
         | Effect::Goad { .. }
         | Effect::GoadAll { .. }
-        | Effect::Detain { .. }
+        | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
@@ -5406,6 +5412,7 @@ impl ResolvedAbility {
             | Effect::Goad { .. }
             | Effect::GoadAll { .. }
             | Effect::Detain { .. }
+            | Effect::AdaptIgnoringCounters { .. }
             | Effect::SetRoomDoorLock { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }

@@ -2912,7 +2912,7 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
@@ -3295,7 +3295,7 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
@@ -3512,7 +3512,7 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::Heist { target, .. }
         | Effect::Goad { target }
         | Effect::GoadAll { target }
-        | Effect::Detain { target, .. }
+        | Effect::Detain { target, .. } | Effect::AdaptIgnoringCounters { target }
         | Effect::SetRoomDoorLock { target, .. }
         | Effect::RemoveFromCombat { target, .. }
         | Effect::BecomeBlocked { target }
@@ -4320,6 +4320,7 @@ fn legacy_choice_type(choice_type: &crate::types::ability::ChoiceType) -> bool {
         | crate::types::ability::ChoiceType::LandType
         | crate::types::ability::ChoiceType::NonbasicLandType
         | crate::types::ability::ChoiceType::PlaneswalkerType
+        | crate::types::ability::ChoiceType::RevealedNonlandCardName
         | crate::types::ability::ChoiceType::CardPredicate { .. }
         | crate::types::ability::ChoiceType::CardPredicateGuess { .. }
         | crate::types::ability::ChoiceType::Player { .. }
@@ -4781,6 +4782,7 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         | FilterProp::CastFromZone { zone: _ }
         | FilterProp::CastThisTurn { .. }
         | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -7480,7 +7482,7 @@ fn rw_effect(
         | Effect::MiracleCast { .. }
         | Effect::PutOnTopOrBottom { .. }
         | Effect::GiftDelivery { .. }
-        | Effect::Detain { .. }
+        | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::GrantExtraLoyaltyActivations { .. }
         | Effect::ExchangeLifeWithStat { .. }
@@ -7620,6 +7622,7 @@ fn rw_choice_type(choice_type: &crate::types::ability::ChoiceType) -> RwProfile 
         | crate::types::ability::ChoiceType::LandType
         | crate::types::ability::ChoiceType::NonbasicLandType
         | crate::types::ability::ChoiceType::PlaneswalkerType
+        | crate::types::ability::ChoiceType::RevealedNonlandCardName
         | crate::types::ability::ChoiceType::CardPredicate { .. }
         | crate::types::ability::ChoiceType::CardPredicateGuess { .. }
         | crate::types::ability::ChoiceType::Player { .. }

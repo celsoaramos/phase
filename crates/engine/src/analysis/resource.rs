@@ -3868,6 +3868,7 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::MaxBlockersEachCombat { .. }
         | StaticMode::CantBeTargeted { .. }
         | StaticMode::CantBeTargetedBy { .. }
+        | StaticMode::CantBeCounteredBy { .. }
         | StaticMode::CantBeCast { .. }
         | StaticMode::CantBeActivated { .. }
         | StaticMode::CantSearchLibrary { .. }
@@ -3879,6 +3880,9 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::GrantsExtraVote { .. }
         | StaticMode::GrantsExtraVillainousChoice
         | StaticMode::ReduceActionCost { .. }
+        | StaticMode::SpecialActionAnyTurn { .. }
+        | StaticMode::ExhaustAsUnactivated
+        | StaticMode::KeepsLastLoyaltyFromDamage
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantPayCost { .. }
@@ -8077,6 +8081,7 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::MaxBlockersEachCombat { .. }
         | StaticMode::CantBeTargeted { .. }
         | StaticMode::CantBeTargetedBy { .. }
+        | StaticMode::CantBeCounteredBy { .. }
         | StaticMode::CantBeCast { .. }
         | StaticMode::CantBeActivated { .. }
         | StaticMode::CantSearchLibrary { .. }
@@ -8088,6 +8093,8 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::GrantsExtraVote { .. }
         | StaticMode::GrantsExtraVillainousChoice
         | StaticMode::ReduceActionCost { .. }
+        | StaticMode::SpecialActionAnyTurn { .. }
+        | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantPayCost { .. }

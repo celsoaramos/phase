@@ -36,6 +36,48 @@ fn spell_cant_be_countered(state: &GameState, object_id: ObjectId) -> bool {
         || crate::game::static_abilities::transient_cant_be_countered_prohibits(state, object_id)
 }
 
+/// CR 101.2 + CR 611.2c: a resolved "spells you control can't be countered by blue or black
+/// spells this turn" (Autumn's Veil) stops only a countering whose source is one of them. It is
+/// read live, off the effect, whose controller is its "you" (CR 109.5).
+fn counter_source_is_barred(state: &GameState, spell: ObjectId, ability: &ResolvedAbility) -> bool {
+    use crate::types::ability::ContinuousModification;
+    use crate::types::statics::TargetingSourceQuality;
+    let Some(source) = state.objects.get(&ability.source_id) else {
+        return false;
+    };
+    let source_is_spell = source.zone == Zone::Stack;
+    state.transient_continuous_effects.iter().any(|tce| {
+        tce.modifications.iter().any(|modification| {
+            matches!(
+                modification,
+                ContinuousModification::AddStaticMode {
+                    mode: StaticMode::CantBeCounteredBy { restriction },
+                } if !matches!(
+                    restriction.quality,
+                    TargetingSourceQuality::CanTargetOnlySubtype { .. }
+                ) && targeting::targeting_restriction_matches(
+                    restriction,
+                    source,
+                    source_is_spell,
+                    ability.controller,
+                    tce.controller,
+                    None,
+                    &state.all_creature_types,
+                )
+            )
+        }) && crate::game::layers::transient_effect_is_live(state, tce)
+            && crate::game::filter::matches_target_filter(
+                state,
+                spell,
+                &tce.affected,
+                &crate::game::filter::FilterContext::from_source_with_controller(
+                    tce.source_id,
+                    tce.controller,
+                ),
+            )
+    })
+}
+
 /// Counter target spells or abilities on the stack.
 /// Spells are removed from the stack and moved to graveyard.
 /// Abilities are simply removed from the stack (they aren't cards).
@@ -343,7 +385,9 @@ fn admit_counter(
 ) -> Option<AdmittedCounter> {
     // CR 101.2: a counter prohibition is checked before any of the other
     // entries affected by this instruction are removed.
-    if spell_cant_be_countered(state, referent) {
+    if spell_cant_be_countered(state, referent)
+        || counter_source_is_barred(state, referent, ability)
+    {
         return None;
     }
     let spell = if let StackEntryKind::Spell {

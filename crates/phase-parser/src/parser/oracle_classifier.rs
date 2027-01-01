@@ -1335,6 +1335,11 @@ fn is_replacement_compound_pattern(lower: &str) -> bool {
     if is_as_enters_pay_pattern(lower) {
         return true;
     }
+    // CR 614.1c + CR 201.4: "As ~ enters, each opponent reveals their hand. You choose the
+    // name of …" (Alhammarret, High Arbiter).
+    if super::oracle_replacement::is_as_enters_revealed_name(lower) {
+        return true;
+    }
     // CR 701.3a + CR 614.1: "As ~ becomes attached [to X], choose …" — the
     // attach-time analogue of `is_as_enters_choose_pattern` (Psychic Paper).
     if is_as_becomes_attached_choose_pattern(lower) {

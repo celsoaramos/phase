@@ -106,6 +106,8 @@ pub enum PlayerActionKind {
     /// from their hand by the foretell special action ("the first card you
     /// foretell each turn", Ranar the Ever-Watchful).
     Foretell,
+    /// CR 702.177b: A player began to activate an exhaust ability (Elvish Refueler).
+    ActivateExhaust,
     /// CR 706.1 + CR 706.6 + CR 706.7: A player rolled one die — recorded once
     /// per surviving die (an ignored roll never happened), the planar die
     /// included, so "you've rolled three or more dice this turn" (The Space

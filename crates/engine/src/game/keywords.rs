@@ -2127,6 +2127,7 @@ fn protection_prop_matches(
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
         | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource

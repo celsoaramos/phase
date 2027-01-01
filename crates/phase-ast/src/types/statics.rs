@@ -1439,6 +1439,11 @@ pub enum StaticMode {
     CantBeTargetedBy {
         restriction: TargetingRestriction,
     },
+    /// CR 101.2 + CR 701.6a: the affected spell can't be countered by a spell or ability whose
+    /// source matches `restriction` ("by blue or black spells" — Autumn's Veil).
+    CantBeCounteredBy {
+        restriction: TargetingRestriction,
+    },
     /// CR 101.2: Blanket casting prohibition — prevents the scoped player(s) from casting spells.
     /// E.g., Steel Golem: "You can't cast creature spells." (Controller scope + creature filter)
     CantBeCast {
@@ -1777,6 +1782,17 @@ pub enum StaticMode {
         /// Generic mana adjustment per the special action (CR 118.7a).
         amount: u32,
     },
+    /// CR 116.2h + CR 702.143a: a special action taken only during its player's turn "can be
+    /// done on any player's turn" (Cosmos Charger's foretelling).
+    SpecialActionAnyTurn {
+        action: SpecialAction,
+    },
+    /// CR 702.177a + CR 602.5b: the controller may activate exhaust abilities "as though they
+    /// haven't been activated" (Elvish Refueler).
+    ExhaustAsUnactivated,
+    /// CR 306.8 + CR 614.1a: damage that would remove every loyalty counter from an affected
+    /// planeswalker removes all but one of them instead (Deification).
+    KeepsLastLoyaltyFromDamage,
     /// CR 702.142b: Modifies the per-turn activation limit for abilities matching
     /// a keyword tag. E.g., "Creatures you control can boast twice during each of
     /// your turns rather than once" → overrides `OnlyOnceEachTurn` to `MaxTimesEachTurn(2)`
@@ -3230,6 +3246,7 @@ pub enum StaticModeKind {
     MaxBlockersEachCombat,
     CantBeTargeted,
     CantBeTargetedBy,
+    CantBeCounteredBy,
     CantBeCast,
     CantBeActivated,
     CantSearchLibrary,
@@ -3248,6 +3265,9 @@ pub enum StaticModeKind {
     GrantSpellAdditionalCost,
     ReduceAbilityCost,
     ReduceActionCost,
+    SpecialActionAnyTurn,
+    ExhaustAsUnactivated,
+    KeepsLastLoyaltyFromDamage,
     ModifyActivationLimit,
     ActivateAsInstant,
     CantPayCost,
@@ -3442,6 +3462,7 @@ impl StaticMode {
             StaticMode::MaxBlockersEachCombat { .. } => StaticModeKind::MaxBlockersEachCombat,
             StaticMode::CantBeTargeted { .. } => StaticModeKind::CantBeTargeted,
             StaticMode::CantBeTargetedBy { .. } => StaticModeKind::CantBeTargetedBy,
+            StaticMode::CantBeCounteredBy { .. } => StaticModeKind::CantBeCounteredBy,
             StaticMode::CantBeCast { .. } => StaticModeKind::CantBeCast,
             StaticMode::CantBeActivated { .. } => StaticModeKind::CantBeActivated,
             StaticMode::CantSearchLibrary { .. } => StaticModeKind::CantSearchLibrary,
@@ -3466,6 +3487,9 @@ impl StaticMode {
             StaticMode::GrantSpellAdditionalCost { .. } => StaticModeKind::GrantSpellAdditionalCost,
             StaticMode::ReduceAbilityCost { .. } => StaticModeKind::ReduceAbilityCost,
             StaticMode::ReduceActionCost { .. } => StaticModeKind::ReduceActionCost,
+            StaticMode::SpecialActionAnyTurn { .. } => StaticModeKind::SpecialActionAnyTurn,
+            StaticMode::ExhaustAsUnactivated => StaticModeKind::ExhaustAsUnactivated,
+            StaticMode::KeepsLastLoyaltyFromDamage => StaticModeKind::KeepsLastLoyaltyFromDamage,
             StaticMode::ModifyActivationLimit { .. } => StaticModeKind::ModifyActivationLimit,
             StaticMode::ActivateAsInstant { .. } => StaticModeKind::ActivateAsInstant,
             StaticMode::CantPayCost { .. } => StaticModeKind::CantPayCost,
@@ -3659,6 +3683,7 @@ impl StaticMode {
             | StaticMode::MaxBlockersEachCombat { .. }
             | StaticMode::CantBeTargeted { .. }
             | StaticMode::CantBeTargetedBy { .. }
+            | StaticMode::CantBeCounteredBy { .. }
             | StaticMode::CantBeCast { .. }
             | StaticMode::CantBeActivated { .. }
             | StaticMode::CantSearchLibrary { .. }
@@ -3677,6 +3702,9 @@ impl StaticMode {
             | StaticMode::GrantSpellAdditionalCost { .. }
             | StaticMode::ReduceAbilityCost { .. }
             | StaticMode::ReduceActionCost { .. }
+            | StaticMode::SpecialActionAnyTurn { .. }
+            | StaticMode::ExhaustAsUnactivated
+            | StaticMode::KeepsLastLoyaltyFromDamage
             | StaticMode::ModifyActivationLimit { .. }
             | StaticMode::ActivateAsInstant { .. }
             | StaticMode::CantPayCost { .. }
@@ -4077,6 +4105,8 @@ impl Hash for StaticMode {
             // consumed by direct match in the special-action cost-reduction
             // resolver, never used as a HashMap key.
             | StaticMode::ReduceActionCost { .. }
+            | StaticMode::SpecialActionAnyTurn { .. }
+            | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage
             | StaticMode::SuppressTriggers { .. } => {}
             StaticMode::ChoosesCombatDeclaration { declaration } => declaration.hash(state),
             StaticMode::StateBasedActionDoesntApply { action } => action.hash(state),
@@ -4111,6 +4141,7 @@ impl StaticMode {
             | StaticMode::MaxBlockersEachCombat { .. }
             | StaticMode::CantBeTargeted { .. }
             | StaticMode::CantBeTargetedBy { .. }
+            | StaticMode::CantBeCounteredBy { .. }
             | StaticMode::CantBeCast { .. }
             | StaticMode::CantBeActivated { .. }
             | StaticMode::CantSearchLibrary { .. }
@@ -4129,6 +4160,9 @@ impl StaticMode {
             | StaticMode::GrantSpellAdditionalCost { .. }
             | StaticMode::ReduceAbilityCost { .. }
             | StaticMode::ReduceActionCost { .. }
+            | StaticMode::SpecialActionAnyTurn { .. }
+            | StaticMode::ExhaustAsUnactivated
+            | StaticMode::KeepsLastLoyaltyFromDamage
             | StaticMode::ModifyActivationLimit { .. }
             | StaticMode::ActivateAsInstant { .. }
             | StaticMode::CantPayCost { .. }
@@ -4281,6 +4315,7 @@ impl fmt::Display for StaticMode {
                 _ => write!(f, "CantBeTargeted({who})"),
             },
             StaticMode::CantBeTargetedBy { .. } => write!(f, "CantBeTargetedBy"),
+            StaticMode::CantBeCounteredBy { .. } => write!(f, "CantBeCounteredBy"),
             StaticMode::CantBeCast { who } => write!(f, "CantBeCast({who})"),
             StaticMode::CantBeActivated { who, .. } => write!(f, "CantBeActivated({who})"),
             StaticMode::CantSearchLibrary { cause, subject } => match subject {
@@ -4375,6 +4410,13 @@ impl fmt::Display for StaticMode {
                     special_action_registry_str(*action)
                 )
             }
+            StaticMode::SpecialActionAnyTurn { action } => write!(
+                f,
+                "SpecialActionAnyTurn({})",
+                special_action_registry_str(*action)
+            ),
+            StaticMode::ExhaustAsUnactivated => write!(f, "ExhaustAsUnactivated"),
+            StaticMode::KeepsLastLoyaltyFromDamage => write!(f, "KeepsLastLoyaltyFromDamage"),
             StaticMode::ModifyActivationLimit { keyword, new_limit } => {
                 write!(f, "ModifyActivationLimit({keyword},{new_limit})")
             }
@@ -5004,6 +5046,16 @@ impl FromStr for StaticMode {
                     });
                 parsed.unwrap_or_else(|| StaticMode::Other(s.to_string()))
             }
+            "ExhaustAsUnactivated" => StaticMode::ExhaustAsUnactivated,
+            "KeepsLastLoyaltyFromDamage" => StaticMode::KeepsLastLoyaltyFromDamage,
+            s if s.starts_with("SpecialActionAnyTurn(") => s
+                .strip_prefix("SpecialActionAnyTurn(")
+                .and_then(|inner| inner.strip_suffix(')'))
+                .and_then(special_action_from_registry_str)
+                .map_or_else(
+                    || StaticMode::Other(s.to_string()),
+                    |action| StaticMode::SpecialActionAnyTurn { action },
+                ),
             s if s.starts_with("SurveilLookAdditional(") => s
                 .strip_prefix("SurveilLookAdditional(")
                 .and_then(|inner| inner.strip_suffix(')'))

@@ -2,7 +2,7 @@ use crate::game::effects::counters::{
     add_counter_with_replacement, stash_pending_counter_completion,
 };
 use crate::game::quantity::resolve_quantity_with_targets;
-use crate::types::ability::{Effect, EffectError, EffectKind, ResolvedAbility};
+use crate::types::ability::{Effect, EffectError, EffectKind, ResolvedAbility, TargetRef};
 use crate::types::counter::CounterType;
 use crate::types::events::GameEvent;
 use crate::types::game_state::GameState;
@@ -26,14 +26,23 @@ pub fn resolve(
 
     let source_id = ability.source_id;
 
+    // "The next time target creature adapts this turn" (Biomancer's Familiar) is this time.
+    let turn = state.turn_number;
+    let blind = state
+        .objects
+        .get_mut(&source_id)
+        .and_then(|object| object.adapts_ignoring_counters.take())
+        == Some(turn);
+
     // CR 701.46a: If the permanent has any +1/+1 counters, do nothing.
     if let Some(obj) = state.objects.get(&source_id) {
-        if obj
-            .counters
-            .get(&CounterType::Plus1Plus1)
-            .copied()
-            .unwrap_or(0)
-            > 0
+        if !blind
+            && obj
+                .counters
+                .get(&CounterType::Plus1Plus1)
+                .copied()
+                .unwrap_or(0)
+                > 0
         {
             return Ok(());
         }
@@ -67,6 +76,28 @@ pub fn resolve(
         subject: None,
     });
 
+    Ok(())
+}
+
+/// CR 701.46a: mark the chosen creature for its next adaptation this turn.
+pub fn resolve_ignoring_counters(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    let turn = state.turn_number;
+    for target in &ability.targets {
+        if let TargetRef::Object(id) = target {
+            if let Some(object) = state.objects.get_mut(id) {
+                object.adapts_ignoring_counters = Some(turn);
+            }
+        }
+    }
+    events.push(GameEvent::EffectResolved {
+        kind: EffectKind::AdaptIgnoringCounters,
+        source_id: ability.source_id,
+        subject: None,
+    });
     Ok(())
 }
 

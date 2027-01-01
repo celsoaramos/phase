@@ -154,6 +154,16 @@ pub fn resolve(
         )
     };
 
+    // The names read off the revealed cards are from here on an ordinary closed choice.
+    let choice_type = match choice_type {
+        ChoiceType::RevealedNonlandCardName if !options.is_empty() => ChoiceType::CardName {
+            options: options.clone(),
+            distinctness: crate::types::ability::NameDistinctness::Repeatable,
+            characteristic: None,
+        },
+        other => other,
+    };
+
     // CR 609.3: If an effect attempts to do something impossible, it does only
     // as much as possible. When the engine enumerates the legal options for a
     // choice and the list is empty (e.g. "choose a player" once every eligible
@@ -1385,6 +1395,25 @@ pub(crate) fn compute_options(
             .map(|land_type| land_type.to_string())
             .collect(),
         // CR 205.3j: the planeswalker types.
+        // CR 608.2c: each opponent's hand was just revealed whole.
+        ChoiceType::RevealedNonlandCardName => {
+            let mut names: Vec<String> = crate::game::players::opponents(state, choosing_player)
+                .into_iter()
+                .filter_map(|opponent| state.players.iter().find(|seat| seat.id == opponent))
+                .flat_map(|seat| seat.hand.iter())
+                .filter_map(|id| state.objects.get(id))
+                .filter(|card| {
+                    !card
+                        .card_types
+                        .core_types
+                        .contains(&crate::types::card_type::CoreType::Land)
+                })
+                .map(|card| card.name.clone())
+                .collect();
+            names.sort();
+            names.dedup();
+            names
+        }
         ChoiceType::PlaneswalkerType => to_strings(crate::types::card_type::PLANESWALKER_SUBTYPES),
         // CR 102.3: An opponent is any player not on the choosing player's team
         // (in a free-for-all game, every other player). `players::opponents`

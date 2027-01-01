@@ -352,7 +352,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -1058,7 +1058,7 @@ fn filter_prop_characteristic_reads_at(
         // object it is on), and layer 2 rewrites that (CR 613.1b). An immutable
         // right operand does not make the relation immutable.
         | FilterProp::CastThisTurn { .. }
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Owned { .. }
         | FilterProp::ExiledBy { .. }
         // CR 110.2: the entry controller is fixed history, but its `ControllerRef`
@@ -1384,7 +1384,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -3633,6 +3633,7 @@ fn filter_prop_contains_input(
             | FilterProp::CastFromZone { .. }
             | FilterProp::CastThisTurn { .. }
             | FilterProp::NthSpellCastThisTurn { .. }
+            | FilterProp::InTopOfLibrary { .. }
             | FilterProp::Attacking { .. }
             | FilterProp::Blocking
             | FilterProp::BlockingSource
@@ -4656,7 +4657,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
@@ -5174,6 +5175,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
         | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -8050,6 +8052,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::CastFromZone { zone: _ }
         | FilterProp::CastThisTurn { .. }
         | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -10619,12 +10622,22 @@ fn any_chosen_creature_type_matches(
         .any(|value| subtype_matches_with_changeling(value, subtypes, keywords, all_creature_types))
 }
 
-/// CR 205.3j + CR 608.2c: whether the planeswalker type chosen during this
-/// resolution is among `subtypes`. Changeling grants no planeswalker type.
-fn is_last_chosen_planeswalker_type(
+/// CR 205.3j + CR 607.2d + CR 608.2c: whether the chosen planeswalker type is among `subtypes`:
+/// the one the source keeps ("as this enchantment enters, choose a planeswalker type" —
+/// Deification), else the one chosen during this resolution. Changeling grants no planeswalker
+/// type.
+fn is_chosen_planeswalker_type(
+    kept: &[ChosenAttribute],
     choice: &Option<crate::types::ability::ChoiceValue>,
     subtypes: &[String],
 ) -> bool {
+    let kept = kept.iter().rev().find_map(|attribute| match attribute {
+        ChosenAttribute::PlaneswalkerType(value) => Some(value),
+        _ => None,
+    });
+    if let Some(chosen) = kept {
+        return subtypes.contains(chosen);
+    }
     match choice {
         Some(crate::types::ability::ChoiceValue::PlaneswalkerType(chosen)) => {
             subtypes.iter().any(|subtype| subtype == chosen)
@@ -11252,6 +11265,8 @@ pub(super) fn spell_object_matches_filter_with_view(
         return false;
     };
     let mut record = spell_cast_record_from_object_for(spell_obj, fused);
+    // CR 601.2a: "cast from your hand" reads where the cast began, not the stack it is on.
+    record.from_zone = origin_zone;
     if let Some(x) = announced_x {
         record.mana_value = spell_obj.spell_mana_value_with_announced_x(fused, x);
     }
@@ -11518,6 +11533,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::CastFromZone { .. }
             | FilterProp::CastThisTurn { .. }
             | FilterProp::NthSpellCastThisTurn { .. }
+            | FilterProp::InTopOfLibrary { .. }
             | FilterProp::Attacking { .. }
             | FilterProp::Blocking
             | FilterProp::BlockingSource
@@ -11826,7 +11842,15 @@ fn spell_object_matches_property(
             is_last_chosen_land_type(&context.state.last_named_choice, &record.subtypes)
         }),
         FilterProp::IsChosenPlaneswalkerType => context.is_some_and(|context| {
-            is_last_chosen_planeswalker_type(&context.state.last_named_choice, &record.subtypes)
+            is_chosen_planeswalker_type(
+                context
+                    .state
+                    .objects
+                    .get(&context.source_id)
+                    .map_or(&[], |source| source.chosen_attributes.as_slice()),
+                &context.state.last_named_choice,
+                &record.subtypes,
+            )
         }),
         FilterProp::IsChosenCreatureType => context.is_some_and(|context| {
             context
@@ -12201,6 +12225,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         }
         FilterProp::CastThisTurn { .. } => false,
         FilterProp::NthSpellCastThisTurn { n } => record.turn_ordinal == *n,
+        FilterProp::InTopOfLibrary { .. } => false,
         FilterProp::WasPlayed => true,
         // CR 601.2a + CR 400.11: see the live-spell arm; outside the game is no zone.
         FilterProp::InZone { zone: required } => {
@@ -14217,6 +14242,19 @@ fn matches_filter_prop(
             crate::game::ledger::spell_cast_record_at(state, occurrence, object_id)
                 .is_some_and(|record| record.turn_ordinal == *n)
         }),
+        FilterProp::InTopOfLibrary { count } => {
+            let most = crate::game::quantity::resolve_quantity(
+                state,
+                count,
+                source.controller.unwrap_or(obj.owner),
+                source.id,
+            );
+            state
+                .library_of(obj.owner)
+                .iter()
+                .take(usize::try_from(most).unwrap_or(0))
+                .any(|id| *id == object_id)
+        }
         // CR 508.1b: Attacking creatures may be scoped by defending player
         // relation ("attacking", "attacking you", "attacking your opponents").
         FilterProp::Attacking { defender, scope } => state.combat.as_ref().is_some_and(|combat| {
@@ -15019,9 +15057,11 @@ fn matches_filter_prop(
         FilterProp::IsChosenLandType => {
             is_last_chosen_land_type(&state.last_named_choice, &obj.card_types.subtypes)
         }
-        FilterProp::IsChosenPlaneswalkerType => {
-            is_last_chosen_planeswalker_type(&state.last_named_choice, &obj.card_types.subtypes)
-        }
+        FilterProp::IsChosenPlaneswalkerType => is_chosen_planeswalker_type(
+            &source.chosen_attributes,
+            &state.last_named_choice,
+            &obj.card_types.subtypes,
+        ),
         FilterProp::IsChosenCreatureType => source
             .chosen_creature_type
             .as_ref()
@@ -15837,7 +15877,7 @@ fn zone_change_record_matches_property(
         FilterProp::RepresentedByCard => false,
         // CR 305.1 + CR 601.2a: zone-change snapshots carry cast/play provenance
         // when the object was cast or played — not mere zone moves (reanimate).
-        FilterProp::CastThisTurn { .. } | FilterProp::NthSpellCastThisTurn { .. } => false,
+        FilterProp::CastThisTurn { .. } | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. } => false,
         FilterProp::WasPlayed => {
             record.played_from_zone.is_some() || record.cast_from_zone.is_some()
         }
@@ -15908,7 +15948,11 @@ fn zone_change_record_matches_property(
             is_last_chosen_land_type(&state.last_named_choice, &record.subtypes)
         }
         FilterProp::IsChosenPlaneswalkerType => {
-            is_last_chosen_planeswalker_type(&state.last_named_choice, &record.subtypes)
+            is_chosen_planeswalker_type(
+                &source.chosen_attributes,
+                &state.last_named_choice,
+                &record.subtypes,
+            )
         }
         FilterProp::IsChosenCreatureType => source.chosen_creature_type.as_ref().is_some_and(|chosen| {
             subtype_matches_with_changeling(
@@ -33486,7 +33530,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::TopmostInLibrary { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
-            | FilterProp::NthSpellCastThisTurn { .. }
+            | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
             | FilterProp::Named { .. }
             | FilterProp::SameName
             | FilterProp::SameNameAsParentTarget

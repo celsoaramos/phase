@@ -4135,6 +4135,11 @@ pub struct DamageRecord {
     /// "was dealt excess damage this turn" intervening-if condition class.
     #[serde(default)]
     pub excess: u32,
+    /// CR 120.3 + CR 608.2h: how much of `amount` the recipient had to lose — at most the
+    /// player's life total or the planeswalker's loyalty before the damage, and the creature's
+    /// toughness. `None` in a record written before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub absorbed: Option<u32>,
 }
 
 /// The five-field damage event/journal join (CR 400.7 + CR 608.2k).
@@ -4233,6 +4238,7 @@ impl Default for DamageRecord {
             source_owner: PlayerId(0),
             source_zone: Zone::Battlefield,
             excess: 0,
+            absorbed: None,
         }
     }
 }
@@ -51239,6 +51245,7 @@ impl GameState {
                     ChosenAttribute::Color(_)
                     | ChosenAttribute::CreatureType(_)
                     | ChosenAttribute::BasicLandType(_)
+                    | ChosenAttribute::PlaneswalkerType(_)
                     | ChosenAttribute::CardType(_)
                     | ChosenAttribute::OddOrEven(_)
                     | ChosenAttribute::CardName(_)
@@ -85699,6 +85706,7 @@ mod legacy_damage_each_player_source_restore_tests {
             source_owner: PlayerId(0),
             source_zone: Zone::Stack,
             excess: 0,
+            absorbed: None,
         });
 
         // Cloudshift Nighthawk to incarnation 2, then record an identical Shock hit.
@@ -85729,6 +85737,7 @@ mod legacy_damage_each_player_source_restore_tests {
             source_owner: PlayerId(0),
             source_zone: Zone::Stack,
             excess: 0,
+            absorbed: None,
         });
 
         let entry_id = ObjectId(state.next_object_id);

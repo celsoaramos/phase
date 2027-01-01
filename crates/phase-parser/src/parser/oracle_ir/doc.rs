@@ -1512,7 +1512,7 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
         Effect::GiftDelivery { .. } => {}
         Effect::Goad { .. } => {}
         Effect::GoadAll { .. } => {}
-        Effect::Detain { .. } => {}
+        Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. } => {}
         Effect::SetRoomDoorLock { .. } => {}
         Effect::ExchangeControl { .. } => {}
         Effect::ChangeTargets { .. } => {}

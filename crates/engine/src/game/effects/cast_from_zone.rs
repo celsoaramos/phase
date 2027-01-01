@@ -3741,7 +3741,14 @@ fn record_lingering_permissions(
                 // above this match.
                 None => in_place.then_some(Duration::UntilEndOfTurn),
             };
-            let permission = if let Some(cost) = alt_ability_cost.clone() {
+            let permission = if let Some(mut cost) = alt_ability_cost.clone() {
+                // CR 701.67a + CR 202.3: "waterbending {X} …, where X is its mana value" is a
+                // mana cost, so it is stated in full for the card the grant names.
+                if let crate::types::ability::AbilityCost::Waterbend { cost: mana } = &mut cost {
+                    if matches!(mana, ManaCost::SelfManaValue) {
+                        *mana = ManaCost::generic(obj.effective_mana_value());
+                    }
+                }
                 CastingPermission::ExileWithAltAbilityCost {
                     cost,
                     constraint: constraint.clone(),

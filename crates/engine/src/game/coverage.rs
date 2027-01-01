@@ -142,6 +142,8 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // plot activation and Room-door unlock payment sites. Not
             // registry-keyed (SpecialAction is open value space).
             | StaticMode::ReduceActionCost { .. }
+            | StaticMode::SpecialActionAnyTurn { .. }
+            | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage
             // CR 700.5a: runtime enforcement is `devotion::count_devotion`, which
             // adds every functioning increase applying to the counted player.
             // Not registry-keyed.
@@ -168,6 +170,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // can name). Runtime enforcement is
             // targeting.rs::is_restricted_from_source.
             | StaticMode::CantBeTargetedBy { .. }
+            | StaticMode::CantBeCounteredBy { .. }
             | StaticMode::CantBeCast { .. }
             // CR 601.3 + CR 109.5: CantCastFrom carries `who`; the prohibited-zone
             // list rides `affected`. Runtime enforcement is in
@@ -1063,6 +1066,10 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::NthSpellCastThisTurn { n } => {
                 parts.push(format!("spell #{n} cast this turn"))
             }
+            FilterProp::InTopOfLibrary { count } => parts.push(format!(
+                "among the top {} of its library",
+                fmt_quantity(count)
+            )),
             FilterProp::CastThisTurn { caster } => {
                 parts.push(format!("cast this turn ({})", fmt_controller(caster)))
             }
@@ -2522,6 +2529,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             (crate::types::ability::DamageChannel::Excess, _) => {
                 "excess amount from preceding effect".into()
             }
+            (crate::types::ability::DamageChannel::Absorbed, _) => {
+                "absorbed amount from preceding effect".into()
+            }
         },
         QuantityRef::PreviousEffectCount => "count from preceding effect".into(),
         QuantityRef::DieRollResults { .. } => "die results rolled this way".into(),
@@ -2673,6 +2683,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             };
             let excess_tag = match channel {
                 crate::types::ability::DamageChannel::Excess => " excess",
+                crate::types::ability::DamageChannel::Absorbed => " absorbed",
                 crate::types::ability::DamageChannel::Total => "",
             };
             format!(
@@ -3324,6 +3335,7 @@ fn fmt_choice_type(ct: &ChoiceType) -> String {
         ChoiceType::LandType => "land type",
         ChoiceType::NonbasicLandType => "nonbasic land type",
         ChoiceType::PlaneswalkerType => "planeswalker type",
+        ChoiceType::RevealedNonlandCardName => "name of a nonland card revealed this way",
         ChoiceType::DieResult => "result",
         ChoiceType::CardPredicate { .. } => "card predicate",
         ChoiceType::CardPredicateGuess { .. } => "card predicate guess",
@@ -5329,7 +5341,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         Effect::Goad { target } | Effect::GoadAll { target } => {
             d.push(("target".into(), fmt_target(target)));
         }
-        Effect::Detain { target, .. } => {
+        Effect::Detain { target, .. } | Effect::AdaptIgnoringCounters { target } => {
             d.push(("target".into(), fmt_target(target)));
         }
         Effect::SetRoomDoorLock { op, target } => {
@@ -5995,6 +6007,7 @@ fn fmt_ability_condition(cond: &AbilityCondition) -> String {
             "previous {}amount {} {}",
             match channel {
                 crate::types::ability::DamageChannel::Excess => "excess ",
+                crate::types::ability::DamageChannel::Absorbed => "absorbed ",
                 crate::types::ability::DamageChannel::Total => "",
             },
             fmt_comparator(comparator),

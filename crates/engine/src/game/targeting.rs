@@ -5350,6 +5350,39 @@ fn is_restricted_from_source(
                 && matches(restriction)
         },
     ))
+    // 3. CR 611.2c + CR 109.5: a resolved effect's restriction ("creatures you control can't be
+    // the targets of blue or black spells this turn") changes the rules, so it reads the board
+    // as it is now and its "you" stays the effect's controller.
+    || state.transient_continuous_effects.iter().any(|tce| {
+        tce.modifications.iter().any(|modification| {
+            let crate::types::ability::ContinuousModification::AddStaticMode {
+                mode: crate::types::statics::StaticMode::CantBeTargetedBy { restriction },
+            } = modification
+            else {
+                return false;
+            };
+            targeting_restriction_matches(
+                restriction,
+                source,
+                source_is_spell,
+                source_controller,
+                tce.controller,
+                target_filter,
+                &state.all_creature_types,
+            )
+        }) && (obj.zone == Zone::Battlefield
+            || !crate::game::filter::filter_denotes_battlefield_permanent(&tce.affected))
+            && super::layers::transient_effect_is_live(state, tce)
+            && super::filter::matches_target_filter(
+                state,
+                obj.id,
+                &tce.affected,
+                &super::filter::FilterContext::from_source_with_controller(
+                    tce.source_id,
+                    tce.controller,
+                ),
+            )
+    })
 }
 
 /// CR 115.4 + CR 112.1: is the targeting source a spell (rather than an

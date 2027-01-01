@@ -1856,6 +1856,7 @@ fn cast_permission_constraint_is_cast_stable_for_pre_cast(
         CastPermissionConstraint::ManaValue { value, .. } => {
             quantity_is_cast_stable_for_pre_cast(value)
         }
+        CastPermissionConstraint::DuringYourTurn => true,
     }
 }
 
@@ -7564,7 +7565,9 @@ fn resolve_ref(
                 return v;
             }
             match channel {
-                DamageChannel::Total => {
+                // The absorbed share is a fact of a damage record, not of a scalar; this
+                // whole-effect read has only the total.
+                DamageChannel::Total | DamageChannel::Absorbed => {
                     let total = state.last_effect_amount.unwrap_or(0);
                     let per_player = state.last_effect_counts_by_player.values().copied();
                     match aggregate {
@@ -9446,7 +9449,7 @@ fn resolve_damage_dealt_this_turn(
         // CR 120.10: the Excess channel gates on the per-record excess amount
         // captured at damage time, so a "was dealt excess damage" query never
         // double-counts separate non-overkill hits to the same target.
-        (matches!(channel, DamageChannel::Total) || record.excess > 0)
+        (!matches!(channel, DamageChannel::Excess) || record.excess > 0)
             && damage_record_matches_kind(record, damage_kind)
             && source_matches(record)
             && damage_record_target_matches(
@@ -9467,6 +9470,7 @@ fn resolve_damage_dealt_this_turn(
     let counted = |record: &DamageRecord| match channel {
         DamageChannel::Total => record.amount,
         DamageChannel::Excess => record.excess,
+        DamageChannel::Absorbed => record.absorbed.unwrap_or(record.amount),
     };
     match group_by {
         // No grouping: every matching record is a single bucket, so `aggregate`

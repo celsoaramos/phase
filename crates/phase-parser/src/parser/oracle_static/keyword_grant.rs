@@ -850,14 +850,19 @@ pub(crate) fn apply_spell_keyword_subject_constraints(
 pub(crate) fn parse_chosen_qualifier_subject(tp: &TextPair<'_>) -> Option<TargetFilter> {
     type VE<'a> = OracleError<'a>;
 
-    // Must start with "creature" or "creatures"
-    let rest = if let Ok((r, _)) = tag::<_, _, VE<'_>>("creatures ")(tp.lower) {
-        r
-    } else if let Ok((r, _)) = tag::<_, _, VE<'_>>("creature ")(tp.lower) {
-        r
-    } else {
-        return None;
-    };
+    // Must start with "creature(s)", or "planeswalker(s)" (Deification).
+    let (rest, base) = alt((
+        value(
+            TypeFilter::Creature,
+            alt((tag::<_, _, VE<'_>>("creatures "), tag("creature "))),
+        ),
+        value(
+            TypeFilter::Planeswalker,
+            alt((tag("planeswalkers "), tag("planeswalker "))),
+        ),
+    ))
+    .parse(tp.lower)
+    .ok()?;
 
     // Try to find "of the chosen color" / "of that color" / "of the chosen
     // type" / "of that type" somewhere in the rest. Same typed reference for
@@ -876,7 +881,12 @@ pub(crate) fn parse_chosen_qualifier_subject(tp: &TextPair<'_>) -> Option<Target
         before_chosen = before.trim();
         after_chosen = after.trim();
     } else if let Ok((_, (before, after))) = type_split {
-        chosen_prop = FilterProp::IsChosenCreatureType;
+        // CR 205.3j: a planeswalker's "chosen type" is a planeswalker type.
+        chosen_prop = if base == TypeFilter::Planeswalker {
+            FilterProp::IsChosenPlaneswalkerType
+        } else {
+            FilterProp::IsChosenCreatureType
+        };
         before_chosen = before.trim();
         after_chosen = after.trim();
     } else {
@@ -907,7 +917,7 @@ pub(crate) fn parse_chosen_qualifier_subject(tp: &TextPair<'_>) -> Option<Target
         extra_props.push(FilterProp::Another);
     }
 
-    let mut typed = TypedFilter::creature().properties(extra_props);
+    let mut typed = TypedFilter::new(base).properties(extra_props);
     if let Some(ctrl) = controller {
         typed = typed.controller(ctrl);
     }
@@ -2356,17 +2366,34 @@ fn rebind_source_scope_to_recipient(
 
 /// CR 702.21a + CR 702.21b: "ward {X}, where X is <quantity>" (Minthara,
 /// Merciless Soul) — the X rides as a quantity read when the ward ability
-/// resolves, not locked in as it triggers.
+/// resolves, not locked in as it triggers. CR 702.30a: "echo {X}, where X is <quantity>"
+/// (Volcano Hellion) is likewise read as its cost is paid.
 #[inline(never)]
-fn dynamic_ward_grant(part_lower: &str, where_expr: &str) -> Option<ContinuousModification> {
-    (tag::<_, _, OracleError<'_>>("ward {x}"), eof)
-        .parse(part_lower)
-        .ok()?;
+fn dynamic_cost_grant(part_lower: &str, where_expr: &str) -> Option<ContinuousModification> {
+    let (_, is_ward) = terminated(
+        alt((
+            value(true, tag::<_, _, OracleError<'_>>("ward {x}")),
+            value(false, tag("echo {x}")),
+        )),
+        eof,
+    )
+    .parse(part_lower)
+    .ok()?;
     let (_, qty) = super::oracle_nom::quantity::parse_quantity_ref_complete(where_expr).ok()?;
+    let quantity = QuantityExpr::Ref { qty };
     Some(ContinuousModification::AddKeyword {
-        keyword: Keyword::Ward(crate::types::keywords::WardCost::ManaDynamic {
-            quantity: Box::new(QuantityExpr::Ref { qty }),
-        }),
+        keyword: if is_ward {
+            Keyword::Ward(crate::types::keywords::WardCost::ManaDynamic {
+                quantity: Box::new(quantity),
+            })
+        } else {
+            Keyword::Echo(crate::types::keywords::EchoCost::NonMana(
+                crate::types::ability::AbilityCost::ManaDynamic {
+                    quantity,
+                    printed: None,
+                },
+            ))
+        },
     })
 }
 
@@ -2411,7 +2438,7 @@ pub(crate) fn push_grant_clause_modifications(
     let part_lower = part_trimmed.to_lowercase();
 
     if let Some(modification) =
-        where_x_expression.and_then(|expr| dynamic_ward_grant(&part_lower, expr))
+        where_x_expression.and_then(|expr| dynamic_cost_grant(&part_lower, expr))
     {
         modifications.push(modification);
         return;

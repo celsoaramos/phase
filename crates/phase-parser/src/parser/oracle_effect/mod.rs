@@ -10314,6 +10314,7 @@ pub(crate) fn parse_next_spell_entry_counter_sentence(lower: &str) -> Option<Cou
         | NextSpellModifier::HasKeyword { .. }
         | NextSpellModifier::CastAsThoughFlash
         | NextSpellModifier::WithoutPayingManaCost
+        | NextSpellModifier::ReturnsToHandAsItResolves
         | NextSpellModifier::AlternativeCost { .. } => None,
     }
 }
@@ -63686,6 +63687,7 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         | Effect::Goad { .. }
         | Effect::GoadAll { .. }
         | Effect::Detain { .. }
+        | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }

@@ -4500,11 +4500,12 @@ pub(crate) fn lower_trigger_ir_with_provenance(
         Some(TriggerConstraint::OncePerTurn {
             spent_by: TriggerLimitSpend::IndicatedAction
         })
-    ) && !def
-        .execute
-        .as_deref()
-        .is_some_and(has_single_indicated_action_instruction)
-    {
+    ) && !def.execute.as_deref().is_some_and(|execute| {
+        has_single_indicated_action_instruction(execute)
+            || (limit_closes_the_first_sentence(&ir.source_text)
+                && execute.optional
+                && first_instruction_is_the_indicated_action(execute))
+    }) {
         return crate::parser::oracle_ir::history_provenance::Lowered {
             value: unknown_trigger_definition(&ir.source_text).1,
             history: Vec::new(),
@@ -7106,6 +7107,32 @@ fn chain_creates_reflexive_ability(def: &AbilityDefinition) -> bool {
             .else_ability
             .as_deref()
             .is_some_and(chain_creates_reflexive_ability)
+}
+
+/// CR 603.2h: "Whenever you roll a die, you may reveal the top card of your library. Do this
+/// only once each turn. Whenever you reveal …, you may exile it." (Priority Boarding) — the
+/// limit sentence closes the first instruction and more follow, so "this" is that instruction
+/// and no later one.
+fn limit_closes_the_first_sentence(source_text: &str) -> bool {
+    let lower = source_text.to_lowercase();
+    let parsed: OracleResult<'_, _> = (
+        nom::bytes::complete::take_till::<_, _, OracleError<'_>>(|c: char| c == '.'),
+        tag(". do this only once each turn. "),
+    )
+        .parse(lower.as_str());
+    parsed.is_ok_and(|(more, _)| !more.trim().is_empty())
+}
+
+/// Whether the chain's first instruction, read alone, is the one observable indicated action.
+/// A later cast made during the resolution would spend the limit as well, so it is refused.
+fn first_instruction_is_the_indicated_action(def: &AbilityDefinition) -> bool {
+    let later_cast = std::iter::successors(def.sub_ability.as_deref(), |node| {
+        node.sub_ability.as_deref()
+    })
+    .any(|node| matches!(&*node.effect, Effect::CastFromZone { .. }));
+    let mut first = def.clone();
+    first.sub_ability = None;
+    !later_cast && has_single_indicated_action_instruction(&first)
 }
 
 /// CR 603.2h: whether this chain names exactly one observable indicated action — a single
@@ -23589,7 +23616,7 @@ fn try_parse_event(
                     return None;
                 }
                 def.mode = match channel {
-                    DamageChannel::Total => TriggerMode::DamageReceived,
+                    DamageChannel::Total | DamageChannel::Absorbed => TriggerMode::DamageReceived,
                     DamageChannel::Excess => TriggerMode::ExcessDamageAll,
                 };
                 def.damage_kind = kind;

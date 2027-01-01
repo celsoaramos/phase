@@ -6541,6 +6541,7 @@ fn redact_damage_record_source(record: &mut crate::types::game_state::DamageReco
         source_owner: _,
         source_zone: _,
         excess: _,
+        absorbed: _,
     } = record;
     *source_name = HIDDEN_CARD_NAME.to_string();
     source_core_types.clear();

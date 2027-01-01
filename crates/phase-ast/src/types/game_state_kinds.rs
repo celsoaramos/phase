@@ -72,6 +72,10 @@ pub enum NextSpellModifier {
     /// for the next qualifying spell; the modifier is used up by that cast
     /// whether or not the alternative is chosen.
     AlternativeCost { cost: super::ability::AbilityCost },
+    /// CR 614.1a + CR 608.2n: "The next time you cast an instant or sorcery spell from your hand
+    /// this turn, put that card into your hand instead of into your graveyard as it resolves"
+    /// (Soulfire Grand Master). Nothing but the resolution's own last step is replaced.
+    ReturnsToHandAsItResolves,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

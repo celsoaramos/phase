@@ -5,6 +5,7 @@ use super::prelude::*;
 #[allow(unused_imports)]
 use super::support::*;
 use crate::parser::oracle_nom::error::oracle_err;
+use crate::parser::oracle_static::PrintedSubject;
 use crate::types::ability::{CastTimingPermission, PlayerScope};
 use crate::types::event_kinds::PlayerActionKind;
 use crate::types::game_state_kinds::CastingVariant;
@@ -140,6 +141,125 @@ pub(crate) fn parse_action_cost_reduction(text: &str, lower: &str) -> Option<Sta
             comparator: Comparator::EQ,
             rhs: QuantityExpr::Fixed { value: 0 },
         });
+    }
+    Some(def)
+}
+
+/// "Foretelling cards from your hand costs {1} less and can be done on any player's turn."
+/// (Cosmos Charger) — CR 116.2h + CR 118.7a: two facts about the special action.
+pub(crate) fn parse_foretelling_permission(text: &str) -> Option<Vec<StaticDefinition>> {
+    let lower = text.to_lowercase();
+    let (_, less) = all_consuming(nom::sequence::delimited(
+        tag::<_, _, OracleError<'_>>("foretelling cards from your hand costs {"),
+        nom_primitives::parse_number,
+        (
+            tag("} less and can be done on any player's turn"),
+            opt(nom::character::complete::char('.')),
+        ),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let action = SpecialAction::Foretell;
+    Some(
+        [
+            StaticMode::ReduceActionCost {
+                action,
+                mode: CostModifyMode::Reduce,
+                amount: less,
+            },
+            StaticMode::SpecialActionAnyTurn { action },
+        ]
+        .into_iter()
+        .map(|mode| StaticDefinition::new(mode).description(text.to_string()))
+        .collect(),
+    )
+}
+
+/// "During your turn, as long as you haven't activated an exhaust ability this turn, you may
+/// activate exhaust abilities as though they haven't been activated." (Elvish Refueler) —
+/// CR 702.177b.
+pub(crate) fn parse_exhaust_as_unactivated(text: &str, lower: &str) -> Option<StaticDefinition> {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("during your turn, as long as you haven't activated an exhaust ability this turn, you may activate exhaust abilities as though they haven't been activated"),
+        opt(nom::character::complete::char('.')),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let mut def =
+        StaticDefinition::new(StaticMode::ExhaustAsUnactivated).description(text.to_string());
+    def.condition = Some(StaticCondition::And {
+        conditions: vec![
+            StaticCondition::DuringYourTurn,
+            StaticCondition::QuantityComparison {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::PlayerActionsThisTurn {
+                        player: PlayerScope::Controller,
+                        action: PlayerActionKind::ActivateExhaust,
+                    },
+                },
+                comparator: Comparator::EQ,
+                rhs: QuantityExpr::Fixed { value: 0 },
+            },
+        ],
+    });
+    Some(def)
+}
+
+/// "Planeswalkers you control of the chosen type have hexproof." (Deification) — CR 205.3j:
+/// the type chosen as the source entered is part of who has it.
+pub(crate) fn parse_chosen_planeswalkers_have(text: &str, lower: &str) -> Option<StaticDefinition> {
+    let (_, subject) = terminated(
+        nom::combinator::recognize((
+            tag::<_, _, OracleError<'_>>("planeswalkers you control "),
+            tag("of the chosen type"),
+        )),
+        tag(" have "),
+    )
+    .parse(lower)
+    .ok()?;
+    let affected = super::keyword_grant::parse_chosen_qualifier_subject(&TextPair::new(
+        &text[..subject.len()],
+        subject,
+    ))?;
+    parse_continuous_gets_has(
+        text[subject.len()..].trim_start(),
+        affected,
+        text,
+        PrintedSubject::Other,
+    )
+}
+
+/// "As long as you control a creature, if damage dealt to a planeswalker you control of the
+/// chosen type would result in all loyalty counters on it being removed, instead all but one of
+/// those counters are removed." (Deification) — CR 306.8 + CR 614.1a.
+pub(crate) fn parse_keeps_last_loyalty(text: &str, lower: &str) -> Option<StaticDefinition> {
+    let (_, (gate, kept)) = all_consuming((
+        opt(nom::sequence::delimited(
+            tag::<_, _, OracleError<'_>>("as long as "),
+            take_until(", if damage dealt to "),
+            tag(", "),
+        )),
+        nom::sequence::delimited(
+            tag("if damage dealt to a "),
+            take_until(" would result in all loyalty counters on it being removed"),
+            (
+                tag(" would result in all loyalty counters on it being removed, instead all but one of those counters are removed"),
+                opt(nom::character::complete::char('.')),
+            ),
+        ),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let affected = super::keyword_grant::parse_chosen_qualifier_subject(&TextPair::new(kept, kept))
+        .or_else(|| {
+            let (filter, unread) = parse_type_phrase_folding(kept);
+            unread.trim().is_empty().then_some(filter)
+        })?;
+    let mut def = StaticDefinition::new(StaticMode::KeepsLastLoyaltyFromDamage)
+        .affected(affected)
+        .description(text.to_string());
+    if let Some(gate) = gate {
+        def.condition = Some(parse_static_condition(gate)?);
     }
     Some(def)
 }

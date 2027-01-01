@@ -1666,6 +1666,10 @@ pub enum ChoiceType {
     NonbasicLandType,
     /// CR 205.3j: "choose a planeswalker type" (Leori, Sparktouched Hunter).
     PlaneswalkerType,
+    /// CR 201.4 + CR 608.2c: "choose the name of a nonland card revealed this way"
+    /// (Alhammarret, High Arbiter) — the names among the hands this resolution revealed; the
+    /// prompt publishes them as a closed `CardName` domain.
+    RevealedNonlandCardName,
     /// Choose a card predicate for resolution-scoped comparisons such as
     /// "card of the chosen kind". Unlike `Color`, this is not a persisted
     /// source choice; it classifies the card currently being revealed/checked.
@@ -2185,6 +2189,9 @@ impl Serialize for ChoiceType {
             Self::PlaneswalkerType => {
                 serializer.serialize_unit_variant("ChoiceType", 18, "PlaneswalkerType")
             }
+            Self::RevealedNonlandCardName => {
+                serializer.serialize_unit_variant("ChoiceType", 19, "RevealedNonlandCardName")
+            }
             Self::CardPredicate { options } => {
                 let mut variant =
                     serializer.serialize_struct_variant("ChoiceType", 15, "CardPredicate", 1)?;
@@ -2391,6 +2398,7 @@ impl<'de> Deserialize<'de> for ChoiceType {
                 "LandType" => Ok(Self::LandType),
                 "NonbasicLandType" => Ok(Self::NonbasicLandType),
                 "PlaneswalkerType" => Ok(Self::PlaneswalkerType),
+                "RevealedNonlandCardName" => Ok(Self::RevealedNonlandCardName),
                 "Opponent" => Ok(Self::opponent()),
                 "Player" => Ok(Self::player()),
                 "TwoColors" => Ok(Self::TwoColors),
@@ -2409,6 +2417,7 @@ impl<'de> Deserialize<'de> for ChoiceType {
                         "LandType",
                         "NonbasicLandType",
                         "PlaneswalkerType",
+                        "RevealedNonlandCardName",
                         "Opponent",
                         "Player",
                         "TwoColors",
@@ -3940,7 +3949,9 @@ impl ChoiceValue {
                     .then_some(Self::CardType(core_type))
             }
             ChoiceType::OddOrEven => value.parse::<Parity>().ok().map(Self::OddOrEven),
-            ChoiceType::CardName { .. } => Some(Self::CardName(value.to_string())),
+            ChoiceType::CardName { .. } | ChoiceType::RevealedNonlandCardName => {
+                Some(Self::CardName(value.to_string()))
+            }
             ChoiceType::NumberRange { .. } => value.parse::<u32>().ok().map(Self::Number),
             ChoiceType::Labeled { .. } => Some(Self::Label(value.to_string())),
             ChoiceType::CardPredicate { options } | ChoiceType::CardPredicateGuess { options } => {
@@ -7131,6 +7142,9 @@ pub enum CastPermissionConstraint {
         comparator: Comparator,
         value: QuantityExpr,
     },
+    /// CR 601.3: "during your turn" — the spell may be cast only while its caster is the active
+    /// player (Hama, the Bloodbender).
+    DuringYourTurn,
 }
 
 /// CR 712.11b-c / CR 709.3-3a: a modal double-faced card or split card elects
@@ -8150,6 +8164,10 @@ pub enum DamageChannel {
     /// "excess damage equal to the difference". Used by the "was dealt excess
     /// damage this way / this turn" condition class.
     Excess,
+    /// CR 120.3 + CR 608.2h: Only as much as the recipient had — "the damage dealt, but not
+    /// more life than the player's life total before the damage was dealt, the planeswalker's
+    /// loyalty before the damage was dealt, or the creature's toughness" (Drain Life).
+    Absorbed,
 }
 
 /// Serde guard: the `Total` default channel is elided from serialized output,
@@ -9147,6 +9165,11 @@ pub enum FilterProp {
     /// position is fixed as the spell becomes cast; an uncast copy has none.
     NthSpellCastThisTurn {
         n: u32,
+    },
+    /// CR 701.23a: among the top `count` cards of its owner's library ("search the top third of
+    /// your library, rounded up" — Assemble the Team).
+    InTopOfLibrary {
+        count: Box<QuantityExpr>,
     },
     /// CR 508.1b: Matches attacking creatures, optionally scoped by which player
     /// the creature is attacking.
@@ -10184,6 +10207,7 @@ impl FilterProp {
             | FilterProp::CastFromZone { .. }
             | FilterProp::CastThisTurn { .. }
             | FilterProp::NthSpellCastThisTurn { .. }
+            | FilterProp::InTopOfLibrary { .. }
             | FilterProp::Attacking { .. }
             | FilterProp::Blocking
             | FilterProp::BlockingSource
@@ -11520,7 +11544,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::WasPlayed
             | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -11819,6 +11843,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
         | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -12173,6 +12198,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::CastFromZone { .. }
             | FilterProp::CastThisTurn { .. }
             | FilterProp::NthSpellCastThisTurn { .. }
+            | FilterProp::InTopOfLibrary { .. }
             | FilterProp::Attacking { .. }
             | FilterProp::Blocking
             | FilterProp::BlockingSource
@@ -12942,6 +12968,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
         | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -14453,7 +14480,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::GiftDelivery { .. }
         | Effect::Goad { .. }
         | Effect::GoadAll { .. }
-        | Effect::Detain { .. }
+        | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
@@ -15861,6 +15888,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::RepresentedByCard
         | FilterProp::ControllerChoseLabel { .. }
         | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::InTopOfLibrary { .. }
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::Blocking
@@ -20581,7 +20609,7 @@ impl Effect {
             | Effect::GiftDelivery { .. }
             | Effect::Goad { .. }
             | Effect::GoadAll { .. }
-            | Effect::Detain { .. }
+            | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
             | Effect::SetRoomDoorLock { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
@@ -20904,7 +20932,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::GiftDelivery { .. }
         | Effect::Goad { .. }
         | Effect::GoadAll { .. }
-        | Effect::Detain { .. }
+        | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
@@ -32364,6 +32392,12 @@ pub enum Effect {
         #[serde(default = "default_target_filter_any")]
         target: TargetFilter,
     },
+    /// CR 701.46a: "The next time target creature adapts this turn, it adapts as though it had
+    /// no +1/+1 counters on it" (Biomancer's Familiar).
+    AdaptIgnoringCounters {
+        #[serde(default = "default_target_filter_any")]
+        target: TargetFilter,
+    },
     /// CR 701.35a: Detain target permanent — until the controller's next turn, that
     /// permanent can't attack or block and its activated abilities can't be activated.
     /// Follows the same per-player tracking pattern as Goad (detained_by on GameObject).
@@ -35698,7 +35732,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::WasPlayed
             | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -36005,7 +36039,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::WasPlayed
             | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -39404,7 +39438,7 @@ impl Effect {
             | Effect::GiftDelivery { .. }
             | Effect::Goad { .. }
             | Effect::GoadAll { .. }
-            | Effect::Detain { .. }
+            | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
             | Effect::SetRoomDoorLock { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
@@ -39670,7 +39704,7 @@ impl Effect {
             | Effect::GiftDelivery { .. }
             | Effect::Goad { .. }
             | Effect::GoadAll { .. }
-            | Effect::Detain { .. }
+            | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
             | Effect::SetRoomDoorLock { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
@@ -40207,6 +40241,7 @@ impl Effect {
                 scope: EffectScope::Single,
                 target,
             } => Some(target),
+            Effect::AdaptIgnoringCounters { target } => Some(target),
             Effect::Detain {
                 scope: EffectScope::All,
                 ..
@@ -40835,6 +40870,7 @@ impl Effect {
                 scope: EffectScope::Single,
                 target,
             } => Some(target),
+            Effect::AdaptIgnoringCounters { target } => Some(target),
             Effect::Detain {
                 scope: EffectScope::All,
                 ..
@@ -41617,7 +41653,7 @@ impl Effect {
             | Effect::DealDamage { .. }
             | Effect::Destroy { .. }
             | Effect::DestroyAll { .. }
-            | Effect::Detain { .. }
+            | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
             | Effect::Double { .. }
             | Effect::ModifyAnnouncedX { .. }
             | Effect::DoublePT { .. }
@@ -41876,7 +41912,7 @@ impl Effect {
             | Effect::DealDamage { .. }
             | Effect::Destroy { .. }
             | Effect::DestroyAll { .. }
-            | Effect::Detain { .. }
+            | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
             | Effect::Dig { .. }
             | Effect::Discard { .. }
             | Effect::DiscardCard { .. }
@@ -42743,7 +42779,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::GiftDelivery { .. }
             | Effect::Goad { .. }
             | Effect::GoadAll { .. }
-            | Effect::Detain { .. }
+            | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
             | Effect::SetRoomDoorLock { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
@@ -43106,7 +43142,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::GiftDelivery { .. }
             | Effect::Goad { .. }
             | Effect::GoadAll { .. }
-            | Effect::Detain { .. }
+            | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
             | Effect::SetRoomDoorLock { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
@@ -43331,7 +43367,7 @@ impl Effect {
             | Effect::DestroyAll { .. }
             | Effect::GoadAll { .. }
             | Effect::Goad { .. }
-            | Effect::Detain { .. }
+            | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
             | Effect::SetRoomDoorLock { .. }
             | Effect::Transform { .. }
             | Effect::FlipPermanent { .. }
@@ -43618,7 +43654,7 @@ impl Effect {
             | Effect::DestroyAll { .. }
             | Effect::GoadAll { .. }
             | Effect::Goad { .. }
-            | Effect::Detain { .. }
+            | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
             | Effect::SetRoomDoorLock { .. }
             | Effect::Transform { .. }
             | Effect::FlipPermanent { .. }
@@ -43974,6 +44010,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::Goad { .. } => "Goad",
         Effect::GoadAll { .. } => "GoadAll",
         Effect::Detain { .. } => "Detain",
+        Effect::AdaptIgnoringCounters { .. } => "AdaptIgnoringCounters",
         Effect::SetRoomDoorLock { .. } => "SetRoomDoorLock",
         Effect::ExchangeControl { .. } => "ExchangeControl",
         Effect::ChangeTargets { .. } => "ChangeTargets",
@@ -44252,6 +44289,7 @@ pub enum EffectKind {
     Goad,
     GoadAll,
     Detain,
+    AdaptIgnoringCounters,
     SetRoomDoorLock,
     ExchangeControl,
     ChangeTargets,
@@ -44563,6 +44601,7 @@ impl From<&Effect> for EffectKind {
             Effect::Goad { .. } => EffectKind::Goad,
             Effect::GoadAll { .. } => EffectKind::GoadAll,
             Effect::Detain { .. } => EffectKind::Detain,
+            Effect::AdaptIgnoringCounters { .. } => EffectKind::AdaptIgnoringCounters,
             Effect::SetRoomDoorLock { .. } => EffectKind::SetRoomDoorLock,
             Effect::ExchangeControl { .. } => EffectKind::ExchangeControl,
             Effect::ChangeTargets { .. } => EffectKind::ChangeTargets,
@@ -44875,6 +44914,10 @@ pub enum AbilityTag {
     /// instruction, so paying it is reported as the event "~'s echo cost is
     /// paid" (Shah of Naar Isle).
     Echo,
+    /// CR 702.43a: This ability is the triggered half of a Modular keyword. Its resolution
+    /// context tells "if a modular triggered ability would put ..." (Zabaz, the Glimmerwasp)
+    /// who is putting the counters.
+    Modular,
 }
 
 impl AbilityTag {
@@ -44896,6 +44939,7 @@ impl AbilityTag {
             AbilityTag::ClassLevel => "class level",
             AbilityTag::CumulativeUpkeep => "cumulative upkeep",
             AbilityTag::Echo => "echo",
+            AbilityTag::Modular => "modular",
         }
     }
 
@@ -44915,6 +44959,7 @@ impl AbilityTag {
             "class level" => Some(AbilityTag::ClassLevel),
             "cumulative upkeep" => Some(AbilityTag::CumulativeUpkeep),
             "echo" => Some(AbilityTag::Echo),
+            "modular" => Some(AbilityTag::Modular),
             _ => None,
         }
     }
@@ -50304,6 +50349,10 @@ pub enum ReplacementCondition {
     /// (`ProposedEvent::AddCounter` via its `CounterPlacement`, or the add
     /// stage of `ProposedEvent::MoveCounter`).
     EffectCausedPlacement,
+    /// CR 614.1a + CR 702.43a: Replacement applies only to counters the ability now resolving
+    /// puts, and only if that ability originated from the named keyword ("If a modular
+    /// triggered ability would put ..." — Zabaz, the Glimmerwasp).
+    PlacedByTaggedAbility { tag: AbilityTag },
     /// CR 728.1 + CR 614.1a: Replacement applies only to a life loss with the
     /// given cause ("You gain life rather than lose life from radiation" —
     /// Strong, the Brutish Thespian). RUNTIME-evaluated by
@@ -50496,6 +50545,7 @@ impl ReplacementCondition {
             | Self::EffectCausedDiscard
             | Self::UnlessCycled
             | Self::EffectCausedPlacement
+            | Self::PlacedByTaggedAbility { .. }
             | Self::LifeLossFrom { .. }
             | Self::LifeWouldFallTo { .. }
             | Self::OnlyExtraTurn

@@ -2838,7 +2838,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
         }
-        Effect::Detain { target, .. } => {
+        Effect::Detain { target, .. } | Effect::AdaptIgnoringCounters { target } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
@@ -3304,6 +3304,7 @@ fn scan_cast_permission_constraint(
             comparator: _,
             value,
         } => scan_quantity_expr(value, mode),
+        CastPermissionConstraint::DuringYourTurn => Axes::NONE,
     }
 }
 
@@ -3383,6 +3384,7 @@ fn scan_choice_type(choice: &ChoiceType, mode: ScanMode) -> Axes<'_> {
         | ChoiceType::LandType
         | ChoiceType::NonbasicLandType
         | ChoiceType::PlaneswalkerType
+        | ChoiceType::RevealedNonlandCardName
         | ChoiceType::CardPredicate { options: _ }
         | ChoiceType::CardPredicateGuess { options: _ }
         | ChoiceType::Player {
@@ -7110,7 +7112,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::TopmostInLibrary { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
@@ -7674,6 +7676,7 @@ fn scan_replacement_condition(x: &ReplacementCondition, mode: ScanMode) -> Axes<
         // placement) — event-scoped like `EffectCausedDiscard`'s flag, no board
         // census and no projected player resource.
         ReplacementCondition::EffectCausedPlacement => Axes::NONE,
+        ReplacementCondition::PlacedByTaggedAbility { .. } => Axes::NONE,
         // CR 728.1: reads only the life-loss event's own cause.
         ReplacementCondition::LifeLossFrom { .. } => Axes::NONE,
         ReplacementCondition::LifeWouldFallTo { .. } => Axes::NONE,
@@ -8129,7 +8132,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::GiftDelivery { .. }
             | Effect::Goad { .. }
             | Effect::GoadAll { .. }
-            | Effect::Detain { .. }
+            | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
             | Effect::SetRoomDoorLock { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
@@ -9838,6 +9841,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
             concession: _,
         } => census_opt(spell_filter, mode).or(census_opt(activation_source_filter, mode)),
         StaticMode::CantBeTargetedBy { .. }
+        | StaticMode::CantBeCounteredBy { .. }
         | StaticMode::Continuous
         | StaticMode::DamageNotRemovedDuringCleanup
         | StaticMode::LethalDamageDeterminedByPower
@@ -9860,6 +9864,9 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::GrantsExtraVote { .. }
         | StaticMode::GrantsExtraVillainousChoice
         | StaticMode::ReduceActionCost { .. }
+        | StaticMode::SpecialActionAnyTurn { .. }
+        | StaticMode::ExhaustAsUnactivated
+        | StaticMode::KeepsLastLoyaltyFromDamage
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantGainLife
@@ -10668,7 +10675,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::PutOnTopOrBottom { .. }
         | Effect::GiftDelivery { .. }
         | Effect::Goad { .. }
-        | Effect::Detain { scope: EffectScope::Single, .. }
+        | Effect::Detain { scope: EffectScope::Single, .. } | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
@@ -11102,7 +11109,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::LoseAllPlayerCounters { .. }
         | Effect::GiftDelivery { .. }
         | Effect::Goad { .. }
-        | Effect::Detain { scope: EffectScope::Single, .. }
+        | Effect::Detain { scope: EffectScope::Single, .. } | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }

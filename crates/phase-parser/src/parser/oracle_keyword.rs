@@ -4,8 +4,8 @@ use crate::parser::oracle_nom::error::{OracleError, OracleResult};
 use nom::branch::alt;
 use nom::bytes::complete::{tag, tag_no_case, take_till, take_until, take_while1};
 use nom::character::complete::{alpha1, alphanumeric1, space0, space1};
-use nom::combinator::{all_consuming, eof, not, opt, peek, recognize, value};
-use nom::sequence::{preceded, terminated};
+use nom::combinator::{all_consuming, eof, map, not, opt, peek, recognize, value};
+use nom::sequence::{delimited, preceded, terminated};
 use nom::Parser;
 
 use super::oracle_cost::{
@@ -1808,6 +1808,27 @@ fn parse_targeting_restriction_body(
             opponents_only,
         },
     ))
+}
+
+/// CR 101.2: "can't be countered by <quality> spells" — the same qualities, read as what may
+/// not counter.
+pub(crate) fn parse_countering_restriction(
+    input: &str,
+) -> OracleResult<'_, crate::types::statics::TargetingRestriction> {
+    map(
+        delimited(
+            tag("can't be countered by "),
+            parse_restriction_quality,
+            tag(" spells"),
+        ),
+        |quality| crate::types::statics::TargetingRestriction {
+            spells: true,
+            abilities: false,
+            quality,
+            opponents_only: false,
+        },
+    )
+    .parse(input)
 }
 
 /// The color-qualified restriction in a "can't be the target of …" predicate,

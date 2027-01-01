@@ -1483,6 +1483,7 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
         | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -4367,7 +4368,15 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     if let Some(restated) = bind_condition_top_card_anaphor(&stripped) {
         return parse_static_line_multi_dispatch(&restated);
     }
+    if let Some(defs) = super::cost_mod::parse_foretelling_permission(&stripped) {
+        return defs;
+    }
     let lower = stripped.to_lowercase();
+    if let Some(def) = super::cost_mod::parse_keeps_last_loyalty(&stripped, &lower)
+        .or_else(|| super::cost_mod::parse_chosen_planeswalkers_have(&stripped, &lower))
+    {
+        return vec![def];
+    }
     let tp = TextPair::new(&stripped, &lower);
 
     // CR 401.5 + CR 601.2a: "You may look at the top card of your library any time,

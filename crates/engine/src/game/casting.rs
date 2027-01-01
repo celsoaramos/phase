@@ -1401,6 +1401,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
         | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -2401,6 +2402,19 @@ pub(crate) fn foretell_cost(state: &GameState, object_id: ObjectId) -> Option<Ma
     })
 }
 
+/// CR 702.143a + CR 101.1: on their turn, or on any turn while "foretelling … can be done on
+/// any player's turn" (Cosmos Charger).
+fn foretells_now(state: &GameState, player: PlayerId) -> bool {
+    super::restrictions::acts_on_active_turn(state, player)
+        || super::functioning_abilities::battlefield_active_statics(state).any(|(source, def)| {
+            source.controller == player
+                && def.mode
+                    == StaticMode::SpecialActionAnyTurn {
+                        action: SpecialAction::Foretell,
+                    }
+        })
+}
+
 /// CR 702.143a-b: A player may foretell a card from hand any time they have
 /// priority during their turn by paying {2}. This is a special action and does
 /// not use the stack.
@@ -2409,7 +2423,7 @@ pub(crate) fn foretell_cost(state: &GameState, object_id: ObjectId) -> Option<Ma
 pub fn can_foretell_card(state: &GameState, player: PlayerId, object_id: ObjectId) -> bool {
     // CR 702.143a + CR 805.5a: the acting seat may be any living teammate of
     // the active player, through the shared membership authority.
-    if !super::restrictions::acts_on_active_turn(state, player) {
+    if !foretells_now(state, player) {
         return false;
     }
 
@@ -2827,7 +2841,7 @@ pub fn handle_foretell(
 ) -> Result<WaitingFor, EngineError> {
     // CR 702.143a + CR 805.5a: as in `can_foretell_card` — the acting seat may
     // be any living teammate of the active player, not only the representative.
-    if !super::restrictions::acts_on_active_turn(state, player) {
+    if !foretells_now(state, player) {
         return Err(EngineError::ActionNotAllowed(
             "Foretell is legal only during your turn".to_string(),
         ));
@@ -4840,8 +4854,23 @@ pub(super) fn cast_permission_constraint_allows_cast(
             let required = resolve_quantity(state, value, obj.controller, obj.id);
             comparator.evaluate(resulting_mv as i32, required)
         }
-        None => true,
+        // Whose turn it is belongs to the player who would cast
+        // (`cast_permission_window_is_open`), not to the card.
+        Some(CastPermissionConstraint::DuringYourTurn) | None => true,
     }
+}
+
+/// CR 601.3: a permission stated for "during your turn" is no permission on another player's
+/// turn (Hama, the Bloodbender).
+fn cast_permission_window_is_open(
+    state: &GameState,
+    player: PlayerId,
+    constraint: &Option<crate::types::ability::CastPermissionConstraint>,
+) -> bool {
+    !matches!(
+        constraint,
+        Some(crate::types::ability::CastPermissionConstraint::DuringYourTurn)
+    ) || state.active_player == player
 }
 
 fn exile_alt_cost_permission_grants_to_player(
@@ -5323,6 +5352,7 @@ pub(super) fn exile_alt_cost_permission_supports_cast(
                 .as_ref()
                 .is_none_or(|group| exile_cast_group_admits(state, *group, obj))
                 && exile_alt_cost_permission_grants_to_player(player, *granted_to)
+                && cast_permission_window_is_open(state, player, constraint)
                 && cast_permission_constraint_allows_cast(state, obj, constraint, resulting_mv)
         }
         crate::types::ability::CastingPermission::ExileWithAltAbilityCost {
@@ -5331,6 +5361,7 @@ pub(super) fn exile_alt_cost_permission_supports_cast(
             ..
         } => {
             exile_alt_cost_permission_grants_to_player(player, *granted_to)
+                && cast_permission_window_is_open(state, player, constraint)
                 && cast_permission_constraint_allows_cast(state, obj, constraint, resulting_mv)
         }
         _ => false,
@@ -6458,8 +6489,10 @@ pub(crate) fn charge_exile_cast_group(
     }
 }
 
+/// CR 611.2a: each card of the pile carries one permission per play the effect allows — one for
+/// "one of those cards", two for "up to two of those cards" (March of Reckless Joy) — so a play
+/// strips one from every card, and the group is spent once none is left.
 pub(crate) fn consume_single_use_play_from_exile(state: &mut GameState, group: TrackedSetId) {
-    state.exile_play_single_use_consumed.insert(group);
     let spent = |permission: &crate::types::ability::CastingPermission| {
         matches!(
             permission,
@@ -6481,8 +6514,22 @@ pub(crate) fn consume_single_use_play_from_exile(state: &mut GameState, group: T
         .collect();
     for obj_id in carriers {
         if let Some(obj) = state.objects.get_mut(&obj_id) {
-            obj.casting_permissions.retain(|p| !spent(p));
+            let mut stripped = Vec::new();
+            obj.casting_permissions.retain(|permission| {
+                if !spent(permission) || stripped.contains(permission) {
+                    return true;
+                }
+                stripped.push(permission.clone());
+                false
+            });
         }
+    }
+    let plays_remain = state
+        .objects
+        .values()
+        .any(|object| object.casting_permissions.iter().any(spent));
+    if !plays_remain {
+        state.exile_play_single_use_consumed.insert(group);
     }
 }
 
@@ -10043,6 +10090,7 @@ fn apply_pending_next_spell_keyword_grants(
             | NextSpellModifier::CantBeCountered
             | NextSpellModifier::WithoutPayingManaCost
             | NextSpellModifier::EntersWithCounter { .. }
+            | NextSpellModifier::ReturnsToHandAsItResolves
             | NextSpellModifier::AlternativeCost { .. } => {}
         }
     }
@@ -10061,6 +10109,16 @@ pub(super) fn apply_pending_next_spell_stack_grants(
             && spell_matches_pending_next_spell_filter(state, caster, spell_id, entry, false)
             && matches!(entry.modifier, NextSpellModifier::CantBeCountered)
     });
+    // CR 608.2n: read when the spell's resolution puts the card somewhere.
+    let returns_to_hand = state.pending_next_spell_modifiers.iter().any(|entry| {
+        entry.player == caster
+            && matches!(entry.modifier, NextSpellModifier::ReturnsToHandAsItResolves)
+            && spell_matches_pending_next_spell_filter(state, caster, spell_id, entry, false)
+    });
+    if let Some(object) = state.objects.get_mut(&spell_id) {
+        // CR 400.7: each cast is a new spell, so an earlier cast's effect never carries over.
+        object.returns_to_hand_as_it_resolves = returns_to_hand;
+    }
     // CR 614.1c + CR 122.6: "That creature enters with an additional <counter>
     // counter on it" (Savage Summoning) — the spell the modifier applies to
     // enters with that counter when it resolves into a permanent, through the
@@ -10079,6 +10137,7 @@ pub(super) fn apply_pending_next_spell_stack_grants(
             | NextSpellModifier::HasKeyword { .. }
             | NextSpellModifier::CastAsThoughFlash
             | NextSpellModifier::WithoutPayingManaCost
+            | NextSpellModifier::ReturnsToHandAsItResolves
             | NextSpellModifier::AlternativeCost { .. } => None,
         })
         .collect();
@@ -17943,7 +18002,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::WasPlayed
                 | FilterProp::CastFromZone { .. }
                 | FilterProp::CastThisTurn { .. }
-                | FilterProp::NthSpellCastThisTurn { .. }
+                | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
                 | FilterProp::Attacking { .. }
                 | FilterProp::Blocking
                 | FilterProp::BlockingSource
@@ -18129,6 +18188,9 @@ impl<'a> SpellCostView<'a> {
                 return false;
             };
             (projected.as_ref(), *origin)
+        } else if object.zone == Zone::Stack {
+            // CR 601.2a: a spell already proposed is described by where it was cast from.
+            (state, spell_cast_origin_zone(state, object))
         } else {
             (state, object.zone)
         };
@@ -34269,6 +34331,7 @@ fn alternative_keyword_kind(tag: AbilityTag) -> Option<KeywordKind> {
         | AbilityTag::Augment
         | AbilityTag::ClassLevel
         | AbilityTag::CumulativeUpkeep
+        | AbilityTag::Modular
         | AbilityTag::Echo => None,
     }
 }
@@ -41876,6 +41939,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsExiledBySource
@@ -45189,6 +45253,7 @@ fn cant_cast_filter_matches_for(
             ChosenAttribute::Color(_)
             | ChosenAttribute::CreatureType(_)
             | ChosenAttribute::BasicLandType(_)
+            | ChosenAttribute::PlaneswalkerType(_)
             | ChosenAttribute::CardType(_)
             | ChosenAttribute::OddOrEven(_)
             | ChosenAttribute::Number(_)

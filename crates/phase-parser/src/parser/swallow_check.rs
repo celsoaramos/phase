@@ -310,7 +310,11 @@ pub(crate) fn check_swallowed_clauses(
 /// - CR 120.4a: "if excess damage would be dealt …, instead that damage is dealt to that
 ///   creature's controller" (Megatron, Destructive Force) — the damage's excess recipient;
 /// - CR 400.11b + CR 700.3: a pair offered from outside the game (Extrapolate the
-///   Impossible) and blockers split in two (Raging River).
+///   Impossible) and blockers split in two (Raging River);
+/// - CR 702.177a: exhaust abilities used "as though they haven't been activated" (Elvish
+///   Refueler); CR 701.46a: the next adaptation (Biomancer's Familiar); CR 306.8: the last
+///   loyalty counter kept (Deification); CR 122.1: the copied permanent's counters (Dominion
+///   Saboteur); CR 608.2n: the next spell back to hand (Soulfire Grand Master).
 fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
     let picks_host = || {
         evidence.any_effect(|effect| {
@@ -368,7 +372,57 @@ fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
         || evidence.any_effect(|effect| matches!(effect, Effect::OfferFromOutside { .. }));
     let splits_blockers =
         || evidence.any_effect(|effect| matches!(effect, Effect::SplitBlockers { .. }));
-    let restated: [(&str, &dyn Fn() -> bool); 8] = [
+    let reuses_exhaust =
+        || evidence.any_static_mode(|mode| matches!(mode, StaticMode::ExhaustAsUnactivated));
+    let next_adaptation =
+        || evidence.any_effect(|effect| matches!(effect, Effect::AdaptIgnoringCounters { .. }));
+    let keeps_loyalty =
+        || evidence.any_static_mode(|mode| matches!(mode, StaticMode::KeepsLastLoyaltyFromDamage));
+    let copies_counters = || {
+        evidence.any_effect(|effect| {
+            matches!(
+                effect,
+                Effect::MoveCounters {
+                    source: TargetFilter::ParentTarget,
+                    counter_type: None,
+                    target: TargetFilter::SelfRef,
+                    ..
+                }
+            )
+        })
+    };
+    let back_to_hand = || {
+        evidence.any_effect(|effect| {
+            matches!(
+                effect,
+                Effect::GrantNextSpellAbility {
+                    modifier: crate::types::game_state_kinds::NextSpellModifier::ReturnsToHandAsItResolves,
+                    ..
+                }
+            )
+        })
+    };
+    let restated: [(&str, &dyn Fn() -> bool); 13] = [
+        (
+            "you may activate exhaust abilities as though they haven't been activated",
+            &reuses_exhaust,
+        ),
+        (
+            "adapts this turn, it adapts as though it had no +1/+1 counters on it",
+            &next_adaptation,
+        ),
+        (
+            "instead all but one of those counters are removed",
+            &keeps_loyalty,
+        ),
+        (
+            "equal to the same number and kinds of counters the copied permanent has on it",
+            &copies_counters,
+        ),
+        (
+            "from your hand this turn, put that card into your hand instead of into your graveyard as it resolves",
+            &back_to_hand,
+        ),
         (
             "exile that many cards from the top of your library instead",
             &pays_with_library,

@@ -280,6 +280,9 @@ fn parse_replacement_line_inner(
     //     engine parks the entry on a pre-entry prompt and latches the paid
     //     amount. Dispatched beside its as-enters-choose sibling, ahead of
     //     shock lands. ---
+    if let Some(def) = parse_as_enters_revealed_name(&norm_lower, &text) {
+        return Some(def);
+    }
     if let Some(def) = parse_as_enters_pay(&norm_lower, &text) {
         return Some(def);
     }
@@ -3903,6 +3906,57 @@ fn parse_as_enters_choose(norm_lower: &str, original_text: &str) -> Option<Repla
     )
 }
 
+/// CR 614.1c + CR 201.4: "As ~ enters, each opponent reveals their hand. You choose the name of
+/// a nonland card revealed this way." (Alhammarret, High Arbiter)
+pub(crate) fn is_as_enters_revealed_name(norm_lower: &str) -> bool {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("as "),
+        alt((tag("~"), tag("this creature"), tag("this permanent"))),
+        tag(" enters, each opponent reveals their hand. you choose the name of a nonland card revealed this way"),
+        opt(tag(".")),
+    ))
+    .parse(norm_lower.trim())
+    .is_ok()
+}
+
+fn parse_as_enters_revealed_name(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    if !is_as_enters_revealed_name(norm_lower) {
+        return None;
+    }
+    let mut reveal = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::RevealHand {
+            target: TargetFilter::ScopedPlayer,
+            card_filter: TargetFilter::None,
+            count: None,
+            selection: Default::default(),
+            choice_optional: false,
+            reveal: true,
+            cardinality: crate::types::ability::ObjectSelectionCardinality::single(),
+        },
+    )
+    .sub_ability(AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::Choose {
+            chooser: ControllerRef::You,
+            choice_type: ChoiceType::RevealedNonlandCardName,
+            persist: true,
+            selection: crate::types::ability::TargetSelectionMode::Chosen,
+        },
+    ));
+    reveal.player_scope = Some(PlayerFilter::Opponent);
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(reveal)
+            .valid_card(TargetFilter::SelfRef)
+            .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string()),
+    )
+}
+
 /// CR 614.1c + CR 614.12a: "As ~ enters, pay any amount of life" → a mandatory
 /// `Moved` self-replacement whose execute is the life payment (Phyrexian
 /// Processor class). The engine parks the entry on a pre-entry
@@ -5512,6 +5566,30 @@ fn parse_post_replacement_rider(
     .is_none()
     {
         return Ok(None);
+    }
+    // CR 122.1 + CR 707.2: a copy takes no counters, so the entrant is given its own, as many
+    // of each kind as the copied permanent has (Dominion Saboteur).
+    if all_consuming((
+        tag::<_, _, OracleError<'_>>("if you do, it enters with additional counters on it equal to the same number and kinds of counters the copied permanent has on it"),
+        opt(tag(".")),
+    ))
+    .parse(lower.as_str())
+    .is_ok()
+    {
+        return Ok(Some(Lowered {
+            value: AbilityDefinition::new(
+                AbilityKind::Spell,
+                Effect::MoveCounters {
+                    source: TargetFilter::ParentTarget,
+                    counter_type: None,
+                    count: None,
+                    mode: crate::types::ability::CounterTransferMode::Put,
+                    selection: crate::types::ability::CounterMoveSelection::StackTarget,
+                    target: TargetFilter::SelfRef,
+                },
+            ),
+            history: Vec::new(),
+        }));
     }
     let lowered =
         super::oracle_effect::parse_effect_chain_with_provenance(trimmed, AbilityKind::Spell);
@@ -18415,8 +18493,16 @@ fn parse_counter_replacement(lower: &str, original_text: &str) -> Option<Replace
         // wordings ("counters would be put on ...", Constrictor) stay
         // cause-blind. The gate arm reads the placement's `CounterCause` at
         // runtime.
-        if matches!(anchor, CounterScopeAnchor::EffectWorded) {
-            def = def.condition(ReplacementCondition::EffectCausedPlacement);
+        match anchor {
+            CounterScopeAnchor::EffectWorded => {
+                def = def.condition(ReplacementCondition::EffectCausedPlacement);
+            }
+            CounterScopeAnchor::ModularTrigger => {
+                def = def.condition(ReplacementCondition::PlacedByTaggedAbility {
+                    tag: crate::types::ability::AbilityTag::Modular,
+                });
+            }
+            CounterScopeAnchor::Bare => {}
         }
     }
     // CR 614.1a: Vorinclex/Halving Season count doublers-and-halvers scope by the
@@ -18457,6 +18543,8 @@ fn parse_counter_replacement(lower: &str, original_text: &str) -> Option<Replace
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CounterScopeAnchor {
     EffectWorded,
+    /// CR 702.43a: "a modular triggered ability would put ..." (Zabaz, the Glimmerwasp).
+    ModularTrigger,
     Bare,
 }
 
@@ -18497,6 +18585,13 @@ fn parse_counter_replacement_scope_anchor(input: &str) -> OracleResult<'_, Count
         value(
             CounterScopeAnchor::EffectWorded,
             tag("an effect would put a counter on "),
+        ),
+        value(
+            CounterScopeAnchor::ModularTrigger,
+            preceded(
+                tag("a modular triggered ability "),
+                parse_actor_typed_counter_put_head,
+            ),
         ),
         // CR 614.1a + CR 122.6: the actor-worded form naming a counter kind,
         // "you would put one or more +1/+1 counters on <permanent>" (Prairie

@@ -8561,7 +8561,7 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::GiftDelivery { .. }
         | Effect::Goad { .. }
         | Effect::GoadAll { .. }
-        | Effect::Detain { .. }
+        | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
@@ -9230,6 +9230,7 @@ impl MovedObjectsSource {
             | Effect::Goad { .. }
             | Effect::GoadAll { .. }
             | Effect::Detain { .. }
+            | Effect::AdaptIgnoringCounters { .. }
             | Effect::SetRoomDoorLock { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
@@ -9731,6 +9732,7 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::Goad { .. }
         | Effect::GoadAll { .. }
         | Effect::Detain { .. }
+        | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
@@ -10076,6 +10078,7 @@ fn node_with_entry_modifications(
         | Effect::Destroy { .. }
         | Effect::DestroyAll { .. }
         | Effect::Detain { .. }
+        | Effect::AdaptIgnoringCounters { .. }
         | Effect::Dig { .. }
         | Effect::Discard { .. }
         | Effect::DiscardCard { .. }
@@ -12958,7 +12961,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::GiftDelivery { .. }
         | Effect::Goad { .. }
         | Effect::GoadAll { .. }
-        | Effect::Detain { .. }
+        | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
@@ -13552,6 +13555,7 @@ fn effect_fields_read_filter_population(
                 comparator: _,
                 value,
             } => quantity_expr_counts_population_matching(value, leaf),
+            crate::types::ability::CastPermissionConstraint::DuringYourTurn => false,
         };
     let has_face_down = |profile: &crate::types::ability::FaceDownProfile| {
         profile
@@ -14095,6 +14099,7 @@ fn effect_fields_read_filter_population(
                     | crate::types::game_state::NextSpellModifier::CastAsThoughFlash
                     | crate::types::game_state::NextSpellModifier::WithoutPayingManaCost
                     | crate::types::game_state::NextSpellModifier::EntersWithCounter { .. }
+                    | crate::types::game_state::NextSpellModifier::ReturnsToHandAsItResolves
                     | crate::types::game_state::NextSpellModifier::AlternativeCost { .. } => {
                         false
                     }
@@ -14171,7 +14176,7 @@ fn effect_fields_read_filter_population(
             target, chooser, ..
         } => has_filter(target) || has_filter(chooser),
         Effect::Goad { target } => has_filter(target),
-        Effect::Detain { target, .. } => has_filter(target),
+        Effect::Detain { target, .. } | Effect::AdaptIgnoringCounters { target } => has_filter(target),
         Effect::SetRoomDoorLock { target, .. } => has_filter(target),
         Effect::ExchangeControl { target_a, target_b } => {
             has_filter(target_a) || has_filter(target_b)
@@ -14447,6 +14452,7 @@ fn choice_type_reads_filter_population(
         | ChoiceType::LandType
         | ChoiceType::NonbasicLandType
         | ChoiceType::PlaneswalkerType
+        | ChoiceType::RevealedNonlandCardName
         | ChoiceType::CardPredicate { .. }
         | ChoiceType::CardPredicateGuess { .. }
         | ChoiceType::Player { .. }
@@ -15194,6 +15200,7 @@ fn replacement_condition_reads_filter_population(
         | ReplacementCondition::EffectCausedDiscard
         | ReplacementCondition::UnlessCycled
         | ReplacementCondition::EffectCausedPlacement
+        | ReplacementCondition::PlacedByTaggedAbility { .. }
         | ReplacementCondition::LifeLossFrom { .. }
         | ReplacementCondition::LifeWouldFallTo { .. }
         | ReplacementCondition::OnlyExtraTurn
@@ -15328,6 +15335,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::MaxBlockersEachCombat { .. }
         | StaticMode::CantBeTargeted { .. }
         | StaticMode::CantBeTargetedBy { .. }
+        | StaticMode::CantBeCounteredBy { .. }
         | StaticMode::CantBeCast { .. }
         | StaticMode::CantSearchLibrary { .. }
         | StaticMode::RestrictLibrarySearchToTop { .. }
@@ -15338,6 +15346,9 @@ fn static_mode_reads_filter_population(
         | StaticMode::GrantsExtraVote { .. }
         | StaticMode::GrantsExtraVillainousChoice
         | StaticMode::ReduceActionCost { .. }
+        | StaticMode::SpecialActionAnyTurn { .. }
+        | StaticMode::ExhaustAsUnactivated
+        | StaticMode::KeepsLastLoyaltyFromDamage
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantGainLife
@@ -17098,6 +17109,11 @@ fn node_references_scoped_player(node: &ResolvedAbility) -> bool {
     });
     effect_amount_reads_scoped_player
         || effect_reads_filter_population(&node.effect, &names_scoped_player)
+        // CR 118.12a: "unless that player pays 3 life" (Sivriss, Nightmare Speaker).
+        || node
+            .unless_pay
+            .as_ref()
+            .is_some_and(|modifier| names_scoped_player(&modifier.payer))
         || node.condition.as_ref().is_some_and(|condition| {
             condition_tests_scoped_player(condition)
                 || condition_reads_filter_population(condition, &names_scoped_player)
@@ -18869,6 +18885,9 @@ fn resolve_legacy_effect(
         }
         Effect::Goad { .. } | Effect::GoadAll { .. } => goad::resolve(state, ability, events),
         Effect::Detain { .. } => detain::resolve(state, ability, events),
+        Effect::AdaptIgnoringCounters { .. } => {
+            adapt::resolve_ignoring_counters(state, ability, events)
+        }
         Effect::SetRoomDoorLock { .. } => set_room_door_lock::resolve(state, ability, events),
         Effect::ExchangeControl { .. } => exchange_control::resolve(state, ability, events),
         Effect::Attach { .. } => attach::resolve(state, ability, events),
@@ -27286,7 +27305,7 @@ fn extract_event_context_filter(effect: &Effect) -> Option<&TargetFilter> {
         | Effect::SkipNextTurn { target, .. }
         | Effect::SkipNextStep { target, .. }
         | Effect::ControlNextTurn { target, .. }
-        | Effect::Detain { target, .. }
+        | Effect::Detain { target, .. } | Effect::AdaptIgnoringCounters { target }
         | Effect::TargetOnly { target } => target,
         Effect::AdditionalPhase { recipient, .. } => recipient.as_target_filter(),
         // CR 701.26a/b + CR 603.7c: only the single-permanent tap/untap exposes
@@ -41805,7 +41824,8 @@ pub fn evaluate_condition(
                 crate::types::ability::DamageChannel::Excess => {
                     state.last_effect_excess_amount.unwrap_or(0)
                 }
-                crate::types::ability::DamageChannel::Total => {
+                crate::types::ability::DamageChannel::Total
+                | crate::types::ability::DamageChannel::Absorbed => {
                     state.last_effect_amount.unwrap_or(0)
                 }
             };

@@ -10024,6 +10024,28 @@ pub(crate) fn has_ambiguous_legacy_escape_entry(state: &GameState) -> bool {
         })
 }
 
+/// CR 614.16: whether a counter placement was made by an effect, or by a replacement or
+/// prevention effect.
+fn evaluate_effect_caused_placement(event: &ProposedEvent) -> bool {
+    let cause = match event {
+        ProposedEvent::AddCounter { placement, .. } => match placement {
+            CounterPlacement::Object { cause, .. }
+            | CounterPlacement::Player { cause, .. }
+            | CounterPlacement::Energy { cause, .. } => Some(*cause),
+        },
+        ProposedEvent::MoveCounter {
+            stage: CounterMoveStage::Add,
+            cause,
+            ..
+        } => Some(*cause),
+        _ => None,
+    };
+    matches!(
+        cause,
+        Some(CounterCause::ResolvingEffect | CounterCause::ReplacementOrPrevention)
+    )
+}
+
 fn evaluate_replacement_condition(
     condition: &ReplacementCondition,
     controller: PlayerId,
@@ -10511,25 +10533,17 @@ fn evaluate_replacement_condition(
             }
             _ => false,
         },
-        ReplacementCondition::EffectCausedPlacement => {
-            let cause = match event {
-                ProposedEvent::AddCounter { placement, .. } => match placement {
-                    CounterPlacement::Object { cause, .. }
-                    | CounterPlacement::Player { cause, .. }
-                    | CounterPlacement::Energy { cause, .. } => Some(*cause),
-                },
-                ProposedEvent::MoveCounter {
-                    stage: CounterMoveStage::Add,
-                    cause,
-                    ..
-                } => Some(*cause),
-                _ => None,
-            };
-            matches!(
-                cause,
-                Some(CounterCause::ResolvingEffect | CounterCause::ReplacementOrPrevention)
-            )
+        // CR 614.1a: the effect putting the counters is the resolving ability's, and that
+        // ability is one of the named keyword's.
+        ReplacementCondition::PlacedByTaggedAbility { tag } => {
+            evaluate_effect_caused_placement(event)
+                && state
+                    .resolving_stack_entry
+                    .as_ref()
+                    .and_then(|entry| entry.ability())
+                    .is_some_and(|ability| ability.context.ability_tag == Some(*tag))
         }
+        ReplacementCondition::EffectCausedPlacement => evaluate_effect_caused_placement(event),
         // CR 500.7 + CR 614.10: Replacement applies only for extra turns.
         // Checks the event's `is_extra_turn` flag directly; returns `false` for
         // any non-`BeginTurn` event so a misattached `OnlyExtraTurn` doesn't
@@ -14566,6 +14580,7 @@ pub(super) fn current_self_enter_replacement_modifiers(
                     ChosenAttribute::Color(_)
                     | ChosenAttribute::CreatureType(_)
                     | ChosenAttribute::BasicLandType(_)
+                    | ChosenAttribute::PlaneswalkerType(_)
                     | ChosenAttribute::CardType(_)
                     | ChosenAttribute::OddOrEven(_)
                     | ChosenAttribute::CardName(_)

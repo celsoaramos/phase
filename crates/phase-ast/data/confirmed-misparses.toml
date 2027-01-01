@@ -110,7 +110,6 @@ face = [
   { key = "auriok siege sled", class = "dropped_qualifier", clauses = ["{1}: Target artifact creature can't block this creature this turn."] },
   { key = "auriok steelshaper", class = "cost_wrong", clauses = ["Equip costs you pay cost {1} less."] },
   { key = "aurora shifter", class = "missing_effect", clauses = ["When you do, this creature becomes a copy of another target creature you control, except it has this ability and \"Whenever this creature deals combat damage to a player, you get that many {E}.\""] },
-  { key = "autumn's veil", class = "missing_effect", clauses = ["Spells you control can't be countered by blue or black spells this turn", "and creatures you control can't be the targets of blue or black spells this turn."] },
   { key = "autumn-tail, kitsune sage", class = "dropped_qualifier", clauses = ["{1}: Attach target Aura attached to a creature to another creature."] },
   { key = "auxiliary boosters", class = "missing_effect", clauses = ["When this Equipment enters, create a 2/2 colorless Robot artifact creature token and attach this Equipment to it."] },
   { key = "avacyn, guardian angel", class = "dropped_qualifier", clauses = ["{1}{W}: Prevent all damage that would be dealt to another target creature this turn by sources of the color of your choice.", "{5}{W}{W}: Prevent all damage that would be dealt to target player or planeswalker this turn by sources of the color of your choice."] },

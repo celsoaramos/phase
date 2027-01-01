@@ -811,7 +811,7 @@ fn render_net_effect_carrier_census() {
     // 254: + `Effect::OfferFromOutside` (CR 400.11b; Extrapolate the Impossible). Likewise only
     // where the choices stand: card names and a player id.
     // 255: + `Effect::AuraSwap` (CR 702.65a; Arcanum Wings). It has no field.
-    const EFFECT_VARIANT_PIN: usize = 255;
+    const EFFECT_VARIANT_PIN: usize = 256;
     /// `(enum header, pinned variant count, the ONE variant the net destructures)`.
     const PAYLOAD_ENUM_PINS: &[(&str, usize, &str)] = &[
         ("pub enum CastingPermission {", 7, "ExileWithAltCost"),
