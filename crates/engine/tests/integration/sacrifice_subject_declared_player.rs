@@ -2,8 +2,8 @@
 //! names a player an earlier clause announced makes THAT player sacrifice a
 //! permanent they control, and the choice is theirs.
 //!
-//! Driving cards: **Speedbrood Stalker** (the subject reaches back past an
-//! unparsed "Secretly choose ..." clause to the declared target opponent) and
+//! Driving cards: **Speedbrood Stalker** (the subject reaches back past the
+//! "Secretly choose ..." clause to the declared target opponent) and
 //! **Undercity Plague** (a conjugated "then sacrifices" continuing a targeted
 //! player's instructions).
 
@@ -59,6 +59,16 @@ fn drive(runner: &mut GameRunner, target_player: PlayerId) -> Vec<SacrificePromp
                 runner
                     .act(GameAction::SelectCards { cards: vec![pick] })
                     .expect("select the sacrificed permanent");
+            }
+            // The caster's secret pick: the last one offered, so not the one the
+            // opponent gives up first.
+            WaitingFor::ChooseFromZoneChoice { player, cards, .. } => {
+                assert_ne!(player, target_player, "the caster picks in secret");
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: cards.last().copied().into_iter().collect(),
+                    })
+                    .expect("pick in secret");
             }
             WaitingFor::DiscardChoice { cards, .. } => {
                 runner
@@ -123,7 +133,7 @@ fn speedbrood_stalker_opponent_sacrifices_their_own_permanent() {
         .iter()
         .filter(|id| runner.state().objects[id].zone == Zone::Graveyard)
         .count();
-    assert!(sacrificed >= 1, "the opponent sacrificed a creature");
+    assert_eq!(sacrificed, 2, "their own choice, then the secret one");
 }
 
 /// T2. CR 608.2c + CR 701.21a: Undercity Plague's "then sacrifices a permanent of
