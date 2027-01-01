@@ -410,9 +410,8 @@ pub(crate) fn structurally_valid_named_choice_answer(
 /// CR 608.2d + CR 614.12a + CR 701.23a + CR 732.2a + CR 732.2b: Whether the pending prompt's
 /// submission guard admits `action`, decided without mutating the game, for a library
 /// search selection ([`structurally_valid_search_selection`]), a named choice from the
-/// prompt's enumerated domain ([`structurally_valid_named_choice_answer`]), a declaration or answer
-/// to a loop-shortcut offer ([`structurally_valid_shortcut_response`]), or a cleanup-step discard
-/// ([`structurally_valid_cleanup_discard`]).
+/// prompt's enumerated domain ([`structurally_valid_named_choice_answer`]), or a declaration or answer
+/// to a loop-shortcut offer ([`structurally_valid_shortcut_response`]).
 /// `true` means the guard admits the answer; `false` means it rejects it or the
 /// shape is not modeled here.
 ///
@@ -436,20 +435,6 @@ pub fn structurally_valid_prompt_answer(state: &GameState, action: &GameAction) 
     structurally_valid_search_selection(state, action)
         || structurally_valid_named_choice_answer(state, action)
         || structurally_valid_shortcut_response(state, action)
-        || structurally_valid_cleanup_discard(state, action)
-}
-
-/// CR 514.1: whether `action` discards exactly the cards the cleanup step asks for. Any such
-/// choice is legal; applying it to find out would play the rest of the cleanup step and the next
-/// turn's start once for every combination of cards in a large hand.
-fn structurally_valid_cleanup_discard(state: &GameState, action: &GameAction) -> bool {
-    matches!(
-        (&state.waiting_for, action),
-        (
-            WaitingFor::DiscardToHandSize { cards, count, .. },
-            GameAction::SelectCards { cards: chosen },
-        ) if !selection_mismatch(chosen, cards, Some(*count))
-    )
 }
 
 /// CR 732.2a–c: whether the pending loop-shortcut window admits `action` as the proposer's

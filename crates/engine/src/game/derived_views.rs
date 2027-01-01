@@ -7918,7 +7918,7 @@ mod tests {
                 subtypes: Vec::new(),
                 supertypes: Vec::new(),
                 keywords: Vec::new(),
-                trigger_definitions: Default::default(),
+                trigger_definitions: Vec::new(),
                 trigger_source_context: None,
                 departure_copy: None,
                 power: None,

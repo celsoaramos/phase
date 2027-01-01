@@ -6610,7 +6610,7 @@ fn redact_zone_change_record(record: &mut crate::types::game_state::ZoneChangeRe
     record.subtypes.clear();
     record.supertypes.clear();
     record.keywords.clear();
-    record.trigger_definitions = Default::default();
+    record.trigger_definitions.clear();
     record.trigger_source_context = None;
     record.departure_copy = None;
     record.power = None;

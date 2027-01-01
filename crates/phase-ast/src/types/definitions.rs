@@ -154,12 +154,6 @@ impl<T> Definitions<T> {
         self.0.last()
     }
 
-    /// The list itself, shared: a snapshot of an object keeps what it had without copying every
-    /// definition.
-    pub fn shared(&self) -> Arc<Vec<T>> {
-        Arc::clone(&self.0)
-    }
-
     /// Iterate all definitions without applying any CR gate. Public for the engine (`phase-ast` cannot see `functioning_abilities`) —
     /// callers outside the engine must use `functioning_abilities` helpers.
     pub fn iter_all(&self) -> std::slice::Iter<'_, T> {
