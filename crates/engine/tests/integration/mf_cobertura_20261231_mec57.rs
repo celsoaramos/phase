@@ -797,3 +797,115 @@ fn cosima_declined_at_once_returns_bare_and_draws_nothing() {
         .expect("play the spare land");
     assert!(runner.state().stack.is_empty(), "the old grant is gone");
 }
+
+// ---------------------------------------------------------------------------
+// Alaundo the Seer
+// ---------------------------------------------------------------------------
+
+const ALAUNDO_THE_SEER: &str = "{T}: Draw a card, then exile a card from your hand and put a number of time counters on it equal to its mana value. It gains \"When the last time counter is removed from this card, if it's exiled, you may cast it without paying its mana cost. If you cast a creature spell this way, it gains haste until end of turn.\" Then remove a time counter from each other card you own in exile.";
+
+/// Answer every prompt until the stack is empty: pick the action that names
+/// `wanted`, else accept an optional effect, else the first legal action.
+fn drive_choosing(runner: &mut GameRunner, wanted: ObjectId) {
+    let needle = format!("{wanted:?}");
+    for _ in 0..80 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let pick = actions
+                    .iter()
+                    .find(|action| format!("{action:?}").contains(&needle))
+                    .or_else(|| {
+                        actions.iter().find(|action| {
+                            matches!(action, GameAction::DecideOptionalEffect { accept: true })
+                        })
+                    })
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("a legal action");
+                runner.act(pick).expect("answer the prompt");
+            }
+        }
+    }
+    panic!("the stack never settled");
+}
+
+fn time_counters(runner: &GameRunner, object: ObjectId) -> u32 {
+    runner.state().objects[&object]
+        .counters
+        .get(&engine::types::counter::CounterType::Time)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// CR 611.2a + CR 113.6b + CR 122.1: Alaundo exiles Bear ({G}) with one time
+/// counter and Bear gains a trigger that functions in exile. The next
+/// activation exiles Elf and removes a counter from each other card P0 owns in
+/// exile: Bear's last counter goes, its granted trigger fires and P0 casts it
+/// free, with haste. Control: "Old", exiled with one time counter but no
+/// granted ability, also loses its last counter and stays in exile.
+#[test]
+fn alaundo_casts_the_exiled_card_when_its_last_time_counter_is_removed() {
+    use engine::types::counter::CounterType;
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new_n_player(3, 57);
+    s.at_phase(Phase::PreCombatMain);
+    let alaundo = s
+        .add_creature_from_oracle(P0, "Alaundo the Seer", 3, 5, ALAUNDO_THE_SEER)
+        .id();
+    let old = s.add_creature_to_exile(P0, "Old", 1, 1).id();
+    s.with_counter(old, CounterType::Time, 1);
+    let green = ManaCost::Cost {
+        shards: vec![ManaCostShard::Green],
+        generic: 0,
+    };
+    for _ in 0..3 {
+        s.add_card_to_library_top(P0, "Filler");
+    }
+    let elf = s
+        .add_creature_to_library_top(P0, "Elf", 1, 1)
+        .with_mana_cost(green.clone())
+        .id();
+    let bear = s
+        .add_creature_to_library_top(P0, "Bear", 2, 2)
+        .with_mana_cost(green)
+        .id();
+    let mut runner = s.build();
+
+    let activate = |runner: &mut GameRunner, exiled: ObjectId| {
+        runner.state_mut().objects.get_mut(&alaundo).unwrap().tapped = false;
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: alaundo,
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            })
+            .expect("activate Alaundo");
+        drive_choosing(runner, exiled);
+    };
+
+    activate(&mut runner, bear);
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Exile);
+    assert_eq!(time_counters(&runner, bear), 1);
+    assert_eq!(runner.state().objects[&old].zone, Zone::Exile);
+    assert_eq!(time_counters(&runner, old), 0);
+
+    activate(&mut runner, elf);
+    assert_eq!(runner.state().objects[&elf].zone, Zone::Exile);
+    assert_eq!(time_counters(&runner, elf), 1);
+    let bear_now = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .find(|id| runner.state().objects[id].name == "Bear")
+        .expect("Bear was cast and resolved");
+    assert!(runner.state().objects[&bear_now]
+        .keywords
+        .contains(&Keyword::Haste));
+    assert_eq!(runner.state().objects[&old].zone, Zone::Exile, "control");
+}
