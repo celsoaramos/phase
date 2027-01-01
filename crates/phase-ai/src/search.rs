@@ -2710,7 +2710,10 @@ pub fn fallback_action(
         // XValuePolicy + CopyValuePolicy still override this for cases where a
         // smaller X is strictly better (e.g. a copy spell whose only legal
         // targets sit at a lower mana value).
-        WaitingFor::ChooseXValue { max, .. } => Some(GameAction::ChooseX { value: *max }),
+        // X paid with life is the exception: the largest X is the largest price.
+        WaitingFor::ChooseXValue { max, .. } => Some(GameAction::ChooseX {
+            value: crate::tactical_gate::life_paid_x::preferred_life_x(state).unwrap_or(*max),
+        }),
 
         // Pay amount: pick minimum.
         WaitingFor::PayAmountChoice { min, .. } => {

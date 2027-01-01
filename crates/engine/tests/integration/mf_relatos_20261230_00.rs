@@ -335,3 +335,48 @@ fn an_animated_mutavault_is_paid_by_another_land_and_can_be_blocked() {
         .declare_blockers(&[(blocker, mutavault)])
         .expect("the land is blocked");
 }
+
+/// 31/12/2026 ("o bot tapa o próprio Mutavault depois dele virar criatura"): já animado, ele
+/// pagava o custo genérico da mágica seguinte com uma Planície livre, e virado não ataca nem
+/// bloqueia. Só paga quando os outros terrenos não bastam.
+#[test]
+fn an_animated_mutavault_pays_for_other_spells_last() {
+    let tapped_after_casting = |plains: usize| {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        for _ in 0..plains {
+            scenario.add_basic_land(P0, engine::types::mana::ManaColor::White);
+        }
+        let mutavault = scenario
+            .add_land_from_oracle(P0, "Mutavault", "{T}: Add {C}.\n{1}: This land becomes a 2/2 creature with all creature types until end of turn. It's still a land.")
+            .id();
+        let spell = scenario
+            .add_creature_to_hand(P0, "Construct", 2, 2)
+            .with_mana_cost(engine::types::mana::ManaCost::generic(2))
+            .id();
+        let mut runner = scenario.build();
+        let animate = legal_actions(runner.state())
+            .into_iter()
+            .find(|a| matches!(a, GameAction::ActivateAbility { source_id, .. } if *source_id == mutavault))
+            .expect("animate");
+        runner.act(animate).expect("activate");
+        runner.advance_until_stack_empty();
+        assert!(!runner.state().objects[&mutavault].tapped);
+        let card_id = runner.state().objects[&spell].card_id;
+        runner
+            .act(GameAction::CastSpell {
+                object_id: spell,
+                card_id,
+                targets: vec![],
+                payment_mode: CastPaymentMode::Auto,
+            })
+            .expect("cast for {2}");
+        assert_eq!(runner.state().stack.len(), 1, "paid");
+        runner.state().objects[&mutavault].tapped
+    };
+    assert!(!tapped_after_casting(3), "two Plains cover it");
+    assert!(
+        tapped_after_casting(2),
+        "one Plains is left: the land has to pay"
+    );
+}

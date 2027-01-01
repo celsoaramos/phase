@@ -22432,27 +22432,58 @@ fn auto_tap_mana_sources_inner(
     let is_held = |option: &ManaSourceOption| {
         deprioritize_source == Some(option.object_id) || payment_targets.contains(&option.object_id)
     };
+    // An animated land is a body for this turn's combat (CR 508.1a, CR 509.1a: a tapped
+    // creature neither attacks nor blocks), so it is spared as well while the rest covers
+    // the cost: Mutavault, once animated, paid the next generic cost before any Plains.
+    let is_land_creature = |option: &ManaSourceOption| {
+        state.objects.get(&option.object_id).is_some_and(|object| {
+            let types = &object.card_types.core_types;
+            types.contains(&crate::types::card_type::CoreType::Land)
+                && types.contains(&crate::types::card_type::CoreType::Creature)
+        })
+    };
+    let plan_sparing = |spares: &dyn Fn(&ManaSourceOption) -> bool| {
+        available
+            .iter()
+            .any(spares)
+            .then(|| {
+                let spared: Vec<ManaSourceOption> = available
+                    .iter()
+                    .filter(|option| !spares(option))
+                    .cloned()
+                    .collect();
+                choose_auto_tap_plan(
+                    state,
+                    &snapshot.mana_trigger_sources,
+                    &spared,
+                    &requirements,
+                    effective_ctx,
+                    row_policy,
+                    floating_mana,
+                    output_projection,
+                )
+            })
+            .filter(|(plan, _)| plan.covers_cost)
+    };
     let sparing_plan = available
         .iter()
-        .any(is_held)
-        .then(|| {
-            let spared: Vec<ManaSourceOption> = available
-                .iter()
-                .filter(|option| !is_held(option))
-                .cloned()
-                .collect();
-            choose_auto_tap_plan(
-                state,
-                &snapshot.mana_trigger_sources,
-                &spared,
-                &requirements,
-                effective_ctx,
-                row_policy,
-                floating_mana,
-                output_projection,
-            )
+        .any(is_land_creature)
+        .then(|| plan_sparing(&|option| is_held(option) || is_land_creature(option)))
+        .flatten()
+        // Sparing that body is worth only free mana: not a sacrifice, life or damage, and
+        // not another creature.
+        .filter(|(plan, _)| {
+            plan.to_tap.iter().all(|option| {
+                option.penalty == mana_sources::ManaSourcePenalty::None
+                    && !state.objects.get(&option.object_id).is_some_and(|object| {
+                        object
+                            .card_types
+                            .core_types
+                            .contains(&crate::types::card_type::CoreType::Creature)
+                    })
+            })
         })
-        .filter(|(plan, _)| plan.covers_cost);
+        .or_else(|| plan_sparing(&is_held));
     // The row policy is decided once for the whole payment and inherited by every
     // nested mana sub-cost payment, so sibling sub-costs are funded under the plan
     // that was verified for them together.

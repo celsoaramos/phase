@@ -81,6 +81,7 @@ use crate::policies::stack_awareness::{
 };
 use crate::policies::strategy_helpers::{can_pay_ward_cost, ward_cost_against_ai};
 
+pub(crate) mod life_paid_x;
 mod mf_flags_1107;
 mod mf_flags_1115;
 mod mf_flags_1116;
@@ -129,6 +130,7 @@ mod mf_flags_1230b;
 mod mf_flags_1230d;
 mod mf_flags_1230e;
 mod mf_flags_1231;
+mod turn_window;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -358,6 +360,8 @@ fn assess_candidate(ctx: &PolicyContext<'_>) -> GateDecision {
             // 25/12/2026 (flag 01ceb3ea): Curse of the Swine with X past the opposing
             // creatures exiled the robot's own commander.
             mf_flags_1225::assess_x_past_the_opposing_targets(ctx)
+                // 31/12/2026: Toxic Deluge paid 36 of 40 life for two 1/1s.
+                .or_else(|| life_paid_x::assess_life_x(ctx))
                 .or_else(|| assess_counter_announcement(ctx))
                 .unwrap_or(GateDecision::Allow)
         }
@@ -696,6 +700,13 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
         .or_else(|| mf_flags_1230e::assess_spell_into_an_unpayable_tax(ctx))
         .or_else(|| mf_flags_1230e::assess_borrowed_army_without_an_attack(ctx))
         .or_else(|| mf_flags_1231::assess_unblockable_without_blockers(ctx))
+        // 31/12/2026: mana and life spent in the wrong window or for nothing, by class
+        // (Toxic Deluge, War Room, Mutavault, Lathliss, Gingerbrute).
+        .or_else(|| life_paid_x::assess_life_x_sweep(ctx))
+        .or_else(|| life_paid_x::assess_life_for_a_card(ctx))
+        .or_else(|| turn_window::assess_combat_effect_outside_combat(ctx))
+        .or_else(|| turn_window::assess_repeated_grant(ctx))
+        .or_else(|| turn_window::assess_mana_spent_before_the_main_phase(ctx))
     {
         return decision;
     }
