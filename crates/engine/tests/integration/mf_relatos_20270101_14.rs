@@ -15,6 +15,7 @@ const MEGLONOTH: &str = "Vigilance, trample\nWhenever this creature blocks a cre
 const ASSEMBLED_ALPHAS: &str = "Whenever this creature blocks or becomes blocked by a creature, this creature deals 3 damage to that creature and 3 damage to that creature's controller.";
 const SHIELD_OF_THE_RIGHTEOUS: &str = "Equipped creature gets +0/+2 and has vigilance.\nWhenever equipped creature blocks a creature, that creature doesn't untap during its controller's next untap step.\nEquip {2}";
 const BARROW_BLADE: &str = "Equipped creature gets +1/+1.\nWhenever equipped creature blocks or becomes blocked by a creature, that creature loses all abilities until end of turn.\nEquip {1}";
+const MAMMOTH_HARNESS: &str = "Enchant creature\nEnchanted creature loses flying.\nWhenever enchanted creature blocks or becomes blocked by a creature, the other creature gains first strike until end of turn.";
 const CARNAGE_GLADIATOR: &str =
     "Whenever a creature blocks, that creature's controller loses 1 life.";
 const WALL_OF_FROST: &str = "Defender\nWhenever this creature blocks a creature, that creature doesn't untap during its controller's next untap step.";
@@ -295,4 +296,32 @@ fn bare_block_trigger_still_names_the_blocker() {
     block(&mut runner, bear, gladiator);
     resolve_stack(&mut runner);
     assert_eq!((runner.life(P0), runner.life(P1)), (before.0, before.1 - 1));
+}
+
+/// Mammoth Harness: "the other creature" ganha iniciativa, nunca a encantada.
+#[test]
+fn enchanted_creature_on_either_side_gives_first_strike_to_the_other() {
+    for host_attacks in [false, true] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let mine = scenario.add_creature(P0, "Mine", 2, 2).id();
+        let theirs = scenario.add_creature(P1, "Theirs", 2, 2).id();
+        let (host, other) = if host_attacks {
+            (mine, theirs)
+        } else {
+            (theirs, mine)
+        };
+        let harness = {
+            let mut b = scenario.add_creature(P0, "Mammoth Harness", 0, 0);
+            b.as_enchantment().with_subtypes(vec!["Aura"]);
+            b.from_oracle_text(MAMMOTH_HARNESS);
+            b.id()
+        };
+        let mut runner = scenario.build();
+        attach_to(runner.state_mut(), harness, host);
+        block(&mut runner, mine, theirs);
+        resolve_stack(&mut runner);
+        let keywords = |id: ObjectId| runner.state().objects[&id].keywords.len();
+        assert_eq!((keywords(host), keywords(other)), (0, 1));
+    }
 }
