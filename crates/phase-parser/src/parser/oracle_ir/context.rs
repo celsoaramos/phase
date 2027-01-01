@@ -1390,6 +1390,12 @@ pub struct ParseContext {
     /// lowered through them). `None` on the first chunk of every chain and on
     /// every standalone parse. Never serialized.
     pub chain_declared_object_target: Option<TargetFilter>,
+    /// CR 608.2c + CR 112.1: the nearest earlier same-chain clause declared a
+    /// stack-spell target ("Choose target spell."). Kept apart from
+    /// `chain_declared_object_target`, whose readers all expect a typed object
+    /// slot; read only by the bare-"it" type gate ("If it's a creature spell",
+    /// Undersimplify). Fork (MagicFinder).
+    pub chain_declared_stack_spell_target: bool,
     /// CR 608.2c: the reference to the player slot an ENCLOSING effect chain
     /// already declared, for a nested `parse_effect_chain_ir` whose own builder
     /// starts empty (a conditional body re-parsed as its own chain: "If you do,

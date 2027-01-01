@@ -44504,6 +44504,29 @@ fn chain_plural_player_group(clauses: &[ClauseIr]) -> Option<ChosenGroupId> {
 /// Malamet is the standing proof the shape is real —
 /// `lower::rekey_counter_slot_in_chain` must re-key to `Some(0)` precisely
 /// because its condition node has its own local target.
+/// CR 608.2c + CR 112.1: whether the nearest earlier same-chain clause that
+/// names a target declared a stack spell ("Choose target spell.",
+/// Undersimplify). Same walk discipline as `chain_declared_object_target`: a
+/// gating condition blocks, an anaphor already bound to the target passes on.
+fn chain_declares_stack_spell_target(clauses: &[ClauseIr]) -> bool {
+    for prev in clauses.iter().rev() {
+        if prev.condition.as_ref().is_some_and(|condition| {
+            !condition.is_affirmative_reflexive_gate() && !condition.is_casting_condition()
+        }) {
+            return false;
+        }
+        match prev.parsed.effect.target_filter() {
+            Some(TargetFilter::ParentTarget) => continue,
+            Some(TargetFilter::StackSpell) => {
+                return matches!(prev.parsed.effect, Effect::TargetOnly { .. })
+                    || extract_target_filter_from_effect(&prev.parsed.effect).is_some()
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
 fn chain_declared_object_target(clauses: &[ClauseIr]) -> Option<&TargetFilter> {
     chain_declared_object_target_clause(clauses).map(|(_, filter)| filter)
 }
@@ -71498,6 +71521,8 @@ fn parse_effect_chain_ir_body(
         // pushed so far, so none of the body's early `continue` paths can leave
         // a stale antecedent for the next chunk.
         ctx.chain_declared_object_target = chain_declared_object_target(builder.clauses()).cloned();
+        ctx.chain_declared_stack_spell_target = ctx.chain_declared_object_target.is_none()
+            && chain_declares_stack_spell_target(builder.clauses());
         ctx.chain_declared_slots = seeded_declared_slot_registry(
             spell_line_slot_seed.as_ref(),
             chain_declared_slot_registry(builder.clauses()),
