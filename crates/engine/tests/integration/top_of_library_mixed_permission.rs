@@ -77,6 +77,7 @@ fn install_top_of_library_creature_static(
         enters_modifications: Default::default(),
         enters_with_counter: None,
         when_used: None,
+        timing_permission: None,
     })
     .affected(TargetFilter::Typed(TypedFilter {
         type_filters: vec![TypeFilter::Creature],

@@ -721,6 +721,12 @@ fn parse_replacement_line_inner(
     });
     if let Some((draw_scope, threshold)) = draw_antecedent {
         let def = parse_draw_replacement_with_provenance(&text, &normalized, &lower, draw_scope)?;
+        // CR 608.2h: a targeted drawer is bound only by a resolving install
+        // (`parse_turn_scoped_target_draw_install`); hosted on the card it
+        // would watch no one.
+        if def.value.valid_player == Some(ReplacementPlayerScope::InstallTarget) {
+            return None;
+        }
         *history = def.history;
         let def = def.value;
         // CR 121.2a: the single composition step for a count-form antecedent's
@@ -11414,6 +11420,54 @@ fn parse_turn_scoped_target_lifegain_negation(lower: &str, description: &str) ->
     })
 }
 
+/// CR 614.1a + CR 611.2a + CR 121.6: "Until end of turn, if target player would
+/// draw a card, instead that player skips that draw and <effect>." (Plagiarize).
+/// The resolving spell targets the drawer and installs, for the rest of the
+/// turn, a draw replacement scoped to that player; every one of their draws
+/// that turn is replaced, not only the next. The replacement body is read by
+/// the shared draw-replacement lowering, so the skip conjunct and the
+/// substitute follow the printed static class (Notion Thief).
+///
+/// Returns the byte length of the target-declaring head ("until end of turn,
+/// if target player") with the replacement it installs; the caller declares
+/// the player target and binds the replacement to it.
+pub(crate) fn parse_turn_scoped_target_draw_install(
+    text: &str,
+) -> Option<(usize, ReplacementDefinition)> {
+    let lower = text.to_lowercase();
+    let (after_window, _) = tag::<_, _, OracleError<'_>>("until end of turn, ")
+        .parse(lower.as_str())
+        .ok()?;
+    let (after_subject, _) = (tag::<_, _, OracleError<'_>>("if "), tag("target player"))
+        .parse(after_window)
+        .ok()?;
+    let (_, _) = tag::<_, _, OracleError<'_>>(" would draw a card, ")
+        .parse(after_subject)
+        .ok()?;
+    // allow-noncombinator: structural offset into the original-case text (the
+    // `text.len() - rest.len()` idiom) so the body keeps its printed casing.
+    let body = &text[text.len() - after_window.len()..];
+    let lowered = parse_draw_replacement_with_provenance(
+        body,
+        body,
+        after_window,
+        DrawReplacementScope::IndividualDraw,
+    )?;
+    let mut replacement = lowered.value;
+    if replacement.valid_player != Some(ReplacementPlayerScope::InstallTarget)
+        || replacement
+            .execute
+            .as_deref()
+            .is_some_and(crate::parser::oracle::has_unimplemented)
+    {
+        return None;
+    }
+    // CR 514.2: "until end of turn" ends with the cleanup step.
+    replacement.expiry = Some(crate::types::ability::RestrictionExpiry::EndOfTurn);
+    replacement.description = Some(text.to_string());
+    Some((lower.len() - after_subject.len(), replacement))
+}
+
 /// CR 614.1a + CR 700.4 + CR 514.2: "If a creature [an opponent controls] would
 /// die this turn, exile it instead." (Malicious Malfunction, Flaying Tendrils,
 /// Malicious Eclipse). The sentence without "this turn" is the printed static
@@ -15877,6 +15931,11 @@ fn apply_draw_player_scope(lower: &str, def: &mut ReplacementDefinition) {
         def.valid_player = Some(ReplacementPlayerScope::Opponent);
     } else if nom_primitives::scan_contains(lower, "a player would draw") {
         def.valid_player = Some(ReplacementPlayerScope::AnyPlayer);
+    } else if nom_primitives::scan_contains(lower, "target player would draw") {
+        // CR 115.1 + CR 608.2h: the player the creating spell targets; bound
+        // when a resolving effect installs the replacement. A printed static
+        // has no install to bind it, so the card-hosted route declines it.
+        def.valid_player = Some(ReplacementPlayerScope::InstallTarget);
     }
     // else: "you would draw" → valid_player stays None (controller-only).
 }

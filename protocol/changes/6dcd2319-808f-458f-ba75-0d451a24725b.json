@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "StaticMode::TopOfLibraryCastPermission gains an optional timing_permission (cast as though it had flash through the grant)"
+}

@@ -211,6 +211,14 @@ pub fn resolve(
         )
         | None => constraint,
     };
+    // CR 101.4 + CR 608.2c: a later seat of a per-player choice ("each player
+    // chooses up to five permanents they control") repeats the instruction for
+    // another player, so its picks join the set the earlier seats began; any
+    // other prompt starts its own set when answered.
+    state.list_slot_choice_joins_chain_set = matches!(
+        ability.instruction_join,
+        Some(crate::types::ability::InstructionJoin::Repeat)
+    ) && state.chain_tracked_set_id.is_some();
     state.waiting_for = WaitingFor::ChooseObjectsSelection {
         player: chooser,
         eligible,

@@ -2118,6 +2118,12 @@ pub enum StaticMode {
         /// spends the permission.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         when_used: Option<Box<crate::types::ability::AbilityDefinition>>,
+        /// CR 601.3b + CR 702.8a: "If you cast a spell this way, you may cast
+        /// it as though it had flash" (Elsha of the Infinite). The timing
+        /// permission applies only to a spell cast through this grant, the
+        /// same axis `CastWithAlternativeCost::timing_permission` carries.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timing_permission: Option<CastTimingPermission>,
     },
     /// CR 702.170a + CR 702.170f: GRANT half of plot-from-library — "The top
     /// card of your library has plot." The top card of the controller's library
@@ -4454,6 +4460,7 @@ impl fmt::Display for StaticMode {
                 enters_modifications: _,
                 enters_with_counter: _,
                 when_used: _,
+                timing_permission: _,
             } => {
                 if *library != ControllerRef::You || mana_spend_permission.is_some() {
                     let payload = serde_json::to_string(&(
@@ -5177,6 +5184,7 @@ impl FromStr for StaticMode {
                 enters_modifications: Default::default(),
                 enters_with_counter: None,
                 when_used: None,
+                timing_permission: None,
             },
             s if s.starts_with("TopOfLibraryCastPermission(") => {
                 // Display form: "TopOfLibraryCastPermission(<play_mode>
@@ -5201,6 +5209,7 @@ impl FromStr for StaticMode {
                                 enters_modifications: Default::default(),
                                 enters_with_counter: None,
                                 when_used: None,
+                                timing_permission: None,
                             }
                         },
                     ));
@@ -5226,6 +5235,7 @@ impl FromStr for StaticMode {
                     enters_modifications: Default::default(),
                     enters_with_counter: None,
                     when_used: None,
+                    timing_permission: None,
                 }
             }
             // CR 702.170a grant + CR 702.170f permission markers; both nullary —
@@ -6012,6 +6022,7 @@ mod tests {
             enters_modifications: Default::default(),
             enters_with_counter: None,
             when_used: None,
+            timing_permission: None,
         };
         assert_eq!(play.to_string().parse::<StaticMode>().unwrap(), play);
     }
