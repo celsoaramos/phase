@@ -1057,11 +1057,12 @@ fn kindred_summons_batched_observer_without_turn_limit_fires_once() {
 /// stack-bound lease on it (CR 701.20a: the card stays revealed until that
 /// triggered ability leaves the stack). Vedalken Orrery lets P0 cast Duress and
 /// then Mind Funeral above the reflexive. One stack-resolution session resolves
-/// Mind Funeral (its graveyard instruction is an explicit gap, so the eight
-/// revealed cards stay where they are) and then stops at Duress's choice of
-/// P1's revealed hand. Mind Funeral's pile is concealed from the opponent and
-/// spectators there, while Duress's hand reveal and Blast's lease stay visible
-/// and the event history keeps every revealed name.
+/// Mind Funeral, which stops once for P1 to order the eight revealed cards into
+/// their graveyard (CR 404.3), and then stops at Duress's choice of P1's
+/// revealed hand. By then Mind Funeral's reveal is over: the cards left in P1's
+/// library are concealed from the opponent and spectators, while Duress's hand
+/// reveal and Blast's lease stay visible and the event history keeps every
+/// revealed name.
 #[test]
 fn reveal_effect_concealed_before_later_resolution_prompt() {
     let db = crate::support::shared_card_db().expect("the fixture contains the printed cards");
@@ -1170,19 +1171,55 @@ fn reveal_effect_concealed_before_later_resolution_prompt() {
         3,
         "reflexive, Duress, Mind Funeral"
     );
-    let pile_incarnations: Vec<u64> = pile
-        .iter()
-        .map(|id| runner.state().objects[id].incarnation)
-        .collect();
 
-    // One player action resolves Mind Funeral and Duress; nothing between them
-    // passes through the next action's entry.
-    let events = runner
+    // The stack-resolution session resolves Mind Funeral, which stops for P1
+    // to order the whole revealed pile into their graveyard (CR 404.3).
+    let mut events = runner
         .act(GameAction::SetAutoPass {
             mode: AutoPassRequest::UntilStackEmpty,
         })
         .expect("resolve the stack in one stack-resolution session")
         .events;
+    let WaitingFor::RevealUntilBottomOrder {
+        player,
+        cards,
+        destination,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "Mind Funeral must stop for P1's graveyard order; waiting_for={:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(player, P1, "the revealed cards' owner orders them");
+    assert_eq!(destination, Zone::Graveyard);
+    let mut offered = cards.clone();
+    offered.sort();
+    let mut expected_pile = pile.clone();
+    expected_pile.sort();
+    assert_eq!(
+        offered, expected_pile,
+        "all eight revealed cards are ordered"
+    );
+    events.extend(
+        runner
+            .act(GameAction::SelectCards {
+                cards: pile.clone(),
+            })
+            .expect("P1 orders the pile")
+            .events,
+    );
+    if matches!(runner.state().waiting_for, WaitingFor::Priority { .. }) {
+        events.extend(
+            runner
+                .act(GameAction::SetAutoPass {
+                    mode: AutoPassRequest::UntilStackEmpty,
+                })
+                .expect("resume resolving the stack")
+                .events,
+        );
+    }
     let WaitingFor::RevealChoice { player, cards, .. } = runner.state().waiting_for.clone() else {
         panic!(
             "Duress must stop at its choice; waiting_for={:?}",
@@ -1213,7 +1250,7 @@ fn reveal_effect_concealed_before_later_resolution_prompt() {
     );
     assert_zone(&runner, mind_funeral, Zone::Graveyard, "Mind Funeral");
 
-    // The revealed cards stayed where they were: same order, same objects.
+    // Every revealed card went to P1's graveyard; the deep card stays.
     let state = runner.state();
     assert_eq!(
         state.players[P1.0 as usize]
@@ -1221,16 +1258,12 @@ fn reveal_effect_concealed_before_later_resolution_prompt() {
             .iter()
             .copied()
             .collect::<Vec<_>>(),
-        expected_library,
-        "Mind Funeral's revealed cards remain in place above the deep card"
+        vec![deep],
+        "Mind Funeral put every revealed card into the graveyard"
     );
-    assert_eq!(
-        pile.iter()
-            .map(|id| state.objects[id].incarnation)
-            .collect::<Vec<_>>(),
-        pile_incarnations,
-        "CR 701.20b: revealing moves nothing, so each card is the same object"
-    );
+    for id in &pile {
+        assert_zone(&runner, *id, Zone::Graveyard, "a revealed card");
+    }
 
     // Mind Funeral's reveal ended with its resolution; Duress's has not.
     for id in &pile {
@@ -1249,10 +1282,17 @@ fn reveal_effect_concealed_before_later_resolution_prompt() {
             Some(v) => filter_state_for_viewer(state, v),
             None => filter_state_for_unseated_viewer(state),
         };
-        for &id in pile.iter().chain([&deep, &shock]) {
+        for &id in [&deep, &shock] {
             assert_eq!(
                 projected.objects[&id].name, HIDDEN_CARD_NAME,
                 "{label}: library card {id:?} is concealed after Mind Funeral completes"
+            );
+        }
+        // CR 404.2: the graveyard is public.
+        for &id in &pile {
+            assert_ne!(
+                projected.objects[&id].name, HIDDEN_CARD_NAME,
+                "{label}: graveyard card {id:?} is public"
             );
         }
         for &id in &duress_hand {
