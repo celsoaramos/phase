@@ -1279,6 +1279,7 @@ fn is_census_publisher(effect: &Effect) -> bool {
         | Effect::Populate { .. }
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
         | Effect::EndCombatPhase
@@ -1380,6 +1381,7 @@ fn is_census_publisher(effect: &Effect) -> bool {
         | Effect::SetSchemeInMotion { .. }
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions

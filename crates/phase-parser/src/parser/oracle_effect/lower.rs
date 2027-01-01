@@ -1500,19 +1500,57 @@ pub(super) fn cast_cost_modifier_rider(clause: &ClauseIr) -> Option<CastCostModi
         clause.source.fragment().unwrap_or_default().trim(),
         lower.trim(),
         |i| {
-            let (i, caster) = parse_cast_this_way_subject(i)?;
+            // CR 608.2c: "It costs {4} less to cast this way" (Uvilda, Dean of
+            // Perfection) — a pronoun subject binds to the grant only through its
+            // trailing "this way".
+            // CR 601.2c: "If that spell doesn't target a creature you control, it
+            // costs {8} more to cast this way" (Mavinda, Students' Advocate).
+            let (i, exempting) = opt(parse_unless_spell_targets_gate).parse(i)?;
+            let (i, (caster, pronoun)) = alt((
+                map(parse_cast_this_way_subject, |caster| (caster, false)),
+                value((PlayerRelation::All, true), tag("it costs ")),
+            ))
+            .parse(i)?;
             let (i, amount) = nom_primitives::parse_mana_cost(i)?;
             let (i, mode) = parse_cast_this_way_direction(i)?;
+            let (i, _) = if pronoun {
+                tag(" this way").parse(i)?
+            } else {
+                (i, "")
+            };
             let (i, _) = opt(tag(".")).parse(i)?;
             eof(i)?;
             // CR 601.2f: `Minimum` is unreachable here — the direction axis only
             // produces `Raise`/`Reduce` — but the fallible constructor is still
             // the one way this type is built, so a future axis cannot bypass it.
             let modifier = CastCostModifier::new(mode, amount).map_err(|_| oracle_err(i))?;
-            Ok((i, modifier.with_caster(caster)))
+            let modifier = modifier.with_caster(caster);
+            Ok((
+                i,
+                match exempting {
+                    Some(filter) => modifier.with_unless_targets(filter),
+                    None => modifier,
+                },
+            ))
         },
     )
     .map(|(modifier, _)| modifier)
+}
+
+/// "if that spell doesn't target <object phrase>, " — the object whose targeting
+/// exempts the spell from the cost change that follows.
+fn parse_unless_spell_targets_gate(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (rest, phrase) = delimited(
+        tag("if that spell doesn't target "),
+        take_until(", "),
+        tag(", "),
+    )
+    .parse(input)?;
+    match parse_type_phrase_folding(phrase) {
+        (TargetFilter::Any, _) => Err(oracle_err(input)),
+        (filter, remainder) if remainder.trim().is_empty() => Ok((rest, filter)),
+        _ => Err(oracle_err(input)),
+    }
 }
 
 fn parses_land_enters_tapped_rider(input: &str) -> bool {
@@ -1626,17 +1664,30 @@ fn find_prev_cast_from_zone_cost_modifier_mut(
     defs: &mut [AbilityDefinition],
 ) -> Option<&mut Option<CastCostModifier>> {
     fn walk(def: &mut AbilityDefinition) -> Option<&mut Option<CastCostModifier>> {
-        // CR 608.2c: only the `LingeringPermission` driver reaches
-        // `cast_from_zone::record_lingering_permissions`, the one site that
-        // stamps the rider onto the permissions the grant creates. The
-        // `DuringResolution` and `ResolutionWindow` drivers cast through
-        // `initiate_cast_during_resolution` / `open_resolution_cast_window`,
-        // neither of which has a slot for a cost modifier — absorbing the rider
-        // there would price the spell at its unmodified cost and silently
-        // report the clause as supported.
+        // CR 608.2c: the `LingeringPermission` driver reaches
+        // `cast_from_zone::record_lingering_permissions`, which stamps the rider
+        // onto the permissions the grant creates, and a paid `DuringResolution`
+        // cast of one known card carries it on its `GraveyardPaidCast` offer
+        // (Uvilda, Dean of Perfection: "you may cast it. It costs {4} less to
+        // cast this way."). The other `DuringResolution` casts and the
+        // `ResolutionWindow` driver have no slot for a cost modifier — absorbing
+        // the rider there would price the spell at its unmodified cost and
+        // silently report the clause as supported.
         let carries_rider = matches!(
             def.effect.as_ref(),
-            Effect::CastFromZone { driver, .. } if driver.is_lingering()
+            Effect::CastFromZone {
+                driver,
+                target,
+                without_paying_mana_cost,
+                alt_ability_cost,
+                duration,
+                ..
+            } if driver.is_lingering()
+                || (driver.is_during_resolution()
+                    && target.is_context_ref()
+                    && !without_paying_mana_cost
+                    && alt_ability_cost.is_none()
+                    && duration.is_none())
         );
         if carries_rider {
             if let Effect::CastFromZone {
@@ -4308,6 +4359,15 @@ pub(super) fn fold_enters_this_way_counter_rider(def: &mut AbilityDefinition) {
     let Some(mut rider) = def.sub_ability.take() else {
         return;
     };
+    let folds = rider
+        .condition
+        .as_ref()
+        .is_some_and(|condition| entry_rider_folds_into(&def.effect, condition));
+    if folds && gate_tapped_entry(&mut def.effect, &rider) {
+        def.sub_ability = rider.sub_ability.take();
+        fold_enters_this_way_counter_rider(def);
+        return;
+    }
 
     // CR 122.6: counters given as an object enters the battlefield use the
     // same entry-counter representation as counters put on a battlefield object.
@@ -4366,6 +4426,41 @@ pub(super) fn fold_enters_this_way_counter_rider(def: &mut AbilityDefinition) {
     }
 }
 
+/// CR 614.12: "If a land enters this way, it enters tapped." (Silver Surfer, Cosmic
+/// Voyager) — how some of the moved objects enter, so it gates the move's own
+/// tapped entry. Returns whether `rider` is that sentence and the move took it.
+fn gate_tapped_entry(mover: &mut Effect, rider: &AbilityDefinition) -> bool {
+    let (
+        Effect::ChangeZone {
+            enter_tapped,
+            enters_attacking: false,
+            enters_modified_if: gate @ None,
+            ..
+        },
+        Effect::Unimplemented {
+            description: Some(text),
+            ..
+        },
+        Some(AbilityCondition::ZoneChangedThisWay { filter, .. }),
+    ) = (mover, &*rider.effect, &rider.condition)
+    else {
+        return false;
+    };
+    let text = text.trim().to_lowercase();
+    let is_rider = all_consuming(terminated(
+        tag::<_, _, OracleError<'_>>("it enters tapped"),
+        opt(tag(".")),
+    ))
+    .parse(text.as_str())
+    .is_ok();
+    if !is_rider || !enter_tapped.is_unspecified() {
+        return false;
+    }
+    *enter_tapped = crate::types::zones::EtbTapState::Tapped;
+    *gate = Some(filter.clone());
+    true
+}
+
 /// Folds an entry-counter rider that directly follows a delayed "return … to
 /// the battlefield" into that delayed move. Returns whether it folded.
 fn fold_rider_into_delayed_return(def: &mut AbilityDefinition) -> bool {
@@ -4388,6 +4483,11 @@ fn fold_rider_into_delayed_return(def: &mut AbilityDefinition) -> bool {
     };
     if !entry_rider_folds_into(&delayed.effect, condition) {
         return false;
+    }
+    if gate_tapped_entry(&mut delayed.effect, sub) {
+        let mut sub = def.sub_ability.take().expect("checked above");
+        def.sub_ability = sub.sub_ability.take();
+        return true;
     }
     let Effect::PutCounter {
         counter_type,
@@ -4724,6 +4824,7 @@ impl ReflexiveGateParent {
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::ExileTopCardContest { .. }
+            | Effect::BidLife { .. }
             | Effect::SeparateIntoPiles { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
@@ -4823,6 +4924,7 @@ impl ReflexiveGateParent {
             | Effect::SetSchemeInMotion { .. }
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
+            | Effect::ExchangeZones { .. }
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -13173,11 +13275,18 @@ pub(super) fn parse_distinct_category_target_constraint(
 
 pub(super) fn parse_controlled_by_same_player_target_constraint(text: &str) -> bool {
     let lower = text.to_lowercase();
-    let mut parser = preceded(
-        take_until::<_, _, OracleError<'_>>(CONTROLLED_BY_SAME_PLAYER),
-        tag(CONTROLLED_BY_SAME_PLAYER),
-    );
-    parser.parse(lower.as_str()).is_ok()
+    // "controlled by the same opponent" (Trial of Agony) relates the targets the
+    // same way; that they are an opponent's is the target phrase's own filter.
+    [
+        CONTROLLED_BY_SAME_PLAYER,
+        " controlled by the same opponent",
+    ]
+    .into_iter()
+    .any(|relation| {
+        preceded(take_until::<_, _, OracleError<'_>>(relation), tag(relation))
+            .parse(lower.as_str())
+            .is_ok()
+    })
 }
 
 /// The printed "from a single graveyard" target-set constraint phrase, shared by

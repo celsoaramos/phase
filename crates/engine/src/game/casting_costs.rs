@@ -10,8 +10,8 @@ use crate::types::ability::{
     BeholdCostAction, CastTimingPermission, Comparator, CostMoveOutcome, CostObjectCount,
     CostPaidObjectRecord, CostPaidObjectSnapshot, CounterCostSelection, Duration, Effect,
     KickerVariant, ManaProduction, NotedManaPayment, ObjectProperty, PlayerRecipientCost,
-    QuantityExpr, QuantityRef, ReplacementDefinition, ResolutionCastCleanup, ResolvedAbility,
-    SacrificeCost, SacrificeRequirement, SpellCastingOptionKind, SpellContext,
+    QuantityExpr, QuantityRef, ReplacementCondition, ReplacementDefinition, ResolutionCastCleanup,
+    ResolvedAbility, SacrificeCost, SacrificeRequirement, SpellCastingOptionKind, SpellContext,
     SpellStackToGraveyardReplacement, StaticCondition, TapCreaturesSelectionMode, TargetFilter,
     TargetRef, ThisWayCause, TriggerCondition, TypeFilter, TypedFilter, EXILE_COST_ANY_NUMBER,
     EXILE_COST_X,
@@ -359,8 +359,9 @@ fn stamp_controller_controlled_as_cast(
         .into();
 }
 
-/// CR 601.2 + CR 603.4: a permanent spell whose own triggered ability reads
-/// "if you controlled a [filter] as you cast this spell" (Orator of Ojutai)
+/// CR 601.2 + CR 603.4: a permanent spell whose own triggered ability or entry
+/// replacement reads "if you controlled a [filter] as you cast this spell"
+/// (Orator of Ojutai, Scaleguard Sentinels)
 /// keeps the cast-time answer on the spell object, which `CastLinkSnapshot`
 /// carries onto the permanent; the trigger's intervening-if reads it there.
 fn stamp_permanent_controlled_as_cast(
@@ -374,6 +375,11 @@ fn stamp_permanent_controlled_as_cast(
     let mut filters = Vec::new();
     for trigger in object.base_trigger_definitions.iter() {
         if let Some(condition) = &trigger.condition {
+            collect_trigger_controlled_as_cast_filters(condition, &mut filters);
+        }
+    }
+    for replacement in object.base_replacement_definitions.iter() {
+        if let Some(ReplacementCondition::CastRecord { condition }) = &replacement.condition {
             collect_trigger_controlled_as_cast_filters(condition, &mut filters);
         }
     }
@@ -13943,6 +13949,8 @@ fn check_additional_cost_or_pay_with_kept_cost(
         player,
         object_id,
         &ability,
+        Some(casting_variant),
+        casting_permission_index,
         &mut target_adjusted_cost,
     );
     // CR 601.2b + CR 601.2f: Cost-floor statics (Trinisphere) apply last, after
@@ -17194,7 +17202,19 @@ fn spell_announced_x_floor(
     if pending.activation_ability_index.is_some() {
         return None;
     }
-    super::casting::announced_x_floor(state, player, pending.object_id)
+    let flashback_floor = (pending.casting_variant == CastingVariant::Flashback)
+        .then(|| state.objects.get(&pending.object_id))
+        .flatten()
+        .into_iter()
+        .flat_map(|object| object.casting_restrictions.iter())
+        .filter_map(|restriction| match restriction {
+            crate::types::ability::CastingRestriction::FlashbackAnnouncedXFloor { minimum } => {
+                Some(*minimum)
+            }
+            _ => None,
+        })
+        .max();
+    super::casting::announced_x_floor(state, player, pending.object_id).max(flashback_floor)
 }
 
 fn additional_cost_x_max(
@@ -17710,19 +17730,52 @@ pub(super) fn printed_linked_additional_cost_instance(
     state: &GameState,
     object_id: ObjectId,
 ) -> Option<AdditionalCostInstance> {
-    let additional = state.objects.get(&object_id)?.additional_cost.as_ref()?;
+    printed_linked_additional_cost_instances(state, object_id)
+        .into_iter()
+        .next()
+}
+
+/// CR 601.2b: the spell's own identified optional cost. "You may pay {1}{R} and/or
+/// {1}{G} any number of times" (Primitive Justice) is one offer for each cost it
+/// lists, counted apart, under consecutive ordinals.
+fn printed_linked_additional_cost_instances(
+    state: &GameState,
+    object_id: ObjectId,
+) -> Vec<AdditionalCostInstance> {
+    let Some(additional) = state
+        .objects
+        .get(&object_id)
+        .and_then(|object| object.additional_cost.as_ref())
+    else {
+        return Vec::new();
+    };
     let AdditionalCost::Optional {
-        printed_additional_cost_ordinal: Some(ordinal),
-        ..
+        cost,
+        printed_additional_cost_ordinal: Some(first),
+        repeatability,
     } = additional
     else {
-        return None;
+        return Vec::new();
     };
-    Some(AdditionalCostInstance::new_with_ordinal(
-        AdditionalCostOrigin::Printed,
-        *ordinal,
-        additional.clone(),
-    ))
+    let instance = |ordinal: u32, cost: AdditionalCost| {
+        AdditionalCostInstance::new_with_ordinal(AdditionalCostOrigin::Printed, ordinal, cost)
+    };
+    match cost {
+        AbilityCost::OneOf { costs } if !repeatability.is_once() => (*first..)
+            .zip(costs)
+            .map(|(ordinal, cost)| {
+                instance(
+                    ordinal,
+                    AdditionalCost::Optional {
+                        cost: cost.clone(),
+                        printed_additional_cost_ordinal: Some(ordinal),
+                        repeatability: *repeatability,
+                    },
+                )
+            })
+            .collect(),
+        _ => vec![instance(*first, additional.clone())],
+    }
 }
 
 /// CR 601.2b/f + CR 113.2c: the effective queue of independently-functioning,
@@ -17767,7 +17820,7 @@ pub(super) fn build_effective_additional_cost_queue(
         effective_conspire_additional_cost(state, player, object_id)
             .map(|cost| AdditionalCostInstance::new(AdditionalCostOrigin::Conspire, cost)),
     );
-    additional_cost_queue.extend(printed_linked_additional_cost_instance(state, object_id));
+    additional_cost_queue.extend(printed_linked_additional_cost_instances(state, object_id));
     additional_cost_queue
 }
 
@@ -19703,6 +19756,13 @@ fn finalize_cast_with_phyrexian_choices_inner(
         .collect();
     stamp_controller_controlled_as_cast(state, &mut ability, player, object_id);
     stamp_permanent_controlled_as_cast(state, player, object_id);
+    // CR 702.47c: this casting's splices replace the record of an earlier one.
+    let spliced = ability.context.spliced_names.as_slice().to_vec();
+    if let Some(spell) = state.objects.get_mut(&object_id) {
+        if !spliced.is_empty() || spell.history.is_some() {
+            spell.history.get_or_insert_default().spliced_names = spliced;
+        }
+    }
 
     // CR 107.3m: Stash the paid X value directly on the permanent so replacement
     // effects ("enters with X counters") and ETB triggered abilities that
@@ -22360,27 +22420,58 @@ fn auto_tap_mana_sources_inner(
     let is_held = |option: &ManaSourceOption| {
         deprioritize_source == Some(option.object_id) || payment_targets.contains(&option.object_id)
     };
+    // An animated land is a body for this turn's combat (CR 508.1a, CR 509.1a: a tapped
+    // creature neither attacks nor blocks), so it is spared as well while the rest covers
+    // the cost: Mutavault, once animated, paid the next generic cost before any Plains.
+    let is_land_creature = |option: &ManaSourceOption| {
+        state.objects.get(&option.object_id).is_some_and(|object| {
+            let types = &object.card_types.core_types;
+            types.contains(&crate::types::card_type::CoreType::Land)
+                && types.contains(&crate::types::card_type::CoreType::Creature)
+        })
+    };
+    let plan_sparing = |spares: &dyn Fn(&ManaSourceOption) -> bool| {
+        available
+            .iter()
+            .any(spares)
+            .then(|| {
+                let spared: Vec<ManaSourceOption> = available
+                    .iter()
+                    .filter(|option| !spares(option))
+                    .cloned()
+                    .collect();
+                choose_auto_tap_plan(
+                    state,
+                    &snapshot.mana_trigger_sources,
+                    &spared,
+                    &requirements,
+                    effective_ctx,
+                    row_policy,
+                    floating_mana,
+                    output_projection,
+                )
+            })
+            .filter(|(plan, _)| plan.covers_cost)
+    };
     let sparing_plan = available
         .iter()
-        .any(is_held)
-        .then(|| {
-            let spared: Vec<ManaSourceOption> = available
-                .iter()
-                .filter(|option| !is_held(option))
-                .cloned()
-                .collect();
-            choose_auto_tap_plan(
-                state,
-                &snapshot.mana_trigger_sources,
-                &spared,
-                &requirements,
-                effective_ctx,
-                row_policy,
-                floating_mana,
-                output_projection,
-            )
+        .any(is_land_creature)
+        .then(|| plan_sparing(&|option| is_held(option) || is_land_creature(option)))
+        .flatten()
+        // Sparing that body is worth only free mana: not a sacrifice, life or damage, and
+        // not another creature.
+        .filter(|(plan, _)| {
+            plan.to_tap.iter().all(|option| {
+                option.penalty == mana_sources::ManaSourcePenalty::None
+                    && !state.objects.get(&option.object_id).is_some_and(|object| {
+                        object
+                            .card_types
+                            .core_types
+                            .contains(&crate::types::card_type::CoreType::Creature)
+                    })
+            })
         })
-        .filter(|(plan, _)| plan.covers_cost);
+        .or_else(|| plan_sparing(&is_held));
     // The row policy is decided once for the whole payment and inherited by every
     // nested mana sub-cost payment, so sibling sub-costs are funded under the plan
     // that was verified for them together.
@@ -29655,12 +29746,14 @@ mod tests {
             amount: 0,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         });
         state.current_trigger_events = vec![GameEvent::LifeChanged {
             player_id: PlayerId(0),
             amount: 0,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         }];
         state.current_trigger_match_count = Some(2);
         state.die_result_this_resolution = Some(4);

@@ -6130,6 +6130,9 @@ fn interaction_mana_special_action(action: SpecialAction) -> InteractionManaSpec
         SpecialAction::UnlockDoor => InteractionManaSpecialAction::UnlockDoor,
         SpecialAction::Plot => InteractionManaSpecialAction::Plot,
         SpecialAction::TurnFaceUp => InteractionManaSpecialAction::TurnFaceUp,
+        SpecialAction::TurnMorphOrManifestFaceUp => {
+            InteractionManaSpecialAction::TurnMorphOrManifestFaceUp
+        }
         SpecialAction::RollPlanarDie => InteractionManaSpecialAction::RollPlanarDie,
         SpecialAction::EndContinuousEffect => InteractionManaSpecialAction::EndContinuousEffect,
         SpecialAction::Foretell => InteractionManaSpecialAction::Foretell,

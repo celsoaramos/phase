@@ -75,6 +75,18 @@ pub fn resolve(
         crate::game::filter::concretize_mass_population_parent_legs(state, ability, &filter);
     let eligible = eligible_targets(state, &filter, &ctx, eligibility.as_ref());
 
+    // CR 614.12a + CR 609.3: with nothing it could be attached to there is no choice
+    // to make, and the permanent enters unattached.
+    if eligible.is_empty() && eligibility == Some(ObjectSelectionEligibility::CouldHostSource) {
+        super::publish_fresh_tracked_set(state, Vec::new());
+        events.push(GameEvent::EffectResolved {
+            kind: EffectKind::from(&ability.effect),
+            source_id: ability.source_id,
+            subject: None,
+        });
+        return Ok(());
+    }
+
     // "<count> of them chosen at random" (Chaos Defiler; analogous to CR 701.9b's
     // random discard): the game picks, so there is no prompt. The pick becomes
     // the chain's fresh tracked set, exactly as a submitted selection does.
@@ -104,6 +116,28 @@ pub fn resolve(
         });
         return Ok(());
     }
+
+    // CR 608.2c + CR 608.2d: "for each <object> in excess of …, choose a <object>"
+    // (Equipoise) — a count known only as the instruction resolves. None to choose is
+    // no choice.
+    let cardinality = match (cardinality, &ability.multi_target) {
+        (None, Some(spec)) if spec.max.as_ref() == Some(&spec.min) => {
+            let count =
+                crate::game::quantity::resolve_quantity_with_targets(state, &spec.min, ability);
+            let count = u32::try_from(count).unwrap_or(0);
+            if count == 0 {
+                super::publish_fresh_tracked_set(state, Vec::new());
+                events.push(GameEvent::EffectResolved {
+                    kind: EffectKind::from(&ability.effect),
+                    source_id: ability.source_id,
+                    subject: None,
+                });
+                return Ok(());
+            }
+            Some(ObjectSelectionCardinality::Exactly { count })
+        }
+        _ => cardinality,
+    };
 
     // CR 609.3: If a resolving effect asks for more objects than are
     // available, the player chooses all that are available. Publish an
@@ -255,6 +289,9 @@ fn eligible_targets(
             }
             Some(ObjectSelectionEligibility::NotChosenThisWay) => {
                 !chosen_this_way.contains(&obj_id)
+            }
+            Some(ObjectSelectionEligibility::CouldHostSource) => {
+                crate::game::effects::attach::can_attach_to_object(state, ctx.source_id, obj_id)
             }
         })
         .map(|&obj_id| TargetRef::Object(obj_id))

@@ -9,7 +9,7 @@ use crate::game::filter::{matches_target_filter, type_filter_matches, FilterCont
 use crate::game::functioning_abilities::{battlefield_active_statics, static_kind_present};
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::types::ability::{
-    AttackRelationReading, AttackerBlockStatus, ContinuousModification, ControllerRef,
+    AttackRelationReading, AttackerBlockStatus, CombatDeed, ContinuousModification, ControllerRef,
     GameRestriction, ProhibitedActivity, StaticCondition, StaticDefinition, TargetFilter,
     TargetRef,
 };
@@ -19,6 +19,7 @@ use crate::types::game_state::{ExtraPhase, GameState, TransientContinuousEffect}
 use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use crate::types::keywords::Keyword;
 use crate::types::mana::ManaColor;
+use crate::types::object_map::ObjectMap;
 use crate::types::phase::{Phase, PhaseGroup, TurnSegment};
 use crate::types::player::PlayerId;
 use crate::types::resolved_commands::{
@@ -8792,6 +8793,17 @@ pub(super) fn commit_attack_declaration(
     state
         .creatures_attacked_this_turn
         .extend(attacker_ids.iter().copied());
+    record_combat_deeds(
+        &mut state.objects,
+        state.next_timestamp,
+        CombatDeed::Attacked,
+        attacker_ids.iter().copied(),
+    );
+    for (attacker, target) in attacks {
+        if let (AttackTarget::Battle(_), Some(object)) = (target, state.objects.get_mut(attacker)) {
+            object.history.get_or_insert_default().attacked_battle_this_turn = true;
+        }
+    }
     // Mirrors the `clear()` of the combat-scoped ledgers above: this
     // declaration is the whole of this combat's attacks.
     let combat_player = state.active_player;
@@ -8993,6 +9005,21 @@ pub fn block_declaration_from_snapshot(
             (blocker_live && attacker_live).then_some((blocker.object_id, attacker.object_id))
         })
         .collect()
+}
+
+/// CR 508.1a + CR 509.1a + CR 509.1h: write `deed` into the history of each named
+/// creature, at the current game moment, for "since your last upkeep".
+fn record_combat_deeds(
+    objects: &mut ObjectMap,
+    now: u64,
+    deed: CombatDeed,
+    creatures: impl IntoIterator<Item = ObjectId>,
+) {
+    for creature in creatures {
+        if let Some(object) = objects.get_mut(&creature) {
+            object.record_combat_deed(deed, now);
+        }
+    }
 }
 
 /// Declare attackers without explicit band declarations.
@@ -9240,6 +9267,18 @@ pub fn declare_blockers_for_player(
     state
         .creatures_blocked_this_turn
         .extend(assignments.iter().map(|(blocker_id, _)| *blocker_id));
+    record_combat_deeds(
+        &mut state.objects,
+        state.next_timestamp,
+        CombatDeed::Blocked,
+        assignments.iter().map(|(blocker_id, _)| *blocker_id),
+    );
+    record_combat_deeds(
+        &mut state.objects,
+        state.next_timestamp,
+        CombatDeed::WasBlocked,
+        declared_pairs.iter().map(|(_, attacker_id)| *attacker_id),
+    );
 
     let event = GameEvent::BlockersDeclared {
         assignments: assignments.to_vec(),

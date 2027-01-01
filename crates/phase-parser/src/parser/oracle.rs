@@ -3222,6 +3222,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::SelfManaValue
         | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
+        | QuantityRef::TimesRegeneratedThisTurn
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
@@ -4399,6 +4400,7 @@ fn bind_source_linked_notes(result: &mut ParsedAbilities) {
     if !linked {
         return;
     }
+    note_life_lost_on_entering(result);
     let mut bind = |node: DefinitionNodeMut<'_>| {
         if let DefinitionNodeMut::Ability(def) = node {
             if let Effect::NoteNumber { holder, .. } = &mut *def.effect {
@@ -4418,6 +4420,36 @@ fn bind_source_linked_notes(result: &mut ParsedAbilities) {
     }
     for replacement in &mut result.replacements {
         let _ = nodes_mut::visit_replacement(replacement, &mut bind);
+    }
+}
+
+/// CR 607.2e + CR 603.6a: "When ~ enters, you lose <amount> life" linked with an
+/// ability that reads "the life you lost when it entered" (Soulgorger Orgg): the
+/// entering ability also notes for the source how much life was lost.
+fn note_life_lost_on_entering(result: &mut ParsedAbilities) {
+    for trigger in &mut result.triggers {
+        let enters = trigger.mode == TriggerMode::ChangesZone
+            && trigger.destination == Some(Zone::Battlefield)
+            && trigger.valid_card == Some(TargetFilter::SelfRef);
+        let Some(execute) = trigger.execute.as_deref_mut().filter(|execute| {
+            enters
+                && execute.sub_ability.is_none()
+                && matches!(*execute.effect, Effect::LoseLife { .. })
+        }) else {
+            continue;
+        };
+        execute.sub_ability = Some(Box::new(AbilityDefinition::new(
+            execute.kind,
+            Effect::NoteNumber {
+                value: QuantityExpr::Ref {
+                    qty: QuantityRef::PreviousEffectAmount {
+                        channel: crate::types::ability::DamageChannel::Total,
+                        aggregate: crate::types::ability::AggregateFunction::Sum,
+                    },
+                },
+                holder: crate::types::ability::NoteHolder::Source,
+            },
+        )));
     }
 }
 
@@ -9472,6 +9504,9 @@ fn parse_normalized_oracle_ir(
                     additional_cost_line.get_or_insert(item_line);
                 }
                 for __item in extracted {
+                    if let Some(floor) = flashback_x_floor(&__item, min_x_value) {
+                        emitter.casting_restriction_at(item_line, floor);
+                    }
                     emitter.keyword_at(item_line, __item);
                 }
                 i += 1;
@@ -10537,6 +10572,9 @@ fn parse_normalized_oracle_ir(
             if line.contains('\u{2014}') {
                 let lower_clean = lower.trim_end_matches('.').trim();
                 if let Some(kw) = parse_router_keyword_fragment(lower_clean) {
+                    if let Some(floor) = flashback_x_floor(&kw, min_x_value) {
+                        emitter.casting_restriction_at(item_line, floor);
+                    }
                     emitter.keyword_at(item_line, kw);
                     i += 1;
                     continue;
@@ -13489,7 +13527,7 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
                 resolve_guards_in_ability(outcome_template, None);
             }
         }
-        Effect::ExileTopCardContest { winner_effect } => {
+        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
             resolve_guards_in_ability(winner_effect, None);
         }
         Effect::SeparateIntoPiles {
@@ -13795,6 +13833,7 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
         | Effect::SetSchemeInMotion { .. }
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -14747,7 +14786,8 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
                 demote_lifetimes_in_ability(outcome_template);
             }
         }
-        Effect::ExileTopCardContest { winner_effect } => demote_lifetimes_in_ability(winner_effect),
+        Effect::ExileTopCardContest { winner_effect }
+| Effect::BidLife { winner_effect, .. } => demote_lifetimes_in_ability(winner_effect),
         Effect::SeparateIntoPiles {
             chosen_pile_effect,
             unchosen_pile_effect,
@@ -15016,6 +15056,7 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
         | Effect::SetSchemeInMotion { .. }
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -15803,7 +15844,7 @@ fn render_effect_descriptions(effect: &mut Effect, card_name: &str) {
                 render_ability_descriptions(&mut branch.effect, card_name);
             }
         }
-        Effect::ExileTopCardContest { winner_effect } => {
+        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
             render_ability_descriptions(winner_effect, card_name);
         }
         Effect::SeparateIntoPiles {
@@ -17930,6 +17971,7 @@ pub(crate) fn strip_x_cant_be_zero_suffix(line: &str) -> String {
     // a forward `take_until` combinator (longest "this ability..." form first),
     // not a string-method scan.
     for (annotation, had_period) in [
+        (". if you cast this spell this way, x can't be 0", true),
         (". this ability can't be copied and x can't be 0", true),
         (" this ability can't be copied and x can't be 0", false),
         (". x can't be 0", true),
@@ -17978,6 +18020,20 @@ fn kicker_x_floor(cost: &AdditionalCost, min_x_value: u32) -> Option<CastingRest
         bound: QuantityExpr::Fixed {
             value: min_x_value as i32,
         },
+    })
+}
+
+/// CR 107.3a + CR 702.34a: "Flashback—{3}{R}, Remove X loyalty counters …. If you cast
+/// this spell this way, X can't be 0." (Light Up the Night) — the floor holds only for
+/// the flashback cast, whose cost announces that X.
+fn flashback_x_floor(keyword: &Keyword, min_x_value: u32) -> Option<CastingRestriction> {
+    (min_x_value > 0
+        && matches!(
+            keyword,
+            Keyword::Flashback(crate::types::keywords::FlashbackCost::NonMana(_))
+        ))
+    .then_some(CastingRestriction::FlashbackAnnouncedXFloor {
+        minimum: min_x_value,
     })
 }
 

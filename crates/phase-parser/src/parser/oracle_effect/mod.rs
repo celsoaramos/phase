@@ -3,6 +3,7 @@ pub(super) mod assembly;
 pub mod become_copy_except;
 pub mod conditions;
 pub mod counter;
+mod counter_marks;
 pub mod gap_diagnosis;
 mod group_exchange;
 pub mod imperative;
@@ -15,7 +16,9 @@ pub(crate) mod mf_pay_x_cap;
 mod multi_target_list;
 mod per_opponent_choice;
 mod search;
+mod sentence_blocks;
 pub(crate) mod sequence;
+mod split_targets;
 pub(crate) mod subject;
 mod text_change;
 pub mod token;
@@ -1103,6 +1106,23 @@ fn condition_compares_only_event_amount(condition: &AbilityCondition) -> bool {
         | AbilityCondition::SourceLacksKeyword { .. }
         | AbilityCondition::ScopedPlayerMatches { .. } => false,
     }
+}
+
+/// CR 608.2c + CR 607.2a: "if there are no cards exiled with this enchantment,
+/// sacrifice it" — the gate leaves the source as the only object it names (the
+/// exiled set is empty), so "it" is the source even after an instruction that
+/// acted on one of the exiled cards.
+fn condition_empties_source_exile(condition: &AbilityCondition) -> bool {
+    matches!(
+        condition,
+        AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::CardsExiledBySource { .. },
+            },
+            comparator: Comparator::EQ,
+            rhs: QuantityExpr::Fixed { value: 0 },
+        }
+    )
 }
 
 fn condition_refs_source_object(condition: &AbilityCondition) -> bool {
@@ -9159,6 +9179,7 @@ fn cast_this_way_rider_duration(duration: Duration) -> Option<Duration> {
         | Duration::UntilEndOfNextTurnOf { .. }
         | Duration::UntilEndOfGrantedTurn { .. }
         | Duration::UntilEndOfAddedPhase { .. }
+        | Duration::UntilEndOfCombatOnNextTurn
         | Duration::UntilHostLeavesPlay
         | Duration::WhileHostOnBattlefield
         | Duration::WhileControllingHost
@@ -24795,6 +24816,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::SelfManaValue
         | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
+        | QuantityRef::TimesRegeneratedThisTurn
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
         | QuantityRef::ControlledByEachPlayer { .. }
@@ -36830,6 +36852,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::SelfManaValue
             | QuantityRef::NotedForSource { .. }
             | QuantityRef::TimesMutated
+            | QuantityRef::TimesRegeneratedThisTurn
             | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::Devoured { .. }
             | QuantityRef::PropertyAggregate(..)
@@ -59928,6 +59951,40 @@ pub(crate) fn continuous_grant_population(effect: &Effect) -> Option<&TargetFilt
     is_broadcast_population_filter(filter).then_some(filter)
 }
 
+/// CR 201.2 + CR 608.2c: the objects a gate names one by one ("if you control
+/// Equipment named A, B, and C" is one presence check per name): the union of
+/// the checked objects. `None` unless every conjunct is the presence of a named
+/// object.
+fn condition_named_objects(condition: &AbilityCondition) -> Option<TargetFilter> {
+    let AbilityCondition::And { conditions } = condition else {
+        return None;
+    };
+    let filters = conditions
+        .iter()
+        .map(|condition| match condition {
+            AbilityCondition::QuantityCheck {
+                lhs:
+                    QuantityExpr::Ref {
+                        qty:
+                            QuantityRef::ObjectCount {
+                                filter: TargetFilter::Typed(named),
+                            },
+                    },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 1 },
+            } if named
+                .properties
+                .iter()
+                .any(|property| matches!(property, FilterProp::Named { .. })) =>
+            {
+                Some(TargetFilter::Typed(named.clone()))
+            }
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (filters.len() > 1).then_some(TargetFilter::Or { filters })
+}
+
 fn clause_ir_continuous_grant_population(clause: &ClauseIr) -> Option<TargetFilter> {
     continuous_grant_population(&clause.parsed.effect).cloned()
 }
@@ -63298,7 +63355,7 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
                 rebind_event_context_amount_counts_in_ability(outcome_template, gate_qty);
             }
         }
-        Effect::ExileTopCardContest { winner_effect } => {
+        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
             rebind_event_context_amount_counts_in_ability(winner_effect, gate_qty);
         }
         Effect::SeparateIntoPiles {
@@ -63516,6 +63573,7 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
         | Effect::AssembleContraptions { .. }
@@ -70834,6 +70892,16 @@ fn parse_effect_chain_ir_body(
     if let Some(ir) = parse_exile_top_each_library_with_collection_counter_ir(text, kind, ctx) {
         return ir;
     }
+    if let Some(bidding) = sentence_blocks::try_parse_bidding(text, kind) {
+        return EffectChainIr::single_clause(
+            text,
+            kind,
+            clause_from_pile_def(bidding),
+            None,
+            ctx.actor.clone(),
+            ctx.in_trigger,
+        );
+    }
     if let Some(ir) = top_card_contest::parse_exile_top_card_contest_ir(text, kind, ctx) {
         return ir;
     }
@@ -71579,6 +71647,32 @@ fn parse_effect_chain_ir_body(
                     Box::new(clause_from_pile_def(def)),
                     chunk_idx + GROUP_EXCHANGE_CHUNKS - 1,
                 ))
+            })
+            .or_else(|| {
+                [4, 3].into_iter().find_map(|count| {
+                    let joined = join_pile_chunks(&chunks, chunk_idx, normalized_text, count)?;
+                    let def = split_targets::try_parse(&joined, kind)?;
+                    Some((Box::new(clause_from_pile_def(def)), chunk_idx + count - 1))
+                })
+            })
+            .or_else(|| {
+                (1..=8).rev().find_map(|count| {
+                    let joined = join_pile_chunks(&chunks, chunk_idx, normalized_text, count)?;
+                    let def = sentence_blocks::try_parse(&joined, kind)?;
+                    Some((Box::new(clause_from_pile_def(def)), chunk_idx + count - 1))
+                })
+            })
+            .or_else(|| {
+                // The delayed trigger's own comma may have split it.
+                let whole = chunks
+                    .iter()
+                    .map(|chunk| chunk.text.trim())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let def = (chunk_idx == 0)
+                    .then(|| counter_marks::try_parse(&whole, kind))
+                    .flatten()?;
+                Some((Box::new(clause_from_pile_def(def)), chunks.len() - 1))
             });
         if let Some((clause, last)) = pile_block {
             ctx.chosen_player_count = ctx
@@ -72118,6 +72212,16 @@ fn parse_effect_chain_ir_body(
             let saved_object_pronoun_ref = ctx.object_pronoun_ref.clone();
             if else_inherits_parent && ctx.object_pronoun_ref.is_none() {
                 ctx.object_pronoun_ref = Some(TargetFilter::ParentTarget);
+            } else if ctx.object_pronoun_ref.is_none() {
+                // CR 608.2c + CR 303.4b: "put a +1/+1 counter on enchanted creature
+                // if …. Otherwise, remove a +1/+1 counter from it" (Shape of the
+                // Wiitigo) — "it" is the host the gated instruction acted on.
+                ctx.object_pronoun_ref = builder
+                    .clauses()
+                    .last()
+                    .and_then(|clause| clause.parsed.effect.target_filter())
+                    .filter(|target| target.contains_source_attachment_host())
+                    .cloned();
             }
             // CR 608.2c: "that player" in the else names the player the chain chose
             // (Captivating Glance: the opponent clashed with), unless a later
@@ -74926,9 +75030,17 @@ fn parse_effect_chain_ir_body(
         // This preserves the depletion-land / counter-rider class;
         // the leading bare-recipient gate is instead rebound on `condition`
         // before lowering above.
-        let binds_source_counter_pronoun =
-            condition.as_ref().is_some_and(condition_refs_source_object)
-                && chunk_object_referent.is_none();
+        let binds_source_counter_pronoun = condition.as_ref().is_some_and(|condition| {
+            (condition_refs_source_object(condition) && chunk_object_referent.is_none())
+                || condition_empties_source_exile(condition)
+        });
+        // CR 608.2c + CR 607.2a: a gate that empties the source's exiled cards
+        // leaves the source as the nearest object "it" can name, ahead of the
+        // card an earlier clause moved out of that pile.
+        let source_gate_named_source = source_gate_named_source
+            || condition
+                .as_ref()
+                .is_some_and(condition_empties_source_exile);
         let chunk_subject = if binds_source_counter_pronoun {
             Some(TargetFilter::SelfRef)
         } else if let Some(anchor) = if_you_do_anchor.clone() {
@@ -75430,6 +75542,11 @@ fn parse_effect_chain_ir_body(
             // Blinding Fog), so a later "those permanents"/"those creatures"
             // prevent-recipient anaphor binds to the SAME locked-in
             // population instead of falling back to `Any`.
+            chain_condition_named_objects: builder
+                .clauses()
+                .iter()
+                .rev()
+                .find_map(|d| condition_named_objects(d.condition.as_ref()?)),
             chain_prior_mass_population: builder.clauses().iter().rev().find_map(|d| {
                 clause_ir_mass_population(d).or_else(|| clause_ir_continuous_grant_population(d))
             }),
@@ -80195,7 +80312,18 @@ fn try_parse_put_zone_change_parts(
             let could_enchant_stripped = strip_could_enchant_host_pronoun(target_text);
             let could_enchant_host = could_enchant_stripped.is_some();
             let target_text: &str = could_enchant_stripped.as_deref().unwrap_or(target_text);
-            let target = match plural_pool {
+            // CR 607.2a + CR 201.2: "one of those cards with that name" after a
+            // trigger on a card named like one the source exiled (Search the
+            // City) is a choice among the linked cards sharing its name.
+            let linked_member =
+                crate::parser::oracle_target::parse_linked_exile_member_with_event_name(
+                    before.original.trim(),
+                    ctx,
+                )
+                .filter(|(_, rest)| rest.trim().is_empty())
+                .map(|(member, _)| member);
+            let picks_linked_member = linked_member.is_some();
+            let target = match plural_pool.or(linked_member) {
                 Some(pool) => pool,
                 None => {
                     let mut target_ctx = ctx.clone_player_antecedents();
@@ -80349,7 +80477,7 @@ fn try_parse_put_zone_change_parts(
             // graveyard"); "into your graveyard" then yields `origin: None`,
             // matching the hand branch and letting the injected reveal target
             // drive the move uniformly across the whole destination class.
-            let origin = if pool_bound || exiled_not_cast.is_some() {
+            let origin = if pool_bound || picks_linked_member || exiled_not_cast.is_some() {
                 // CR 607.2a: the linked pool's members are in exile by
                 // definition, so the sweep scans Exile (Bomat Courier's proven
                 // `origin: Some(Exile)` shape — `resolve_all` with

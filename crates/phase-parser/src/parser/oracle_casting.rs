@@ -266,6 +266,32 @@ pub fn parse_additional_cost_line(lower: &str, raw: &str) -> Option<AdditionalCo
                 repeatability: crate::types::ability::AdditionalCostRepeatability::Repeatable,
             });
         }
+        // CR 601.2b: "you may pay {1}{R} and/or {1}{G} any number of times"
+        // (Primitive Justice) — each listed cost may be paid repeatedly, and the
+        // spell counts each one's payments apart, so it carries an identity.
+        if let Ok((_, (first, second))) = all_consuming(preceded(
+            tag_no_case::<_, _, OracleError<'_>>("pay "),
+            terminated(
+                (
+                    nom_primitives::parse_mana_cost,
+                    preceded(tag_no_case(" and/or "), nom_primitives::parse_mana_cost),
+                ),
+                tag_no_case(" any number of times"),
+            ),
+        ))
+        .parse(opt_raw)
+        {
+            return Some(AdditionalCost::Optional {
+                cost: AbilityCost::OneOf {
+                    costs: vec![
+                        AbilityCost::Mana { cost: first },
+                        AbilityCost::Mana { cost: second },
+                    ],
+                },
+                printed_additional_cost_ordinal: Some(0),
+                repeatability: crate::types::ability::AdditionalCostRepeatability::Repeatable,
+            });
+        }
         let cost =
             super::oracle_cost::parse_single_cost_in(opt_raw, CostChannel::SpellAdditionalCost);
         if is_spelled_out_behold_prefix(opt_lower) && !matches!(cost, AbilityCost::Behold { .. }) {

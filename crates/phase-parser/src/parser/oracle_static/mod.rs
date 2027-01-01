@@ -86,6 +86,7 @@ mod anthem;
 mod cda;
 mod coin_flip;
 mod cost_mod;
+mod counter_ceiling;
 mod die_adjustment;
 mod dispatch;
 mod evasion;
@@ -174,6 +175,7 @@ pub(crate) use cost_mod::{
     parse_alternative_keyword_cost, parse_cast_spells_alternative_cost_multi,
     parse_collect_evidence_alt_cost, parse_spells_alternative_cost, ActivatedAbilityCostHead,
 };
+pub(crate) use counter_ceiling::is_counter_ceiling_static;
 pub(crate) use die_adjustment::is_die_adjustment_static;
 pub(crate) use dispatch::is_as_you_cascade_static;
 pub(crate) use dispatch::is_note_as_put_into_static;

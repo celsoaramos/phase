@@ -3812,6 +3812,39 @@ fn life_amount_matches(trigger: &TriggerDefinition, amount: i32) -> bool {
     }
 }
 
+/// CR 109.4 + CR 109.5: whether "a spell or ability [you / an opponent] control[s]" names
+/// one that `controller` controls. The filter's other qualities belong to an object that
+/// has already left the stack, so a filter with any names nothing here.
+fn effect_controller_matches(
+    state: &GameState,
+    cause: &TargetFilter,
+    controller: PlayerId,
+    you: PlayerId,
+) -> bool {
+    let named = match cause {
+        TargetFilter::Or { filters } => {
+            return filters
+                .iter()
+                .any(|filter| effect_controller_matches(state, filter, controller, you))
+        }
+        TargetFilter::And { filters } => {
+            return filters
+                .iter()
+                .all(|filter| effect_controller_matches(state, filter, controller, you))
+        }
+        TargetFilter::StackSpell => return true,
+        TargetFilter::StackAbility { controller, .. } => controller.as_ref(),
+        TargetFilter::Typed(typed) if typed.type_filters.is_empty() => typed.controller.as_ref(),
+        _ => return false,
+    };
+    match named {
+        None => true,
+        Some(ControllerRef::You) => controller == you,
+        Some(ControllerRef::Opponent) => crate::game::players::is_opponent(state, you, controller),
+        Some(_) => false,
+    }
+}
+
 pub(super) fn match_life_lost(
     event: &GameEvent,
     trigger: &TriggerDefinition,
@@ -3819,7 +3852,10 @@ pub(super) fn match_life_lost(
     state: &GameState,
 ) -> bool {
     if let GameEvent::LifeChanged {
-        player_id, amount, ..
+        player_id,
+        amount,
+        effect_source,
+        ..
     } = event
     {
         if *amount >= 0 {
@@ -3828,6 +3864,17 @@ pub(super) fn match_life_lost(
         // CR 119.3: optional per-event magnitude constraint ("loses exactly N life").
         if !life_amount_matches(trigger, *amount) {
             return false;
+        }
+        // "a spell or ability you control causes you to lose exactly 1 life" (Sahir,
+        // Visitor in Darkness): the event names who controlled the one resolving.
+        if let Some(cause) = &trigger.valid_source {
+            let you = source_context.source_read(state).controller();
+            let caused = effect_source
+                .0
+                .is_some_and(|controller| effect_controller_matches(state, cause, controller, you));
+            if !caused {
+                return false;
+            }
         }
         valid_player_matches(trigger, state, *player_id, source_context)
     } else {
@@ -13861,6 +13908,7 @@ mod tests {
             amount: 3,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         };
         assert!(match_life_gained(
             &event,
@@ -13874,6 +13922,7 @@ mod tests {
             amount: -3,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         };
         assert!(!match_life_gained(
             &loss_event,
@@ -13892,6 +13941,7 @@ mod tests {
             amount: -3,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         };
         assert!(match_life_lost(
             &event,
@@ -13905,6 +13955,7 @@ mod tests {
             amount: 3,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         };
         assert!(!match_life_lost(
             &gain_event,
@@ -13927,6 +13978,7 @@ mod tests {
             amount: -1,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         };
         assert!(match_life_lost(
             &loss_one,
@@ -13940,6 +13992,7 @@ mod tests {
             amount: -2,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         };
         assert!(!match_life_lost(
             &loss_two,
@@ -13961,6 +14014,7 @@ mod tests {
             amount: -2,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         };
         assert!(!match_life_lost(
             &loss_two,
@@ -13974,6 +14028,7 @@ mod tests {
             amount: -4,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         };
         assert!(match_life_lost(
             &loss_four,

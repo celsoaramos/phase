@@ -3628,8 +3628,12 @@ fn assert_scored(runner: &GameRunner, animation: &GameAction) {
 }
 
 fn assert_vetoed(runner: &GameRunner, animation: &GameAction) {
+    // Vetoed by a policy (-inf) or dropped by the tactical gate before scoring (absent).
     for (difficulty, score) in animation_scores(runner, animation) {
-        assert_eq!(score, Some(f64::NEG_INFINITY), "{difficulty:?}");
+        assert!(
+            score.is_none_or(|score| score == f64::NEG_INFINITY),
+            "{difficulty:?}: got {score:?}"
+        );
     }
 }
 

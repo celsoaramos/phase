@@ -1170,6 +1170,7 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::AttackedDuringControllersLastTurn
+        | FilterProp::History { .. }
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -1305,6 +1306,7 @@ fn condition_reads_only_memo_safe_state(c: &ParsedCondition) -> bool {
         | ParsedCondition::SourceHasNoCounter { .. }
         | ParsedCondition::SourceEnteredThisTurn
         | ParsedCondition::SourceAttackedThisTurn
+        | ParsedCondition::PermanentLostCounterThisTurn { .. }
         | ParsedCondition::SourceIsCreature
         | ParsedCondition::SourceAttachedTo { .. }
         | ParsedCondition::SourceUntappedAttachedTo { .. }

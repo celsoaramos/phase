@@ -1603,7 +1603,9 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
             }
         }
     } else if lower.ends_with(" life") {
-        if let Some((n, _)) = parse_number(&lower) {
+        // "N life" names the payer's life and nothing else: "an opponent gains 1
+        // life" opens with an article, not an amount.
+        if let Some((n, _)) = parse_number(&lower).filter(|(_, rest)| rest.trim_start() == "life") {
             return AbilityCost::PayLife {
                 amount: QuantityExpr::Fixed { value: n as i32 },
             };
@@ -2043,7 +2045,8 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
     }
 
     // CR 118.3 + CR 119.3 + CR 115.10a: "have an opponent gain N life" (Invigorate)
-    // and "have each other player gain N life" (Reverent Silence, Skyshroud Cutter)
+    // or the bare sentence "an opponent gains N life" (Wall of Shards), and "have
+    // each other player gain N life" (Reverent Silence, Skyshroud Cutter)
     // — an effect performed as a cost. "An opponent" is CHOSEN by the payer during
     // payment, not targeted; "each other player" (CR 102.3: teammates included)
     // reaches every player but the payer. This arm is the explicit, tested
@@ -2052,7 +2055,7 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
     // per-player scope the cost payer cannot perform.
     if let Some(((recipient, amount), _)) = nom_on_lower(text, &lower, |i| {
         let (i, recipient) = preceded(
-            tag("have "),
+            opt(tag("have ")),
             alt((
                 value(
                     TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent)),

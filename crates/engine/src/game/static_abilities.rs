@@ -458,6 +458,8 @@ pub fn build_static_registry() -> HashMap<StaticMode, StaticAbilityHandler> {
     let prohibitions = [
         "CantBeSacrificed",
         "CantBeEnchanted",
+        // CR 101.2: enforced where a control change begins (`player_cant_gain_control`).
+        OTHERS_CANT_GAIN_CONTROL,
         "CantBeEquipped",
         "CantBeAttached",
         "CantTransform",
@@ -1051,6 +1053,20 @@ pub(crate) fn static_ability_match_applies(
         return false;
     }
 
+    // CR 116.2d: the player it would bind — the one asked about, or the controller of
+    // the creature asked about — may be ignoring the effect this turn.
+    if def.ignore_permission.is_some() {
+        let bound = context.player_id.or_else(|| {
+            let subject = state.objects.get(&context.target_id?)?;
+            Some(subject.controller)
+        });
+        if bound.is_some_and(|player| {
+            super::ignore_static_effect::player_ignores_static_effect(state, player, obj.id, def)
+        }) {
+            return false;
+        }
+    }
+
     // CR 508.1c: Scoped attack prohibitions (Eriette, Propaganda-family flat
     // restrictions) only apply when the declared target matches `attack_defended`.
     // When no target is in context (eligibility queries), skip scoped statics so
@@ -1206,6 +1222,21 @@ pub(crate) fn combat_declaration_chooser(
                 .map(|tce| (tce.timestamp, player.id))
                 .max()
         })
+        // CR 611.3a: a permanent's "The attacking player chooses how each creature
+        // blocks each combat" (Invasion Plans) names whoever is attacking.
+        .chain(
+            super::functioning_abilities::battlefield_active_statics(state)
+                .filter(|(_, def)| {
+                    def.mode == mode
+                        && matches!(
+                            &def.affected,
+                            Some(TargetFilter::Typed(affected))
+                                if affected.controller
+                                    == Some(crate::types::ability::ControllerRef::ActivePlayer)
+                        )
+                })
+                .map(|(source, _)| (source.timestamp, state.active_player)),
+        )
         .max()
         .map(|(_, chooser)| chooser)
 }
@@ -3054,10 +3085,48 @@ fn check_static_other_by_name(state: &GameState, name: &str, context: &StaticChe
     check_static_other_by_name_exempting(state, name, context, None)
 }
 
+/// The name of the "other players can't gain control of <permanents>" prohibition.
+pub(crate) const OTHERS_CANT_GAIN_CONTROL: &str = "OthersCantGainControl";
+
+/// CR 101.2 + CR 109.5: whether `player` can't gain control of `object_id` because of
+/// an "other players can't gain control of <permanents>" ability (Guardian Beast) that
+/// someone else controls. It bars gaining control only: an effect that already gives
+/// control is not ended by it.
+pub(crate) fn player_cant_gain_control(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+) -> bool {
+    if !static_kind_present(state, StaticModeKind::Other) {
+        return false;
+    }
+    let context = StaticCheckContext {
+        target_id: Some(object_id),
+        ..Default::default()
+    };
+    game_functioning_statics(state).any(|(source, definition)| {
+        matches!(&definition.mode, StaticMode::Other(name) if name == OTHERS_CANT_GAIN_CONTROL)
+            && source.controller != player
+            && definition
+                .affected
+                .as_ref()
+                .is_none_or(|affected| static_filter_matches(state, &context, affected, source.id))
+            && static_condition_matches_context(
+                state,
+                source.id,
+                source.controller,
+                definition,
+                &context,
+            )
+    })
+}
+
 /// CR 303.4c + CR 704.5m: whether an Aura can't enchant `host_id` — a
 /// `CantBeEnchanted` static affects it. "Can't be enchanted by other Auras"
 /// (Anti-Magic Aura, Consecrate Land) never bars the Aura that carries it,
-/// which is marked `ProtectionDoesNotRemove::Source`.
+/// which is marked `ProtectionDoesNotRemove::Source`. "This effect doesn't
+/// remove Auras already attached to those artifacts" (Guardian Beast,
+/// `ProtectionDoesNotRemove::Auras`) spares the Auras already on `host_id`.
 pub fn aura_cant_enchant(state: &GameState, host_id: ObjectId, aura_id: ObjectId) -> bool {
     check_static_other_by_name_exempting(
         state,
@@ -3095,6 +3164,30 @@ fn check_static_other_by_name_exempting(
                 && def.protection_does_not_remove
                     == Some(crate::types::ability::ProtectionDoesNotRemove::Source)
             {
+                continue;
+            }
+            if def.protection_does_not_remove
+                == Some(crate::types::ability::ProtectionDoesNotRemove::Auras)
+                && exempt_source.is_some_and(|aura| {
+                    context.target_id.is_some_and(|host| {
+                        state
+                            .objects
+                            .get(&host)
+                            .is_some_and(|host| host.attachments.contains(&aura))
+                    })
+                })
+            {
+                continue;
+            }
+            // CR 116.2d: that player may be ignoring the effect this turn.
+            if context.player_id.is_some_and(|player| {
+                super::ignore_static_effect::player_ignores_static_effect(
+                    state,
+                    player,
+                    source_obj.id,
+                    def,
+                )
+            }) {
                 continue;
             }
             if let Some(ref affected) = def.affected {

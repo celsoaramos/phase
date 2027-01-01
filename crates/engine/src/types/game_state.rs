@@ -1327,6 +1327,11 @@ pub struct TriggerSourceContext {
     /// through the `GameState` stack budget.
     #[serde(default, skip_serializing_if = "LazyBoxedVec::is_empty")]
     pub cards_exiled_this_turn: LazyBoxedVec<ObjectId>,
+    /// CR 607.2e + CR 608.2h: the numbers noted for the source as it last existed,
+    /// for its linked ability that triggers as it leaves ("the life you lost when
+    /// it entered", Soulgorger Orgg).
+    #[serde(default, skip_serializing_if = "LazyBoxedVec::is_empty")]
+    pub noted_values: LazyBoxedVec<crate::game::game_object::NotedValue>,
     #[serde(default)]
     pub combat_status: ZoneChangeCombatStatus,
     /// Cast and as-cast facts are source facts, not a reason to read a later
@@ -1453,6 +1458,9 @@ impl std::fmt::Debug for TriggerSourceContext {
             .field("attached_to", &self.attached_to)
             .field("attachments", &self.attachments)
             .field("linked_exile_snapshot", &self.linked_exile_snapshot);
+        if !self.noted_values.is_empty() {
+            debug.field("noted_values", &self.noted_values);
+        }
         if !self.cards_exiled_this_turn.is_empty() {
             debug.field("cards_exiled_this_turn", &self.cards_exiled_this_turn);
         }
@@ -19160,6 +19168,12 @@ pub enum PayCostKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum CostResume {
+    /// CR 116.2d: the cards or permanents given up to ignore a static ability's effect
+    /// until end of turn (Lost in Thought).
+    IgnoreStaticEffect {
+        source: ObjectIncarnationRef,
+        objects: crate::types::ability::StaticIgnoreObjects,
+    },
     Spell {
         #[serde(rename = "Spell")]
         spell: Box<PendingCast>,
@@ -19232,6 +19246,29 @@ pub enum CostResume {
         #[serde(rename = "UnlessPayment")]
         unless: Box<UnlessCostResume>,
     },
+    /// CR 508.1g–j: permanents chosen to pay for a declared attack ("can't attack
+    /// unless you sacrifice two Islands" — Leviathan). Every choice is made before
+    /// anything is paid, and the declaration is committed with the payment.
+    AttackDeclaration { attack: Box<AttackPaymentResume> },
+}
+
+/// The validated attack declaration waiting on [`CostResume::AttackDeclaration`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttackPaymentResume {
+    /// CR 508.1k + CR 400.7: the proposal, by incarnation, as in
+    /// [`CombatTaxPending::Attack`].
+    pub attacks: Vec<(
+        crate::types::identifiers::ObjectIncarnationRef,
+        crate::game::combat::AttackTarget,
+    )>,
+    pub bands: Vec<Vec<crate::types::identifiers::ObjectIncarnationRef>>,
+    /// CR 508.1j: a mana tax on the same declaration was already paid, so the
+    /// declaration can no longer be taken back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mana_paid: bool,
+    /// The permanents chosen so far, one entry per cost.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chosen: Vec<Vec<crate::types::identifiers::ObjectId>>,
 }
 
 /// CR 118.12: The unless-payment continuation carried by
@@ -31503,6 +31540,8 @@ impl WaitingFor {
                 CostResume::ManaAbility { .. }
                 | CostResume::Resolution
                 | CostResume::UnlessPayment { .. }
+                | CostResume::AttackDeclaration { .. }
+                | CostResume::IgnoreStaticEffect { .. }
                 | CostResume::TeamTapPayment { .. }
                 | CostResume::TurnFaceUp { .. } => None,
             },
@@ -31545,6 +31584,8 @@ impl WaitingFor {
                 CostResume::ManaAbility { .. }
                 | CostResume::Resolution
                 | CostResume::UnlessPayment { .. }
+                | CostResume::AttackDeclaration { .. }
+                | CostResume::IgnoreStaticEffect { .. }
                 | CostResume::TeamTapPayment { .. }
                 | CostResume::TurnFaceUp { .. } => None,
             },
@@ -31819,6 +31860,8 @@ impl WaitingFor {
                 | CostResume::SpellCost { .. }
                 | CostResume::Resolution
                 | CostResume::UnlessPayment { .. }
+                | CostResume::AttackDeclaration { .. }
+                | CostResume::IgnoreStaticEffect { .. }
                 | CostResume::TeamTapPayment { .. }
                 | CostResume::TurnFaceUp { .. } => None,
             },
@@ -39640,6 +39683,8 @@ fn visit_cost_resume_chains<'a>(
         // The resolving chain itself owns this payment's rider.
         CostResume::Resolution
         | CostResume::TeamTapPayment { .. }
+        | CostResume::AttackDeclaration { .. }
+        | CostResume::IgnoreStaticEffect { .. }
         | CostResume::TurnFaceUp { .. } => Ok(()),
         // CR 118.12: the guarded effect waits on the payer's interactive
         // unless-cost choice.
@@ -49027,7 +49072,12 @@ impl GameState {
         if modifications
             .iter()
             .any(|m| matches!(m, ContinuousModification::ChangeController))
-            && !crate::game::players::is_alive(self, controller)
+            && (!crate::game::players::is_alive(self, controller)
+                // CR 101.2: "other players can't gain control of them" (Guardian Beast).
+                || matches!(affected, TargetFilter::SpecificObject { id }
+                    if crate::game::static_abilities::player_cant_gain_control(
+                        self, controller, *id,
+                    )))
         {
             return false;
         }
@@ -50733,6 +50783,7 @@ impl GameState {
                 attachments,
                 linked_exile_snapshot,
                 cards_exiled_this_turn: _,
+                noted_values: _,
                 combat_status,
                 cast_from_zone: _,
                 played_from_zone: _,
@@ -53797,6 +53848,8 @@ pub(crate) fn object_content_eq(x: &GameObject, y: &GameObject) -> bool {
         && x.face_down == y.face_down
         // CR 708.8: "turned face up this turn" reads this, so it is position state.
         && x.turned_face_up_turn == y.turned_face_up_turn
+        && x.history.as_ref().map(|history| history.position())
+            == y.history.as_ref().map(|history| history.position())
         && x.flipped == y.flipped
         && x.transformed == y.transformed
         // CR 712.8a: MDFC back-face toggle — oscillates without changing zone or
@@ -65122,6 +65175,7 @@ mod tests {
             amount: -2,
             new_total: crate::types::events::LifeTotalReading::default(),
             damage_source: Default::default(),
+            effect_source: Default::default(),
         };
         state.current_trigger_events = vec![event.clone()];
 

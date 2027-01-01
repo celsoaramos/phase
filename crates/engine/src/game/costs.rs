@@ -4425,6 +4425,26 @@ pub(crate) fn resolution_cost_includes_impossible_event(
                     cost,
                 )
             }
+            // CR 119.7 + CR 614.17b: "an opponent gains N life" can't be paid while no
+            // opponent can gain life.
+            Effect::GainLife { .. } => cost.player_recipient_cost().is_some_and(
+                |crate::types::ability::PlayerRecipientCost::GainLife {
+                     recipient,
+                     selection,
+                     ..
+                 }| {
+                    matches!(
+                        super::life_costs::life_gain_cost_recipients(
+                            state,
+                            payer,
+                            ability.source_id,
+                            recipient,
+                            selection,
+                        ),
+                        super::life_costs::LifeGainCostRecipients::Unpayable
+                    )
+                },
+            ),
             // CR 705.1 + CR 614.17b: no effect states that a coin flip can't
             // happen, so a coin-flip cost never includes an impossible event.
             Effect::FlipCoins { .. } => false,
@@ -4755,6 +4775,10 @@ fn can_pay_resolution(
         // CR 118.3: a chosen-object effect cost can be paid when some object fits
         // its description (the impossible-event check walks the choices).
         AbilityCost::EffectCost { .. } if cost.chosen_object_effect_filter().is_some() => {
+            !resolution_cost_includes_impossible_event(state, payer, cost, ability)
+        }
+        // CR 118.3: an opponent of the payer's choice carries the instruction out.
+        AbilityCost::EffectCost { .. } if cost.is_chosen_opponent_effect() => {
             !resolution_cost_includes_impossible_event(state, payer, cost, ability)
         }
         // Variants below have no resolution-time payment arm

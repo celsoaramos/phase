@@ -1027,6 +1027,7 @@ fn special_action_registry_str(action: SpecialAction) -> &'static str {
         SpecialAction::Plot => "Plot",
         SpecialAction::UnlockDoor => "UnlockDoor",
         SpecialAction::TurnFaceUp => "TurnFaceUp",
+        SpecialAction::TurnMorphOrManifestFaceUp => "TurnMorphOrManifestFaceUp",
         SpecialAction::RollPlanarDie => "RollPlanarDie",
         SpecialAction::EndContinuousEffect => "EndContinuousEffect",
         SpecialAction::Foretell => "Foretell",
@@ -1042,6 +1043,7 @@ fn special_action_from_registry_str(s: &str) -> Option<SpecialAction> {
         "Plot" => Some(SpecialAction::Plot),
         "UnlockDoor" => Some(SpecialAction::UnlockDoor),
         "TurnFaceUp" => Some(SpecialAction::TurnFaceUp),
+        "TurnMorphOrManifestFaceUp" => Some(SpecialAction::TurnMorphOrManifestFaceUp),
         "RollPlanarDie" => Some(SpecialAction::RollPlanarDie),
         // CR 116.2c: this arm is NOT compiler-forced (`_ => None` below) —
         // omitting it silently breaks the registry string round-trip.
@@ -2481,6 +2483,12 @@ pub enum StaticMode {
         who: ProhibitionScope,
         max: u32,
     },
+    /// CR 101.2 + CR 701.49: "Each opponent can't venture into the dungeon more than
+    /// once each turn." (Keen-Eared Sentry).
+    PerTurnVentureLimit {
+        who: ProhibitionScope,
+        max: u32,
+    },
     /// CR 603.2g: "An event that's prevented or replaced won't trigger anything."
     /// Generalizes this rule into a typed prohibition: for a permanent matching
     /// `source_filter`, declare that the listed trigger events (ETB / Dies) never
@@ -2919,6 +2927,16 @@ pub enum StaticMode {
         )]
         concession: crate::types::ability::ManaSpendPermission,
     },
+    /// CR 611.3b exception: "If ~ leaves the battlefield, this effect continues until
+    /// end of turn" (Titania's Song) — the source's continuous effects last to the end
+    /// of the turn it leaves in, still over whatever matches them.
+    OutlivesSourceThisTurn,
+    /// CR 704.5r: the affected permanent "can't have more than N <kind> counters on
+    /// it" (Rasputin Dreamweaver). The excess is removed as a state-based action.
+    CounterCeiling {
+        counter_type: super::counter::CounterType,
+        maximum: u32,
+    },
     /// CR 706.2 + CR 706.4: the source's controller may change a die roll they just made,
     /// before anything uses its result — "After you roll a die, you may pay 1 life. If you
     /// do, increase or decrease the result by 1" (Night Shift of the Living Dead), "Once
@@ -3293,6 +3311,7 @@ pub enum StaticModeKind {
     CantActivateDuring,
     PerTurnCastLimit,
     PerTurnDrawLimit,
+    PerTurnVentureLimit,
     SuppressTriggers,
     CantBeBlocked,
     CantBeBlockedExceptBy,
@@ -3352,6 +3371,8 @@ pub enum StaticModeKind {
     SkipStep,
     SpendManaAsAnyColor,
     AdjustDieRolls,
+    CounterCeiling,
+    OutlivesSourceThisTurn,
     PayLifeAsColoredMana,
     StepEndUnspentMana,
     UnspentManaLossCausesLifeLoss,
@@ -3516,6 +3537,7 @@ impl StaticMode {
             StaticMode::CantActivateDuring { .. } => StaticModeKind::CantActivateDuring,
             StaticMode::PerTurnCastLimit { .. } => StaticModeKind::PerTurnCastLimit,
             StaticMode::PerTurnDrawLimit { .. } => StaticModeKind::PerTurnDrawLimit,
+            StaticMode::PerTurnVentureLimit { .. } => StaticModeKind::PerTurnVentureLimit,
             StaticMode::SuppressTriggers { .. } => StaticModeKind::SuppressTriggers,
             StaticMode::CantBeBlocked => StaticModeKind::CantBeBlocked,
             StaticMode::CantBeBlockedExceptBy { .. } => StaticModeKind::CantBeBlockedExceptBy,
@@ -3581,6 +3603,8 @@ impl StaticMode {
             StaticMode::SkipStep { .. } => StaticModeKind::SkipStep,
             StaticMode::SpendManaAsAnyColor { .. } => StaticModeKind::SpendManaAsAnyColor,
             StaticMode::AdjustDieRolls { .. } => StaticModeKind::AdjustDieRolls,
+            StaticMode::CounterCeiling { .. } => StaticModeKind::CounterCeiling,
+            StaticMode::OutlivesSourceThisTurn => StaticModeKind::OutlivesSourceThisTurn,
             StaticMode::PayLifeAsColoredMana { .. } => StaticModeKind::PayLifeAsColoredMana,
             StaticMode::StepEndUnspentMana { .. } => StaticModeKind::StepEndUnspentMana,
             StaticMode::UnspentManaLossCausesLifeLoss => {
@@ -3716,6 +3740,7 @@ impl StaticMode {
             | StaticMode::CantActivateDuring { .. }
             | StaticMode::PerTurnCastLimit { .. }
             | StaticMode::PerTurnDrawLimit { .. }
+            | StaticMode::PerTurnVentureLimit { .. }
             | StaticMode::SuppressTriggers { .. }
             | StaticMode::CantBeBlocked
             | StaticMode::CantBeBlockedExceptBy { .. }
@@ -3764,6 +3789,8 @@ impl StaticMode {
             | StaticMode::SkipStep { .. }
             | StaticMode::SpendManaAsAnyColor { .. }
             | StaticMode::AdjustDieRolls { .. }
+            | StaticMode::CounterCeiling { .. }
+            | StaticMode::OutlivesSourceThisTurn
             | StaticMode::PayLifeAsColoredMana { .. }
             | StaticMode::StepEndUnspentMana { .. }
             | StaticMode::UnspentManaLossCausesLifeLoss
@@ -4046,6 +4073,7 @@ impl Hash for StaticMode {
             | StaticMode::DrawFromBottom { .. }
             | StaticMode::PerTurnCastLimit { .. }
             | StaticMode::PerTurnDrawLimit { .. }
+            | StaticMode::PerTurnVentureLimit { .. }
             | StaticMode::MaximumHandSize { .. }
             | StaticMode::CastWithKeyword { .. }
             | StaticMode::CastWithAlternativeCost { .. }
@@ -4166,6 +4194,7 @@ impl StaticMode {
             | StaticMode::CantActivateDuring { .. }
             | StaticMode::PerTurnCastLimit { .. }
             | StaticMode::PerTurnDrawLimit { .. }
+            | StaticMode::PerTurnVentureLimit { .. }
             | StaticMode::SuppressTriggers { .. }
             | StaticMode::CantBeBlocked
             | StaticMode::CantBeBlockedExceptBy { .. }
@@ -4214,6 +4243,8 @@ impl StaticMode {
             | StaticMode::SkipStep { .. }
             | StaticMode::SpendManaAsAnyColor { .. }
             | StaticMode::AdjustDieRolls { .. }
+            | StaticMode::CounterCeiling { .. }
+            | StaticMode::OutlivesSourceThisTurn
             | StaticMode::PayLifeAsColoredMana { .. }
             | StaticMode::StepEndUnspentMana { .. }
             | StaticMode::UnspentManaLossCausesLifeLoss
@@ -4617,6 +4648,9 @@ impl fmt::Display for StaticMode {
             StaticMode::PerTurnDrawLimit { who, max } => {
                 write!(f, "PerTurnDrawLimit({who},{max})")
             }
+            StaticMode::PerTurnVentureLimit { who, max } => {
+                write!(f, "PerTurnVentureLimit({who},{max})")
+            }
             StaticMode::ExtraBlockers { count } => match count {
                 None => write!(f, "ExtraBlockers(any)"),
                 Some(n) => write!(f, "ExtraBlockers({n})"),
@@ -4806,6 +4840,8 @@ impl fmt::Display for StaticMode {
             StaticMode::SkipStep { step } => write!(f, "SkipStep({step:?})"),
             StaticMode::SpendManaAsAnyColor { .. } => write!(f, "SpendManaAsAnyColor"),
             StaticMode::AdjustDieRolls { .. } => write!(f, "AdjustDieRolls"),
+            StaticMode::CounterCeiling { .. } => write!(f, "CounterCeiling"),
+            StaticMode::OutlivesSourceThisTurn => write!(f, "OutlivesSourceThisTurn"),
             // CR 107.4f: K'rrik-class life-for-color payment substitution.
             StaticMode::PayLifeAsColoredMana { color } => {
                 write!(f, "PayLifeAsColoredMana({color:?})")
@@ -5687,6 +5723,18 @@ impl FromStr for StaticMode {
                             (ProhibitionScope::from_str(who_str), max_str.parse::<u32>())
                         {
                             return Ok(StaticMode::PerTurnDrawLimit { who, max });
+                        }
+                    }
+                    return Ok(StaticMode::Other(other.to_string()));
+                } else if let Some(inner) = other
+                    .strip_prefix("PerTurnVentureLimit(")
+                    .and_then(|s| s.strip_suffix(')'))
+                {
+                    if let Some((who_str, max_str)) = inner.split_once(',') {
+                        if let (Ok(who), Ok(max)) =
+                            (ProhibitionScope::from_str(who_str), max_str.parse::<u32>())
+                        {
+                            return Ok(StaticMode::PerTurnVentureLimit { who, max });
                         }
                     }
                     return Ok(StaticMode::Other(other.to_string()));

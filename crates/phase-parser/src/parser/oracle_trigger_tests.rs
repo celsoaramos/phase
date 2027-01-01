@@ -23960,21 +23960,18 @@ fn trigger_loki_becomes_target_of_ability_you_control() {
 }
 
 #[test]
-fn trigger_skophos_maze_warden_of_an_ability_stays_unknown() {
-    // §8.0-neg (F1 prefix-collision guard). "becomes the target of an ability
-    // OF A LAND you control named ..." carries a source restriction this arm
-    // cannot model. The optional controller clause does not match the leading
-    // "of a land..." (the embedded "you control" is mid-phrase), so the
-    // non-empty remainder trips the remaining-empty guard → fall through to
-    // Unknown rather than over-firing as a bare BecomesTargetAbility.
+fn trigger_skophos_maze_warden_reads_whose_ability_it_is() {
+    // CR 113.7: "an ability OF A LAND you control named ..." narrows the ability by the
+    // permanent it is an ability of; it is never a bare "of an ability".
     let def = parse_trigger_line(
             "Whenever another creature becomes the target of an ability of a land you control named Labyrinth of Skophos, you may have this creature fight that creature.",
             "Skophos Maze-Warden",
         );
+    assert_eq!(def.mode, TriggerMode::BecomesTarget);
+    let source = format!("{:?}", def.valid_source);
     assert!(
-        matches!(def.mode, TriggerMode::Unknown(_)),
-        "Skophos Maze-Warden must NOT parse to a BecomesTarget trigger; got {:?}",
-        def.mode
+        source.contains("AbilitySourceMatches") && source.contains("labyrinth of skophos"),
+        "the land must narrow the trigger: {source}"
     );
 }
 
@@ -42417,6 +42414,14 @@ fn search_the_city_no_cards_exiled_gate_attaches_to_sacrifice_clause() {
         "expected Sacrifice clause, got {:?}",
         sacrifice.effect
     );
+    // CR 607.2a: with no card left in exile, "it" is the enchantment.
+    assert!(matches!(
+        &*sacrifice.effect,
+        Effect::Sacrifice {
+            target: TargetFilter::SelfRef,
+            ..
+        }
+    ));
 
     // CR 603.4-adjacent clause-level gate: EQ 0 (the polarity sibling of the
     // GE-1 bare existential), bridged to AbilityCondition::QuantityCheck.

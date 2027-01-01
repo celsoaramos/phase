@@ -264,6 +264,17 @@ fn becomes_target_ability_relative_props(tail: &str) -> Option<Vec<FilterProp>> 
     if tail.trim_start().is_empty() {
         return Some(Vec::new());
     }
+    // CR 113.7: "an ability of a land you control named Labyrinth of Skophos"
+    // (Skophos Maze-Warden) — the permanent the ability is of.
+    if let Ok((source, _)) = tag::<_, _, OracleError<'_>>("of ").parse(tail.trim_start()) {
+        nom_primitives::parse_article(source).ok()?;
+        let (filter, unread) = parse_type_phrase_folding(source);
+        return (unread.trim().is_empty() && matches!(filter, TargetFilter::Typed(_))).then(|| {
+            vec![FilterProp::AbilitySourceMatches {
+                filter: Box::new(filter),
+            }]
+        });
+    }
     let (props, consumed) = super::oracle_target::parse_that_clause_suffix(tail, None)?;
     let targets_only = props.iter().all(|prop| {
         matches!(
@@ -2837,7 +2848,16 @@ pub(crate) fn parse_trigger_line_with_index_ir(
         demonstrative_object_ref,
         plural_object_pronoun_ref: trigger_plural_object_pronoun_ref_for_intervening_if(
             &if_condition,
-        ),
+        )
+        .or_else(|| {
+            // CR 607.2a + CR 608.2c: a head that compares the event's card with
+            // "one of the exiled cards" introduces the linked exile pile.
+            partial_def
+                .valid_card
+                .as_ref()
+                .is_some_and(filter_compares_name_with_linked_exile)
+                .then_some(TargetFilter::ExiledBySource)
+        }),
         intervening_population: trigger_intervening_population(&if_condition),
         in_trigger: true,
         // Fork (MagicFinder) — CR 603.2c + CR 608.2c: a batched card-move
@@ -10498,6 +10518,7 @@ pub fn static_condition_to_trigger_condition(sc: &StaticCondition) -> Option<Tri
         | StaticCondition::SourceAttachedToCreature
         | StaticCondition::OpponentPoisonAtLeast { .. }
         | StaticCondition::UnlessPay { .. }
+        | StaticCondition::UnlessPermanentsPaid { .. }
         | StaticCondition::Unrecognized { .. }
         | StaticCondition::EnchantedIsFaceDown
         // CR 311.2 / CR 901.7: plane face-up status is a duration-only continuous-
@@ -15314,8 +15335,13 @@ fn parse_cast_time_snapshot_intervening_if(input: &str) -> Option<(&str, Trigger
     )
     .parse(input)
     .ok()?;
-    let condition = parse_cast_time_snapshot_condition(clause)?;
-    Some((rest, cast_time_snapshot_trigger_condition(condition)?))
+    Some((rest, parse_cast_time_snapshot_gate(clause)?))
+}
+
+/// CR 601.2: a whole cast-time snapshot condition, in the vocabulary a permanent's
+/// own abilities read it from.
+pub(crate) fn parse_cast_time_snapshot_gate(clause: &str) -> Option<TriggerCondition> {
+    cast_time_snapshot_trigger_condition(parse_cast_time_snapshot_condition(clause)?)
 }
 
 /// Lowers the two cast-time snapshot `AbilityCondition` shapes to their
@@ -19514,6 +19540,14 @@ fn trigger_intervening_population(if_condition: &Option<TriggerCondition>) -> Op
     Some(TargetFilter::Typed(typed))
 }
 
+/// CR 201.2 + CR 607.2a: whether a trigger's event card is qualified by the name
+/// of a card the source exiled.
+fn filter_compares_name_with_linked_exile(filter: &TargetFilter) -> bool {
+    matches!(filter, TargetFilter::Typed(typed) if typed
+        .properties
+        .contains(&FilterProp::SameNameAsExiledBySource))
+}
+
 fn trigger_plural_object_pronoun_ref_for_intervening_if(
     if_condition: &Option<TriggerCondition>,
 ) -> Option<TargetFilter> {
@@ -19577,11 +19611,39 @@ fn trigger_plural_object_pronoun_ref_for_intervening_if(
             _ => None,
         }
     }
+    /// CR 603.4 + CR 608.2c: "if all lands on the battlefield are Islands,
+    /// remove all flood counters from them" — a universal over a subtype is a
+    /// zero count of its complement, and the pronoun names the whole population
+    /// the universal ranged over, without the complement.
+    fn universally_quantified_objects(condition: &TriggerCondition) -> Option<TargetFilter> {
+        let TriggerCondition::QuantityComparison {
+            lhs:
+                QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::ObjectCount {
+                            filter: TargetFilter::Typed(complement),
+                        },
+                },
+            comparator: Comparator::EQ,
+            rhs: QuantityExpr::Fixed { value: 0 },
+        } = condition
+        else {
+            return None;
+        };
+        let mut population = complement.clone();
+        match population.type_filters.pop()? {
+            TypeFilter::Non(inner) if matches!(*inner, TypeFilter::Subtype(_)) => {}
+            _ => return None,
+        }
+        (!population.type_filters.is_empty()).then_some(TargetFilter::Typed(population))
+    }
     let condition = if_condition.as_ref()?;
     if entails_nonempty_linked_exile_pool(condition) {
         return Some(TargetFilter::ExiledBySource);
     }
-    nonempty_counted_objects(condition).cloned()
+    nonempty_counted_objects(condition)
+        .cloned()
+        .or_else(|| universally_quantified_objects(condition))
 }
 
 /// CR 608.2k: When an intervening-if pins the trigger source off the
@@ -28557,6 +28619,26 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         return Some((def.mode.clone(), def));
     }
 
+    // CR 119.3: "whenever a spell or ability you control causes you to lose exactly 1
+    // life" (Sahir, Visitor in Darkness).
+    if let Ok((_, amount)) = all_consuming(delimited(
+        (
+            alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when "))),
+            tag("a spell or ability you control causes you to lose "),
+        ),
+        opt(parse_event_amount_quantifier),
+        tag("life"),
+    ))
+    .parse(lower)
+    {
+        let mut def = make_base();
+        def.mode = TriggerMode::LifeLost;
+        def.valid_target = Some(TargetFilter::Controller);
+        def.valid_source = Some(becomes_target_source_filter(ControllerRef::You));
+        def.life_amount = amount;
+        return Some((TriggerMode::LifeLost, def));
+    }
+
     if matches!(lower, "whenever you lose life" | "when you lose life") {
         let mut def = make_base();
         def.mode = TriggerMode::LifeLost;
@@ -28826,6 +28908,30 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
             def.valid_card = Some(filter);
         }
         return Some((TriggerMode::SpellCast, def));
+    }
+
+    // CR 108.2: "a player casts an instant or sorcery card" (Eye of the Storm) — a spell
+    // that is a card, so never a copy cast from one.
+    if let Ok((_, noun)) = all_consuming(terminated(
+        take_until::<_, _, OracleError<'_>>(" card"),
+        tag(" card"),
+    ))
+    .parse(lower)
+    {
+        // A noun that already has its "spell" names some other card after it ("a spell that
+        // shares a color with the exiled card", Thought Prison).
+        if (scan_contains(noun, "casts a") || scan_contains(noun, "casts an"))
+            && !scan_contains(noun, "spell")
+        {
+            let (mode, mut def) = try_parse_player_trigger(&format!("{noun} spell"))?;
+            def.valid_card = Some(conjoin_filter_property(
+                def.valid_card
+                    .take()
+                    .unwrap_or_else(|| TargetFilter::Typed(TypedFilter::card())),
+                FilterProp::RepresentedByCard,
+            ));
+            return Some((mode, def));
+        }
     }
 
     // "an opponent casts a [quality] spell" / "a player casts a spell from a graveyard"
@@ -32847,7 +32953,14 @@ fn try_parse_sacrifice_trigger(
         .ok()
         .and_then(|(body, _)| parse_turn_constraint(body));
 
-    if turn_constraint.is_none() && !remainder.trim().is_empty() {
+    // CR 601.2h: "while casting a spell with emerge" (Foul Emissary).
+    let while_casting = all_consuming(tag::<_, _, OracleError<'_>>(
+        "while casting a spell with emerge",
+    ))
+    .parse(remainder.trim())
+    .is_ok();
+
+    if turn_constraint.is_none() && !while_casting && !remainder.trim().is_empty() {
         return None;
     }
 
@@ -32865,6 +32978,12 @@ fn try_parse_sacrifice_trigger(
     });
     if let Some(constraint) = turn_constraint {
         def.constraint = Some(constraint);
+    }
+    if while_casting {
+        // Part of the event, so it is settled as the permanent is sacrificed.
+        def.condition = Some(TriggerCondition::EventTime {
+            condition: Box::new(TriggerCondition::SacrificedWhileCastingEmergeSpell),
+        });
     }
     Some((mode, def))
 }
@@ -33625,9 +33744,17 @@ fn parse_play_card_trigger_subject(lower: &str) -> Option<PlayCardSubject> {
     // `parse_card_type_count_property` combinator is the single recognition
     // authority with the cast-subject path; an unrecognized tail fails the end
     // gate below, declining to `Unknown` rather than parsing without it.
-    let (after_with, card_filter) = opt(parse_card_type_count_property)
-        .parse(after_card.trim_start())
-        .ok()?;
+    // CR 201.2 + CR 607.2a: "with the same name as one of the exiled cards"
+    // (Search the City) qualifies the played card by the source's linked exile.
+    let (after_with, card_filter) = opt(alt((
+        parse_card_type_count_property,
+        verify(
+            super::oracle_target::parse_same_name_suffix,
+            |property: &FilterProp| matches!(property, FilterProp::SameNameAsExiledBySource),
+        ),
+    )))
+    .parse(after_card.trim_start())
+    .ok()?;
     let card_filter = card_filter
         .map(|prop| TargetFilter::Typed(TypedFilter::new(TypeFilter::Card).properties(vec![prop])));
     // CR 601.1a + CR 400.1: An optional "from <zone>" tail restricts the play

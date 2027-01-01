@@ -1348,6 +1348,18 @@ fn parse_noted_for_source_ref(input: &str) -> OracleResult<'_, QuantityRef> {
     alt((
         parse_noted_for_source_this_turn,
         parse_last_noted_for_source,
+        // CR 607.2e: the entering ability's life loss, noted for the source by
+        // `oracle::note_life_lost_on_entering` (Soulgorger Orgg).
+        value(
+            QuantityRef::NotedForSource {
+                selection: NotedSelection::Latest,
+            },
+            (
+                tag("the life you lost when "),
+                alt((tag("it"), tag("~"), tag("this creature"))),
+                tag(" entered"),
+            ),
+        ),
     ))
     .parse(input)
 }
@@ -4652,6 +4664,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::AttackedDuringControllersLastTurn
+        | FilterProp::History { .. }
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -8470,6 +8483,20 @@ fn parse_counters_among_players_and_permanents(input: &str) -> OracleResult<'_, 
     .parse(input)
 }
 
+/// CR 701.19a: "for each time it regenerated this turn" (Spiny Starfish) — the
+/// source's own regenerations.
+fn parse_for_each_regeneration(input: &str) -> OracleResult<'_, QuantityRef> {
+    value(
+        QuantityRef::TimesRegeneratedThisTurn,
+        (
+            tag("time "),
+            alt((tag("it"), tag("~"))),
+            tag(" regenerated this turn"),
+        ),
+    )
+    .parse(input)
+}
+
 /// CR 508.1a + CR 613.4c: "for each time it/they have attacked this turn"
 /// counts the recipient creature's own attack declarations. `Not(Another)` is
 /// the existing recipient-relative identity primitive: with the affected
@@ -8964,6 +8991,7 @@ fn parse_for_each_clause_ref_arms<'a>(
         parse_event_context_opponent_dealt_damage,
         parse_for_each_card_drawn_this_way,
         parse_for_each_recipient_attack_count,
+        parse_for_each_regeneration,
         // Nested to keep the outer `alt` within nom's tuple arity.
         alt((
             parse_counters_among_players_and_permanents,

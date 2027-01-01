@@ -436,6 +436,13 @@ pub enum SpecialAction {
     /// restricted to this action is spendable there and rejected elsewhere — see
     /// the type-level note above.
     TurnFaceUp,
+    /// CR 116.2b + CR 702.37e / CR 701.40b: the turn-face-up payments that are a
+    /// morph (or megamorph) cost, or the mana cost of a manifested creature card —
+    /// not a disguise cost, nor a cloaked card's mana cost. "Spend this mana only
+    /// to … pay a mana cost to turn a manifested creature face up, or pay a morph
+    /// cost" (Qarsi Deceiver) reaches only these; mana for any turn-face-up
+    /// ([`Self::TurnFaceUp`]) reaches them too.
+    TurnMorphOrManifestFaceUp,
     /// CR 901.9 / CR 116.2i: Paying the escalating generic cost to roll the
     /// planar die as a Planechase special action.
     RollPlanarDie,
@@ -1125,7 +1132,11 @@ impl ManaRestriction {
     /// not restrict special actions at all.
     pub fn allows_special_action(&self, action: SpecialAction) -> bool {
         match self {
-            ManaRestriction::OnlyForSpecialAction(allowed) => *allowed == action,
+            ManaRestriction::OnlyForSpecialAction(allowed) => {
+                *allowed == action
+                    || (*allowed == SpecialAction::TurnFaceUp
+                        && action == SpecialAction::TurnMorphOrManifestFaceUp)
+            }
             ManaRestriction::CannotCastSpellFromZone(_) | ManaRestriction::NotForGenericMana => {
                 true
             }

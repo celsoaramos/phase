@@ -169,8 +169,24 @@ fn resolve_reveal(
     // the order the cards are actually revealed — and is what the reveal
     // publishes. The hit/miss lists drive destination handling only.
     let mut revealed_in_order: Vec<ObjectId> = Vec::new();
+    let reveal_limit = match matched_disposition {
+        RevealUntilDisposition::KeepEachOfFirstX => {
+            let chosen_x = crate::types::ability::QuantityExpr::Ref {
+                qty: crate::types::ability::QuantityRef::Variable {
+                    name: "X".to_string(),
+                },
+            };
+            usize::try_from(crate::game::quantity::resolve_quantity_with_targets(
+                state, &chosen_x, ability,
+            ))
+            .unwrap_or(0)
+        }
+        RevealUntilDisposition::KeepEach
+        | RevealUntilDisposition::ChooseAnyNumber
+        | RevealUntilDisposition::RevealOnly => usize::MAX,
+    };
     if target_match_count > 0 {
-        for &card_id in &library {
+        for &card_id in library.iter().take(reveal_limit) {
             if matches_target_filter(state, card_id, filter, &ctx) {
                 hit_cards.push(card_id);
                 revealed_in_order.push(card_id);

@@ -5,10 +5,10 @@ use crate::game::game_object::GameObject;
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::game::replacement::{self, ReplacementResult};
 use crate::types::ability::{
-    AbilityCost, AbilityTag, CounterMoveSelection, CounterTransferMode, DelayedTriggerCondition,
-    DelayedTriggerKind, Duration, Effect, EffectError, EffectKind, EffectScope,
-    EventCounterReproductionCount, QuantityExpr, ResolvedAbility, TargetChoiceTiming, TargetFilter,
-    TargetRef,
+    AbilityCost, AbilityTag, CounterLoss, CounterMoveSelection, CounterTransferMode,
+    DelayedTriggerCondition, DelayedTriggerKind, Duration, Effect, EffectError, EffectKind,
+    EffectScope, EventCounterReproductionCount, QuantityExpr, ResolvedAbility, TargetChoiceTiming,
+    TargetFilter, TargetRef,
 };
 #[cfg(test)]
 use crate::types::counter::parse_counter_type;
@@ -1704,6 +1704,33 @@ pub fn apply_resolved_counter_edit(
     Ok(())
 }
 
+/// CR 122.1 + CR 122.2: the controller of a permanent remembers for the turn each kind
+/// of counter it parts with.
+pub(crate) fn record_permanent_lost_counter(
+    state: &mut GameState,
+    object_id: ObjectId,
+    kinds: &[CounterType],
+    loss: CounterLoss,
+) {
+    let Some(controller) = state
+        .objects
+        .get(&object_id)
+        .filter(|object| object.zone == Zone::Battlefield)
+        .map(|object| object.controller)
+    else {
+        return;
+    };
+    if let Some(player) = state
+        .players
+        .iter_mut()
+        .find(|player| player.id == controller)
+    {
+        for kind in kinds {
+            player.record_lost_counter(kind, loss);
+        }
+    }
+}
+
 /// CR 122.1: Apply an already-accepted counter removal, clamping to the number
 /// actually present and keeping derived counter-backed characteristics in sync.
 pub(crate) fn apply_counter_removal(
@@ -1747,6 +1774,12 @@ pub(crate) fn apply_counter_removal(
     // CR 608.2c: stamp the open instruction so removals of different
     // instructions of one resolution stay separate events.
     let instruction_lead = crate::game::zones::open_instruction_lead(state, events.len());
+    record_permanent_lost_counter(
+        state,
+        object_id,
+        std::slice::from_ref(&counter_type),
+        CounterLoss::Removed,
+    );
     events.push(GameEvent::CounterRemoved {
         object_id,
         counter_type,
@@ -2132,6 +2165,62 @@ pub(crate) fn drain_pending_counter_moves(state: &mut GameState, events: &mut Ve
     }
 }
 
+/// CR 607.2: remember that `source`'s instruction put a named kind of counter on
+/// `object_id`, for "a land that a mire counter was put onto with this artifact"
+/// (Cyclopean Tomb). Kinds with rules of their own keep no such record.
+fn mark_countered_by_source(
+    state: &mut GameState,
+    source: ObjectId,
+    object_id: ObjectId,
+    counter_type: &CounterType,
+) {
+    if source == object_id || !matches!(counter_type, CounterType::Generic(_)) {
+        return;
+    }
+    let Some(marker) = state
+        .objects
+        .get(&source)
+        .map(crate::types::identifiers::ObjectIncarnationRef::from_object)
+    else {
+        return;
+    };
+    if let Some(object) = state
+        .objects
+        .get_mut(&object_id)
+        .filter(|object| object.zone == Zone::Battlefield)
+    {
+        let mark = (marker, counter_type.clone());
+        let history = object.history.get_or_insert_default();
+        if !history.marked_by.contains(&mark) {
+            history.marked_by.push(mark);
+        }
+    }
+}
+
+/// The other half of [`mark_countered_by_source`]: `source`'s instruction removed
+/// counters of these kinds, so its marks for them are spent.
+fn unmark_countered_by_source(state: &mut GameState, source: ObjectId, events: &[GameEvent]) {
+    for event in events {
+        let GameEvent::CounterRemoved {
+            object_id,
+            counter_type,
+            ..
+        } = event
+        else {
+            continue;
+        };
+        if let Some(history) = state
+            .objects
+            .get_mut(object_id)
+            .and_then(|object| object.history.as_mut())
+        {
+            history
+                .marked_by
+                .retain(|(marker, kind)| marker.object_id != source || kind != counter_type);
+        }
+    }
+}
+
 /// Add counters to target objects.
 pub fn resolve_add(
     state: &mut GameState,
@@ -2163,6 +2252,7 @@ pub fn resolve_add(
             return Ok(());
         }
         if *count > 0 {
+            mark_countered_by_source(state, ability.source_id, *object_id, counter_type);
             emit_evolved_event_for_counter_addition(
                 ability,
                 events,
@@ -4073,6 +4163,17 @@ fn counter_count(state: &GameState, object_id: ObjectId, counter_type: &CounterT
 /// Remove counters from target objects, clamping at 0.
 /// CR 122.1: When counter_type is empty, removes counters of every type (Vampire Hexmage).
 pub fn resolve_remove(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    let start = events.len();
+    let result = resolve_remove_instruction(state, ability, events);
+    unmark_countered_by_source(state, ability.source_id, &events[start..]);
+    result
+}
+
+fn resolve_remove_instruction(
     state: &mut GameState,
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,

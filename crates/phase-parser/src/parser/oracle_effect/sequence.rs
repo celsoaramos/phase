@@ -6711,9 +6711,10 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // subject elided ("Each player discards a card and sacrifices a creature of
     // their choice." — Rankle, Pitiless Trickster). Only a player sacrifices, so
     // the conjugated verb plus a count is a fresh player predicate, never a
-    // continuation of the noun phrase before the " and ".
+    // continuation of the noun phrase before the " and ". "Chooses and sacrifices one
+    // of those creatures" (Retribution) is one act on a set already named.
     if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("sacrifices ").parse(s) {
-        if (nom_primitives::parse_number, multispace1)
+        if (nom_primitives::parse_number, multispace1, not(tag("of ")))
             .parse(rest.trim_start())
             .is_ok()
         {
@@ -13350,6 +13351,7 @@ pub(super) fn clause_is_dig_lookback_transparent(effect: &Effect) -> bool {
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
+        | Effect::BidLife { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::CastCopyOfCard { .. }
@@ -13446,6 +13448,7 @@ pub(super) fn clause_is_dig_lookback_transparent(effect: &Effect) -> bool {
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
+        | Effect::ExchangeZones { .. }
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
         | Effect::AssembleContraptions { .. }
@@ -13704,6 +13707,17 @@ fn parse_moved_object_entry_counters_continuation(lower: &str) -> Option<Continu
 pub(crate) fn is_moved_object_enters_modifier_clause(sentence: &str) -> bool {
     let lower = sentence.to_lowercase();
     let lower = lower.trim();
+    // "If a land enters this way, it enters tapped" (Silver Surfer, Cosmic Voyager).
+    if let Ok((body, _)) =
+        crate::parser::oracle_nom::condition::parse_conditional_entry_this_way_rider(lower)
+    {
+        return all_consuming((
+            tag::<_, _, OracleError<'_>>("it enters tapped"),
+            opt(tag(".")),
+        ))
+        .parse(body.trim())
+        .is_ok();
+    }
     if !(nom_primitives::scan_contains(lower, "enters tapped and attacking")
         || nom_primitives::scan_contains(lower, "enter tapped and attacking"))
     {

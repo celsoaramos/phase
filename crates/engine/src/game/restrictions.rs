@@ -2052,7 +2052,8 @@ fn casting_restriction_applies(
         | CastingRestriction::SpendOnlyManaProducedBy { .. } => true,
         // CR 107.3a + CR 601.2b: a bound on the announced X, never a timing gate;
         // enforced where the announcement's legal range is computed.
-        CastingRestriction::AnnouncedXBound { .. } => true,
+        CastingRestriction::AnnouncedXBound { .. }
+        | CastingRestriction::FlashbackAnnouncedXFloor { .. } => true,
         // CR 601.3 + CR 113.6f: the cast's ORIGIN zone must be one the object
         // may be cast from. Consulted at announcement, where the object still
         // occupies its origin — unless an in-flight pending cast (CR 601.2a has
@@ -2122,7 +2123,8 @@ fn restriction_permits_cast_origin(
         | CastingRestriction::CantSpendMana
         | CastingRestriction::SpendOnlyOnX { .. }
         | CastingRestriction::SpendOnlyManaProducedBy { .. }
-        | CastingRestriction::AnnouncedXBound { .. } => true,
+        | CastingRestriction::AnnouncedXBound { .. }
+        | CastingRestriction::FlashbackAnnouncedXFloor { .. } => true,
     }
 }
 
@@ -2225,6 +2227,28 @@ fn evaluate_condition_for_granter(
         ParsedCondition::SourceAttackedThisTurn => {
             state.creatures_attacked_this_turn.contains(&source_id)
         }
+        ParsedCondition::PermanentLostCounterThisTurn {
+            counter_type,
+            loss,
+            who,
+        } => state
+            .players
+            .iter()
+            .filter(|candidate| match who {
+                crate::types::ability::PlayerRelation::Controller => candidate.id == player,
+                crate::types::ability::PlayerRelation::Opponent => {
+                    super::players::is_opponent(state, player, candidate.id)
+                }
+                crate::types::ability::PlayerRelation::All => true,
+                crate::types::ability::PlayerRelation::AttackedByTriggeringPlayer
+                | crate::types::ability::PlayerRelation::Defending => false,
+            })
+            .any(|candidate| {
+                candidate
+                    .counters_lost_this_turn
+                    .iter()
+                    .any(|(kind, how)| kind == counter_type && how == loss)
+            }),
         ParsedCondition::SourceIsCreature => state
             .objects
             .get(&source_id)

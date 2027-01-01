@@ -220,7 +220,8 @@ pub fn resolve(
             | ZoneChoiceChooser::ImmediatePriorSelectedCardOwner { .. }
             | ZoneChoiceChooser::DeclaredPlayer { .. }
             | ZoneChoiceChooser::DefendingPlayer { .. }
-            | ZoneChoiceChooser::TriggeringPlayer => None,
+            | ZoneChoiceChooser::TriggeringPlayer
+            | ZoneChoiceChooser::AnnouncedTargetsController => None,
         };
         let mut cursor = PerPlayerCursor {
             prior_choices: Default::default(),
@@ -1298,7 +1299,8 @@ fn per_player_order_chooser(
         // No per-player producer announces a player for its choice.
         ZoneChoiceChooser::DeclaredPlayer { .. }
         | ZoneChoiceChooser::DefendingPlayer { .. }
-        | ZoneChoiceChooser::TriggeringPlayer => None,
+        | ZoneChoiceChooser::TriggeringPlayer
+        | ZoneChoiceChooser::AnnouncedTargetsController => None,
     }
 }
 
@@ -1673,7 +1675,8 @@ fn advance_per_player_iteration(
         ZoneChoiceChooser::ImmediatePriorSelectedCardOwner { .. } => Some(base_maker),
         ZoneChoiceChooser::DeclaredPlayer { .. }
         | ZoneChoiceChooser::DefendingPlayer { .. }
-        | ZoneChoiceChooser::TriggeringPlayer => Some(base_maker),
+        | ZoneChoiceChooser::TriggeringPlayer
+        | ZoneChoiceChooser::AnnouncedTargetsController => Some(base_maker),
     };
     let cursor = PerPlayerCursor {
         prior_choices,
@@ -2922,9 +2925,20 @@ fn resolve_zone_owner(
         // hands") and Tariff ("the creature they control") — both of which
         // currently misparse to `zone: Exile` and so observe nothing here.
         ZoneOwner::Controller => Ok(ability.original_controller.unwrap_or(ability.controller)),
+        // CR 608.2c: a later instruction of the chain may hold only the cards an earlier
+        // one moved; the player is still the one the spell targeted.
         ZoneOwner::TargetedPlayer => ability
             .targets
             .iter()
+            .chain(&ability.context.chain_root_targets)
+            .chain(
+                state
+                    .resolving_stack_entry
+                    .iter()
+                    .filter(|entry| entry.source_id == ability.source_id)
+                    .filter_map(|entry| entry.ability())
+                    .flat_map(|root| &root.targets),
+            )
             .find_map(|target| match target {
                 TargetRef::Player(player) => Some(*player),
                 _ => None,
@@ -3083,6 +3097,20 @@ fn resolve_chooser(
             .ok_or_else(|| {
                 EffectError::MissingParam(
                     "ChooseFromZone defending-player chooser names no player".to_string(),
+                )
+            })
+        }
+        // CR 109.4 + CR 608.2h: the controller of the announced targets, whose set
+        // constraint gave them one controller.
+        ZoneChoiceChooser::AnnouncedTargetsController => {
+            crate::game::targeting::resolve_effect_player_ref(
+                state,
+                ability,
+                &crate::types::ability::TargetFilter::ParentTargetController,
+            )
+            .ok_or_else(|| {
+                EffectError::MissingParam(
+                    "ChooseFromZone announced-targets chooser names no player".to_string(),
                 )
             })
         }

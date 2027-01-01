@@ -229,7 +229,6 @@ pub(crate) fn check_swallowed_clauses(
         }
 
         let lower_owned = fragment.to_ascii_lowercase();
-        let cleaned = strip_parens(&lower_owned);
 
         // Typed evidence probe over this item's definitions: the tree the detectors
         // interrogate for "is a carrier for semantic S present?". Replaces the
@@ -237,6 +236,7 @@ pub(crate) fn check_swallowed_clauses(
         // marker is unsound (it can name a type that does not exist, or silently match
         // a LONGER type's name and discharge an unrelated rule's fact).
         let evidence = UnitEvidence::of(&scoped);
+        let cleaned = strip_restated_clauses(strip_parens(&lower_owned), &evidence);
 
         let mut found = Vec::new();
         detect_replacement(&cleaned, fragment, &scoped, &evidence, &mut found);
@@ -252,8 +252,12 @@ pub(crate) fn check_swallowed_clauses(
         // markers here (as `detect_combat_history_relation` always read this
         // text); every other detector, and the probes inside
         // `detect_dynamic_qty`, keep reading `cleaned`.
-        let name_normalized = strip_parens(
-            &super::oracle_util::normalize_card_name_refs(fragment, card_name).to_ascii_lowercase(),
+        let name_normalized = strip_restated_clauses(
+            strip_parens(
+                &super::oracle_util::normalize_card_name_refs(fragment, card_name)
+                    .to_ascii_lowercase(),
+            ),
+            &evidence,
         );
         detect_dynamic_qty(
             &cleaned,
@@ -286,6 +290,68 @@ pub(crate) fn check_swallowed_clauses(
         stamp_provenance(&mut found, &unit);
         diagnostics.append(&mut found);
     }
+}
+
+/// Clauses whose whole meaning one typed carrier states, removed before any detector reads
+/// the unit: a word in them ("if", "twice") is no expectation of its own. Each is matched in
+/// full and only beside its carrier, so a carrier lost still reports.
+///
+/// - CR 301.5b + CR 614.12a: "if you do, it enters attached to that creature" (Grifter's
+///   Blade) — the host picked among those that could carry it as it enters;
+/// - CR 606.3: "twice this turn rather than only once" (Urza Assembles the Titans) — the
+///   raised cap on loyalty activations;
+/// - CR 707.12: "for each copy, the player may cast the copy …" (Eye of the Storm) — the
+///   copies cast one by one;
+/// - CR 608.2d: the rules of a bidding, which are all its ability says (Illicit Auction).
+fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
+    let picks_host = || {
+        evidence.any_effect(|effect| {
+            matches!(
+                effect,
+                Effect::ChooseObjectsIntoTrackedSet {
+                    eligibility: Some(
+                        crate::types::ability::ObjectSelectionEligibility::CouldHostSource
+                    ),
+                    ..
+                }
+            )
+        })
+    };
+    let raised_cap = || {
+        evidence.any::<ContinuousModification>(|modification| {
+            matches!(
+                modification,
+                ContinuousModification::GrantStaticAbility { definition }
+                    if matches!(definition.mode, StaticMode::ModifyActivationLimit { .. })
+            )
+        })
+    };
+    let bids = || evidence.any_effect(|effect| matches!(effect, Effect::BidLife { .. }));
+    let casts_copies =
+        || evidence.any_effect(|effect| matches!(effect, Effect::CastCopyOfCard { .. }));
+    let restated: [(&str, &dyn Fn() -> bool); 3] = [
+        (
+            "if you do, it enters attached to that creature",
+            &picks_host,
+        ),
+        ("twice this turn rather than only once", &raised_cap),
+        (
+            "for each copy, the player may cast the copy without paying its mana cost",
+            &casts_copies,
+        ),
+    ];
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains(" bid life") && bids() {
+        return String::new();
+    }
+    let mut cleaned = cleaned;
+    for (clause, carried) in restated {
+        // allow-noncombinator: swallow detector marker scan on classified text
+        if cleaned.contains(clause) && carried() {
+            cleaned = cleaned.replace(clause, "");
+        }
+    }
+    cleaned
 }
 
 /// CR 603.2: true when this line's "enters with" is the TRIGGER's event filter
@@ -1188,6 +1254,18 @@ fn detect_activate_limit(
 
 // ── Detector D: Duration_UntilEndOfTurn ─────────────────────────────────
 
+/// "If ~ leaves the battlefield, this effect continues until end of turn" (Titania's
+/// Song): both the "if" and the end-of-turn window are the typed
+/// `StaticMode::OutlivesSourceThisTurn`.
+fn effect_outlives_its_source(cleaned: &str, parsed: &ParsedAbilities) -> bool {
+    // allow-noncombinator: swallow detector marker scan on classified text
+    cleaned.contains("leaves the battlefield, this effect continues until end of turn")
+        && parsed
+            .statics
+            .iter()
+            .any(|def| def.mode == StaticMode::OutlivesSourceThisTurn)
+}
+
 /// CR 611.2a: "until end of turn" — temporal scope. Must be represented as a
 /// duration on the parsed ability.
 fn detect_duration_until_eot(
@@ -1198,7 +1276,7 @@ fn detect_duration_until_eot(
     diagnostics: &mut Vec<OracleDiagnostic>,
 ) {
     // allow-noncombinator: swallow detector marker scan on classified text
-    if !cleaned.contains("until end of turn") {
+    if !cleaned.contains("until end of turn") || effect_outlives_its_source(cleaned, parsed) {
         return;
     }
     // CR 611.2a: the evidence must be an END-OF-TURN duration, not "some duration" — a
@@ -1866,6 +1944,8 @@ fn static_mode_is_optional_permission(mode: &StaticMode) -> bool {
             // mana substitution, inherently optional by the "you may" surface.
             | StaticMode::SpendManaAsAnyColor { .. }
             | StaticMode::AdjustDieRolls { .. }
+            | StaticMode::CounterCeiling { .. }
+            | StaticMode::OutlivesSourceThisTurn
             // CR 602.5a + CR 702.10c: "You may activate abilities of X as though those
             // creatures had haste" — lifts the summoning-sickness gate on {T}/{Q}
             // activated abilities; the permission is opt-in by the "you may" surface.
@@ -6327,8 +6407,8 @@ fn distributed_x_cost_if_is_only_if_marker(stripped: &str, evidence: &UnitEviden
     !has_other_if
 }
 
-/// Three "if" clauses that state no condition of their own, each with the typed carrier
-/// that says the same thing:
+/// "If" clauses that state no condition of their own, each with the typed carrier that says
+/// the same thing:
 ///
 /// - CR 601.2c: "must choose at least one Flagbearer on the battlefield if able"
 ///   (Coalition Honor Guard) — `StaticMode::TargetsMustInclude`;
@@ -6336,10 +6416,22 @@ fn distributed_x_cost_if_is_only_if_marker(stripped: &str, evidence: &UnitEviden
 ///   (Brilliant Ultimatum) — a free `Effect::CastFromZone`;
 /// - CR 608.2d: "if two or more permanents a player controls are tied for greatest, their
 ///   controller chooses one of them" (Juxtapose) — a choice among those with the greatest
-///   value, made by their controller.
+///   value, made by their controller;
+/// - CR 107.3a: "if you cast this spell this way, X can't be 0" on a flashback line (Light
+///   Up the Night) — the restriction that floors the announced X.
 ///
 /// Text-scoped: any other bare "if" of the unit still reports.
-fn restated_if_is_only_if_marker(stripped: &str, evidence: &UnitEvidence) -> bool {
+fn restated_if_is_only_if_marker(
+    stripped: &str,
+    evidence: &UnitEvidence,
+    parsed: &ParsedAbilities,
+) -> bool {
+    let floored_x = parsed.casting_restrictions.iter().any(|restriction| {
+        matches!(
+            restriction,
+            crate::types::ability::CastingRestriction::FlashbackAnnouncedXFloor { .. }
+        )
+    });
     let must_include =
         evidence.any_static_mode(|mode| matches!(mode, StaticMode::TargetsMustInclude { .. }));
     let free_cast = evidence.any_effect(|effect| {
@@ -6365,6 +6457,7 @@ fn restated_if_is_only_if_marker(stripped: &str, evidence: &UnitEvidence) -> boo
     let mut restated = false;
     for (carried, clause) in [
         (must_include, "on the battlefield if able"),
+        (floored_x, "if you cast this spell this way, x can't be 0"),
         (
             free_cast,
             "if you cast a spell this way, you cast it without paying its mana cost",
@@ -6516,7 +6609,9 @@ fn detect_condition_if(
     if any_ability_has_exile_parent_rider(parsed) {
         return;
     }
-    if restated_if_is_only_if_marker(cleaned, evidence) {
+    if effect_outlives_its_source(cleaned, parsed)
+        || restated_if_is_only_if_marker(cleaned, evidence, parsed)
+    {
         return;
     }
     // CR 903.4b + CR 607.2p: "If ~ is your commander, choose a color before the game begins"
@@ -8238,6 +8333,7 @@ fn detect_duration_this_turn(
             x,
             ParsedCondition::SourceEnteredThisTurn
                 | ParsedCondition::SourceAttackedThisTurn
+                | ParsedCondition::PermanentLostCounterThisTurn { .. }
                 | ParsedCondition::OpponentSearchedLibraryThisTurn
                 | ParsedCondition::YouAttackedThisTurn
                 | ParsedCondition::YouAttackedSourceControllerThisTurn
@@ -8316,6 +8412,7 @@ fn detect_duration_this_turn(
                 | FilterProp::AttackedThisTurn { .. }
                 | FilterProp::BlockedThisTurn
                 | FilterProp::AttackedDuringControllersLastTurn
+                | FilterProp::History { .. }
                 | FilterProp::FoughtThisTurn
                 | FilterProp::EnlistedThisCombat
                 | FilterProp::HadToAttackThisCombat
@@ -8432,6 +8529,7 @@ fn detect_duration_this_turn(
             m,
             StaticMode::PerTurnCastLimit { .. }
                 | StaticMode::PerTurnDrawLimit { .. }
+                | StaticMode::PerTurnVentureLimit { .. }
                 | StaticMode::ExileCastPermission { .. }
         )
     }) {
@@ -11240,8 +11338,9 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         // now opens its own clause and carries the duration (CR 611.2a), and Reproach's
         // "Until that player's next turn, …" is read as the targeted player's window, so
         // neither fires this detector.
-        // The `Duration_UntilEndOfTurn` fixture is Titania's Song, not the former Dragon Egg
-        // or Savage Punch fixtures: Dragon Egg's token grant now carries its duration in
+        // The `Duration_UntilEndOfTurn` fixture is Liara of the Flaming Fist, not the former
+        // Titania's Song (`StaticMode::OutlivesSourceThisTurn`), Dragon Egg or Savage Punch
+        // fixtures: Dragon Egg's token grant now carries its duration in
         // the AST (CR 602.1a + CR 611.2a), and Savage Punch's "before it fights" bonus is
         // read as its own instruction ahead of the fight, window included (CR 608.2c +
         // CR 701.14a), so neither fires this detector any longer. The set
@@ -11261,7 +11360,7 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             ("Dementia Sliver", "All Slivers have \"{T}: Choose a card name. Target opponent reveals a card at random from their hand. If that card has the chosen name, that player discards it. Activate only during your turn.\"", &["Creature"]),
             ("Summon: Yojimbo", "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after IV.)\nI \u{2014} Exile target artifact, enchantment, or tapped creature an opponent controls.\nII, III \u{2014} Until your next turn, creatures can't attack you unless their controller pays {2} for each of those creatures.\nIV \u{2014} Create X Treasure tokens, where X is the number of opponents who control a creature with power 4 or greater.\nVigilance", &["Enchantment", "Creature"]),
             ("Jandor's Ring", "{2}, {T}, Discard the last card you drew this turn: Draw a card.", &["Artifact"]),
-            ("Titania's Song", "Each noncreature artifact loses all abilities and becomes an artifact creature with power and toughness each equal to its mana value. If this enchantment leaves the battlefield, this effect continues until end of turn.", &["Enchantment"]),
+            ("Liara of the Flaming Fist", "At the beginning of each combat, each creature you control gets +1/+1 until end of turn if it has the same name as another creature you control or a creature card in your graveyard.\n{1}{R}{W}: Another target nontoken creature you control gains first strike and double team until end of turn. Activate only as a sorcery and only once.", &["Creature"]),
             ("The Legend of Yangchen", "(As this Saga enters and after your draw step, add a lore counter.)\nI — Starting with you, each player chooses up to one permanent with mana value 3 or greater from among permanents your opponents control. Exile those permanents.\nII — You may have target opponent draw three cards. If you do, draw three cards.\nIII — Exile this Saga, then return it to the battlefield transformed under your control.", &["Enchantment"]),
             ("Ballot Broker", "While voting, you may vote an additional time. (The votes can be for different choices or for the same choice.)", &["Creature"]),
             ("Unbound Pairing Test", "{U}: Return each creature blocking or blocked by it to its owner's hand.", &["Creature"]),
@@ -12987,6 +13086,7 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         for (name, text, types) in [
             ("Coalition Honor Guard", FLAGBEARER, "Creature"),
             ("Brilliant Ultimatum", "Exile the top five cards of your library. An opponent separates those cards into two piles. You may play lands and cast spells from one of those piles. If you cast a spell this way, you cast it without paying its mana cost.", "Sorcery"),
+            ("Light Up the Night", "Light Up the Night deals X damage to any target. It deals X plus 1 damage instead if that target is a creature or planeswalker.\nFlashback—{3}{R}, Remove X loyalty counters from among planeswalkers you control. If you cast this spell this way, X can't be 0. (You may cast this card from your graveyard for its flashback cost. Then exile it.)", "Sorcery"),
             ("Juxtapose", "You and target player exchange control of the creature you each control with the greatest mana value. Then exchange control of artifacts the same way. If two or more permanents a player controls are tied for greatest, their controller chooses one of them.", "Sorcery"),
         ] {
             let parsed = parse_named(text, name, &[types]);
@@ -12996,6 +13096,25 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
                 parsed.parse_warnings
             );
         }
+        // Any other "if" of the unit keeps its expectation, and so does the clause without
+        // the carrier that says the same.
+        let clause = "if you cast a spell this way, you cast it without paying its mana cost.";
+        let free = parse_named(
+            "You may cast a spell from your hand without paying its mana cost.",
+            "Brilliant Ultimatum",
+            &["Sorcery"],
+        );
+        let carried = UnitEvidence::of(&free);
+        assert!(super::restated_if_is_only_if_marker(
+            clause, &carried, &free
+        ));
+        let gated = format!("draw a card. if the moon is full, scry 1. {clause}");
+        assert!(!super::restated_if_is_only_if_marker(
+            &gated, &carried, &free
+        ));
+        let plain = parse_named("Draw a card.", "Divination", &["Sorcery"]);
+        let bare = UnitEvidence::of(&plain);
+        assert!(!super::restated_if_is_only_if_marker(clause, &bare, &plain));
         // Text-scoped: beside a restated "if", a bare "if" of its own still reports.
         let gated = parse_named("You and target player exchange control of the creature you each control with the greatest mana value. Then exchange control of artifacts the same way. If two or more permanents a player controls are tied for greatest, their controller chooses one of them. If the moon is made of cheese, you gain 2 life.", "Juxtapose", &["Sorcery"]);
         assert!(has_swallowed_detector(&gated, "Condition_If"));

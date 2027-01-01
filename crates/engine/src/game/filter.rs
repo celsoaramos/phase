@@ -27,8 +27,8 @@ use crate::types::ability::{
     AttachmentKind, AttachmentReferent, AttackDefenderMatch, AttackerBlockStatus,
     BlockPairDirection, CardTypeSetSource, CastManaSpentMetric, ChoiceValue, ChosenAttribute,
     CombatRelation, CombatRelationSubject, Comparator, ContinuousModification, ControllerRef,
-    CountScope, CrewRelation, FilterGrammarNode, FilterProp, LabelChoiceRecord, Parity,
-    ParitySource, PlayerFilter, PtStat, PtValueScope, QuantityExpr, QuantityRef,
+    CountScope, CrewRelation, FilterGrammarNode, FilterProp, LabelChoiceRecord, ObjectHistoryClaim,
+    Parity, ParitySource, PlayerFilter, PtStat, PtValueScope, QuantityExpr, QuantityRef,
     ReplacementDefinition, ResolvedAbility, SharedQuality, SharedQualityRelation, TargetFilter,
     TargetRef, ThisTurnCardAction, TypeFilter, TypedFilter,
 };
@@ -431,6 +431,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::AttackedDuringControllersLastTurn
+        | FilterProp::History { .. }
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -1154,6 +1155,7 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::AttackedDuringControllersLastTurn
+        | FilterProp::History { .. }
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -1459,6 +1461,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::AttackedDuringControllersLastTurn
+        | FilterProp::History { .. }
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -2003,6 +2006,68 @@ impl<'a> FilterContext<'a> {
         FilterContext {
             recipient_id: Some(recipient),
             ..*self
+        }
+    }
+}
+
+/// CR 400.7 + CR 608.2i: whether `object`'s own past satisfies `claim`, for an
+/// ability `controller` controls.
+fn history_claim_holds(
+    state: &GameState,
+    object: &GameObject,
+    claim: &ObjectHistoryClaim,
+    source: ObjectId,
+    controller: Option<PlayerId>,
+    ability: Option<&ResolvedAbility>,
+) -> bool {
+    match claim {
+        // CR 608.2h: the spell may have left the stack; it keeps the record.
+        ObjectHistoryClaim::SharesNameWithCardSplicedOntoTarget => ability
+            .into_iter()
+            .flat_map(|ability| &ability.targets)
+            .filter_map(|target| match target {
+                TargetRef::Object(id) => state.objects.get(id)?.history.as_ref(),
+                TargetRef::Player(_) => None,
+            })
+            .any(|history| history.spliced_names.contains(&object.name)),
+        ObjectHistoryClaim::MoreColorsThanCostPaidObject { more } => ability
+            .and_then(|ability| ability.cost_paid_object.as_ref())
+            .is_some_and(|paid| object.color.len() == paid.lki.colors.len() + *more as usize),
+        ObjectHistoryClaim::AttackedBattleThisTurn => object
+            .history
+            .as_ref()
+            .is_some_and(|history| history.attacked_battle_this_turn),
+        // CR 502.3: on the battlefield, untapped, before this turn's untap step.
+        ObjectHistoryClaim::StartedTurnUntapped => {
+            object.zone == Zone::Battlefield
+                && object.entered_battlefield_turn != Some(state.turn_number)
+                && !object
+                    .history
+                    .as_ref()
+                    .is_some_and(|history| history.tapped_as_turn_began)
+        }
+        // CR 503.1a: the previous upkeep is the older stamp while the ability of
+        // the current one is on the stack or resolving.
+        ObjectHistoryClaim::CombatSinceYourLastUpkeep { deeds } => {
+            let since = controller
+                .and_then(|id| state.players.iter().find(|player| player.id == id))
+                .and_then(|player| player.upkeeps_began_at[0])
+                .unwrap_or(0);
+            object.did_in_combat_since(deeds, since)
+        }
+        // A mark left by the object now on the battlefield under the source's id is
+        // that object's own, not the departed source's (CR 400.7).
+        ObjectHistoryClaim::MarkedBySource { counter_type } => {
+            let returned = state
+                .objects
+                .get(&source)
+                .filter(|object| object.zone == Zone::Battlefield)
+                .map(ObjectIncarnationRef::from_object);
+            object.history.as_ref().is_some_and(|history| {
+                history.marked_by.iter().any(|(marker, kind)| {
+                    marker.object_id == source && kind == counter_type && Some(*marker) != returned
+                })
+            })
         }
     }
 }
@@ -3651,6 +3716,7 @@ fn filter_prop_contains_input(
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::AttackedDuringControllersLastTurn
+            | FilterProp::History { .. }
             | FilterProp::FoughtThisTurn
             | FilterProp::EnlistedThisCombat
             | FilterProp::HadToAttackThisCombat
@@ -4095,6 +4161,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::SelfManaValue
         | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
+        | QuantityRef::TimesRegeneratedThisTurn
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
@@ -4551,6 +4618,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::AttackedDuringControllersLastTurn
+        | FilterProp::History { .. }
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -5186,6 +5254,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::AttackedDuringControllersLastTurn
+        | FilterProp::History { .. }
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -8055,6 +8124,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::AttackedDuringControllersLastTurn
+        | FilterProp::History { .. }
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -11520,6 +11590,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::AttackedDuringControllersLastTurn
+            | FilterProp::History { .. }
             | FilterProp::FoughtThisTurn
             | FilterProp::EnlistedThisCombat
             | FilterProp::HadToAttackThisCombat
@@ -12227,6 +12298,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::AttackedDuringControllersLastTurn
+        | FilterProp::History { .. }
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -15231,6 +15303,14 @@ fn matches_filter_prop(
             .get(&object_id)
             .is_some_and(|object| state.attacked_during_last_turn_of(object.controller, object_id)),
         FilterProp::BlockedThisTurn => state.creatures_blocked_this_turn.contains(&object_id),
+        FilterProp::History { claim } => history_claim_holds(
+            state,
+            obj,
+            claim,
+            source.id,
+            source.controller,
+            source.ability,
+        ),
         // CR 701.14a + CR 400.7: fought this turn, keyed by exact incarnation.
         FilterProp::FoughtThisTurn => state
             .creatures_fought_this_turn
@@ -15854,6 +15934,44 @@ fn zone_change_record_matches_property(
                         )
                     })
                 }
+                // CR 608.2c: "a card that shares a card type with the card you
+                // discarded" (Creeping Dread) — the discards of this resolution, each
+                // read as it was discarded.
+                Some(TargetFilter::TrackedSetFiltered {
+                    filter,
+                    caused_by: Some(crate::types::ability::ThisWayCause::Discarded),
+                    ..
+                }) => state.settled_discards_this_way.as_ref().is_some_and(|discards| {
+                    let values =
+                        record_shared_quality_values(record, quality, &state.all_creature_types);
+                    // CR 109.5: "you" stays the instruction's controller while it is
+                    // carried out for each opponent in turn.
+                    let context = match source.ability {
+                        Some(ability) => FilterContext::from_ability_with_controller(
+                            ability,
+                            ability.original_controller.unwrap_or(ability.controller),
+                        ),
+                        None => FilterContext::from_source(state, source.id),
+                    };
+                    discards
+                        .iter()
+                        .filter_map(|discard| discard.public_departure.as_deref())
+                        .filter(|other| {
+                            matches_target_filter_on_zone_change_record(
+                                state, other, filter, &context,
+                            )
+                        })
+                        .any(|other| {
+                            quality_sets_overlap(
+                                &values,
+                                &record_shared_quality_values(
+                                    other,
+                                    quality,
+                                    &state.all_creature_types,
+                                ),
+                            )
+                        })
+                }),
                 Some(_) => return false,
             };
             match relation {
@@ -16145,6 +16263,9 @@ fn zone_change_record_matches_property(
             state.attacked_during_last_turn_of(record.controller, record.object_id)
         }
         FilterProp::BlockedThisTurn => state.creatures_blocked_this_turn.contains(&record.object_id),
+        // CR 608.2h: a zone-change record keeps no object history, so it fails
+        // closed rather than guess.
+        FilterProp::History { .. } => false,
         // CR 701.14a + CR 608.2h: answer from the record's own departing
         // incarnation; a record without one fails closed.
         FilterProp::FoughtThisTurn => record
@@ -33312,6 +33433,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::CardActionThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::AttackedDuringControllersLastTurn
+            | FilterProp::History { .. }
             | FilterProp::FoughtThisTurn
             | FilterProp::EnlistedThisCombat
             | FilterProp::HadToAttackThisCombat

@@ -184,6 +184,10 @@ pub(crate) fn leading_next_turn_window_possessor(input: &str) -> Option<NextTurn
 fn parse_until_body(input: &str) -> OracleResult<'_, Duration> {
     alt((
         value(Duration::UntilEndOfTurn, tag("end of turn")),
+        value(
+            Duration::UntilEndOfCombatOnNextTurn,
+            tag("end of combat on your next turn"),
+        ),
         // CR 511.2: effects that last "until end of combat" expire at the end
         // of the combat phase.
         value(Duration::UntilEndOfCombat, tag("end of combat")),

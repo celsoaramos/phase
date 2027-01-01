@@ -31,6 +31,7 @@ use crate::parser::oracle_target::{
 };
 use crate::parser::oracle_util::parse_subtype;
 use crate::types::ability::AttackRelationReading;
+use crate::types::ability::PermanentPayment;
 use crate::types::ability::{
     is_any_target_filter, AbilityCondition, AggregateFunction, AttachmentKind, AttachmentReferent,
     AttackedYouScope, CardTypeSetSource, CastManaObjectScope, CastManaSpentMetric,
@@ -42,6 +43,7 @@ use crate::types::ability::{
     ZoneRef,
 };
 use crate::types::ability::{AttackSubject, CombatHistoryScope};
+use crate::types::ability::{CombatDeed, ObjectHistoryClaim};
 use crate::types::ability::{ContinuousModification, StaticDefinition};
 use crate::types::ability::{TurnStartValue, TurnWindow};
 use crate::types::card_type::CoreType;
@@ -959,6 +961,7 @@ fn parse_remaining_state_presence_conditions_tail(
         parse_permanent_on_battlefield,
         parse_permanent_with_counters_present,
         parse_all_permanents_are_color,
+        parse_all_permanents_are_subtype,
     ))
     .parse(input)
 }
@@ -977,6 +980,8 @@ fn parse_event_history_conditions(input: &str) -> OracleResult<'_, StaticConditi
         parse_source_attacked_last_turn,
         // CR 702.82b: "<self> devoured a <quality>" (Hellkite Hatchling).
         parse_source_devoured,
+        parse_source_history_claim,
+        parse_source_regenerated_this_turn,
         parse_source_didnt_this_turn,
         parse_was_cast_condition,
         parse_entered_this_turn,
@@ -1814,7 +1819,7 @@ impl ControlNamedConnector {
 /// names.
 /// Must precede `parse_compound_control_presence` so the trailing " and "
 /// is bound to the names list, not interpreted as a second `you control` clause.
-fn parse_control_named_pair(input: &str) -> OracleResult<'_, StaticCondition> {
+pub(crate) fn parse_control_named_pair(input: &str) -> OracleResult<'_, StaticCondition> {
     let (rest, _) = tag("you control ").parse(input)?;
     // Split on " named " — the type-phrase head precedes it, the names list follows.
     let (after_named, type_text) = take_until(" named ").parse(rest)?;
@@ -8292,6 +8297,31 @@ fn parse_all_permanents_are_color(input: &str) -> OracleResult<'_, StaticConditi
     ))
 }
 
+/// CR 603.4 + CR 205.3i: universal "all <type phrase> are <subtype>" ("all
+/// lands on the battlefield are Islands") — the subtype sibling of
+/// [`parse_all_permanents_are_color`]: no matching permanent lacks the subtype.
+fn parse_all_permanents_are_subtype(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = tag("all ").parse(input)?;
+    let (filter, remainder) = parse_type_phrase_folding(rest);
+    let TargetFilter::Typed(mut complement) = filter else {
+        return Err(oracle_err(input));
+    };
+    let (rest, _) = tag(" are ").parse(remainder)?;
+    let (subtype, len) = parse_subtype(rest).ok_or_else(|| oracle_err(input))?;
+    let (rest, _) = peek(alt((tag(","), tag("."), eof))).parse(&rest[len..])?;
+    complement
+        .type_filters
+        .push(TypeFilter::Non(Box::new(TypeFilter::Subtype(subtype))));
+    Ok((
+        rest,
+        StaticCondition::Not {
+            condition: Box::new(StaticCondition::IsPresent {
+                filter: Some(inject_battlefield_presence(TargetFilter::Typed(complement))),
+            }),
+        },
+    ))
+}
+
 /// Maps the aggregate a universal life threshold needs onto the subject's
 /// `PlayerScope` ("each player" → `AllPlayers`, "each opponent" → `Opponent`).
 type UniversalLifeScopeOf = fn(AggregateFunction) -> PlayerScope;
@@ -13307,6 +13337,72 @@ fn parse_source_attacked_last_turn(input: &str) -> OracleResult<'_, StaticCondit
     ))
 }
 
+/// CR 508.1a + CR 509.1a + CR 503.1a: "[has] attacked or blocked since your last
+/// upkeep" (Shape of the Wiitigo), "has blocked or been blocked since your last
+/// upkeep" (Wiitigo) — a creature's combat deeds since the ability controller's
+/// previous upkeep.
+pub(crate) fn parse_combat_since_last_upkeep(input: &str) -> OracleResult<'_, ObjectHistoryClaim> {
+    let (rest, _) = opt(tag("has ")).parse(input)?;
+    let (rest, deeds) = nom::multi::separated_list1(
+        tag(" or "),
+        alt((
+            value(CombatDeed::Attacked, tag("attacked")),
+            value(CombatDeed::WasBlocked, tag("been blocked")),
+            value(CombatDeed::Blocked, tag("blocked")),
+        )),
+    )
+    .parse(rest)?;
+    let (rest, _) = tag(" since your last upkeep").parse(rest)?;
+    Ok((
+        rest,
+        ObjectHistoryClaim::CombatSinceYourLastUpkeep { deeds },
+    ))
+}
+
+/// CR 502.3: "<self> started the turn untapped" (Rasputin Dreamweaver), and the
+/// source's own combat deeds since the last upkeep.
+fn parse_source_history_claim(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = alt((parse_explicit_self_source_subject, tag("it "))).parse(input)?;
+    let (rest, claim) = alt((
+        // CR 508.1b: "it attacked a battle this turn" (War Historian).
+        value(
+            ObjectHistoryClaim::AttackedBattleThisTurn,
+            tag("attacked a battle this turn"),
+        ),
+        value(
+            ObjectHistoryClaim::StartedTurnUntapped,
+            tag("started the turn untapped"),
+        ),
+        parse_combat_since_last_upkeep,
+    ))
+    .parse(rest)?;
+    Ok((
+        rest,
+        StaticCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(
+                TypedFilter::default().properties(vec![FilterProp::History { claim }]),
+            ),
+        },
+    ))
+}
+
+/// CR 701.19a + CR 603.4: "<self> regenerated this turn" (Spiny Starfish) — a
+/// regeneration shield replaced its destruction at least once this turn.
+fn parse_source_regenerated_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = parse_explicit_self_source_subject(input)?;
+    let (rest, _) = tag("regenerated this turn").parse(rest)?;
+    Ok((
+        rest,
+        StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::TimesRegeneratedThisTurn,
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        },
+    ))
+}
+
 /// CR 508.1a: the type-free "this object attacked this turn" runtime filter —
 /// the same `FilterProp` its negation twin counts (see
 /// [`make_source_history_absence`]).
@@ -13884,6 +13980,33 @@ pub(crate) fn parse_there_are_battlefield_count_clause(
     )
 }
 
+/// CR 205.3i + CR 205.4a: the kinds in "basic, Sphere, or Locus land card" / "basic,
+/// Sphere, and Locus lands", which share the one noun after them: "basic" is a
+/// supertype, every other entry a land type. The noun is left for the caller.
+pub(crate) fn parse_land_kind_list(input: &str) -> OracleResult<'_, Vec<TypedFilter>> {
+    let basic = value(
+        TypedFilter::land().properties(vec![FilterProp::HasSupertype {
+            value: crate::types::card_type::Supertype::Basic,
+        }]),
+        tag("basic"),
+    );
+    let land_type = map_opt(take_while1(|c: char| c.is_alphabetic()), |word: &str| {
+        crate::parser::oracle_util::is_subtype_word(word).then(|| {
+            let mut land = TypedFilter::land();
+            land.type_filters.push(TypeFilter::Subtype(
+                crate::parser::oracle_util::canonicalize_subtype_name(word),
+            ));
+            land
+        })
+    });
+    let (rest, first) = terminated(basic, tag(", ")).parse(input)?;
+    let (rest, mut kinds) =
+        nom::multi::separated_list1(alt((tag(", and "), tag(", or "), tag(", "))), land_type)
+            .parse(rest)?;
+    kinds.insert(0, first);
+    Ok((rest, kinds))
+}
+
 fn parse_there_are_conditions_with_quantity(
     input: &str,
     parse_quantity: for<'a> fn(&'a str) -> OracleResult<'a, QuantityRef>,
@@ -13904,6 +14027,26 @@ fn parse_there_are_conditions_with_quantity(
         return Ok(parsed);
     }
     let (rest, (comparator, n)) = parse_cardinality_threshold(rest)?;
+    // CR 201.2: "there are nine or more lands with different names among the basic,
+    // Sphere, and Locus lands you control" (Monument to Perfection).
+    if let Ok((rest, lands)) = delimited(
+        tag::<_, _, OracleError<'_>>("lands with different names among the "),
+        parse_land_kind_list,
+        tag(" lands you control"),
+    )
+    .parse(rest.trim_start())
+    {
+        let qty = QuantityRef::ObjectCountDistinct {
+            filter: TargetFilter::Or {
+                filters: lands
+                    .into_iter()
+                    .map(|land| TargetFilter::Typed(land.controller(ControllerRef::You)))
+                    .collect(),
+            },
+            qualities: vec![SharedQuality::Name],
+        };
+        return Ok((rest, make_quantity_comparison(qty, comparator, n)));
+    }
     match parse_filtered_zone_card_count(rest) {
         Ok((rest, qty)) => return Ok((rest, make_quantity_comparison(qty, comparator, n))),
         Err(nom::Err::Error(_)) => {}
@@ -15517,6 +15660,46 @@ fn parse_unless_pay_condition(input: &str) -> OracleResult<'_, StaticCondition> 
     ))
 }
 
+/// CR 118.12a + CR 508.1h: "you sacrifice two islands" (Leviathan), "you sacrifice a
+/// land" (Exalted Dragon), "you return an enchantment you control to its owner's hand"
+/// (Floodtide Serpent), after "unless".
+fn parse_permanents_paid(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, payment) = alt((
+        value(PermanentPayment::Sacrifice, tag("you sacrifice ")),
+        value(PermanentPayment::ReturnToHand, tag("you return ")),
+    ))
+    .parse(input)?;
+    let (rest, count) = alt((
+        value(1, parse_article),
+        terminated(parse_number, multispace1),
+    ))
+    .parse(rest)?;
+    let (filter, rest) = parse_type_phrase_folding(rest);
+    let TargetFilter::Typed(filter) = filter else {
+        return Err(oracle_err(input));
+    };
+    let rest = match payment {
+        PermanentPayment::Sacrifice => rest,
+        PermanentPayment::ReturnToHand => {
+            let (rest, _) = alt((
+                tag("to its owner's hand"),
+                tag("to their owner's hand"),
+                tag("to their owners' hands"),
+            ))
+            .parse(rest.trim_start())?;
+            rest
+        }
+    };
+    Ok((
+        rest,
+        StaticCondition::UnlessPermanentsPaid {
+            payment,
+            count,
+            filter: TargetFilter::Typed(filter),
+        },
+    ))
+}
+
 /// Parse an "unless" condition, wrapping the inner condition in `Not`.
 ///
 /// `active_static_definitions` treats a static's `condition` as "restriction
@@ -15531,6 +15714,10 @@ fn parse_unless_pay_condition(input: &str) -> OracleResult<'_, StaticCondition> 
 /// today — if `parse_resolution_context_conditions` later gains another, this
 /// `match` is the single place that must exclude it.
 pub(crate) fn parse_unless_condition(input: &str) -> OracleResult<'_, StaticCondition> {
+    // Likewise negative-polarity: true while the cost can't be paid.
+    if let Ok(paid) = parse_permanents_paid(input) {
+        return Ok(paid);
+    }
     let (rest, inner) = parse_inner_condition(input)?;
     let condition = match inner {
         // Already negative-polarity — leave raw, do not double-negate.
