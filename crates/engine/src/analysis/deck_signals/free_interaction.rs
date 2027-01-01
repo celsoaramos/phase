@@ -274,6 +274,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Giant".into(),
+                mana_cost: None,
                 power: PtValue::Fixed(4),
                 toughness: PtValue::Fixed(4),
                 types: vec!["Creature".into(), "Giant".into()],

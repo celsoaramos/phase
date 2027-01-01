@@ -33729,6 +33729,7 @@ mod tests {
         let token_effect = Effect::Token {
             enters_blocking: None,
             name: "Insect".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string(), "Insect".to_string()],

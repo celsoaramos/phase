@@ -2498,6 +2498,10 @@ enum RegistrationSource<'a> {
     /// The next game of a match (CR 100.4): the seat's record from the previous game,
     /// reused for every game's allocation, so a row can bind again when the card returns.
     Previous(&'a [PlayerDeckPool]),
+    /// A restarted game (CR 727.2): the payload holds the cards the restarted game
+    /// had, while the seat's registration stays the one recorded for the match, so a
+    /// later game of the match starts again from the registered deck.
+    Restart(&'a [PlayerDeckPool]),
 }
 
 impl<'a> RegistrationSource<'a> {
@@ -2512,6 +2516,15 @@ impl<'a> RegistrationSource<'a> {
                 );
                 previous
             }
+            Self::Restart(pools) => pools.iter().find(|pool| pool.player == seat),
+        }
+    }
+
+    /// The pool whose registration this game keeps instead of the payload's.
+    fn kept_registration(self, seat: PlayerId) -> Option<&'a PlayerDeckPool> {
+        match self {
+            Self::Payload | Self::Previous(_) => None,
+            Self::Restart(_) => self.previous_pool(seat),
         }
     }
 }
@@ -2565,6 +2578,16 @@ pub(crate) fn load_next_game_decks(
     previous: &[PlayerDeckPool],
 ) {
     load_decks(state, payload, RegistrationSource::Previous(previous));
+}
+
+/// CR 727.2: load a restarted game's cards from `payload`, keeping each seat's
+/// match registration from `previous`.
+pub(crate) fn load_restarted_game_decks(
+    state: &mut GameState,
+    payload: &DeckPayload,
+    previous: &[PlayerDeckPool],
+) {
+    load_decks(state, payload, RegistrationSource::Restart(previous));
 }
 
 /// Load the game-start partition, with owner printing bindings from ingress or
@@ -2767,6 +2790,11 @@ fn load_decks(state: &mut GameState, payload: &DeckPayload, registration: Regist
     {
         let player = PlayerId(seat as u8);
         let previous = registration.previous_pool(player);
+        let kept = registration.kept_registration(player);
+        let registered =
+            |current: &Arc<Vec<DeckEntry>>, field: fn(&PlayerDeckPool) -> &Arc<Vec<DeckEntry>>| {
+                kept.map_or_else(|| Arc::clone(current), |pool| Arc::clone(field(pool)))
+            };
         if let Some(seat) = state.players.iter_mut().find(|seat| seat.id == player) {
             if previous.is_some_and(|pool| pool.registered_sticker_sheets.is_none()) {
                 // Older matches retained only the exact active selection.
@@ -2786,22 +2814,26 @@ fn load_decks(state: &mut GameState, payload: &DeckPayload, registration: Regist
         let commander_chosen_colors = commander_chosen_colors_for(&commander, &main, &companion);
         state.deck_pools.push(PlayerDeckPool {
             player,
-            registered_main: Arc::clone(&main),
+            registered_main: registered(&main, |pool| &pool.registered_main),
             current_main: main,
-            registered_sideboard: Arc::clone(&sideboard),
+            registered_sideboard: registered(&sideboard, |pool| &pool.registered_sideboard),
             current_sideboard: sideboard,
-            registered_companion: Arc::clone(&companion),
+            registered_companion: registered(&companion, |pool| &pool.registered_companion),
             current_companion: companion,
-            registered_commander: Arc::clone(&commander),
+            registered_commander: registered(&commander, |pool| &pool.registered_commander),
             current_commander: commander,
-            registered_signature_spell: Arc::clone(&signature),
+            registered_signature_spell: registered(&signature, |pool| {
+                &pool.registered_signature_spell
+            }),
             current_signature_spell: signature,
-            registered_planar_deck: if seat == 0 {
+            registered_planar_deck: if let Some(pool) = kept {
+                Arc::clone(&pool.registered_planar_deck)
+            } else if seat == 0 {
                 Arc::new(deck.planar_deck.clone())
             } else {
                 Arc::default()
             },
-            registered_scheme_deck: Arc::clone(&scheme),
+            registered_scheme_deck: registered(&scheme, |pool| &pool.registered_scheme_deck),
             current_scheme_deck: scheme,
             registered_attraction_deck: previous.map_or_else(
                 || Arc::new(deck.attraction_deck.clone()),
@@ -2834,7 +2866,7 @@ fn load_decks(state: &mut GameState, payload: &DeckPayload, registration: Regist
     }
 
     let continuation_payload = match registration {
-        RegistrationSource::Payload => None,
+        RegistrationSource::Payload | RegistrationSource::Restart(_) => None,
         RegistrationSource::Previous(_) => {
             let mut bound = payload.clone();
             for pool in &state.deck_pools {
@@ -6458,5 +6490,78 @@ mod tests {
             .deck_pools
             .iter()
             .all(|pool| pool.printings.get().is_none()));
+    }
+
+    /// CR 727.2: a restarted game holds the cards the restarted game had, while the
+    /// seat keeps its match registration, so the match's next game starts again
+    /// from the registered deck.
+    #[test]
+    fn restarted_game_loads_its_cards_and_keeps_the_registration() {
+        let face = |name: &str| CardFace {
+            name: name.to_string(),
+            ..make_creature_face()
+        };
+        let entries = |names: &[&str]| -> Vec<DeckEntry> {
+            names
+                .iter()
+                .map(|name| DeckEntry {
+                    card: face(name),
+                    count: 1,
+                })
+                .collect()
+        };
+        let registered = Arc::new(entries(&["Registered A", "Registered B"]));
+        let previous: Vec<PlayerDeckPool> = (0..2u8)
+            .map(|seat| PlayerDeckPool {
+                player: PlayerId(seat),
+                registered_main: Arc::clone(&registered),
+                current_main: Arc::clone(&registered),
+                ..Default::default()
+            })
+            .collect();
+        let restart = |names: &[&str]| PlayerDeckPayload {
+            main_deck: entries(names),
+            ..Default::default()
+        };
+        let payload = DeckPayload {
+            player: restart(&["Registered A", "Registered B", "Brought In"]),
+            opponent: restart(&["Registered A"]),
+            ..Default::default()
+        };
+
+        let mut next = GameState::new(FormatConfig::freeform(), 2, 727);
+        load_restarted_game_decks(&mut next, &payload, &previous);
+        let library = |seat: u8| -> Vec<String> {
+            let mut names: Vec<String> = next.players[seat as usize]
+                .library
+                .iter()
+                .map(|id| next.objects[id].name.clone())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(library(0), ["Brought In", "Registered A", "Registered B"]);
+        assert_eq!(library(1), ["Registered A"]);
+        for pool in &next.deck_pools {
+            assert!(
+                Arc::ptr_eq(&pool.registered_main, &registered),
+                "{:?} keeps the match registration",
+                pool.player
+            );
+        }
+        let current: Vec<usize> = next
+            .deck_pools
+            .iter()
+            .map(|pool| pool.current_main.len())
+            .collect();
+        assert_eq!(current, [3, 1], "the current decks are the restarted cards");
+
+        // Control: a new match registers the payload itself.
+        let mut fresh = GameState::new(FormatConfig::freeform(), 2, 727);
+        load_deck_into_state(&mut fresh, &payload);
+        assert!(fresh
+            .deck_pools
+            .iter()
+            .all(|pool| !Arc::ptr_eq(&pool.registered_main, &registered)));
     }
 }

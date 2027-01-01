@@ -53,6 +53,7 @@ pub fn resolve(
         AbilityKind::Spell,
         Effect::Token {
             name: String::new(),
+            mana_cost: None,
             power: PtValue::Fixed(amount as i32),
             toughness: PtValue::Fixed(amount as i32),
             types: vec!["Creature".to_string(), "Spirit".to_string()],

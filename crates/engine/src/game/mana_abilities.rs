@@ -8961,6 +8961,7 @@ mod tests {
                 Effect::Token {
                     enters_blocking: None,
                     name: "Test".to_string(),
+                    mana_cost: None,
                     power: crate::types::ability::PtValue::Fixed(1),
                     toughness: crate::types::ability::PtValue::Fixed(1),
                     types: vec!["Creature".to_string()],

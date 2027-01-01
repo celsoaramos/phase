@@ -82,6 +82,7 @@ pub fn resolve(
             extra_keywords: vec![Keyword::Haste],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         };
         let copy_ability =
             crate::game::effects::token_copy::own_source_copy_ability(copy_effect, ability);

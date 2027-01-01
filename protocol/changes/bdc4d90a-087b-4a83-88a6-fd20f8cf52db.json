@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "Effect::RestartGame and GameState::restart_continuation (CR 727 restart); counter moves gain CounterMoveSelection::StackTargetOneOrMore / OneOfEachKind with CounterKindScope, and WaitingFor::MoveCountersDistribution gains min_total"
+}

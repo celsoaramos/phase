@@ -6997,6 +6997,12 @@ pub struct PendingCopyTokenBatch {
     pub owner: PlayerId,
     pub copy: Box<CopyTokenSpec>,
     pub count: u32,
+    /// CR 614.1c + CR 122.6: the creating effect's own entry counters for each
+    /// copy in this batch, resolved once at the instruction ("The token enters
+    /// with half that many +1/+1 counters on it" — Ochre Jelly). The batch's
+    /// `CreateToken` event carries them so replacements see and modify them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub enter_with_counters: Vec<(crate::types::counter::CounterType, u32)>,
 }
 
 /// CR 732.2a: one deferred finite-N materialization of an accepted unbounded loop's
@@ -30120,6 +30126,11 @@ pub enum WaitingFor {
         /// gather "from among" a population onto one recipient.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         gather: Option<CounterMoveGather>,
+        /// CR 608.2d: the fewest counters the answer may move in total — 1 for
+        /// "move one or more counters" while the source has one, else 0.
+        /// Engine-computed so no client derives it.
+        #[serde(default, skip_serializing_if = "is_zero_u32")]
+        min_total: u32,
     },
     /// CR 107.1c + CR 608.2d: "Remove any number of counters from [source]"
     /// chooses which counter types and how many of each to remove as the ability
@@ -34383,10 +34394,33 @@ fn resolution_payment_transaction_wire_version() -> u32 {
 }
 
 /// CR 104.1: the result of a game that has ended. `winner: None` is a draw (CR 104.4).
-/// Written only by `elimination::end_game`; see [`GameState::game_end`].
+/// Written by `elimination::end_game`; see [`GameState::game_end`]. A restarted game
+/// (CR 727.1) also ends with no winner, and `GameState::pending_game_restart` tells it
+/// apart from a draw before the match sees the result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GameEnd {
     pub winner: Option<PlayerId>,
+}
+
+/// CR 727.1 + CR 727.5: a restart requested by a resolving effect.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingGameRestart {
+    /// CR 727.1a: the restarting effect's controller takes the first turn.
+    pub controller: PlayerId,
+    /// CR 727.5: the cards the effect exempts; they begin the new game in exile
+    /// and are not in their owner's deck.
+    pub exempt: Vec<ObjectId>,
+    /// CR 727.4: the instructions that follow the restart.
+    pub continuation: Option<Box<ResolvedAbility>>,
+}
+
+/// CR 727.4: the instructions a restarting effect still has to follow in the new
+/// game. `exempt` holds the new game's objects for the exempted cards: "those
+/// cards" in the instructions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RestartContinuation {
+    pub ability: ResolvedAbility,
+    pub exempt: Vec<ObjectId>,
 }
 
 /// Serde skip predicate for `GameState::stack_bound_reveals`: an empty lease
@@ -34888,6 +34922,18 @@ declare_game_state! {
     /// keeps it. A new game is a fresh `GameState::new`, so it cannot leak into game 2.
     #[serde(skip)]
     pub game_end: Option<GameEnd>,
+    /// CR 727.1: a restart this action requested. The restarting effect ends the
+    /// game (`game_end` with no winner, so every resolution driver stops) and
+    /// leaves this record; `match_flow::handle_game_over_transition` consumes it
+    /// in the same apply and builds the new game instead of scoring a draw.
+    /// `#[serde(skip)]` for the same reason as `game_end`.
+    #[serde(skip)]
+    pub pending_game_restart: Option<Box<PendingGameRestart>>,
+    /// CR 727.4: the instructions that followed a restarting effect, followed
+    /// just before the restarted game's first untap step, after the pregame
+    /// procedure. Persisted: mulligans run between the restart and this point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart_continuation: Option<Box<RestartContinuation>>,
     /// Persisted allocation source for Resolve All consent epochs. Starts at
     /// one for legacy saves and is minted only by `BeginResolveAll`.
     #[serde(default = "initial_resolve_all_consent_epoch")]
@@ -35309,9 +35355,10 @@ declare_game_state! {
     /// name by the same player do NOT re-arm (reminder: "After you **first**
     /// resolve a spell with this name"). Entries are never cleared — Paradigm
     /// is a once-per-name-per-player gate for the game. Assign when WotC
-    /// publishes SOS CR update.
+    /// publishes SOS CR update. Boxed because `GameState` has a stack budget
+    /// (`game_state_size.rs`) and the list is empty in nearly every game.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub paradigm_primed: Vec<ParadigmPrime>,
+    pub paradigm_primed: Box<Vec<ParadigmPrime>>,
 
     /// CR 603.7: Delayed triggered abilities waiting to fire.
     #[serde(default)]
@@ -35930,8 +35977,10 @@ declare_game_state! {
     pub deck_pools: Vec<PlayerDeckPool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outside_game_cards_brought_in: Vec<OutsideGameCardUse>,
-    #[serde(default)]
-    pub sideboard_submitted: Vec<PlayerId>,
+    /// Boxed to keep `GameState`'s inline size under its stack budget
+    /// (`game_state_size.rs`): it is filled only between the games of a match.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sideboard_submitted: Box<Vec<PlayerId>>,
 
     // Trigger constraint tracking keyed by exact source incarnation + occurrence.
     /// CR 603.2: once-each-turn limits spent by triggering
@@ -36050,6 +36099,17 @@ declare_game_state! {
     #[serde(default, skip_serializing_if = "HashSet::is_empty")]
     #[serde(serialize_with = "crate::types::deterministic_serde::hash_set")]
     pub crew_history_this_turn: HashSet<crate::game::crew_payment::CrewHistoryPair>,
+    /// CR 702.122b + CR 702.122c + CR 400.7: the payment-time snapshot of both
+    /// ends of every crew payment this turn, in payment order, written beside
+    /// `crew_history_this_turn` by `crate::game::engine::record_crew_payment`.
+    /// Read by `QuantityRef::CrewHistoryCount` when it carries a filter ("if an
+    /// Assassin crewed it this turn"): the filter is matched against the other
+    /// end as it was when the crew cost was paid. Cleared at turn start. Boxed
+    /// because `GameState` has a stack budget (`game_state_size.rs`): it is
+    /// filled only on a turn in which a Vehicle was crewed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub crew_payment_snapshots_this_turn:
+        Box<Vec<crate::game::crew_payment::CrewPaymentSnapshot>>,
     /// CR 701.14a + CR 701.14b: incarnations of creatures that fought this turn,
     /// recorded only when the fight actually happens. Read by
     /// `FilterProp::FoughtThisTurn`. Cleared at turn start.
@@ -38142,7 +38202,8 @@ declare_game_state! {
     /// graveyard when they trigger, so Villain Scheme! can never touch a
     /// live Baxter. At most one entry in practice (a single Baxter exists
     /// and re-dispatch dedupes), but a Vec keeps the fire-on-next shape
-    /// honest. Empty for every non-boss-deck game.
+    /// honest. Empty for every non-boss-deck game. Boxed because `GameState`
+    /// has a stack budget (`game_state_size.rs`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub baxter_set_aside: Box<Vec<ObjectId>>,
     /// CR 726.1 + CR 726.3: The initiative designation (like monarch — one
@@ -47859,6 +47920,8 @@ impl GameState {
                 player: starting_player,
             },
             game_end: None,
+            pending_game_restart: None,
+            restart_continuation: None,
             next_resolve_all_consent_epoch: initial_resolve_all_consent_epoch(),
             viewer_projection: None,
             resolve_all_consent_run: None,
@@ -47919,7 +47982,7 @@ impl GameState {
             pending_trigger_order: None,
             consumed_before_priority_trigger_events: Vec::new(),
             exile_links: Vec::new(),
-            paradigm_primed: Vec::new(),
+            paradigm_primed: Box::default(),
             delayed_triggers: Vec::new(),
             tracked_object_sets: im::HashMap::new(),
             next_tracked_set_id: 1,
@@ -47976,7 +48039,7 @@ impl GameState {
             next_game_chooser: None,
             deck_pools: Vec::new(),
             outside_game_cards_brought_in: Vec::new(),
-            sideboard_submitted: Vec::new(),
+            sideboard_submitted: Box::default(),
             triggers_fired_this_turn: HashSet::new(),
             trigger_fire_counts_this_turn: HashMap::new(),
             triggers_fired_this_turn_per_opponent: HashSet::new(),
@@ -47990,6 +48053,7 @@ impl GameState {
             crew_activated_this_turn: HashSet::new(),
             crew_resolved_this_turn: HashSet::new(),
             crew_history_this_turn: HashSet::new(),
+            crew_payment_snapshots_this_turn: Box::default(),
             creatures_fought_this_turn: HashSet::new(),
             loyalty_abilities_activated_this_turn: HashMap::new(),
             extra_loyalty_activations_this_turn: HashMap::new(),
@@ -51597,6 +51661,14 @@ impl GameState {
                 },
             );
         }
+        for snapshot in self.crew_payment_snapshots_this_turn.iter_mut() {
+            let mut collect = |object_id: ObjectId, incarnation: &mut u64| {
+                present.entry(object_id).or_default().push(*incarnation);
+            };
+            crew_pair_incarnations(std::slice::from_mut(&mut snapshot.pair), &mut collect);
+            lki_incarnations(&mut snapshot.vehicle, &mut collect);
+            lki_incarnations(&mut snapshot.crewer, &mut collect);
+        }
         for (reference, _) in self
             .modal_modes_chosen_this_turn
             .iter()
@@ -51993,6 +52065,14 @@ impl GameState {
                 );
             },
         );
+        for snapshot in self.crew_payment_snapshots_this_turn.iter_mut() {
+            let mut rank = |object_id: ObjectId, incarnation: &mut u64| {
+                *incarnation = canonical(object_id, *incarnation);
+            };
+            crew_pair_incarnations(std::slice::from_mut(&mut snapshot.pair), &mut rank);
+            lki_incarnations(&mut snapshot.vehicle, &mut rank);
+            lki_incarnations(&mut snapshot.crewer, &mut rank);
+        }
         self.modal_modes_chosen_this_turn = rank_hash_set(
             std::mem::take(&mut self.modal_modes_chosen_this_turn),
             &mut |(reference, _)| rank_incarnation(reference),
@@ -52144,6 +52224,7 @@ impl GameState {
             crew_activated_this_turn: _,
             crew_resolved_this_turn: _,
             crew_history_this_turn: _,
+            crew_payment_snapshots_this_turn: _,
             creatures_fought_this_turn: _,
             modal_modes_chosen_this_turn: _,
             modal_modes_chosen_this_game: _,
@@ -52215,6 +52296,11 @@ impl GameState {
             // prompt; every loop sample is taken at `WaitingFor::Priority`, so it cannot be
             // live in one.
             active_library_searches: _,
+            // CR 727: a restart's records live only between the restarting effect and
+            // the restarted game's first turn (the pending one within a single apply,
+            // the continuation across the mulligans), never at a Priority sample.
+            pending_game_restart: _,
+            restart_continuation: _,
             pending_scoped_library_search: _,
             pending_player_scope_reveal: _,
             pending_library_search_delivery: _,
@@ -54109,6 +54195,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         crew_activated_this_turn: _,
         crew_resolved_this_turn: _,
         crew_history_this_turn: _,
+        crew_payment_snapshots_this_turn: _,
         creatures_fought_this_turn: _,
         loyalty_abilities_activated_this_turn: _,
         extra_loyalty_activations_this_turn: _,
@@ -54421,6 +54508,13 @@ fn _gamestate_partition_is_total(s: &GameState) {
         // it can never suppress a legitimate loop's detection.
         pending_single_discard: _,
         pending_exile_from_top_until: _,
+        // `pending_game_restart`: NOT COMPARED, for the reasons `game_end` gives: it is
+        // `#[serde(skip)]`, written when a restarting effect ends the game and taken by the
+        // match flow at the same action boundary, so no loop sample ever carries it.
+        pending_game_restart: _,
+        // `restart_continuation`: COMPARED (fail-safe) — `None` outside the restarted
+        // game's pregame procedure, so comparing it cannot suppress a loop's detection.
+        restart_continuation: _,
         pending_mass_library_order_choice: _,
         pending_scoped_library_search: _,
         pending_player_scope_reveal: _,
@@ -54873,6 +54967,7 @@ impl PartialEq for GameState {
             && self.crew_activated_this_turn == other.crew_activated_this_turn
             && self.crew_resolved_this_turn == other.crew_resolved_this_turn
             && self.crew_history_this_turn == other.crew_history_this_turn
+            && self.crew_payment_snapshots_this_turn == other.crew_payment_snapshots_this_turn
             && self.creatures_fought_this_turn == other.creatures_fought_this_turn
             && self.loyalty_abilities_activated_this_turn
                 == other.loyalty_abilities_activated_this_turn
@@ -54986,6 +55081,7 @@ impl PartialEq for GameState {
             && self.pending_combat_lifelink == other.pending_combat_lifelink
             && self.pending_mass_library_order_choice
                 == other.pending_mass_library_order_choice
+            && self.restart_continuation == other.restart_continuation
             && self.pending_scoped_library_search == other.pending_scoped_library_search
             && self.pending_player_scope_reveal == other.pending_player_scope_reveal
             && self.pending_library_search_delivery == other.pending_library_search_delivery
@@ -56766,6 +56862,7 @@ mod tests {
                 power: Some(1),
                 toughness: Some(1),
                 loyalty: None,
+                mana_cost: None,
                 core_types: vec![CoreType::Creature],
                 subtypes: vec!["Squirrel".to_string()],
                 supertypes: Vec::new(),
@@ -57089,6 +57186,7 @@ mod tests {
                         double_faced: None,
                         attach_to: None,
                     }),
+                    enter_with_counters: Vec::new(),
                 }]),
                 effect_kind: EffectKind::CopyTokenOf,
                 source_id: ObjectId(42),
@@ -67278,6 +67376,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         };
         a.stack.push_back(entry(20, copy_effect.clone()));
         a.lki_copiable_values_by_incarnation
@@ -67381,6 +67480,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         };
         let fixture = |effect: Effect| {
             let mut state = GameState::new_two_player(7);

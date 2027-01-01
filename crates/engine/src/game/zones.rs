@@ -2787,6 +2787,7 @@ fn list_slot_verb(kind: EffectKind) -> EffectKind {
         | EffectKind::OpponentGuess
         | EffectKind::Behold
         | EffectKind::EndTheTurn
+        | EffectKind::RestartGame
         | EffectKind::EndCombatPhase
         | EffectKind::Vote
         | EffectKind::SeparateIntoPiles

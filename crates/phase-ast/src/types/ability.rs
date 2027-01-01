@@ -4279,11 +4279,32 @@ impl CounterAdjustment {
     }
 }
 
+/// CR 122.1 + CR 122.5: which kinds of counter a "move a counter of each kind"
+/// effect reads off the source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CounterKindScope {
+    /// Every kind on the source ("a counter of each kind").
+    Every,
+    /// Only the kinds the destination doesn't already have ("a counter of each
+    /// kind not on Goldberry"), read as the effect resolves.
+    AbsentFromDestination,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum CounterMoveSelection {
     #[default]
     StackTarget,
     StackTargetAnyNumber,
+    /// CR 122.5 + CR 608.2d: "move one or more counters from <source> onto
+    /// <target>" — the controller's choice of `StackTargetAnyNumber`, but at
+    /// least one counter whenever the source has one (Goldberry,
+    /// River-Daughter).
+    StackTargetOneOrMore,
+    /// CR 122.1 + CR 122.5: "move a counter of each kind [not on <destination>]"
+    /// — exactly one counter of each kind in `kinds` that the source has.
+    OneOfEachKind {
+        kinds: CounterKindScope,
+    },
     ResolutionDistributionAnyNumber,
     /// CR 122.5 + CR 608.2d: "move any number of counters from among
     /// <population> onto <one recipient>" (Slippery Bogbonder) — `source` is an
@@ -12565,6 +12586,7 @@ pub fn quantity_ref_grammar_any(
         QuantityRef::ZoneCardCount { filter, .. }
         | QuantityRef::SpellsCast { filter, .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { filter, .. }
+        | QuantityRef::CrewHistoryCount { filter, .. }
         | QuantityRef::AttackedThisTurn { filter, .. }
         | QuantityRef::SpellsCastThisGame { filter, .. }
         | QuantityRef::TargetCount { filter } => filter
@@ -12618,7 +12640,6 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::TimesRegeneratedThisTurn
-        | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }
@@ -12653,6 +12674,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::CardsDrawnLastTurn { .. }
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
@@ -13523,6 +13545,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         QuantityRef::ZoneCardCount { filter, .. }
         | QuantityRef::SpellsCast { filter, .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { filter, .. }
+        | QuantityRef::CrewHistoryCount { filter, .. }
         | QuantityRef::AttackedThisTurn { filter, .. }
         | QuantityRef::SpellsCastThisGame { filter, .. }
         | QuantityRef::TargetCount { filter } => filter.as_mut().into_iter().for_each(|inner| {
@@ -13607,7 +13630,6 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::NotedForSource { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::TimesRegeneratedThisTurn
-        | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }
@@ -13642,6 +13664,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::CardsDrawnLastTurn { .. }
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
@@ -14443,6 +14466,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
@@ -16348,6 +16372,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::CardsDrawnLastTurn { player }
         | QuantityRef::TurnStartSnapshot { player, .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { player }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
         | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
         | QuantityRef::CardsDiscardedThisTurn { player }
@@ -17662,7 +17687,17 @@ pub enum QuantityRef {
     /// ledger (`GameState::crew_history_this_turn`) by exact incarnation, so a
     /// crewer that has since left the battlefield still counts, which a live
     /// `ObjectCount` over `FilterProp::CrewedThisTurn` cannot do.
-    CrewHistoryCount { relation: CrewRelation },
+    ///
+    /// `filter`, when present, keeps only the pairs whose other end matched it
+    /// as that object was when the crew cost was paid ("if an Assassin crewed
+    /// it this turn", Adrestia): the ledger keeps a payment-time snapshot of
+    /// both ends, so a crewer that has since left the battlefield or stopped
+    /// being an Assassin still counts (CR 702.122b + CR 400.7).
+    CrewHistoryCount {
+        relation: CrewRelation,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        filter: Option<TargetFilter>,
+    },
     /// CR 702.82b + CR 400.7: how many objects matching `filter` the source
     /// devoured ("draw a card for each creature it devoured", Skullmulcher;
     /// "the number of Goblins it devoured", Voracious Dragon). "It devoured"
@@ -18196,6 +18231,14 @@ pub enum QuantityRef {
     /// meaningful (each player tracks their own window); other scopes resolve
     /// through the generic aggregate path without special semantics.
     OpponentSpellsCastSinceLastTurn { player: PlayerScope },
+    /// CR 120.2a + CR 603.4: Combat damage dealt to `player` since `player`'s
+    /// last turn ended. Reads `Player::combat_damage_taken_since_own_last_turn`,
+    /// bumped whenever combat damage is dealt to that player and reset when
+    /// that player's turn ends. Backs "if you haven't been dealt combat damage
+    /// since your last turn" intervening-if conditions (Marchesa, Resolute
+    /// Monarch). As for `OpponentSpellsCastSinceLastTurn`, each player tracks
+    /// their own window.
+    CombatDamageTakenSinceLastTurn { player: PlayerScope },
     /// CR 403.3 + CR 608.2h + CR 608.2i: Count of battlefield entries this turn by
     /// the scoped player matching `filter`, using `battlefield_entries_this_turn`
     /// snapshots. CR 608.2i is the look-back exception that makes a departed
@@ -18713,6 +18756,7 @@ impl QuantityRef {
             | QuantityRef::CardsDrawnLastTurn { player }
             | QuantityRef::TurnStartSnapshot { player, .. }
             | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
+            | QuantityRef::CombatDamageTakenSinceLastTurn { player }
             | QuantityRef::StartingLifeTotal { player }
             | QuantityRef::StartingDeckSize { player }
             | QuantityRef::BattlefieldEntriesThisTurn { player, .. }
@@ -18892,6 +18936,7 @@ impl QuantityRef {
             | QuantityRef::AttackedThisTurn { filter, .. }
             | QuantityRef::SpellsCast { filter, .. }
             | QuantityRef::SpellsCastBeforeTriggeringSpell { filter, .. }
+            | QuantityRef::CrewHistoryCount { filter, .. }
             | QuantityRef::TargetCount { filter }
             | QuantityRef::SpellsCastThisGame { filter, .. } => filter
                 .as_ref()
@@ -18950,7 +18995,6 @@ impl QuantityRef {
             | QuantityRef::NotedForSource { .. }
             | QuantityRef::TimesMutated
             | QuantityRef::TimesRegeneratedThisTurn
-            | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::TargetZoneCardCount { .. }
             | QuantityRef::Devotion { .. }
             | QuantityRef::CardsExiledBySource { .. }
@@ -18998,6 +19042,7 @@ impl QuantityRef {
             | QuantityRef::CardsDrawnLastTurn { .. }
             | QuantityRef::TurnStartSnapshot { .. }
             | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+            | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
             | QuantityRef::CardsDiscardedThisTurn { .. }
             | QuantityRef::PlayerActionsThisTurn { .. }
             | QuantityRef::DungeonsCompleted
@@ -19042,6 +19087,7 @@ impl QuantityRef {
             | QuantityRef::CardsDrawnLastTurn { player }
             | QuantityRef::TurnStartSnapshot { player, .. }
             | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
+            | QuantityRef::CombatDamageTakenSinceLastTurn { player }
             | QuantityRef::StartingLifeTotal { player }
             | QuantityRef::StartingDeckSize { player }
             | QuantityRef::BattlefieldEntriesThisTurn { player, .. }
@@ -20386,6 +20432,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::CardsDrawnLastTurn { .. }
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. } | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
         | QuantityRef::AbilitiesActivatedThisTurn { .. } | QuantityRef::CardsDiscardedThisTurn { .. }
@@ -20594,6 +20641,7 @@ impl Effect {
             | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
@@ -20920,6 +20968,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
@@ -29090,6 +29139,12 @@ pub enum Effect {
         /// Further noun phrases governed by this instruction's creation verb and owner.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         additional_members: Vec<TokenCreationMember>,
+        /// CR 111.3 + CR 202.1: the mana cost the creating effect defines for
+        /// the token ("Create an Akroma, Angel of Wrath token. (She's a
+        /// {5}{W}{W}{W} legendary 6/6 Angel creature ...)"). `None` = the
+        /// effect defines no mana cost, so the token has none (CR 202.3a).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mana_cost: Option<ManaCost>,
     },
     GainLife {
         #[serde(default = "default_quantity_one")]
@@ -29846,6 +29901,18 @@ pub enum Effect {
     /// to the cleanup step. Time Stop, Sundial of the Infinite, Obeka,
     /// Glorious End, Discontinuity, Day's Undoing.
     EndTheTurn,
+    /// CR 727.1: Restart the game. The game ends with no winner, loser or draw,
+    /// and every player in it starts a new game whose starting player is this
+    /// effect's controller (CR 727.1a). `exempt` names the cards the effect
+    /// leaves out of the procedure (CR 727.5): they stay in exile and are not
+    /// in their owner's deck (Karn Liberated: "leaving in exile all non-Aura
+    /// permanent cards exiled with ~"). The instructions after this effect are
+    /// followed just before the new game's first untap step (CR 727.4); there
+    /// "those cards" names the exempt cards.
+    RestartGame {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exempt: Option<TargetFilter>,
+    },
     /// CR 724.2: End the combat phase. Exile every object on the stack, check
     /// state-based actions, remove everything from combat, expire "until end of
     /// combat" effects, and skip straight to the postcombat main phase. Does
@@ -30105,6 +30172,12 @@ pub enum Effect {
         /// `None` = the instruction names no host.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         attach_to: Option<TargetFilter>,
+        /// CR 614.1c + CR 122.6: counters each copy enters with ("The token
+        /// enters with half that many +1/+1 counters on it" — Ochre Jelly).
+        /// Each entry is `(counter_type, count)`. Mirrors
+        /// `Effect::Token.enter_with_counters`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        enter_with_counters: Vec<(CounterType, QuantityExpr)>,
     },
     /// CR 707.2 + CR 111.1 + CR 701.9b (analogous): Create a token that's a copy
     /// of a creature card chosen from a format-defined pool whose mana value
@@ -34132,9 +34205,10 @@ pub fn move_counter_stack_target_filters<'a>(
     selection: CounterMoveSelection,
 ) -> Vec<&'a TargetFilter> {
     match selection {
-        CounterMoveSelection::StackTarget | CounterMoveSelection::StackTargetAnyNumber => {
-            vec![source, target]
-        }
+        CounterMoveSelection::StackTarget
+        | CounterMoveSelection::StackTargetAnyNumber
+        | CounterMoveSelection::StackTargetOneOrMore
+        | CounterMoveSelection::OneOfEachKind { .. } => vec![source, target],
         CounterMoveSelection::ResolutionDistributionAnyNumber => vec![source],
         // The gathered-from population names no target; only the recipient can.
         CounterMoveSelection::ResolutionGatherAnyNumber => vec![target],
@@ -35541,6 +35615,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::CardsDrawnLastTurn { player }
         | QuantityRef::TurnStartSnapshot { player, .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { player }
         | QuantityRef::LandsPlayedThisTurn { player, .. }
         | QuantityRef::PlayerChosenNumber { player }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
@@ -39491,6 +39566,7 @@ impl Effect {
             | Effect::PhysicalContest { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
@@ -39762,6 +39838,7 @@ impl Effect {
             | Effect::Clash
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
@@ -40515,6 +40592,7 @@ impl Effect {
             // declared stack target — target_filter() is None (like Clash/Populate).
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::Cleanup { .. }
@@ -41127,6 +41205,7 @@ impl Effect {
             | Effect::Clash
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::Cleanup { .. }
@@ -41871,6 +41950,7 @@ impl Effect {
             | Effect::Encore
             | Effect::EndCombatPhase
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::Endure { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ExchangeLifeTotals { .. }
@@ -42136,6 +42216,7 @@ impl Effect {
             | Effect::EachSourceDealsDamage { .. }
             | Effect::EndCombatPhase
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EpicCopy { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ExchangeLifeTotals { .. }
@@ -42349,7 +42430,8 @@ macro_rules! define_effect_quantity_walk {
     /// Visits every `QuantityExpr` carried by this effect —
     /// including the secondary quantity slots that `count_expr()` (the
     /// PRIMARY count/amount accessor) intentionally does not expose, such as
-    /// `Token::enter_with_counters` entry-counter quantities,
+    /// `Token::enter_with_counters` / `CopyTokenOf::enter_with_counters`
+    /// entry-counter quantities,
     /// `Dig::keep_count_expr`, `PutSticker::max_ticket_cost`, dynamic
     /// `PtValue::Quantity` power/toughness, and `ChangeZone`'s
     /// (conditional) entry counters — and recurses through variants that
@@ -42552,8 +42634,15 @@ macro_rules! define_effect_quantity_walk {
                     f(q);
                 }
             }
-            Effect::CopyTokenOf { count, .. } => {
+            Effect::CopyTokenOf {
+                count,
+                enter_with_counters,
+                ..
+            } => {
                 f(count);
+                for (_, q) in enter_with_counters {
+                    f(q);
+                }
             }
             Effect::CreateTokenCopyFromPool {
                 mv_bound, count, ..
@@ -42887,6 +42976,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::PhysicalContest { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
@@ -43222,6 +43312,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::Clash
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
@@ -43550,6 +43641,7 @@ impl Effect {
             | Effect::Proliferate
             | Effect::ProliferateTarget { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Populate { .. }
             | Effect::Clash
@@ -43840,6 +43932,7 @@ impl Effect {
             | Effect::Proliferate
             | Effect::ProliferateTarget { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Populate { .. }
             | Effect::Clash
@@ -44075,6 +44168,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::Proliferate => "Proliferate",
         Effect::ProliferateTarget { .. } => "ProliferateTarget",
         Effect::EndTheTurn => "EndTheTurn",
+        Effect::RestartGame { .. } => "RestartGame",
         Effect::EndCombatPhase => "EndCombatPhase",
         Effect::Populate { .. } => "Populate",
         Effect::Clash => "Clash",
@@ -44373,6 +44467,8 @@ pub enum EffectKind {
     /// CR 701.4a: Behold a [quality] (choose-or-reveal keyword action).
     Behold,
     EndTheTurn,
+    /// CR 727.1: Restart the game.
+    RestartGame,
     /// CR 724.2: End the combat phase — skip to the postcombat main phase.
     EndCombatPhase,
     /// CR 701.38: Vote — interactive APNAP-ordered choice with per-choice tally effects.
@@ -44651,6 +44747,7 @@ impl From<&Effect> for EffectKind {
             Effect::Proliferate => EffectKind::Proliferate,
             Effect::ProliferateTarget { .. } => EffectKind::ProliferateTarget,
             Effect::EndTheTurn => EffectKind::EndTheTurn,
+            Effect::RestartGame { .. } => EffectKind::RestartGame,
             Effect::EndCombatPhase => EffectKind::EndCombatPhase,
             Effect::Populate { .. } => EffectKind::Populate,
             Effect::Clash => EffectKind::Clash,
@@ -55659,6 +55756,7 @@ mod tests {
     fn goblin_token(attack_destination: TokenAttackDestination) -> Effect {
         Effect::Token {
             name: "Goblin".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string(), "Goblin".to_string()],
@@ -55690,6 +55788,7 @@ mod tests {
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         }
     }
 
@@ -58935,6 +59034,7 @@ mod tests {
         // Token and mass-counter vote tally forms bind through the same count slot.
         let token = Effect::Token {
             name: "Treasure".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(0),
             toughness: PtValue::Fixed(0),
             types: vec!["Artifact".to_string()],
@@ -61411,6 +61511,7 @@ mod tests {
     fn effect_token_roundtrip() {
         let effect = Effect::Token {
             name: "Soldier".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Variable("X".to_string()),
             types: vec!["Creature".to_string(), "Soldier".to_string()],

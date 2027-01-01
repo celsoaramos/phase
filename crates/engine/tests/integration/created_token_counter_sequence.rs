@@ -765,6 +765,7 @@ fn creature_token(name: &str, size: i32) -> Effect {
         enters_blocking: None,
         attack_destination: engine::types::ability::TokenAttackDestination::ControllerChooses,
         name: name.to_string(),
+        mana_cost: None,
         power: PtValue::Fixed(size),
         toughness: PtValue::Fixed(size),
         types: vec!["Creature".to_string(), name.to_string()],

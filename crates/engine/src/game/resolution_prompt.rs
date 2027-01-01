@@ -344,6 +344,7 @@ pub(crate) fn effect_offers_choice(e: &Effect) -> bool {
         // when 2+ candidates) — fail-closed MayPrompt.
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
@@ -1244,6 +1245,7 @@ mod tests {
         Effect::Token {
             enters_blocking: None,
             name: "Servo".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string()],

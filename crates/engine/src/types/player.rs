@@ -229,6 +229,13 @@ pub struct Player {
     /// the battlefield during the last turn they took (Arboria). Latched as that turn ends.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub acted_during_last_turn: bool,
+    /// CR 120.2a + CR 603.4: Combat damage dealt to this player since this
+    /// player's last turn ended. Bumped in `deal_damage` whenever combat damage
+    /// is dealt to the player, reset with the spells window in
+    /// `turns.rs::start_next_turn`. Used by "if you haven't been dealt combat
+    /// damage since your last turn" (Marchesa, Resolute Monarch).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub combat_damage_taken_since_own_last_turn: u32,
     /// CR 503.1a: the game moments (timestamp counter) this player's two most
     /// recent upkeeps began, the older first. "Since your last upkeep" in an
     /// ability of the current upkeep reads from the older one.
@@ -381,6 +388,7 @@ impl Default for Player {
             noncombat_damage_taken_last_turn: false,
             opponent_spells_cast_since_own_last_turn: 0,
             acted_during_last_turn: false,
+            combat_damage_taken_since_own_last_turn: 0,
             upkeeps_began_at: [None; 2],
             counters_lost_this_turn: Vec::new(),
             ventures_this_turn: 0,

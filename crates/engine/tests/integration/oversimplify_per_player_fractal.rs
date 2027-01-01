@@ -824,6 +824,7 @@ mod constructed {
             enters_blocking: None,
             attack_destination: engine::types::ability::TokenAttackDestination::ControllerChooses,
             name: "Fractal".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string(), "Fractal".to_string()],

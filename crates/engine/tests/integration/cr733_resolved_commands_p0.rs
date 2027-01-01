@@ -275,6 +275,56 @@ fn authority_matrix() -> Value {
             }],
             "composition_policy": "set when the process starts, taken when it ends."
         }));
+    // The compressed P0 snapshot also predates the restart of a game (CR 727).
+    // The restarting effect records the restart as it ends the game, and the
+    // match flow takes the record when it builds the new game; the new game
+    // keeps the effect's remaining instructions until its pregame procedure is
+    // over (CR 727.4).
+    matrix["fields"]
+        .as_array_mut()
+        .expect("CR733 authority matrix must contain a fields array")
+        .push(serde_json::json!({
+            "field": "pending_game_restart",
+            "classification": "proposed_authority",
+            "final_authority": "crate::game::effects::restart_game::resolve",
+            "command_family": "Turn/combat/game outcome",
+            "command_scopes": [{
+                "family": "Turn/combat/game outcome",
+                "scope": "a restarting effect records the restart once, as it ends the game; the match flow takes it."
+            }],
+            "composition_policy": "set once at the game's end, taken by the next game's build; never carried into the new game."
+        }));
+    matrix["fields"]
+        .as_array_mut()
+        .expect("CR733 authority matrix must contain a fields array")
+        .push(serde_json::json!({
+            "field": "restart_continuation",
+            "classification": "proposed_authority",
+            "final_authority": "crate::game::match_flow::apply_resolved_match_transition (P2, new)",
+            "command_family": "Turn/combat/game outcome",
+            "command_scopes": [{
+                "family": "Turn/combat/game outcome",
+                "scope": "the restarted game's build records the instructions left; the end of its pregame procedure takes them."
+            }],
+            "composition_policy": "set by the restarted game's build, taken once just before the first untap step."
+        }));
+    // The crew ledger's payment-time snapshots (CR 702.122b) postdate the P0
+    // snapshot too. They are written beside `crew_history_this_turn` by the
+    // same crew-payment authority and cleared with it at turn start.
+    matrix["fields"]
+        .as_array_mut()
+        .expect("CR733 authority matrix must contain a fields array")
+        .push(serde_json::json!({
+            "field": "crew_payment_snapshots_this_turn",
+            "classification": "proposed_authority",
+            "final_authority": "crate::game::ledger::apply_resolved_ledger_edit (P2, new)",
+            "command_family": "Ledgers and once-per-* facts",
+            "command_scopes": [{
+                "family": "Ledgers and once-per-* facts",
+                "scope": "appended beside the crew ledger at crew payment; a turn reset clears only this period ledger."
+            }],
+            "composition_policy": "append in payment order with its crew-ledger pair; cleared with the crew ledger at turn start."
+        }));
     matrix
 }
 

@@ -288,6 +288,7 @@ fn role_token_effect(attach_to: TargetFilter) -> Effect {
     Effect::Token {
         enters_blocking: None,
         name: "Monster Role".to_string(),
+        mana_cost: None,
         power: PtValue::Fixed(0),
         toughness: PtValue::Fixed(0),
         types: vec![
@@ -322,6 +323,7 @@ fn curse_token_effect(attach_to: TargetFilter) -> Effect {
     Effect::Token {
         enters_blocking: None,
         name: "Selenia's Curse".to_string(),
+        mana_cost: None,
         power: PtValue::Fixed(0),
         toughness: PtValue::Fixed(0),
         types: vec![

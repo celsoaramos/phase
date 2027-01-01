@@ -1907,6 +1907,17 @@ fn emit_damage_dealt_at_recipient(
         if matches!(record.target, TargetRef::Player(_)) {
             state.player_damage_this_game.push_back(record.clone());
         }
+        // CR 120.2a + CR 603.4: combat damage dealt to a player opens that
+        // player's "since your last turn" combat-damage window.
+        if let TargetRef::Player(recipient) = &record.target {
+            if record.is_combat {
+                if let Some(player) = state.players.iter_mut().find(|p| p.id == *recipient) {
+                    player.combat_damage_taken_since_own_last_turn = player
+                        .combat_damage_taken_since_own_last_turn
+                        .saturating_add(record.amount);
+                }
+            }
+        }
         state.damage_dealt_this_turn.push_back(record);
         // CR 120.3 + CR 702.11b + CR 613.1f: Mark the source as having
         // actually dealt damage (this branch is gated on `dealt_amount > 0`, i.e.

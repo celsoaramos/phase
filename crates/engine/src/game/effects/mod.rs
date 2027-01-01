@@ -248,6 +248,7 @@ pub mod remove_all_damage;
 pub mod remove_from_combat;
 pub mod renown;
 pub mod reselect_attack_target;
+pub mod restart_game;
 pub mod return_as_aura;
 pub mod reveal;
 pub mod reveal_chosen_numbers;
@@ -1045,6 +1046,11 @@ pub(crate) fn candidate_player_scalar(p: &Player, attr: &QuantityRef) -> Option<
         // candidate's last turn ended, read from the per-player window.
         QuantityRef::OpponentSpellsCastSinceLastTurn { .. } => Some(u32_to_i32_saturating(
             p.opponent_spells_cast_since_own_last_turn,
+        )),
+        // CR 120.2a + CR 603.4: combat damage dealt to the candidate since
+        // their last turn ended, read from the per-player window.
+        QuantityRef::CombatDamageTakenSinceLastTurn { .. } => Some(u32_to_i32_saturating(
+            p.combat_damage_taken_since_own_last_turn,
         )),
         // CR 101.4 + CR 608.2d: the number this candidate secretly chose during
         // the current resolution. `None` for a player who chose nothing, which
@@ -8426,6 +8432,7 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
@@ -9089,6 +9096,7 @@ impl MovedObjectsSource {
             | Effect::OfferFromOutside { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
@@ -9595,6 +9603,7 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::OfferFromOutside { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
@@ -10107,6 +10116,7 @@ fn node_with_entry_modifications(
         | Effect::Encore
         | Effect::EndCombatPhase
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::Endure { .. }
         | Effect::EpicCopy { .. }
         | Effect::ExchangeControl { .. }
@@ -12638,6 +12648,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         } => (Some(vec![target]), ParentTargetHandling::NotAudited),
         Effect::Token {
             name: _,
+            mana_cost: _,
             power,
             toughness,
             types: _,
@@ -12830,6 +12841,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
@@ -13987,6 +13999,7 @@ fn effect_fields_read_filter_population(
         Effect::BecomeMonarch { target } => has_filter(target),
         Effect::ProliferateTarget { target } => has_filter(target),
         Effect::Behold { filter } => has_filter(filter),
+        Effect::RestartGame { exempt } => exempt.as_ref().is_some_and(has_filter),
         Effect::SeparateIntoPiles { object_filter, .. } => has_filter(object_filter),
         Effect::SwitchPT { target } => has_filter(target),
         Effect::CopySpell {
@@ -18224,7 +18237,6 @@ fn collect_effect_quantity_exprs<'a>(effect: &'a Effect, out: &mut Vec<&'a Quant
         | Effect::SearchLibrary { count: amount, .. }
         | Effect::SearchOutsideGame { count: amount, .. }
         | Effect::ExileTop { count: amount, .. }
-        | Effect::CopyTokenOf { count: amount, .. }
         | Effect::PutCounter { count: amount, .. }
         | Effect::PutCounterAll { count: amount, .. }
         | Effect::AddPendingETBCounters { count: amount, .. }
@@ -18259,6 +18271,11 @@ fn collect_effect_quantity_exprs<'a>(effect: &'a Effect, out: &mut Vec<&'a Quant
         // Only `Exactly` carries a flip-count expression; `UntilLoss` carries none.
         Effect::FlipCoins { flips, .. } => out.extend(flips.count_expr()),
         Effect::Token {
+            count,
+            enter_with_counters,
+            ..
+        }
+        | Effect::CopyTokenOf {
             count,
             enter_with_counters,
             ..
@@ -18944,6 +18961,7 @@ fn resolve_legacy_effect(
         Effect::Proliferate => proliferate::resolve(state, ability, events),
         Effect::ProliferateTarget { .. } => proliferate::resolve_target(state, ability, events),
         Effect::EndTheTurn => end_the_turn::resolve(state, ability, events),
+        Effect::RestartGame { .. } => restart_game::resolve(state, ability, events),
         Effect::EndCombatPhase => end_combat_phase::resolve(state, ability, events),
         Effect::Populate { .. } => populate::resolve(state, ability, events),
         Effect::Clash => unreachable!("native Clash dispatch precedes the legacy adapter"),
@@ -53318,6 +53336,7 @@ mod tests {
         let token_original = Effect::Token {
             enters_blocking: None,
             name: "Treasure".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(0),
             toughness: PtValue::Fixed(0),
             types: vec!["Artifact".to_string()],
@@ -54850,6 +54869,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Zombie".to_string(),
+                mana_cost: None,
                 power: tracked_pt.clone(),
                 toughness: tracked_pt,
                 types: vec!["Creature".to_string(), "Zombie".to_string()],
@@ -54997,6 +55017,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Zombie".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(2),
                 toughness: PtValue::Fixed(2),
                 types: vec!["Creature".to_string(), "Zombie".to_string()],
@@ -57445,6 +57466,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Salamander Warrior".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(4),
                 toughness: PtValue::Fixed(3),
                 types: vec!["Salamander".to_string(), "Warrior".to_string()],
@@ -61943,6 +61965,7 @@ mod tests {
                 Effect::Token {
                     enters_blocking: None,
                     name: "Treasure".to_string(),
+                    mana_cost: None,
                     power: PtValue::Fixed(0),
                     toughness: PtValue::Fixed(0),
                     types: vec!["Artifact".to_string(), "Treasure".to_string()],
@@ -62945,6 +62968,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Spirit".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(3),
                 toughness: PtValue::Fixed(2),
                 types: vec!["Creature".to_string(), "Spirit".to_string()],
@@ -63186,6 +63210,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![TargetRef::Object(equipped)],
             helm,
@@ -63275,6 +63300,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             copied_sources
                 .iter()
@@ -63349,6 +63375,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![TargetRef::Object(copied_source)],
             source,
@@ -63434,6 +63461,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             vec![],
             source,
@@ -68262,6 +68290,7 @@ mod tests {
                     attack_destination:
                         crate::types::ability::TokenAttackDestination::ControllerChooses,
                     name: "Fractal".to_string(),
+                    mana_cost: None,
                     power: PtValue::Fixed(0),
                     toughness: PtValue::Fixed(0),
                     types: vec!["Creature".to_string(), "Fractal".to_string()],
@@ -68824,6 +68853,7 @@ mod tests {
             enters_blocking: None,
             attack_destination: crate::types::ability::TokenAttackDestination::ControllerChooses,
             name: "Fractal".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(0),
             toughness: PtValue::Fixed(0),
             types: vec!["Creature".to_string(), "Fractal".to_string()],
@@ -68928,6 +68958,7 @@ mod tests {
             enters_blocking: None,
             attack_destination: crate::types::ability::TokenAttackDestination::ControllerChooses,
             name: "Elemental".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string(), "Elemental".to_string()],
@@ -69361,6 +69392,7 @@ mod tests {
             enters_blocking: None,
             attack_destination: crate::types::ability::TokenAttackDestination::ControllerChooses,
             name: "Soldier".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string(), "Soldier".to_string()],
@@ -69738,6 +69770,7 @@ mod tests {
             enters_blocking: None,
             attack_destination: crate::types::ability::TokenAttackDestination::ControllerChooses,
             name: "Soldier".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string(), "Soldier".to_string()],
@@ -70400,6 +70433,7 @@ mod tests {
             enters_blocking: None,
             attack_destination: crate::types::ability::TokenAttackDestination::ControllerChooses,
             name: "Aura".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(0),
             toughness: PtValue::Fixed(0),
             types: vec!["Enchantment".to_string(), "Aura".to_string()],
@@ -71167,6 +71201,7 @@ mod tests {
                     attack_destination:
                         crate::types::ability::TokenAttackDestination::ControllerChooses,
                     name: "Soldier".to_string(),
+                    mana_cost: None,
                     power: PtValue::Fixed(1),
                     toughness: PtValue::Fixed(1),
                     types: vec!["Creature".to_string(), "Soldier".to_string()],
@@ -73579,6 +73614,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Illusion".to_string(),
+                mana_cost: None,
                 power: PtValue::Quantity(QuantityExpr::Ref {
                     qty: QuantityRef::PropertyAggregate(
                         crate::types::ability::PropertyAggregate::new(
@@ -73744,6 +73780,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Illusion".to_string(),
+                mana_cost: None,
                 power: PtValue::Quantity(QuantityExpr::Ref {
                     qty: QuantityRef::PropertyAggregate(
                         crate::types::ability::PropertyAggregate::new(
@@ -75146,6 +75183,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Treasure".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(0),
                 toughness: PtValue::Fixed(0),
                 types: vec!["Artifact".to_string(), "Treasure".to_string()],
@@ -77754,6 +77792,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Myr".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(1),
                 toughness: PtValue::Fixed(1),
                 types: vec![
@@ -79752,6 +79791,7 @@ mod tests {
         let make_cat = || Effect::Token {
             enters_blocking: None,
             name: "Cat".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string(), "Cat".to_string()],
@@ -85242,6 +85282,7 @@ mod resolution_progress_contract_tests {
                     attack_destination:
                         crate::types::ability::TokenAttackDestination::ControllerChooses,
                     name: "Soldier".into(),
+                    mana_cost: None,
                     power: PtValue::Fixed(1),
                     toughness: PtValue::Fixed(1),
                     types: vec!["Creature".into(), "Soldier".into()],

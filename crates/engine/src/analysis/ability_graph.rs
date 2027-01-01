@@ -1061,6 +1061,7 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
@@ -3315,6 +3316,7 @@ mod tests {
         Effect::Token {
             enters_blocking: None,
             name: "Servo".into(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".into()],
@@ -3471,6 +3473,7 @@ mod tests {
                 extra_keywords: Vec::new(),
                 additional_modifications: Vec::new(),
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             },
             Effect::CreateTokenCopyFromPool {
                 owner: TargetFilter::Controller,
