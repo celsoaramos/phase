@@ -21221,6 +21221,13 @@ fn parse_effect_clause_fallback(
     // the ONLY production path that reaches this dispatch — so the text arriving
     // here is already the short bare-keyword form and the peeled condition is
     // reattached at the chunk level.
+    // Digital-only Alchemy: "[subject] perpetually gains prismatic" — the
+    // keyword word for "You may spend mana as though it were mana of any color
+    // to cast this spell." (Agent of Raffine's older Oracle text).
+    if let Some(effect) = try_parse_perpetual_grant_prismatic(tp, ctx) {
+        return parsed_clause(effect);
+    }
+
     if let Some(effect) = try_parse_perpetual_grant_keywords(tp, ctx) {
         return parsed_clause(effect);
     }
@@ -21902,8 +21909,7 @@ fn parse_mixed_perpetual_keyword_rider(rest: &str) -> Option<(Vec<Keyword>, &str
     let body = after_and.strip_suffix('.').unwrap_or(after_and);
     if !body.contains('"') {
         if let Some(keywords) = token::parse_complete_token_keyword_list(body) {
-            if !keywords.is_empty() && !keywords.iter().any(|k| matches!(k, Keyword::Unknown(_)))
-            {
+            if !keywords.is_empty() && !keywords.iter().any(|k| matches!(k, Keyword::Unknown(_))) {
                 return Some((keywords, ""));
             }
         }
@@ -22692,6 +22698,55 @@ fn parse_bound_it_perpetual_gain_cost_subject<'a>(
 fn parse_perpetual_non_evergreen_keyword(input: &str) -> Option<(Vec<Keyword>, &str)> {
     let (rest, _) = tag::<_, _, OracleError<'_>>("storm").parse(input).ok()?;
     Some((vec![Keyword::Storm], rest))
+}
+
+/// Digital-only Alchemy: "[subject] perpetually gains prismatic" — a
+/// perpetual grant of the self-scoped concession "You may spend mana as though
+/// it were mana of any color to cast this spell." (the wording prismatic
+/// replaced on Arena; Agent of Raffine printed it in full). Installed as a
+/// self `SpendManaAsAnyColor` static that functions from hand and the stack
+/// (CR 113.6e). Only the bare word is read: "prismatic and \"…\"" or a keyword
+/// list with prismatic in it stays a gap.
+fn try_parse_perpetual_grant_prismatic(tp: TextPair, ctx: &ParseContext) -> Option<Effect> {
+    // Only antecedents that name the right object are read. "That card /
+    // that duplicate perpetually gains prismatic" after "conjure a duplicate
+    // of target spell" binds `ParentTarget` — the ORIGINAL, not the duplicate
+    // — and a bare "it" that only the trigger event names (The Bloodbile
+    // Swarm's "exile it. It …") is not proven to follow the card to exile.
+    // Both stay gaps rather than install the concession on the wrong card.
+    if tag::<_, _, OracleError<'_>>("that ")
+        .parse(tp.lower)
+        .is_ok()
+    {
+        return None;
+    }
+    if tag::<_, _, OracleError<'_>>("it ").parse(tp.lower).is_ok()
+        && counter::counter_anaphor_created_token_binding("it", ctx).is_none()
+        && !(ctx.parent_target_available || ctx.chosen_tracked_set_pending())
+    {
+        return None;
+    }
+    let (rest, target) = parse_perpetual_self_subject(tp.lower, ctx)?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>("prismatic").parse(rest).ok()?;
+    if !(rest.is_empty() || rest == ".") {
+        return None;
+    }
+    Some(Effect::ApplyPerpetual {
+        target,
+        modification: crate::types::ability::PerpetualModification::GrantAbility {
+            modifications: vec![
+                crate::types::ability::PerpetualGrantModification::AddStaticMode {
+                    mode: crate::types::statics::StaticMode::SpendManaAsAnyColor {
+                        input_type: None,
+                        spell_filter: Some(TargetFilter::SelfRef),
+                        activation_source_filter: None,
+                        concession: crate::types::ability::ManaSpendPermission::AnyColor,
+                    },
+                },
+            ],
+        },
+        selection: Default::default(),
+    })
 }
 
 fn try_parse_perpetual_grant_keywords(tp: TextPair, ctx: &ParseContext) -> Option<Effect> {
