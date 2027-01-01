@@ -16,6 +16,10 @@ pub(crate) enum RuleStaticPredicate {
     CantCrew,
     CantBeActivated,
     CantBeSacrificed,
+    /// CR 702.26a + CR 101.2: "can't phase in" / "can't phase out" — a phasing
+    /// lock on the subject (Disciple of Caelus Nin: "Permanents can't phase in.").
+    CantPhaseIn,
+    CantPhaseOut,
     MustAttack,
     MustBlock,
     /// CR 509.1c: "must be blocked if able" (`min_blockers` 1) or "must be

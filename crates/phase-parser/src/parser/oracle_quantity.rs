@@ -5281,6 +5281,13 @@ fn parse_for_each_clause_with_they_controller(
         if let Ok(("", qty)) = parse_control_gained_this_way(&lower) {
             return Some(qty);
         }
+        // CR 106.4: "{B} or {R} spent this way" (Balduvian Fallen)
+        // counts mana spent on a payment, not members of an instruction's
+        // tracked set, so the bare tracked-set count would read it as 0.
+        // Leave it unparsed rather than count the wrong population.
+        if nom_primitives::scan_contains(&lower, "spent this way") {
+            return None;
+        }
         return Some(QuantityRef::TrackedSetSize);
     }
 
@@ -13438,5 +13445,18 @@ mod departure_counter_binding_tests {
             parse_for_each_clause_expr("of its creature types, to a maximum of its power"),
             None
         );
+    }
+
+    /// CR 106.4: mana spent on a payment is not a tracked-set population, so
+    /// "{B} or {R} spent this way" (Balduvian Fallen) is left unparsed instead
+    /// of counting an empty set; an object "this way" count still reads the
+    /// tracked set.
+    #[test]
+    fn mana_spent_this_way_is_not_a_tracked_set_count() {
+        assert_eq!(parse_for_each_clause("{b} or {r} spent this way"), None);
+        assert!(matches!(
+            parse_for_each_clause("card exiled this way"),
+            Some(QuantityRef::FilteredTrackedSetSize { .. })
+        ));
     }
 }

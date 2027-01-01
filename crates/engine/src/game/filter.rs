@@ -14483,11 +14483,12 @@ fn matches_filter_prop(
         // synthesized from a keyword (equip, cycling, …), optionally narrowed
         // to one `ActivatedAbilityKind` — the classification the
         // activated-ability grant already uses.
-        FilterProp::HasActivatedAbility { kind } => obj.abilities.iter().any(|ability| {
+        FilterProp::HasActivatedAbility { kind, tag } => obj.abilities.iter().any(|ability| {
             ability.kind == crate::types::ability::AbilityKind::Activated
                 && kind.is_none_or(|kind| {
                     crate::types::event_kinds::ActivatedAbilityKind::of_definition(ability) == kind
                 })
+                && tag.is_none_or(|tag| ability.ability_tag == Some(tag))
         }),
         FilterProp::HasManaAbility => {
             obj.abilities

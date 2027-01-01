@@ -3506,6 +3506,11 @@ fn parse_number_of_inner(input: &str) -> OracleResult<'_, QuantityRef> {
             // CR 402.1: "cards in the hand of the {player|opponent} with the
             // {most|fewest} cards in hand" (Adamaro P/T CDA class).
             parse_number_of_cards_in_hand_of_extremum_player,
+            // CR 201.2a: the named-like-spell census precedes the generic zone
+            // counts, which would stop short of its name qualifier (Cephalid
+            // Shrine: "the number of cards in all graveyards with the same name
+            // as the spell").
+            parse_cards_in_zone_named_like_triggering_spell,
             parse_number_of_cards_in_target_zone,
             parse_number_of_cards_in_all_players_hands,
             parse_number_of_cards_in_zone,
@@ -8734,7 +8739,10 @@ fn parse_cards_in_zone_named_like_triggering_spell(input: &str) -> OracleResult<
     let (rest, (zone, scope)) = parse_scoped_zone_ref(rest)?;
     let (rest, reference) = preceded(
         tag(" with the same name as "),
-        value(TargetFilter::TriggeringSource, tag("that spell")),
+        value(
+            TargetFilter::TriggeringSource,
+            alt((tag("that spell"), tag("the spell"))),
+        ),
     )
     .parse(rest)?;
     let count = zone_cards_named_like(zone, scope, reference).ok_or_else(|| oracle_err(input))?;
@@ -16441,6 +16449,10 @@ mod tests {
         for phrase in [
             "cards in all graveyards with the same name as that spell",
             "cards in your graveyard with the same name as that spell",
+            // Cephalid Shrine names the triggering spell "the spell", in the
+            // "the number of" form an unless-{X} payment reads.
+            "the number of cards in all graveyards with the same name as the spell",
+            "the number of cards in your graveyard with the same name as that spell",
         ] {
             let (rest, qty) = parse_quantity_ref(phrase).unwrap();
             assert_eq!(rest, "", "{phrase}");

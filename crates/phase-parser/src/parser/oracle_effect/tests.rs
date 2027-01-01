@@ -11584,22 +11584,44 @@ fn effect_counter_unless_rejects_unparsed_dynamic_x_tail() {
     );
 }
 
+/// CR 118.12a + CR 201.2a: a trigger-relative {X} unless rider (Cephalid
+/// Shrine) counts the cards in every graveyard sharing a name with the
+/// triggering spell, so the counter carries the dynamic payment instead of
+/// degrading to a plain counter.
 #[test]
-fn effect_counter_unless_rejects_that_player_unparsed_dynamic_x_tail() {
+fn effect_counter_unless_reads_that_player_same_name_dynamic_x_tail() {
     let text = "counter that spell unless that player pays {X}, where X is the number of cards in all graveyards with the same name as the spell";
     let def = parse_effect_chain(text, AbilityKind::Spell);
-    let Effect::Unimplemented { name, .. } = def.effect.as_ref() else {
+    assert!(
+        matches!(def.effect.as_ref(), Effect::Counter { .. }),
+        "{:?}",
+        def.effect
+    );
+    let unless_pay = def.unless_pay.expect("the {X} payment rides the counter");
+    let AbilityCost::ManaDynamic {
+        quantity:
+            QuantityExpr::Ref {
+                qty:
+                    QuantityRef::ObjectCount {
+                        filter: TargetFilter::Typed(filter),
+                    },
+            },
+        ..
+    } = &unless_pay.cost
+    else {
         panic!(
-            "unparsed trigger-relative X unless rider must not become a plain counter: {:?}",
-            def.effect
+            "expected a graveyard name census, got {:?}",
+            unless_pay.cost
         );
     };
-    assert_eq!(name, "unless_payment");
-    assert!(
-        def.unless_pay.is_none(),
-        "unparsed trigger-relative X unless rider must not attach a partial cost: {:?}",
-        def.unless_pay
-    );
+    assert!(filter.properties.iter().any(|prop| matches!(
+        prop,
+        FilterProp::SharesQuality {
+            quality: crate::types::ability::SharedQuality::Name,
+            reference: Some(r),
+            ..
+        } if **r == TargetFilter::TriggeringSource
+    )));
 }
 
 #[test]
@@ -131057,4 +131079,159 @@ fn announce_locked_where_x_count_slot_reads_the_announced_x() {
     };
     assert_ne!(*count, x, "an unlocked count is bound in the slot");
     assert!(unlocked.announced_x.is_none());
+}
+
+/// CR 608.2c + CR 701.20a: a trailing "if you revealed it this way" after an
+/// optional reveal gates the instruction on the reveal (Fisher's Talent), the
+/// same gate the leading "If you revealed it this way," form builds; the
+/// following "Then draw a card" stays unconditional.
+#[test]
+fn trailing_revealed_it_this_way_gates_on_the_optional_reveal() {
+    let text = "At the beginning of your upkeep, look at the top card of your library. You may reveal it if it's a land card. Create a 1/1 blue Fish creature token if you revealed it this way. Then draw a card.";
+    for leading in [false, true] {
+        let text = if leading {
+            text.replace(
+                "Create a 1/1 blue Fish creature token if you revealed it this way.",
+                "If you revealed it this way, create a 1/1 blue Fish creature token.",
+            )
+        } else {
+            text.to_string()
+        };
+        let parsed = parse_oracle_text(
+            &text,
+            "Fisher Probe",
+            &[],
+            &["Enchantment".to_string()],
+            &[],
+        );
+        let mut node = parsed.triggers[0].execute.as_deref();
+        let mut token = None;
+        let mut draw = None;
+        while let Some(def) = node {
+            match def.effect.as_ref() {
+                Effect::Token { .. } => token = Some(def),
+                Effect::Draw { .. } => draw = Some(def),
+                _ => {}
+            }
+            node = def.sub_ability.as_deref();
+        }
+        let token = token.expect("the Fish token instruction");
+        assert_eq!(
+            token.condition,
+            Some(AbilityCondition::effect_performed()),
+            "leading={leading}"
+        );
+        assert_eq!(draw.expect("the draw").condition, None, "leading={leading}");
+    }
+}
+
+/// CR 608.2d + CR 708.3 + CR 708.2a: "return ... to the battlefield face up
+/// or face down" (Deathmist Raptor) is a choice between the face-up return
+/// and the face-down return (vanilla 2/2 profile), both moving the same
+/// object; a plain face-down return stays a single face-down `ChangeZone`.
+#[test]
+fn entry_face_choice_offers_face_up_or_face_down_return() {
+    let def = parse_effect_chain(
+        "return this card from your graveyard to the battlefield face up or face down",
+        AbilityKind::Spell,
+    );
+    let Effect::ChooseOneOf {
+        branches, chooser, ..
+    } = &*def.effect
+    else {
+        panic!("expected a face choice, got {:?}", def.effect);
+    };
+    assert_eq!(*chooser, PlayerFilter::Controller);
+    let faces: Vec<_> = branches
+        .iter()
+        .map(|branch| match &*branch.effect {
+            Effect::ChangeZone {
+                origin,
+                destination,
+                target,
+                face_down_profile,
+                ..
+            } => {
+                assert_eq!(*origin, Some(Zone::Graveyard));
+                assert_eq!(*destination, Zone::Battlefield);
+                assert_eq!(*target, TargetFilter::SelfRef);
+                face_down_profile.clone()
+            }
+            other => panic!("expected a battlefield return, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        faces,
+        vec![
+            None,
+            Some(crate::types::ability::FaceDownProfile::vanilla_2_2())
+        ]
+    );
+
+    let control = parse_effect_chain(
+        "return this card from your graveyard to the battlefield face down",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(
+        &*control.effect,
+        Effect::ChangeZone {
+            face_down_profile: Some(_),
+            ..
+        }
+    ));
+}
+
+/// CR 608.2d: "each player chooses up to <count> <objects> they control" is a
+/// resolution-time pick each seat makes in turn, bounded from zero to `count`,
+/// not an announce-time target slot. Reverting the strip exemption returns the
+/// `TargetOnly` root with an up-to `multi_target`, where only the controller
+/// announces.
+#[test]
+fn scoped_up_to_object_choice_is_a_resolution_time_pick() {
+    // Synthetic minimal pair on the quantifier: the exact count already lowers
+    // to a per-seat pick, so the up-to form must reach the same head.
+    for (oracle, cardinality, min) in [
+        (
+            "Each player chooses up to six lands they control. Destroy all lands that weren't chosen this way.",
+            ObjectSelectionCardinality::UpTo { count: 6 },
+            0,
+        ),
+        (
+            "Each player chooses six lands they control. Destroy all lands that weren't chosen this way.",
+            ObjectSelectionCardinality::Exactly { count: 6 },
+            6,
+        ),
+        (
+            "Each player chooses up to one creature they control. Destroy all creatures that weren't chosen this way.",
+            ObjectSelectionCardinality::UpTo { count: 1 },
+            0,
+        ),
+    ] {
+        let parsed = sorcery(oracle, "Scoped pick");
+        let root = &parsed.abilities[0];
+        let Effect::ChooseObjectsIntoTrackedSet {
+            chooser: TargetFilter::ScopedPlayer,
+            filter: TargetFilter::Typed(filter),
+            min: got_min,
+            cardinality: Some(got),
+            ..
+        } = root.effect.as_ref()
+        else {
+            panic!("{oracle}: expected a per-seat pick, got {:?}", root.effect);
+        };
+        assert_eq!(*got, cardinality, "{oracle}");
+        assert_eq!(*got_min, min, "{oracle}");
+        assert_eq!(filter.controller, Some(ControllerRef::ScopedPlayer));
+        assert_eq!(root.player_scope, Some(PlayerFilter::All));
+        assert!(root.multi_target.is_none(), "{oracle}: no announced targets");
+    }
+    // Control: the singular "a creature" keeps its own zone-choice reading.
+    let single = sorcery(
+        "Each player chooses a creature they control. Destroy all creatures that weren't chosen this way.",
+        "Scoped single",
+    );
+    assert!(!matches!(
+        single.abilities[0].effect.as_ref(),
+        Effect::ChooseObjectsIntoTrackedSet { .. }
+    ));
 }

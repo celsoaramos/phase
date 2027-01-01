@@ -12680,6 +12680,18 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
             ),
             ParentTargetHandling::NotAudited,
         ),
+        // CR 121.1 + CR 608.2c: a fixed number of cards drawn by a player the
+        // declined action did not produce ("Then draw a card.") happens whether
+        // or not that action did; a count read from the resolution may name its
+        // result, so only a literal count is audited.
+        Effect::Draw { count, target } => (
+            count.is_literal().then(|| vec![target]),
+            if target.is_context_ref() {
+                ParentTargetHandling::NamesNoObject
+            } else {
+                ParentTargetHandling::NotAudited
+            },
+        ),
         Effect::GainLife { amount: _, player } => (
             Some(vec![player]),
             if player.is_context_ref() {
@@ -12755,7 +12767,6 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::ResumeDamageBatch { .. }
         | Effect::EachDealsDamageEqualToPower { .. }
         | Effect::EachSourceDealsDamage { .. }
-        | Effect::Draw { .. }
         | Effect::PairWith { .. }
         | Effect::Destroy { .. }
         | Effect::Regenerate { .. }
@@ -20226,12 +20237,18 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
         } if grants_created_exile_reader(additional_modifications) => return true,
         _ => {}
     }
-    if let Effect::ChangeZoneAll { target, .. } = effect {
+    if let Effect::ChangeZoneAll { target, .. }
+    | Effect::DestroyAll { target, .. }
+    | Effect::PhaseOut { target } = effect
+    {
         // CR 608.2c: a mass zone move can consume the selected set through a
         // typed property as well as a bare `TrackedSet` leg. In particular,
         // "exile the rest" uses `Not(InTrackedSet)` inside its typed filter;
         // the search choice must publish its chosen set before this effect
         // resolves or that complement would include the chosen cards too.
+        // CR 701.8a + CR 702.26b: likewise "destroy all other permanents"
+        // (Urza's Sylex) and "all permanents ... that weren't chosen this way
+        // phase out" (Disciple of Caelus Nin) after each player's choice.
         if filter_references_tracked_set(target)
             || filter_properties_reference_tracked_membership(target)
         {
@@ -20240,6 +20257,23 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
     }
     if let Effect::PutCounterAll { target, .. } = effect {
         if filter_references_tracked_set(target) {
+            return true;
+        }
+    }
+    // CR 701.40a + CR 701.58a + CR 608.2c: "seek a … card and manifest/cloak
+    // it" (Hamza, Might of the Yathan; Sleuth Instructor) turns face down the
+    // cards the earlier instruction published, read through `object_source`
+    // (kept off `target_filter()`, so it needs its own arm).
+    if let Effect::Manifest {
+        object_source: Some(source),
+        ..
+    }
+    | Effect::Cloak {
+        object_source: Some(source),
+        ..
+    } = effect
+    {
+        if filter_references_tracked_set(source) {
             return true;
         }
     }
@@ -21842,6 +21876,11 @@ fn keeps_this_way_ledger_for_following_head(ability: &ResolvedAbility) -> bool {
             ability.effect,
             Effect::GrantCastingPermission { .. }
                 | Effect::Draw { .. }
+                // A digital seek into the hand moves cards like a draw does.
+                | Effect::Seek {
+                    destination: crate::types::zones::Zone::Hand,
+                    ..
+                }
                 | Effect::CastFromZone {
                     driver: crate::types::ability::CastFromZoneDriver::LingeringPermission { .. },
                     ..
@@ -33691,10 +33730,20 @@ fn resolve_chain_body(
         // A tail the sidecar carries reads the sidecar's own record instead.
         let seats_extend_clause_set = remaining_seats_join_clause_set
             && !after_scope_owned_by_sidecar
-            && matches!(
-                scoped_template.effect,
-                Effect::SearchLibrary { .. } | Effect::ChangeZone { .. }
-            );
+            && match &scoped_template.effect {
+                Effect::SearchLibrary { .. } | Effect::ChangeZone { .. } => true,
+                // CR 101.4 + CR 608.2c: a seat choice of an object "that hasn't
+                // been chosen this way" continues the population chosen earlier
+                // in this resolution ("Choose a nonland permanent …, then each
+                // other player chooses one … that hasn't been chosen this way" —
+                // Fortunate Few), so the clause extends that set instead of
+                // starting its own.
+                Effect::ChooseObjectsIntoTrackedSet { eligibility, .. } => !matches!(
+                    eligibility,
+                    Some(crate::types::ability::ObjectSelectionEligibility::NotChosenThisWay)
+                ),
+                _ => false,
+            };
 
         if should_collect_player_scope_sacrifice_choices(&scoped_template) {
             progress = start_player_scope_sacrifice_choices(
@@ -50032,6 +50081,18 @@ mod tests {
             DRAW,
             r#"{"type":"DestroyAll","target":{"type":"LastCreated"}}"#
         ));
+        // Draw (Fisher's Talent's "Then draw a card."): a fixed draw by a player
+        // the gate did not produce survives; a count read from the resolution
+        // may name the gated result and is refused.
+        assert!(survives(DOUBLE_TARGET, DRAW));
+        assert!(survives(
+            DOUBLE_TARGET,
+            r#"{"type":"Draw","count":{"type":"Fixed","value":2},"target":{"type":"Opponent"}}"#
+        ));
+        assert!(!survives(
+            DOUBLE_TARGET,
+            r#"{"type":"Draw","count":{"type":"Ref","qty":{"type":"CardsExiledBySource"}},"target":{"type":"Controller"}}"#
+        ));
         // Token (Witch's Mark): a fixed, ability-free token on its own target.
         // Its printed host is "up to one target creature you control", carried
         // by the ability's `multi_target` (not by the effect) and announced as
@@ -50152,7 +50213,6 @@ mod tests {
         // Unaudited shapes are refused even when every filter they show is a
         // declared target (the deny-list mutation admits these).
         for unaudited in [
-            DRAW,
             r#"{"type":"DiscardCard","count":1,"target":{"type":"ParentTarget"}}"#,
             r#"{"type":"GrantCastingPermission","permission":{"type":"PlayFromExile","duration":"UntilEndOfTurn","granted_to":0},"target":{"type":"TrackedSet","id":0}}"#,
             r#"{"type":"Pump","power":{"type":"Fixed","value":1},"toughness":{"type":"Fixed","value":0},"target":{"type":"ParentTarget"}}"#,
