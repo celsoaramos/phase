@@ -577,6 +577,7 @@ pub(crate) fn spell_cast_record_for(
         // live candidate seam projects the linked copy while it still waits in
         // exile, and that object can only be cast as a prepare spell.
         prepared_copy_source: obj.prepared_copy_source,
+        turn_ordinal: 0,
     }
 }
 
@@ -5103,6 +5104,7 @@ mod tests {
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
+                turn_ordinal: 0,
             }]),
         );
 
@@ -5144,6 +5146,7 @@ mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    turn_ordinal: 0,
                 },
                 crate::types::game_state::SpellCastRecord {
                     linked_exile: Vec::new(),
@@ -5163,6 +5166,7 @@ mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    turn_ordinal: 0,
                 },
                 crate::types::game_state::SpellCastRecord {
                     linked_exile: Vec::new(),
@@ -5182,6 +5186,7 @@ mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    turn_ordinal: 0,
                 },
             ]),
         );

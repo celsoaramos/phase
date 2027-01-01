@@ -14302,6 +14302,46 @@ pub(super) fn change_zone_moves_event_object(effect: &Effect) -> bool {
     }
 }
 
+/// CR 616.1f + CR 614.1c: an "enters untapped" effect applied AFTER a reveal land's own
+/// "If you don't, this land enters tapped" overwrites it, whatever the player answers.
+/// The reveal is asked once the land has entered, so its decline branch is work still
+/// pending here and would tap the land after the overwrite. The branch keeps its shape
+/// and takes the later effect's value: untapping the untapped land does nothing.
+fn overwrite_pending_reveal_decline_tap(state: &mut GameState, entering: ObjectId) {
+    let Some(stack) = state.active_post_replacement_drains_mut() else {
+        return;
+    };
+    for drain in stack.drains_mut() {
+        if drain.source != Some(entering) {
+            continue;
+        }
+        let DrainStatus::Ready(PostReplacementContinuation::Template(def)) = &mut drain.status
+        else {
+            continue;
+        };
+        let Effect::RevealFromHand {
+            on_decline: Some(decline),
+            ..
+        } = &mut *def.effect
+        else {
+            continue;
+        };
+        let mut link = Some(decline.as_mut());
+        while let Some(current) = link {
+            if let Effect::SetTapState {
+                target: TargetFilter::SelfRef,
+                scope: EffectScope::Single,
+                state: tap_state,
+            } = &mut *current.effect
+            {
+                *tap_state = TapStateChange::Untap;
+                break;
+            }
+            link = current.sub_ability.as_deref_mut();
+        }
+    }
+}
+
 /// CR 614.1c: Compute the ProposedEvent modifications an ability would introduce.
 /// Walks the sub_ability chain so composed replacements (e.g., Tap { SelfRef } →
 /// BecomeCopy for Vesuva's "enter tapped as a copy") accumulate all modifier
@@ -15920,6 +15960,11 @@ fn apply_single_replacement(
                 if modifiers.etb_tap_state != EtbTapState::Unspecified {
                     if let Some(enter_tapped) = new_event.battlefield_entry_tap_state_mut() {
                         *enter_tapped = modifiers.etb_tap_state;
+                    }
+                    if modifiers.etb_tap_state == EtbTapState::Untapped {
+                        if let Some(entering) = new_event.affected_object_id() {
+                            overwrite_pending_reveal_decline_tap(state, entering);
+                        }
                     }
                 }
                 // CR 110.2a: Apply a self-ETB controller override onto the entering
@@ -18289,6 +18334,19 @@ fn candidate_materiality(
             // answered by `as_enters_choice_changes_applicability`, which the
             // shared authorities consult before this per-candidate walk.
             Effect::PutCounter { .. } | Effect::Choose { .. } | Effect::ChoosePermanent { .. } => {}
+            // CR 614.1c + CR 616.1e: the reveal-land class ("As this land enters, you may
+            // reveal a Plains or Island card from your hand. If you don't, this land
+            // enters tapped.", Port Town) writes the tap state from its decline branch,
+            // exactly like the shock-land decline above. Against "lands you control enter
+            // untapped" (Warp Speed) the last one applied wins; against another "enters
+            // tapped" the order is immaterial.
+            Effect::RevealFromHand {
+                on_decline: Some(decline),
+                ..
+            } if chained_enter_tapped_commute_class(decline).is_some() => {
+                field = Some(EventField::EnterTapped);
+                enter_tapped_commute = chained_enter_tapped_commute_class(decline);
+            }
             // CR 614.1a + CR 111.1: Full token substitution on a CreateToken
             // event rewrites `CreateToken::spec` in the applier. Two different
             // substitutions on one event are last-applied-wins and stay

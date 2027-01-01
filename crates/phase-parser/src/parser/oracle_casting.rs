@@ -899,8 +899,7 @@ fn parse_spend_only_mana_produced_by(lower: &str) -> Option<CastingRestriction> 
     .parse(lower)
     .ok()?;
     let (source, unread) = super::oracle_target::parse_type_phrase_folding(permanents);
-    if !matches!(source, crate::types::ability::TargetFilter::Typed(_))
-        || !unread.trim().is_empty()
+    if !matches!(source, crate::types::ability::TargetFilter::Typed(_)) || !unread.trim().is_empty()
     {
         return None;
     }
