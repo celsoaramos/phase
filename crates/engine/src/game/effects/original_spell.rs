@@ -1,7 +1,7 @@
 //! A spell set aside whole, to be put onto the stack again later (Ertai's Meddling).
 
 use crate::types::ability::{
-    Effect, EffectError, EffectKind, OriginalSpellAct, ResolvedAbility, TargetRef,
+    EffectError, EffectKind, OriginalSpellAct, ResolvedAbility, TargetRef,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::GameState;

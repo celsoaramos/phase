@@ -3169,7 +3169,7 @@ fn parse_object_property_aggregate<'a>(
     ) {
         if let Ok(aggregate) = PropertyAggregate::new(
             function,
-            property.clone(),
+            property,
             CardTypeSetSource::TargetedObjects { slot: None },
         ) {
             return Ok((rest, Ok(QuantityRef::PropertyAggregate(aggregate))));
