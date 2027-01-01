@@ -809,7 +809,10 @@ fn render_net_effect_carrier_census() {
     // 253: + `Effect::RestartGame` (CR 727.1; Karn Liberated). Its only field is an
     // optional `TargetFilter` (the exempt cards), which reaches no `description`, so no
     // RENDER_DESCEND arm.
-    const EFFECT_VARIANT_PIN: usize = 253;
+    // 254: + `Effect::ActivateManaAbilityOfEach` (CR 605.3 + CR 608.2c; Drain Power, Pygmy
+    // Hippo). Two `TargetFilter`s, neither of which reaches a `description`, so no
+    // RENDER_DESCEND arm.
+    const EFFECT_VARIANT_PIN: usize = 254;
     /// `(enum header, pinned variant count, the ONE variant the net destructures)`.
     const PAYLOAD_ENUM_PINS: &[(&str, usize, &str)] = &[
         ("pub enum CastingPermission {", 7, "ExileWithAltCost"),
