@@ -5790,6 +5790,9 @@ fn resolved_selection_budget(
                     ),
                 },
             }),
+            // CR 608.2d: "with four or more card types among them" binds the
+            // chosen set itself; its minimum is literal.
+            TargetSelectionConstraint::MinimumDistinctCategories { .. } => Some(constraint.clone()),
             TargetSelectionConstraint::DifferentTargetPlayers
             | TargetSelectionConstraint::ObjectControllers { .. }
             | TargetSelectionConstraint::SameZoneOwner { .. }

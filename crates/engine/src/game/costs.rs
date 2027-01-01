@@ -2597,7 +2597,7 @@ fn pay_ability_cost_inner(
         // choice, which parks the payment as `Paused` in the `PutCounter`,
         // `Draw` and self-to-library-position arms below. A draw cost is one
         // instruction of its printed size.
-        AbilityCost::EffectCost { effect } => {
+        AbilityCost::EffectCost { effect, .. } => {
             use crate::types::ability::Effect;
             match effect.as_ref() {
                 Effect::PutCounter {
@@ -4189,7 +4189,7 @@ fn draw_legs_are_drawable(state: &GameState, legs: &[AbilityCost], frame: DrawLe
 pub(crate) fn cost_includes_draw(cost: &AbilityCost) -> bool {
     match cost {
         AbilityCost::Composite { costs } => costs.iter().any(cost_includes_draw),
-        AbilityCost::EffectCost { effect } => matches!(effect.as_ref(), Effect::Draw { .. }),
+        AbilityCost::EffectCost { effect, .. } => matches!(effect.as_ref(), Effect::Draw { .. }),
         _ => false,
     }
 }
@@ -4216,7 +4216,7 @@ pub(crate) fn cost_asks_for_mana(cost: &AbilityCost) -> bool {
         AbilityCost::PerCounter { base, .. } => cost_asks_for_mana(base),
         // Only `PayCost` carries a payment; every other effect performed as a
         // cost (draws, added mana, counters) asks for none.
-        AbilityCost::EffectCost { effect } => {
+        AbilityCost::EffectCost { effect, .. } => {
             matches!(effect.as_ref(), Effect::PayCost { cost, .. } if cost_asks_for_mana(cost))
         }
         AbilityCost::Tap
@@ -4342,7 +4342,7 @@ fn accumulate_draw_leg_totals(
             }
             return;
         }
-        AbilityCost::EffectCost { effect } => effect,
+        AbilityCost::EffectCost { effect, .. } => effect,
         // Non-draw legs are outside the question; their own arms judge them.
         _ => return,
     };
@@ -4398,7 +4398,7 @@ pub(crate) fn resolution_cost_includes_impossible_event(
             }
             crate::types::ability::BlightCount::AnnouncedX { .. } => true,
         },
-        AbilityCost::EffectCost { effect } => match effect.as_ref() {
+        AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
             // CR 614.17b + CR 702.24a: cumulative upkeep's source-counter effect-cost shape.
             Effect::PutCounter {
                 counter_type,
@@ -5245,6 +5245,7 @@ mod tests {
                 scale: None,
                 payer: TargetFilter::Controller,
             }),
+            constraint: None,
         }
     }
 
@@ -5261,6 +5262,7 @@ mod tests {
                 expiry: None,
                 target: None,
             }),
+            constraint: None,
         }
     }
 
@@ -5484,6 +5486,7 @@ mod tests {
                     count: QuantityExpr::Fixed { value: 1 },
                     target: TargetFilter::SelfRef,
                 }),
+                constraint: None,
             },
             AbilityCost::PerCounter { .. } => AbilityCost::PerCounter {
                 counter: CounterType::Age,
@@ -5611,6 +5614,7 @@ mod tests {
                     count: QuantityExpr::Fixed { value: 1 },
                     target: TargetFilter::SelfRef,
                 }),
+                constraint: None,
             },
             AbilityCost::PerCounter {
                 counter: CounterType::Age,
@@ -6000,6 +6004,7 @@ mod tests {
                 position,
                 arranger: None,
             }),
+            constraint: None,
         }
     }
 
@@ -6085,6 +6090,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 target: TargetFilter::SelfRef,
             }),
+            constraint: None,
         };
         assert!(counter.supports_effect_cost_payment());
     }
@@ -7015,6 +7021,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 target: TargetFilter::SelfRef,
             }),
+            constraint: None,
         };
 
         // (i) Reach guard: the same cost on the same board is payable before the
@@ -7072,6 +7079,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: count },
                 target: TargetFilter::Controller,
             }),
+            constraint: None,
         }
     }
 
@@ -7469,6 +7477,7 @@ mod tests {
                 expiry: None,
                 target: None,
             }),
+            constraint: None,
         };
         let prevented_legs = [
             (
@@ -7486,6 +7495,7 @@ mod tests {
                         count: QuantityExpr::Fixed { value: 1 },
                         target: TargetFilter::SelfRef,
                     }),
+                    constraint: None,
                 },
             ),
         ];

@@ -478,6 +478,13 @@ pub fn build_static_registry() -> HashMap<StaticMode, StaticAbilityHandler> {
     for mode in &prohibitions {
         registry.insert(StaticMode::Other((*mode).into()), handle_rule_mod);
     }
+    // CR 118.11 + CR 614.1a: "you exile that many cards from the top of your library
+    // instead" (Ashiok, Wicked Manipulator) modifies how life is paid; enforced where a
+    // life payment is made (`life_costs.rs`).
+    registry.insert(
+        StaticMode::Other(crate::types::statics::LIFE_PAYMENTS_EXILE_LIBRARY.into()),
+        handle_rule_mod,
+    );
 
     registry
 }

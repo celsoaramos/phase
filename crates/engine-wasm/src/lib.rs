@@ -7739,6 +7739,7 @@ mod restored_card_db_requirements_tests {
                                 count: QuantityExpr::Fixed { value: 1 },
                                 target: TargetFilter::Controller,
                             }),
+                            constraint: None,
                         },
                         AbilityCost::Discard {
                             count: QuantityExpr::Fixed { value: 1 },
@@ -7940,6 +7941,7 @@ mod restored_card_db_requirements_tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 target: TargetFilter::Controller,
             }),
+            constraint: None,
         };
         let root = ResolvedAbility::new(
             Effect::PayCost {

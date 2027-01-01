@@ -1549,7 +1549,7 @@ fn rewrite_cant_rider_for_non_zone_change_parent(
             matches!(
                 clause.parsed.effect,
                 Effect::TurnFaceUp { .. } | Effect::PayCost { .. }
-            )
+            ) || removes_exactly_one_counter(&clause.parsed.effect)
         });
     if prev_is_ledger_invisible {
         return Some(AbilityCondition::Not {
@@ -1557,6 +1557,24 @@ fn rewrite_cant_rider_for_non_zone_change_parent(
         });
     }
     condition
+}
+
+/// CR 122.1 + CR 608.2c: "remove a [kind] counter from [one object]" — an
+/// instruction whose whole success is one `CounterRemoved` event, so the
+/// performed signal (`mandatory_parent_effect_performed`) is exact: it
+/// succeeded iff a counter was removed (Cocoon, Temp of the Damned). A
+/// multi-counter or mass removal stays out: CR 609.3 lets it succeed in part,
+/// and "if you can't" after a partial removal is not this yes/no signal.
+fn removes_exactly_one_counter(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::RemoveCounter {
+            counter_type: Some(_),
+            count: QuantityExpr::Fixed { value: 1 },
+            scope: EffectScope::Single,
+            ..
+        }
+    )
 }
 
 /// CR 608.2c: whether a condition is the generic lowering of "if you can't" /
@@ -8977,6 +8995,7 @@ fn try_parse_cast_this_way_enters_rider(lower: &str) -> Option<ParsedEffectClaus
                 // No stated duration: the type tail lasts as long as the
                 // permanent does (CR 611.2a).
                 duration: None,
+                enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             },
         },
     )));
@@ -9228,6 +9247,7 @@ pub(crate) fn parse_cast_this_way_gains_rider(
             modifications,
             cast_filter,
             duration: duration.map(Box::new),
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
         },
     ))
 }
@@ -13040,6 +13060,7 @@ fn parse_unless_player_have_deal_damage_cost(after_unless: &str) -> Option<Abili
             damage_source: None,
             excess: None,
         }),
+        constraint: None,
     })
 }
 
@@ -16841,6 +16862,12 @@ fn parse_effect_clause_with_damage_context_inner(
     // Boxed through a non-inlined helper: this frame sits on every clause
     // parse's recursion path, so it holds only a pointer.
     if let Some(clause) = distinct_card_types_clause_boxed(text) {
+        return *clause;
+    }
+    // CR 603.2d: a trigger-doubling statement opens with "if a triggered
+    // ability of …"; read it whole before the leading-conditional split peels
+    // that head as a gate. Boxed for the same stack reason.
+    if let Some(clause) = object_trigger_doubling_clause_boxed(text) {
         return *clause;
     }
     if let Some((stripped, ceiling)) = lower::strip_per_member_target_frame(text) {
@@ -25191,6 +25218,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::NotedCreatureTypes
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
@@ -32909,6 +32937,15 @@ fn refine_put_at_library_position(
             }
             return placement_target_set;
         }
+        // CR 608.2c + CR 401.4: the revealed cards the library still holds after
+        // the instructions that moved the others, all of them, on the bottom of
+        // their owners' libraries (Warp World).
+        if let Ok((_, random_order)) =
+            sequence::parse_revealed_not_put_library_bottom(text.to_lowercase().trim())
+        {
+            clause.effect = lower::revealed_cards_left_in_library_to_bottom(random_order);
+            return placement_target_set;
+        }
         let lower_put = text.to_lowercase();
         // CR 608.2c + CR 400.7j: "exiles cards … until they exile a <filter>
         // card, then puts the rest on the bottom of their library in a random
@@ -34314,6 +34351,58 @@ fn try_parse_temporary_legend_rule_exemption(text: &str) -> Option<ParsedEffectC
     }))
 }
 
+/// CR 603.2d: "if a triggered ability of that creature triggers, that ability
+/// triggers an additional time" — a trigger-doubling statement about one
+/// object named by the clause's anaphor (Lwaxana Troi, Charming Guest). Read
+/// whole: the leading "if" is part of the doubler's wording, not a resolution
+/// gate, so the conditional splitter must leave the statement intact.
+pub(super) fn object_trigger_doubling_statement(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            tag("if a triggered ability of "),
+            alt((tag("that creature"), tag("that permanent"), tag("it"))),
+            tag(" triggers, "),
+            alt((tag("that ability"), tag("it"))),
+            tag(" triggers an additional time"),
+            opt(tag(".")),
+            eof,
+        ),
+    )
+    .parse(input)
+}
+
+/// CR 603.2d + CR 611.2a: the trigger-doubling statement as a resolution-made
+/// continuous effect: the named object gains a `DoubleTriggers` static scoped
+/// to itself, so only its own triggered abilities trigger an additional time.
+/// The lifetime ("for as long as ~ remains tapped") is stripped by the caller
+/// and carried on the clause.
+#[inline(never)]
+fn object_trigger_doubling_clause_boxed(text: &str) -> Option<Box<ParsedEffectClause>> {
+    try_parse_object_trigger_doubling(text).map(Box::new)
+}
+
+fn try_parse_object_trigger_doubling(text: &str) -> Option<ParsedEffectClause> {
+    let lower = text.to_lowercase();
+    object_trigger_doubling_statement(lower.trim()).ok()?;
+    let doubler = StaticDefinition::new(crate::types::statics::StaticMode::DoubleTriggers {
+        cause: crate::types::statics::TriggerCause::Any,
+    })
+    .affected(TargetFilter::SelfRef)
+    .description(text.trim().to_string())
+    .resolution_installed();
+    Some(parsed_clause(Effect::GenericEffect {
+        static_abilities: vec![StaticDefinition::continuous()
+            .affected(TargetFilter::ParentTarget)
+            .modifications(vec![ContinuousModification::GrantStaticAbility {
+                definition: Box::new(doubler),
+            }])],
+        duration: None,
+        target: Some(TargetFilter::ParentTarget),
+        end_cost: None,
+    }))
+}
+
 /// CR 101.2 + CR 611.2a: "<type> spells you cast this turn can't be countered"
 /// (Domri, Anarch of Bolas) is "<type> spells you control can't be countered
 /// this turn" in another word order: a `CantBeCountered` static that lasts
@@ -35372,6 +35461,7 @@ fn try_parse_verb_and_target<'a>(
                             enters_attacking: d.enters_attacking,
                             enter_with_counters: d.enter_with_counters,
                             face_down: d.face_down,
+                            counter_note: None,
                             attach_host,
                             linked_exile_return: None,
                         },
@@ -37253,6 +37343,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::NotedNumber
             | QuantityRef::NotedCreatureTypes
             | QuantityRef::ChosenNumber
+            | QuantityRef::LifePaidThisWay { .. }
             | QuantityRef::PlayerChosenNumber { .. }
             | QuantityRef::AttackedThisTurn { .. }
             | QuantityRef::DescendedThisTurn
@@ -41373,7 +41464,7 @@ fn bind_unless_pay_damage_event_context_amount(
     let Some(unless_pay) = unless_pay else {
         return;
     };
-    let AbilityCost::EffectCost { effect } = &mut unless_pay.cost else {
+    let AbilityCost::EffectCost { effect, .. } = &mut unless_pay.cost else {
         return;
     };
     let Effect::DealDamage {
@@ -51906,6 +51997,7 @@ fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, origin
         | Effect::Suspect { target, .. }
         | Effect::Unsuspect { target, .. }
         | Effect::Ungoad { target, .. }
+        | Effect::EnterWithNotedCounters { target, .. }
         | Effect::Goad { target }
         | Effect::Mill { target, .. }
         | Effect::LoseUnspentMana { target }
@@ -62025,6 +62117,7 @@ pub fn each_target_filter_mut(effect: &mut Effect, f: &mut impl FnMut(&mut Targe
         // "~ is no longer suspected") reach it.
         | Effect::Unsuspect { target, .. }
         | Effect::Ungoad { target, .. }
+        | Effect::EnterWithNotedCounters { target, .. }
         | Effect::TargetOnly { target, .. } => f(target),
         // CR 608.2c: a named subject that performs the exile is a player slot
         // like the library owner, so an anaphor rewrite reaches both alike.
@@ -62078,15 +62171,36 @@ fn replace_type_filters(filter: &mut TargetFilter, replacement: &[TypeFilter]) -
             typed.type_filters = replacement.to_vec();
             true
         }
-        TargetFilter::TrackedSetFiltered { filter, .. } => {
-            let TargetFilter::Typed(typed) = filter.as_mut() else {
-                return false;
-            };
-            typed.type_filters = replacement.to_vec();
-            true
-        }
+        TargetFilter::TrackedSetFiltered { filter, .. } => match filter.as_mut() {
+            TargetFilter::Typed(typed) => {
+                typed.type_filters = replacement.to_vec();
+                true
+            }
+            // CR 608.2c: a card-type list ("all artifact, creature, and land cards
+            // revealed this way" — Warp World) is a disjunction of bare types; the
+            // repeated action names the stated type in its place.
+            TargetFilter::Or { filters } if filters.iter().all(is_bare_type_alternative) => {
+                *filter.as_mut() = TargetFilter::Typed(TypedFilter {
+                    type_filters: replacement.to_vec(),
+                    ..TypedFilter::default()
+                });
+                true
+            }
+            _ => false,
+        },
         _ => false,
     }
+}
+
+/// A member of a card-type list: types alone, with no property or controller.
+fn is_bare_type_alternative(filter: &TargetFilter) -> bool {
+    matches!(
+        filter,
+        TargetFilter::Typed(typed)
+            if !typed.type_filters.is_empty()
+                && typed.properties.is_empty()
+                && typed.controller.is_none()
+    )
 }
 
 /// CR 608.2 + CR 107.2: Rewrite target-scoped `QuantityRef` variants to their
@@ -63922,6 +64036,7 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
         | Effect::Ungoad { .. }
+        | Effect::EnterWithNotedCounters { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -65399,6 +65514,36 @@ fn try_parse_repeat_until_stop_conditions(
                 filter: TargetFilter::Any,
                 destination: Some(Zone::Battlefield),
                 arrival_controller: None,
+            }),
+            max_iterations: None,
+        });
+    }
+    // CR 119.4 + CR 608.2c: "Repeat this process until no one pays life"
+    // (Plague of Vermin) — the round of "each player may pay any amount of
+    // life" is followed again while any player paid more than 0 life this
+    // round (CR 119.4b: paying 0 is no payment).
+    if (
+        tag::<_, _, OracleError<'_>>("repeat this process until "),
+        alt((tag("no one pays life"), tag("no player pays life"))),
+        eof,
+    )
+        .parse(trimmed)
+        .is_ok()
+    {
+        use crate::types::ability::PlayerRelation;
+        use crate::types::event_kinds::PlayerActionKind;
+        return Some(crate::types::ability::RepeatContinuation::WhileCondition {
+            condition: Box::new(AbilityCondition::QuantityCheck {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::PlayerCount {
+                        filter: PlayerFilter::PerformedActionThisWay {
+                            relation: PlayerRelation::All,
+                            action: PlayerActionKind::PaidLife,
+                        },
+                    },
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 1 },
             }),
             max_iterations: None,
         });
@@ -72985,6 +73130,30 @@ fn parse_effect_chain_ir_body(
         // CR 608.2c: "Repeat this process until … whichever comes
         // first" — auto-repeat loop with game-state stop predicates (Tainted Pact).
         if let Some(continuation) = try_parse_repeat_until_stop_conditions(&lower_check) {
+            // CR 608.2c: instructions printed after the directive are not part
+            // of the process: they run once, after its last pass (Plague of
+            // Vermin's tokens). The structural directive node marks where the
+            // process ends, as for the "[if <condition>,] repeat this process"
+            // form below.
+            if matches!(
+                continuation,
+                crate::types::ability::RepeatContinuation::WhileCondition { .. }
+            ) && chunk_idx + 1 < chunks.len()
+            {
+                builder
+                    .clause(
+                        normalized_text,
+                        parsed_clause(Effect::RuntimeHandled {
+                            handler: crate::types::ability::RuntimeHandler::RepeatProcess,
+                        }),
+                        chunk.boundary_after,
+                        ClauseDisposition::Emit {
+                            followup: None,
+                            intrinsic: None,
+                        },
+                    )
+                    .push();
+            }
             pending_repeat_until = Some(continuation);
             builder.note_repeated_process_boundary();
             continue;
@@ -74505,6 +74674,7 @@ fn parse_effect_chain_ir_body(
                                     cast_filter: None,
                                     // CR 611.2a: the body's stated duration, if any.
                                     duration: duration.map(Box::new),
+                                    enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                                 },
                             }),
                             chunk.boundary_after,
@@ -81830,6 +82000,7 @@ fn parse_unless_have_deal_damage_cost(after_unless: &str) -> Option<(AbilityCost
                 damage_source: None,
                 excess: None,
             }),
+            constraint: None,
         },
         payer,
     ))
@@ -81859,6 +82030,7 @@ fn parse_unless_have_you_draw_cost(after_unless: &str) -> Option<AbilityCost> {
             count: QuantityExpr::Fixed { value: 1 },
             target: TargetFilter::OriginalController,
         }),
+        constraint: None,
     })
 }
 

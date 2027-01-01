@@ -822,7 +822,10 @@ fn render_net_effect_carrier_census() {
     // 261: + `Effect::CommandPlayer` (CR 723.1; Word of Command). It has no field.
     // 262: + `Effect::MaskedCast` (CR 708.4; Illusionary Mask). Its only field names which half of
     // the instruction it is.
-    const EFFECT_VARIANT_PIN: usize = 262;
+    // 263: + `Effect::EnterWithNotedCounters` (CR 607.2e + CR 122.6; Tawnos's Coffin).
+    // Its fields are a `TargetFilter` and the noted counters, which reach no
+    // `description`, so no RENDER_DESCEND arm.
+    const EFFECT_VARIANT_PIN: usize = 263;
     /// `(enum header, pinned variant count, the ONE variant the net destructures)`.
     const PAYLOAD_ENUM_PINS: &[(&str, usize, &str)] = &[
         ("pub enum CastingPermission {", 7, "ExileWithAltCost"),

@@ -898,6 +898,12 @@
       "subtitle_other": "将{{count}}张展示的牌以任意顺序置于你的牌库底",
       "title": "将其余的按顺序置于牌库底"
     },
+    "revealUntilGraveyard": {
+      "hint": "拖动以重新排序 · 第1位将位于你的坟墓场顶部",
+      "subtitle_one": "将{{count}}张展示的牌置入你的坟墓场",
+      "subtitle_other": "将{{count}}张展示的牌以你选择的顺序置入你的坟墓场",
+      "title": "排列置入坟墓场的牌"
+    },
     "libraryArrangement": {
       "title": "排列牌库中的牌",
       "subtitle": "在牌堆之间移动牌，并将每个牌堆从第一张到最后一张排序。",

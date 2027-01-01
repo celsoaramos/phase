@@ -189,6 +189,9 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // `affected`. Runtime enforcement is
             // restrictions.rs::note_object_put_into_zone.
             | StaticMode::NoteAsPutInto { .. }
+            // CR 702.85b: runtime enforcement is
+            // effects/cascade.rs::offer_as_you_cascade_actions.
+            | StaticMode::AsYouCascadePutOntoBattlefield { .. }
             // CR 702.170a grant + CR 702.170f permission: the two nullary
             // plot-from-library markers (Fblthp's L3 "has plot" grant and L4
             // "you may plot nonland cards" permission). The nonland scope is the
@@ -1915,6 +1918,7 @@ fn fmt_aggregate_function(f: AggregateFunction) -> &'static str {
         AggregateFunction::Min => "min",
         AggregateFunction::Sum => "sum",
         AggregateFunction::DistinctCardTypes => "distinct card types",
+        AggregateFunction::Count => "count",
     }
 }
 
@@ -1979,7 +1983,10 @@ fn fmt_player_is_poisoned(player: &PlayerScope) -> String {
         | PlayerScope::ParentObjectTarget { .. }
         | PlayerScope::Opponent {
             aggregate:
-                AggregateFunction::Min | AggregateFunction::Sum | AggregateFunction::DistinctCardTypes,
+                AggregateFunction::Min
+                | AggregateFunction::Sum
+                | AggregateFunction::DistinctCardTypes
+                | AggregateFunction::Count,
         }
         | PlayerScope::AllPlayers { .. } => {
             format!("{} is poisoned", fmt_player_scope(player))
@@ -2076,6 +2083,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 AggregateFunction::Max | AggregateFunction::DistinctCardTypes => "greatest",
                 AggregateFunction::Min => "fewest",
                 AggregateFunction::Sum => "total",
+                AggregateFunction::Count => "number of",
             };
             format!(
                 "{func} shared {:?} count among {}",
@@ -2353,6 +2361,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 AggregateFunction::Min => "min",
                 AggregateFunction::Sum => "total",
                 AggregateFunction::DistinctCardTypes => "distinct card types among",
+                AggregateFunction::Count => "number of",
             };
             let prop = match aggregate.property() {
                 ObjectProperty::Power => "power",
@@ -2534,6 +2543,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             ) => "greatest single player's amount from preceding effect".into(),
             (crate::types::ability::DamageChannel::Total, AggregateFunction::Min) => {
                 "least single player's amount from preceding effect".into()
+            }
+            (crate::types::ability::DamageChannel::Total, AggregateFunction::Count) => {
+                "number of players with an amount from preceding effect".into()
             }
             (crate::types::ability::DamageChannel::Excess, _) => {
                 "excess amount from preceding effect".into()
@@ -2717,6 +2729,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::PlayerChosenNumber { player } => {
             format!("secretly chosen number ({})", fmt_player_scope(player))
         }
+        QuantityRef::LifePaidThisWay { player } => {
+            format!("life paid this way ({})", fmt_player_scope(player))
+        }
         QuantityRef::AttackedThisTurn { .. } => "attacked this turn".into(),
         QuantityRef::DescendedThisTurn => "descended this turn".into(),
         QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player } => {
@@ -2887,6 +2902,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 AggregateFunction::Max | AggregateFunction::DistinctCardTypes => "most",
                 AggregateFunction::Min => "fewest",
                 AggregateFunction::Sum => "total",
+                AggregateFunction::Count => "number of players with",
             };
             let population = match relation {
                 PlayerRelation::Controller => "you",
@@ -3057,6 +3073,7 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
                 AggregateFunction::Min => "lowest",
                 AggregateFunction::Sum => "summed",
                 AggregateFunction::DistinctCardTypes => "distinct-card-type",
+                AggregateFunction::Count => "counted",
             };
             return format!("{who} with the {rank} die result this way");
         }
@@ -3618,6 +3635,9 @@ fn fmt_characteristic_population(source: &CardTypeSetSource) -> String {
                 crate::types::ability::TurnJournalKind::SpellsCast => {
                     format!("spells {} cast this turn", fmt_count_scope(scope))
                 }
+                crate::types::ability::TurnJournalKind::PermanentsSacrificed => {
+                    format!("permanents {} sacrificed this turn", fmt_count_scope(scope))
+                }
             };
             match filter {
                 Some(filter) => format!("{base} matching {}", fmt_target(filter)),
@@ -3866,6 +3886,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         | Effect::Suspect { target, .. }
         | Effect::Unsuspect { target, .. }
         | Effect::Ungoad { target, .. }
+        | Effect::EnterWithNotedCounters { target, .. }
         | Effect::Connive { target, .. }
         | Effect::PhaseOut { target }
         | Effect::PhaseIn { target }
@@ -7850,7 +7871,7 @@ fn build_cost_item(cost: &AbilityCost, items: &mut Vec<ParsedItem>) {
                 gap: None,
             });
         }
-        AbilityCost::EffectCost { effect } => {
+        AbilityCost::EffectCost { effect, .. } => {
             if let Effect::Unimplemented { name, description } = effect.as_ref() {
                 items.push(ParsedItem {
                     pawprint_block: None,
@@ -7991,7 +8012,7 @@ fn additional_cost_has_unpaid_tap_effect(additional_cost: &AdditionalCost) -> bo
     let unpaid = |cost: &AbilityCost| {
         let mut found = false;
         cost.for_each_cost_node(&mut |node| {
-            if let AbilityCost::EffectCost { effect } = node {
+            if let AbilityCost::EffectCost { effect, .. } = node {
                 if let Effect::SetTapState { target, .. } = effect.as_ref() {
                     if !matches!(target, TargetFilter::GrantingObject { .. })
                         && !target.contains_source_attachment_host()
@@ -11972,7 +11993,7 @@ fn collect_ability_cost_missing_parts(cost: &AbilityCost, missing: &mut Vec<Stri
                 missing.push(label);
             }
         }
-        AbilityCost::EffectCost { effect } => {
+        AbilityCost::EffectCost { effect, .. } => {
             if let Effect::Unimplemented { name, .. } = effect.as_ref() {
                 let label = format!("Cost:{name}");
                 if !missing.contains(&label) {
@@ -13690,6 +13711,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::NotedNumber
         | QuantityRef::NotedCreatureTypes
         | QuantityRef::ChosenNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
@@ -14416,6 +14438,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         // CR 101.4 + CR 608.2d: resolved live in `quantity::resolve_quantity`
         // over `Player::chosen_attributes` (per-candidate and aggregate scopes).
         QuantityRef::PlayerChosenNumber { .. } => ("PlayerChosenNumber", Handled),
+        QuantityRef::LifePaidThisWay { .. } => ("LifePaidThisWay", Handled),
         QuantityRef::AttackedThisTurn { .. } => ("AttackedThisTurn", Handled),
         // CR 700.11: 1 iff a permanent card was put into the player's graveyard this turn
         // (`zones::record_descend_on_graveyard_arrival`). A 0/1 'descended this turn' read;
@@ -16147,6 +16170,10 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                 crate::types::statics::AdditionalCostTaxAction::CommanderTax => {
                     effective_lower.contains("rather than pay")
                         && effective_lower.contains("from the command zone")
+                }
+                crate::types::statics::AdditionalCostTaxAction::Activate { .. } => {
+                    effective_lower.contains("cost an additional")
+                        && effective_lower.contains("to activate")
                 }
             },
             StaticMode::GrantSpellAdditionalCost { .. } => {
@@ -32343,6 +32370,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                     name: "static_structure".to_string(),
                     description: None,
                 }),
+                constraint: None,
             }),
         ));
     }
@@ -32377,6 +32405,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 name: "unparsed_verb_arguments".to_string(),
                 description: None,
             }),
+            constraint: None,
         };
         let modeled = || AbilityCost::OneOf {
             costs: vec![

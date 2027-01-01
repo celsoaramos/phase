@@ -9046,6 +9046,44 @@ fn try_parse_impose_additional_cost_terror_line() {
     ));
 }
 
+/// CR 118.8 + CR 602.2b + CR 605.1a: "Mana abilities of <this object> cost an
+/// additional N life to activate." taxes the activations of that object's own
+/// mana abilities. Any other subject is not this shape and stays unparsed.
+#[test]
+fn static_self_mana_abilities_cost_additional_life_to_activate() {
+    for subject in ["~", "this land", "this creature"] {
+        let text = format!("Mana abilities of {subject} cost an additional 1 life to activate.");
+        let def = parse_static_line(&text).expect("self mana-ability life tax");
+        assert_eq!(def.affected, Some(TargetFilter::SelfRef), "{text}");
+        assert!(
+            matches!(
+                &def.mode,
+                StaticMode::ImposeAdditionalCost {
+                    cost: AbilityCost::PayLife {
+                        amount: QuantityExpr::Fixed { value: 1 }
+                    },
+                    spell_filter: None,
+                    action: AdditionalCostTaxAction::Activate {
+                        abilities: ActivatedAbilityClass::Mana
+                    },
+                }
+            ),
+            "{text}: {:?}",
+            def.mode
+        );
+    }
+    for text in [
+        "Activated abilities of this land cost an additional 1 life to activate.",
+        "Mana abilities of lands you control cost an additional 1 life to activate.",
+    ] {
+        let lower = text.to_lowercase();
+        assert!(
+            try_parse_impose_additional_cost(text, &lower).is_none(),
+            "{text} is not the self mana-ability tax"
+        );
+    }
+}
+
 #[test]
 fn static_opponent_spells_targeting_self_cost_additional_life_to_cast() {
     let def = parse_static_line(
@@ -9082,15 +9120,6 @@ fn static_opponent_spells_targeting_self_cost_additional_life_to_cast() {
         })
         .expect("expected Targets property on spell filter");
     assert!(matches!(filter, TargetFilter::SelfRef));
-}
-
-#[test]
-fn static_mana_abilities_cost_additional_life_to_activate_stays_gap() {
-    assert!(
-        parse_static_line("Mana abilities of this land cost an additional 1 life to activate.")
-            .is_none(),
-        "activation taxes need activation-pipeline support before coverage can claim them"
-    );
 }
 
 #[test]
@@ -12269,6 +12298,7 @@ fn payment_gate_acceptance_follows_the_mode_that_owns_the_prompt() {
             source_filter: TargetFilter::SelfRef,
             exemption: ActivationExemption::None,
             kind: None,
+            keyword: None,
         },
         StaticMode::MustAttackDefender {
             defender: RequiredDefender::Fixed {
@@ -32898,6 +32928,7 @@ fn immortal_sun_line1_parses_to_loyalty_kind_cant_be_activated() {
             source_filter,
             exemption,
             kind,
+            keyword: _,
         } => {
             assert_eq!(
                 who,
@@ -33214,6 +33245,7 @@ fn cant_be_activated_second_sentence_its_names_the_enchanted_permanent() {
             source_filter: expected_affected.clone(),
             exemption: ActivationExemption::ManaAbilities,
             kind: None,
+            keyword: None,
         }
     );
     assert_eq!(cant_be_activated.affected, Some(expected_affected));
@@ -39652,6 +39684,7 @@ fn top_of_library_permission_carries_gains_rider() {
             TypedFilter::default().with_type(TypeFilter::Creature),
         )),
         duration: Some(Box::new(Duration::UntilEndOfTurn)),
+        enter_tapped: crate::types::zones::EtbTapState::Unspecified,
     };
     // Standard form (Thundermane Dragon, verbatim line).
     let standard = parse_static_line(
@@ -39833,6 +39866,7 @@ fn top_of_library_gains_rider_serde_round_trip() {
                 TypedFilter::default().with_type(TypeFilter::Creature),
             )),
             duration: Some(Box::new(Duration::UntilEndOfTurn)),
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
         },
         enters_with_counter: None,
         when_used: None,
@@ -49867,4 +49901,38 @@ fn subject_phasing_locks_lower_to_their_static_modes() {
     };
     assert_eq!(typed.type_filters, vec![TypeFilter::Creature]);
     assert_eq!(typed.controller, Some(ControllerRef::You));
+}
+
+// --- CR 602.1 + CR 702.29a: Stabilizer — "Players can't cycle cards." ---
+
+#[test]
+fn players_cant_cycle_cards_prohibits_cycling_abilities_only() {
+    let def = parse_static_line("Players can't cycle cards.")
+        .expect("Stabilizer's line must parse to a CantBeActivated static");
+    assert_eq!(
+        def.mode,
+        StaticMode::CantBeActivated {
+            who: ProhibitionScope::AllPlayers,
+            source_filter: TargetFilter::Any,
+            exemption: ActivationExemption::None,
+            kind: None,
+            keyword: Some(crate::types::ability::AbilityTag::Cycling),
+        }
+    );
+    // The subject axis follows the shared subject authority.
+    let def = parse_static_line("Your opponents can't cycle cards.")
+        .expect("an opponents-scoped cycling prohibition parses");
+    assert!(matches!(
+        def.mode,
+        StaticMode::CantBeActivated {
+            who: ProhibitionScope::Opponents,
+            keyword: Some(crate::types::ability::AbilityTag::Cycling),
+            ..
+        }
+    ));
+    // Control: a different verb is not a cycling prohibition.
+    assert!(!matches!(
+        parse_static_line("Players can't cast spells.").map(|def| def.mode),
+        Some(StaticMode::CantBeActivated { .. })
+    ));
 }

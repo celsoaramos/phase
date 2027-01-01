@@ -1538,6 +1538,7 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
             | Effect::Ungoad { .. }
+            | Effect::EnterWithNotedCounters { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -4011,6 +4012,9 @@ pub(super) fn parse_targeted_action_ast(
                     // to <host>" (Gift of Immortality, Next of Kin, Lynde).
                     let attach_host =
                         super::sequence::parse_search_attach_host(dest_remainder).map(|(h, _)| h);
+                    // CR 607.2e + CR 122.6: "… with the noted number and kind of
+                    // counters on it" (Tawnos's Coffin).
+                    let counter_note = parse_entry_counter_note(dest_remainder);
                     Some(TargetedImperativeAst::ReturnToBattlefield {
                         target,
                         origin,
@@ -4024,6 +4028,7 @@ pub(super) fn parse_targeted_action_ast(
                         enters_attacking: d.enters_attacking,
                         enter_with_counters: d.enter_with_counters,
                         face_down: d.face_down,
+                        counter_note,
                         attach_host,
                         linked_exile_return,
                     })
@@ -4604,6 +4609,7 @@ pub(super) fn lower_targeted_action_ast(ast: TargetedImperativeAst) -> Effect {
             enters_attacking,
             enter_with_counters,
             face_down,
+            counter_note: _,
             attach_host: _,
             linked_exile_return: _,
         } => {
@@ -6022,27 +6028,29 @@ pub(super) fn parse_search_and_creation_ast(
     }
     // CR 701.20e: "look at that many cards from the top of your library" — variable-count dig
     // where "that many" references the result of a previous effect (e.g., damage dealt).
-    if let Some((reveal, _)) = nom_on_lower(text, lower, |input| {
-        alt((
-            value(
-                false,
-                tag("look at that many cards from the top of your library"),
-            ),
-            value(
-                true,
-                tag("reveal that many cards from the top of your library"),
-            ),
-        ))
+    // CR 401.1 + CR 608.2c: the library is read through the same owner table as the
+    // fixed-count form, so a player-scoped "reveals that many cards from the top of their
+    // library" (Warp World) reveals from each scoped player's own library.
+    if let Some((reveal, owner)) = nom_on_lower(text, lower, |input| {
+        terminated(
+            alt((value(false, tag("look at")), value(true, tag("reveal")))),
+            tag(" that many cards from the top of "),
+        )
         .parse(input)
     }) {
-        let count = QuantityExpr::Ref {
-            qty: QuantityRef::EventContextAmount,
-        };
-        return Some(SearchCreationImperativeAst::Dig {
-            count,
-            reveal,
-            player: TargetFilter::Controller,
-        });
+        let owner_lower = &lower[lower.len() - owner.len()..];
+        if let Some(player) =
+            parse_dig_library_owner(owner_lower, ctx, DigOwnerPhrase::AtOwnerBoundary)
+        {
+            let count = QuantityExpr::Ref {
+                qty: QuantityRef::EventContextAmount,
+            };
+            return Some(SearchCreationImperativeAst::Dig {
+                count,
+                reveal,
+                player,
+            });
+        }
     }
     if let Some((_, _)) = nom_on_lower(text, lower, |input| value((), tag("create ")).parse(input))
     {
@@ -15475,10 +15483,12 @@ pub(super) fn parse_shuffle_ast(
             multi_target: None,
         });
     }
+    // "libraries" is the plural destination ("into their owners' libraries").
     if tag::<_, _, OracleError<'_>>("shuffle")
         .parse(lower)
         .is_err()
-        || !nom_primitives::scan_contains(lower, "library")
+        || !(nom_primitives::scan_contains(lower, "library")
+            || nom_primitives::scan_contains(lower, "libraries"))
     {
         return None;
     }
@@ -15588,7 +15598,7 @@ pub(super) fn parse_shuffle_ast(
         .parse(input)?;
         Ok((input, (target_phrase.to_string(), owner_library)))
     }) {
-        let (target, _) = parse_target(&target_phrase);
+        let (target, target_rest) = parse_target(&target_phrase);
         if !matches!(target, TargetFilter::Any) {
             // CR 701.24c + CR 400.6: a leading "each"/"all" quantifier names a
             // mass population, not one target object. Route it through the
@@ -15600,14 +15610,28 @@ pub(super) fn parse_shuffle_ast(
             )
             .parse(lower)
             .is_ok();
-            // CR 701.24c + CR 400.6: a quantified typed phrase may leave an
-            // unbound remainder ("each card not put onto the battlefield this
-            // way" — Guess Who it Is!) or span owners whose population is not
-            // yet bound (Teferi, Temporal Pilgrim -12). Do not widen it to a
-            // battlefield-wide ChangeZoneAll; park the clause as unsupported.
             if all {
-                return Some(ShuffleImperativeAst::Unimplemented {
-                    text: text.to_string(),
+                // CR 400.3 + CR 701.24c: a fully read typed population whose
+                // controller is bound ("each nonland permanent they control" —
+                // Teferi, Temporal Pilgrim -12) moves as one mass move; each
+                // card goes to its own owner's library and every owner of a
+                // moved card shuffles. A phrase that leaves a remainder ("each
+                // card not put onto the battlefield this way" — Guess Who it
+                // Is!) or names no controller stays unsupported rather than
+                // widening to every such object on the battlefield.
+                let bound_population = target_rest.trim().is_empty()
+                    && matches!(&target, TargetFilter::Typed(filter) if filter.controller.is_some());
+                return Some(if bound_population {
+                    ShuffleImperativeAst::TargetedChangeZoneToLibrary {
+                        target,
+                        origin: None,
+                        all: true,
+                        multi_target: None,
+                    }
+                } else {
+                    ShuffleImperativeAst::Unimplemented {
+                        text: text.to_string(),
+                    }
                 });
             }
             return Some(ShuffleImperativeAst::ChangeZoneToLibrary {
@@ -19614,6 +19638,53 @@ fn parse_activation_cost_referent(input: &str) -> OracleResult<'_, ()> {
     .parse(input)
 }
 
+/// CR 607.2e + CR 122.2: "note the number and kind of counters that were on
+/// <that creature>" — the object is the instruction's anaphoric referent.
+fn parse_note_counters_clause(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            tag("note the number and kind of counters that were on "),
+            parse_noted_counter_holder,
+        ),
+    )
+    .parse(input)
+}
+
+/// The anaphor naming the object whose counters are (or were) noted.
+fn parse_noted_counter_holder(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        alt((
+            tag("that creature"),
+            tag("that permanent"),
+            tag("that card"),
+            tag("it"),
+        )),
+    )
+    .parse(input)
+}
+
+/// CR 607.2e + CR 122.6: the "with the noted number and kind of counters on
+/// it" entry rider left after a return's destination phrase.
+fn parse_entry_counter_note(remainder: &str) -> Option<EntryCounterNote> {
+    let lower = remainder.to_ascii_lowercase();
+    let note = all_consuming(value(
+        EntryCounterNote::NotedForReturnedObject,
+        (
+            space0,
+            tag::<_, _, OracleError<'_>>("with the noted number and kind of counters on "),
+            parse_noted_counter_holder,
+            opt(tag(".")),
+            space0,
+        ),
+    ))
+    .parse(lower.as_str())
+    .ok()
+    .map(|(_, note)| note);
+    note
+}
+
 /// Digital-only Alchemy (no CR entry): "note <quantity>" where `<quantity>`
 /// is any shared-grammar quantity ("its power") or the licensed excess
 /// demonstrative ("that excess damage").
@@ -21217,6 +21288,16 @@ pub(super) fn parse_imperative_family_ast(
         .is_ok()
     {
         return Some(ImperativeFamilyAst::NoteManaSpent);
+    }
+
+    // CR 607.2e: "note the number and kind of counters that were on <that
+    // creature>" (Tawnos's Coffin). Disjoint from the mana-spent note above and
+    // from the quantity note below ("the number and kind of …" is no quantity).
+    if all_consuming(terminated(parse_note_counters_clause, opt(tag("."))))
+        .parse(lower.trim())
+        .is_ok()
+    {
+        return Some(ImperativeFamilyAst::NoteCounters);
     }
 
     // Digital-only Alchemy (no CR entry): "note <quantity>" — record a
@@ -25263,6 +25344,46 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
             clause.multi_target = multi_target;
             clause
         }
+        // CR 607.2e + CR 122.6: "return … with the noted number and kind of
+        // counters on it" (Tawnos's Coffin). The object is given the noted
+        // counters as it enters, so they are registered before the move; the
+        // return lowers beneath the note with every other rider it carries.
+        ImperativeFamilyAst::Structured(ImperativeAst::Targeted(
+            mut ast @ TargetedImperativeAst::ReturnToBattlefield {
+                counter_note: Some(EntryCounterNote::NotedForReturnedObject),
+                ..
+            },
+        )) => {
+            let TargetedImperativeAst::ReturnToBattlefield {
+                target,
+                counter_note,
+                ..
+            } = &mut ast
+            else {
+                unreachable!()
+            };
+            *counter_note = None;
+            let noted_target = target.clone();
+            let moved = lower_imperative_family_ast(ImperativeFamilyAst::Structured(
+                ImperativeAst::Targeted(ast),
+            ));
+            // CR 607.2a: a linked-exile binding names the move's operand; the
+            // note would not follow it, so fail closed rather than split them.
+            if moved.linked_exile_return.is_some() {
+                return parsed_clause(Effect::unimplemented(
+                    "enter_with_noted_counters_linked_exile",
+                    "return of the exiled cards with the noted counters",
+                ));
+            }
+            let mut continuation = AbilityDefinition::new(AbilityKind::Spell, moved.effect);
+            continuation.sub_ability = moved.sub_ability;
+            let mut clause = parsed_clause(Effect::EnterWithNotedCounters {
+                target: noted_target,
+                noted: None,
+            });
+            clause.sub_ability = Some(Box::new(continuation));
+            clause
+        }
         // CR 608.2c/d: compose a resolution-time subset pick with the existing
         // return lowering, so every destination rider and its attachment survives.
         ImperativeFamilyAst::Structured(ImperativeAst::Targeted(
@@ -25339,6 +25460,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                 enters_attacking,
                 enter_with_counters,
                 face_down,
+                counter_note,
                 attach_host: Some(host),
                 linked_exile_return,
             },
@@ -25365,6 +25487,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                     enters_attacking,
                     enter_with_counters,
                     face_down,
+                    counter_note,
                     attach_host: None,
                     linked_exile_return,
                 },
@@ -25612,6 +25735,10 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
         ImperativeFamilyAst::Investigate => Effect::Investigate,
         ImperativeFamilyAst::Learn => Effect::Learn,
         ImperativeFamilyAst::NoteManaSpent => Effect::NoteManaSpent,
+        // CR 607.2e: the note is game-inert by itself; its linked reader
+        // (`Effect::EnterWithNotedCounters`) takes the noted counters from the
+        // object's last known information.
+        ImperativeFamilyAst::NoteCounters => Effect::NoOp,
         ImperativeFamilyAst::NoteNumber { value } => Effect::NoteNumber {
             value,
             holder: crate::types::ability::NoteHolder::ResolvingPlayer,

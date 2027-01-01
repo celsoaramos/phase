@@ -1284,6 +1284,7 @@ fn mana_activation_allowed(
             source_filter: TargetFilter::Any,
             exemption,
             kind,
+            keyword: None,
         },
     );
     let dork = scenario

@@ -966,6 +966,7 @@ fn cost_x_sibling_slot_still_unbound(def: &crate::types::ability::AbilityDefinit
             | TargetSelectionConstraint::ObjectControllers { relation: _ }
             | TargetSelectionConstraint::SameZoneOwner { .. }
             | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+            | TargetSelectionConstraint::MinimumDistinctCategories { .. }
             | TargetSelectionConstraint::IncludesOneOf { .. }
             | TargetSelectionConstraint::SharesQualities { .. } => {}
         }
@@ -8873,7 +8874,7 @@ fn parse_unless_put_effect_cost(text: &str) -> Option<AbilityCost> {
         .ok()?;
     let cost = super::oracle_cost::parse_single_cost(put.trim_end_matches('.').trim());
     match &cost {
-        AbilityCost::EffectCost { effect }
+        AbilityCost::EffectCost { effect, .. }
             if matches!(effect.as_ref(), Effect::PutAtLibraryPosition { .. }) =>
         {
             Some(cost)
@@ -9431,6 +9432,7 @@ fn parse_unless_they_exile_graveyard_cost(input: &str) -> Option<(AbilityCost, &
     Some((
         AbilityCost::EffectCost {
             effect: Box::new(effect),
+            constraint: None,
         },
         rest,
     ))

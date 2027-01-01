@@ -4962,6 +4962,7 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
                 exemption: parse_cant_be_activated_exemption_in_text(&lower),
                 // CR 606.2: not kind-narrowed — blocks any activated ability.
                 kind: None,
+                keyword: None,
             })
             .affected(affected)
             .description(stripped.to_string()),

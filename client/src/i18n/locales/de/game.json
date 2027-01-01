@@ -2022,6 +2022,12 @@
       "subtitle_other": "Lege {{count}} aufgedeckte Karten in beliebiger Reihenfolge unter deine Bibliothek",
       "hint": "Ziehen zum Neuordnen · Position 1 landet oben auf diesem Stapel"
     },
+    "revealUntilGraveyard": {
+      "title": "Karten für deinen Friedhof ordnen",
+      "subtitle_one": "{{count}} aufgedeckte Karte auf deinen Friedhof legen",
+      "subtitle_other": "Lege {{count}} aufgedeckte Karten in einer Reihenfolge deiner Wahl auf deinen Friedhof",
+      "hint": "Ziehen zum Neuordnen · Position 1 landet oben auf deinem Friedhof"
+    },
     "libraryArrangement": {
       "title": "Bibliothekskarten anordnen",
       "subtitle": "Verschiebe Karten zwischen den Stapeln und ordne jeden Stapel von der ersten bis zur letzten Karte.",

@@ -7915,6 +7915,7 @@ mod tests {
                 source_zone: Zone::Battlefield,
                 ability_tag: None,
                 is_loyalty_ability: false,
+                is_mana_ability: false,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 targets: Vec::new(),
             },
@@ -10562,6 +10563,7 @@ mod tests {
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost: None,
         })
     }
 
@@ -14916,6 +14918,7 @@ mod tests {
                     ],
                     cast_filter: None,
                     duration: None,
+                    enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 },
                 member_pool: vec![hand_candidate],
                 per_owner: None,
@@ -15802,6 +15805,7 @@ mod tests {
                 cost_paid_object: None,
                 cost_removed_counters: None,
                 batch_siblings: Vec::new(),
+                announced_cost: None,
             }),
         };
 

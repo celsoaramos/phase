@@ -5340,10 +5340,39 @@ pub fn objects_filter_zone_is_unambiguous(filter: &TargetFilter) -> bool {
     }
 }
 
+/// CR 601.2a + CR 701.21a: a per-turn action journal as a population — the
+/// sacrifice journal or the cast journal.
+fn parse_turn_journal_source(input: &str) -> OracleResult<'_, CardTypeSetSource> {
+    alt((parse_sacrifice_journal_source, parse_cast_journal_source)).parse(input)
+}
+
+/// CR 701.21a: the per-turn sacrifice journal as a population —
+/// "permanent\[s\] you\['ve\] sacrificed this turn" (Korvold, Gleeful
+/// Glutton). Only the bare permanent noun is read: a qualified noun ("artifacts
+/// you've sacrificed") would need a filter over sacrifice-time
+/// characteristics, so it declines rather than counting every sacrifice.
+fn parse_sacrifice_journal_source(input: &str) -> OracleResult<'_, CardTypeSetSource> {
+    let (rest, _) = (
+        alt((tag("permanents"), tag("permanent"))),
+        alt((tag(" you've"), tag(" you have"), tag(" you"))),
+        tag(" sacrificed this turn"),
+    )
+        .parse(input)?;
+    Ok((
+        rest,
+        CardTypeSetSource::TurnJournal {
+            journal: TurnJournalKind::PermanentsSacrificed,
+            // CR 109.4: "you've sacrificed" is the ability controller's journal.
+            scope: CountScope::Controller,
+            filter: None,
+        },
+    ))
+}
+
 /// "[noncreature] spells you've cast this turn" — the filter over those spells, `None` when
 /// any spell counts.
 pub(crate) fn parse_spells_cast_this_turn(input: &str) -> OracleResult<'_, Option<TargetFilter>> {
-    let (rest, source) = parse_turn_journal_source(input)?;
+    let (rest, source) = parse_cast_journal_source(input)?;
     match source {
         CardTypeSetSource::TurnJournal {
             journal: TurnJournalKind::SpellsCast,
@@ -5364,7 +5393,7 @@ pub(crate) fn parse_spells_cast_this_turn(input: &str) -> OracleResult<'_, Optio
 /// readings. A qualifier that grammar rejects makes the arm DECLINE, which is
 /// what stops "permanents you control and spells" from being swallowed as a
 /// journal noun.
-fn parse_turn_journal_source(input: &str) -> OracleResult<'_, CardTypeSetSource> {
+fn parse_cast_journal_source(input: &str) -> OracleResult<'_, CardTypeSetSource> {
     let (rest, noun) = alt((
         terminated(
             take_until::<_, _, OracleError<'_>>(" you've cast this turn"),
@@ -6074,6 +6103,25 @@ fn parse_for_each_one_life_changed(input: &str) -> OracleResult<'_, QuantityRef>
     value(
         QuantityRef::EventContextAmount,
         alt((tag("gained"), tag("lost"))),
+    )
+    .parse(rest)
+}
+
+/// CR 119.4 + CR 608.2c: "1 life <they|you> paid this way" — the per-1
+/// multiplier of "for each 1 life they paid this way" (Plague of Vermin). It
+/// reads the life the player paid at this resolution's "pay any amount of
+/// life" instructions, over every pass of a repeated process: "they" is each
+/// player of the fan-out that follows "each player", "you" the controller.
+fn parse_for_each_one_life_paid_this_way(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = alt((tag("1 life "), tag("one life "))).parse(input)?;
+    let (rest, player) = alt((
+        value(PlayerScope::ScopedPlayer, tag("they ")),
+        value(PlayerScope::Controller, tag("you ")),
+    ))
+    .parse(rest)?;
+    value(
+        QuantityRef::LifePaidThisWay { player },
+        tag("paid this way"),
     )
     .parse(rest)
 }
@@ -9042,6 +9090,7 @@ fn parse_for_each_clause_ref_arms<'a>(
             alt((
                 parse_for_each_one_life_changed_this_turn,
                 parse_for_each_one_life_changed,
+                parse_for_each_one_life_paid_this_way,
                 parse_for_each_one_damage_dealt,
                 parse_for_each_one_damage_dealt_to_you_this_turn,
             )),
@@ -12590,6 +12639,33 @@ mod tests {
             !matches!(filter, TargetFilter::Any),
             "the noncreature qualifier must survive as a real filter: {filter:?}"
         );
+    }
+
+    /// CR 701.21a + CR 205.2a: "card type among permanents you've sacrificed
+    /// this turn" reads the sacrifice journal (Korvold, Gleeful Glutton); a
+    /// qualified noun declines rather than counting every sacrifice.
+    #[test]
+    fn sacrifice_journal_source_reads_permanents_you_sacrificed_this_turn() {
+        for text in [
+            "card type among permanents you've sacrificed this turn",
+            "card type among permanents you sacrificed this turn",
+        ] {
+            let (rest, qty) = parse_distinct_card_types_among(text)
+                .unwrap_or_else(|e| panic!("{text:?} must parse: {e:?}"));
+            assert_eq!(rest, "");
+            assert_eq!(
+                qty,
+                QuantityRef::DistinctCardTypes {
+                    source: CardTypeSetSource::TurnJournal {
+                        journal: TurnJournalKind::PermanentsSacrificed,
+                        scope: CountScope::Controller,
+                        filter: None,
+                    },
+                }
+            );
+        }
+        assert!(parse_sacrifice_journal_source("artifacts you've sacrificed this turn").is_err());
+        assert!(parse_sacrifice_journal_source("permanents you control").is_err());
     }
 
     /// The journal arm must DECLINE a noun its qualifier grammar does not

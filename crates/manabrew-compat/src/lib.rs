@@ -9344,13 +9344,15 @@ mod tests {
         let capabilities = unsupported_protocol_capabilities();
         // 98: + `local.trample-damage-split-unsupported` (an unblocked trample
         // split has no assignee for the attacked planeswalker or its controller).
-        assert_eq!(capabilities.len(), 98);
+        // 99: + `local.ignore-static-effect-unsupported` (Leonin Arbiter's "pay to
+        // ignore this effect until end of turn" has no protocol action).
+        assert_eq!(capabilities.len(), 99);
 
         let codes: HashSet<_> = capabilities
             .iter()
             .map(|capability| capability.code)
             .collect();
-        assert_eq!(codes.len(), 98, "capability codes must be unique");
+        assert_eq!(codes.len(), 99, "capability codes must be unique");
 
         for capability in capabilities {
             assert!(

@@ -1992,6 +1992,7 @@ pub(crate) fn try_split_and_cant_activate_abilities(text: &str) -> Option<Vec<St
             exemption: parse_cant_be_activated_exemption_in_text(&lower),
             // CR 606.2: not kind-narrowed — blocks any activated ability.
             kind: None,
+            keyword: None,
         })
         .affected(affected)
         .description(text.to_string()),

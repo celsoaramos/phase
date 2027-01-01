@@ -51483,3 +51483,435 @@ fn mistbind_clique_ignores_a_faerie_exiled_by_another_spell() {
     assert!(!aimed, "o gatilho da Clique não disparou");
     assert!(!st.objects[&their_land].tapped && !st.objects[&third_land].tapped);
 }
+
+// ---------------------------------------------------------------------------
+// Tezzeret, Betrayer of Flesh
+// ---------------------------------------------------------------------------
+
+const TEZZERET: &str = "The first activated ability of an artifact you activate each turn costs {2} less to activate.\n+1: Draw two cards. Then discard two cards unless you discard an artifact card.\n\u{2212}2: Target artifact becomes an artifact creature. If it isn't a Vehicle, it has base power and toughness 4/4.\n\u{2212}6: You get an emblem with \"Whenever an artifact you control becomes tapped, draw a card.\"";
+const TEZZERET_RELIC: &str = "{2}, {T}: You gain 1 life.";
+const TEZZERET_ROCK: &str = "{T}: Add {C}.";
+const TEZZERET_SIGNET: &str = "{1}, {T}: Add {C}{C}.";
+
+fn tezzeret_pool(runner: &GameRunner) -> usize {
+    runner.state().players[0].mana_pool.total()
+}
+
+fn tezzeret_pt(runner: &GameRunner, id: ObjectId) -> (i32, i32) {
+    let object = &runner.state().objects[&id];
+    (object.power.unwrap_or(0), object.toughness.unwrap_or(0))
+}
+
+fn tezzeret_board(loyalty: u32, white: usize) -> (GameScenario, ObjectId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let tezzeret = s
+        .add_planeswalker_from_oracle(
+            P0,
+            "Tezzeret, Betrayer of Flesh",
+            "Tezzeret",
+            loyalty,
+            TEZZERET,
+        )
+        .id();
+    s.with_mana_pool(
+        P0,
+        (0..white)
+            .map(|_| ManaUnit::new(ManaType::White, ObjectId(0), false, Vec::new()))
+            .collect(),
+    );
+    (s, tezzeret)
+}
+
+/// CR 601.2f via CR 602.2b + CR 611.3a: the turn's first activated ability of
+/// an artifact costs {2} less; the second one pays in full, and an ability of
+/// a non-artifact doesn't spend the discount.
+#[test]
+fn tezzeret_discounts_only_the_first_artifact_ability_each_turn() {
+    let (mut s, _) = tezzeret_board(5, 3);
+    let bear = s
+        .add_creature_from_oracle(P0, "Urso Fiel", 2, 2, "{1}: You gain 1 life.")
+        .id();
+    let first = s
+        .add_artifact_from_oracle(P0, "Relíquia A", TEZZERET_RELIC)
+        .id();
+    let second = s
+        .add_artifact_from_oracle(P0, "Relíquia B", TEZZERET_RELIC)
+        .id();
+    let mut runner = s.build();
+    runner.activate(bear, 0).resolve();
+    assert_eq!(tezzeret_pool(&runner), 2, "a creature's ability pays {{1}}");
+    runner.activate(first, 0).resolve();
+    assert_eq!(
+        tezzeret_pool(&runner),
+        2,
+        "the first artifact ability is free"
+    );
+    runner.activate(second, 0).resolve();
+    assert_eq!(tezzeret_pool(&runner), 0, "the second pays {{2}}");
+    assert_eq!(life(&runner, P0), 23);
+}
+
+/// Ruling: the discount "does not exclude mana abilities" — tapping an
+/// artifact for mana first spends it (CR 605.3a: a mana ability is activated).
+#[test]
+fn tezzeret_discount_is_spent_by_a_first_artifact_mana_ability() {
+    let (mut s, _) = tezzeret_board(5, 2);
+    let rock = s
+        .add_artifact_from_oracle(P0, "Pedra de Mana", TEZZERET_ROCK)
+        .id();
+    let relic = s
+        .add_artifact_from_oracle(P0, "Relíquia", TEZZERET_RELIC)
+        .id();
+    let mut runner = s.build();
+    runner.activate(rock, 0).resolve();
+    assert_eq!(tezzeret_pool(&runner), 3, "the rock added {{C}}");
+    runner.activate(relic, 0).resolve();
+    assert_eq!(
+        tezzeret_pool(&runner),
+        1,
+        "the relic is the second artifact ability and pays {{2}}"
+    );
+    assert_eq!(life(&runner, P0), 21);
+}
+
+/// CR 601.2f via CR 602.2b: an artifact mana ability with a mana cost is
+/// priced like any activation, so as the turn's first it costs {2} less and
+/// can be activated with no mana at all.
+#[test]
+fn tezzeret_discounts_an_artifact_mana_ability_with_a_mana_cost() {
+    let (mut s, _) = tezzeret_board(5, 0);
+    let signet = s
+        .add_artifact_from_oracle(P0, "Sinete", TEZZERET_SIGNET)
+        .id();
+    let relic = s
+        .add_artifact_from_oracle(P0, "Relíquia", TEZZERET_RELIC)
+        .id();
+    let mut runner = s.build();
+    runner.activate(signet, 0).resolve();
+    assert_eq!(
+        tezzeret_pool(&runner),
+        2,
+        "the signet cost nothing and added {{C}}{{C}}"
+    );
+    runner.activate(relic, 0).resolve();
+    assert_eq!(tezzeret_pool(&runner), 0, "then the relic pays {{2}}");
+    assert_eq!(life(&runner, P0), 21);
+}
+
+/// Ruling: an ability begun before the mana abilities that pay for it gets the
+/// discount; its cost is locked in (CR 601.2f) before they are activated
+/// (CR 601.2g), even when they are artifact abilities too.
+#[test]
+fn tezzeret_discount_goes_to_the_ability_begun_before_its_mana_abilities() {
+    let (mut s, _) = tezzeret_board(5, 0);
+    let rock = s
+        .add_artifact_from_oracle(P0, "Pedra de Mana", TEZZERET_ROCK)
+        .id();
+    let relic = s
+        .add_artifact_from_oracle(P0, "Relíquia Cara", "{3}, {T}: You gain 1 life.")
+        .id();
+    let mut runner = s.build();
+    runner.activate(relic, 0).pay_with(&[rock]).resolve();
+    assert!(
+        runner.state().objects[&rock].tapped,
+        "the rock paid the remaining {{1}}"
+    );
+    assert_eq!(
+        life(&runner, P0),
+        21,
+        "the {{3}} ability resolved for {{1}}"
+    );
+}
+
+/// Tezzeret's −2 on an artifact (a 3/2 Vehicle or a non-Vehicle relic):
+/// whether it became a creature, and its power and toughness afterwards.
+fn tezzeret_minus_two(on_vehicle: bool) -> (bool, (i32, i32)) {
+    let (mut s, tezzeret) = tezzeret_board(5, 0);
+    let target = if on_vehicle {
+        s.add_creature_from_oracle(P0, "Carroça", 3, 2, "Crew 1")
+            .as_artifact()
+            .with_subtypes(vec!["Vehicle"])
+            .id()
+    } else {
+        s.add_artifact_from_oracle(P0, "Relíquia", TEZZERET_RELIC)
+            .id()
+    };
+    let mut runner = s.build();
+    runner.activate(tezzeret, 1).target_object(target).resolve();
+    let creature = runner.state().objects[&target]
+        .card_types
+        .core_types
+        .contains(&engine::types::card_type::CoreType::Creature);
+    (creature, tezzeret_pt(&runner, target))
+}
+
+/// CR 205.1b + CR 613.4b: −2 makes the artifact an artifact creature with base
+/// power and toughness 4/4.
+#[test]
+fn tezzeret_minus_two_makes_a_non_vehicle_a_four_four_artifact_creature() {
+    assert_eq!(tezzeret_minus_two(false), (true, (4, 4)));
+}
+
+/// Ruling: targeting a Vehicle, it becomes an artifact creature with its
+/// printed power and toughness.
+#[test]
+fn tezzeret_minus_two_leaves_a_vehicle_its_printed_power_and_toughness() {
+    assert_eq!(tezzeret_minus_two(true), (true, (3, 2)));
+}
+
+/// CR 114.1 + CR 603.2: the −6 emblem draws a card whenever an artifact its
+/// owner controls becomes tapped, including when it's tapped for mana.
+#[test]
+fn tezzeret_emblem_draws_when_an_artifact_becomes_tapped() {
+    let (mut s, tezzeret) = tezzeret_board(6, 0);
+    let rock = s
+        .add_artifact_from_oracle(P0, "Pedra de Mana", TEZZERET_ROCK)
+        .id();
+    s.add_card_to_library_top(P0, "Carta A");
+    s.add_card_to_library_top(P0, "Carta B");
+    let mut runner = s.build();
+    runner.activate(tezzeret, 2).resolve();
+    let before = hand_size(&runner, P0);
+    runner.activate(rock, 0).resolve();
+    resolve_stack(&mut runner);
+    assert_eq!(hand_size(&runner, P0), before + 1, "tapping the rock drew");
+}
+
+/// Tezzeret's +1 with an artifact card and a nonartifact card in hand, then
+/// the discard answered with the artifact alone or with two nonartifact cards:
+/// the cards left in hand and in the graveyard.
+fn tezzeret_plus_one(discard_artifact: bool) -> (usize, usize) {
+    let (mut s, tezzeret) = tezzeret_board(5, 0);
+    let gear = s
+        .add_artifact_to_hand_from_oracle(P0, "Engrenagem", TEZZERET_ROCK)
+        .id();
+    s.add_card_to_hand(P0, "Carta Comum");
+    s.add_card_to_library_top(P0, "Carta A");
+    s.add_card_to_library_top(P0, "Carta B");
+    let mut runner = s.build();
+    let _ = runner.activate(tezzeret, 0).try_resolve();
+    for _ in 0..10 {
+        let WaitingFor::DiscardChoice { cards, .. } = runner.state().waiting_for.clone() else {
+            let _ = runner.act(GameAction::PassPriority);
+            continue;
+        };
+        let chosen = if discard_artifact {
+            vec![gear]
+        } else {
+            cards
+                .into_iter()
+                .filter(|card| *card != gear)
+                .take(2)
+                .collect()
+        };
+        runner
+            .act(GameAction::SelectCards { cards: chosen })
+            .expect("descarta");
+        break;
+    }
+    resolve_stack(&mut runner);
+    let player = &runner.state().players[0];
+    (player.hand.len(), player.graveyard.len())
+}
+
+/// CR 701.9b: after drawing two, discarding one artifact card replaces
+/// discarding two cards.
+#[test]
+fn tezzeret_plus_one_discards_a_single_artifact_card_instead_of_two() {
+    assert_eq!(tezzeret_plus_one(true), (3, 1));
+}
+
+/// CR 701.9b: without discarding an artifact, two cards are discarded.
+#[test]
+fn tezzeret_plus_one_otherwise_discards_two_cards() {
+    assert_eq!(tezzeret_plus_one(false), (2, 2));
+}
+
+// ---------------------------------------------------------------------------
+// Reminder-text tokens played (Thomil's Lord of the Pit, Greensleeves' Giant
+// Badger): the token keeps the reminder's mana cost and its quoted trigger.
+// ---------------------------------------------------------------------------
+
+const THOMIL: &str = "[+2]: Create a 2/2 black Zombie creature token.\n[0]: You may sacrifice a creature. If you do, add {B}{B}{B}.\n[\u{2212}5]: Create a Lord of the Pit token. (It's a {4}{B}{B}{B} 7/7 Demon creature with flying, trample, and \"At the beginning of your upkeep, sacrifice another creature. If you can't, this token deals 7 damage to you.\")\nThomil, the Destroyer can be your commander.";
+const GREENSLEEVES: &str = "[+2]: Create a Giant Badger token. (It's a {1}{G}{G} 2/2 Badger creature with \"Whenever this token blocks, it gets +2/+2 until end of turn.\")\n[\u{2212}3]: Mill three cards. Put all permanent cards from among them into your hand.\n[\u{2212}8]: Until end of turn, creatures you control have base power and toughness 8/8 and gain trample.\nGreensleeves can be your commander.";
+
+/// The only token on the battlefield.
+fn only_token(runner: &GameRunner) -> ObjectId {
+    let st = runner.state();
+    let tokens: Vec<ObjectId> = st
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| st.objects[id].is_token)
+        .collect();
+    assert_eq!(tokens.len(), 1, "exactly one token");
+    tokens[0]
+}
+
+/// Plays on, with no attack but `attacks` and no block but `blocks`, until
+/// `done` holds; any other choice takes the first legal action.
+fn play_on_until(
+    runner: &mut GameRunner,
+    attacks: &[(ObjectId, engine::game::combat::AttackTarget)],
+    blocks: &[(ObjectId, ObjectId)],
+    done: impl Fn(&engine::types::game_state::GameState) -> bool,
+) {
+    for _ in 0..300 {
+        let st = runner.state();
+        if done(st) {
+            return;
+        }
+        match &st.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => {
+                let mine: Vec<_> = attacks
+                    .iter()
+                    .copied()
+                    .filter(|(id, _)| st.objects[id].controller == st.active_player)
+                    .collect();
+                runner.declare_attackers(&mine).expect("attack declared");
+            }
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(blocks).expect("blocks declared");
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => {
+                let action = engine::ai_support::legal_actions(st)
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| panic!("no action in {other:?}"));
+                runner.act(action).expect("action accepted");
+            }
+        }
+    }
+    panic!("the condition was never reached");
+}
+
+/// Thomil's −5 with a Grizzly Bears beside it when `bear`: returns the token's
+/// characteristics, then plays to P0's next upkeep and reports whether the
+/// bear is in the graveyard and P0's life after the upkeep trigger.
+fn thomil_lord_of_the_pit(bear: bool) -> (bool, i32) {
+    use engine::types::keywords::Keyword;
+    use engine::types::mana::{ManaColor, ManaCostShard};
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let thomil = s
+        .add_planeswalker_from_oracle(P0, "Thomil, the Destroyer", "Thomil", 5, THOMIL)
+        .id();
+    let bear = bear.then(|| s.add_creature(P0, "Grizzly Bears", 2, 2).id());
+    for player in [P0, P1] {
+        s.with_library_top(player, &["Island", "Island", "Island"]);
+    }
+    let mut runner = s.build();
+    runner.activate(thomil, 2).resolve();
+    let lord = only_token(&runner);
+    {
+        let obj = &runner.state().objects[&lord];
+        assert_eq!(obj.name, "Lord of the Pit");
+        assert_eq!((obj.power, obj.toughness), (Some(7), Some(7)));
+        assert_eq!(
+            obj.mana_cost,
+            ManaCost::Cost {
+                shards: vec![ManaCostShard::Black; 3],
+                generic: 4,
+            },
+            "CR 111.3: the reminder's mana cost"
+        );
+        assert_eq!(obj.color, vec![ManaColor::Black]);
+        assert!(obj.has_keyword(&Keyword::Flying) && obj.has_keyword(&Keyword::Trample));
+    }
+    let start = runner.state().turn_number;
+    play_on_until(&mut runner, &[], &[], |st| {
+        st.turn_number >= start + 2
+            && st.active_player == P0
+            && st.phase == Phase::Draw
+            && st.stack.is_empty()
+    });
+    let st = runner.state();
+    assert_eq!(st.objects[&lord].zone, Zone::Battlefield, "the Lord stays");
+    let bear_died = bear.is_some_and(|b| st.objects[&b].zone == Zone::Graveyard);
+    (bear_died, life(&runner, P0))
+}
+
+/// CR 603.2 + CR 111.3: on P0's upkeep the Lord of the Pit token makes P0
+/// sacrifice another creature; P0 takes no damage.
+#[test]
+fn thomil_lord_of_the_pit_eats_another_creature_each_upkeep() {
+    assert_eq!(thomil_lord_of_the_pit(true), (true, 20));
+}
+
+/// CR 603.2: with no other creature to sacrifice, the token deals 7 damage to
+/// P0 (Thomil is a planeswalker, not a creature, so it isn't eligible).
+#[test]
+fn thomil_lord_of_the_pit_deals_seven_without_another_creature() {
+    assert_eq!(thomil_lord_of_the_pit(false), (false, 13));
+}
+
+/// Greensleeves' +2, then P1's Hill Giant attacks P0 on P1's turn, blocked by
+/// the Giant Badger when `block`. Returns the Badger's power and toughness on
+/// P0's turn, then whether the Giant and the Badger are on the battlefield
+/// after combat damage.
+fn greensleeves_badger(block: bool) -> ((i32, i32), bool, bool) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::mana::{ManaColor, ManaCostShard};
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let greensleeves = s
+        .add_planeswalker_from_oracle(P0, "Greensleeves", "Greensleeves", 5, GREENSLEEVES)
+        .id();
+    let giant = s.add_creature(P1, "Hill Giant", 3, 3).id();
+    for player in [P0, P1] {
+        s.with_library_top(player, &["Island", "Island", "Island"]);
+    }
+    let mut runner = s.build();
+    runner.activate(greensleeves, 0).resolve();
+    let badger = only_token(&runner);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let on_own_turn = {
+        let obj = &runner.state().objects[&badger];
+        assert_eq!(obj.name, "Giant Badger");
+        assert_eq!(
+            obj.mana_cost,
+            ManaCost::Cost {
+                shards: vec![ManaCostShard::Green; 2],
+                generic: 1,
+            },
+            "CR 111.3: the reminder's mana cost"
+        );
+        assert_eq!(obj.color, vec![ManaColor::Green]);
+        (
+            obj.power.unwrap_or_default(),
+            obj.toughness.unwrap_or_default(),
+        )
+    };
+    let blocks = if block { vec![(badger, giant)] } else { vec![] };
+    let start = runner.state().turn_number;
+    play_on_until(
+        &mut runner,
+        &[(giant, AttackTarget::Player(P0))],
+        &blocks,
+        |st| st.turn_number > start && st.phase == Phase::PostCombatMain,
+    );
+    let st = runner.state();
+    (
+        on_own_turn,
+        st.objects[&giant].zone == Zone::Battlefield,
+        st.objects[&badger].zone == Zone::Battlefield,
+    )
+}
+
+/// CR 603.2: the Badger's quoted ability triggers when it blocks: it gets
+/// +2/+2, survives the Hill Giant's 3 damage and deals 4, killing it.
+#[test]
+fn greensleeves_badger_gets_bigger_when_it_blocks() {
+    assert_eq!(greensleeves_badger(true), ((2, 2), false, true));
+}
+
+/// The pump is a trigger, not a static bonus: the Badger is a 2/2 until it
+/// blocks, and without a block nothing changes (the Giant hits P0).
+#[test]
+fn greensleeves_badger_is_a_two_two_until_it_blocks() {
+    assert_eq!(greensleeves_badger(false), ((2, 2), true, true));
+}

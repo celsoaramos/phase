@@ -11,6 +11,7 @@ use super::{
 use crate::parser::oracle_nom::target::{controller_phrase_among, ControllerPhrase};
 use crate::types::ability::{CardPlayMode, Designation};
 use crate::types::statics::{ExtraVoteObligation, ProhibitionScope};
+use crate::types::zones::EtbTapState;
 use nom::combinator::peek;
 
 /// CR 604.1 + CR 607.2e: routing gate for "Note the [property] of each
@@ -68,6 +69,45 @@ fn parse_note_as_put_into(lower: &str, text: &str) -> Option<StaticDefinition> {
         StaticDefinition::new(StaticMode::NoteAsPutInto { zone, property })
             .affected(TargetFilter::Typed(typed))
             .description(text.to_string()),
+    )
+}
+
+/// CR 702.85b: routing gate for "As you cascade, …" — an action the
+/// permanent's controller may take during each cascade. Routes only;
+/// `parse_as_you_cascade` decides whether the whole line parses.
+pub(crate) fn is_as_you_cascade_static(lower: &str) -> bool {
+    tag::<_, _, OracleError<'_>>("as you cascade, ")
+        .parse(lower)
+        .is_ok()
+}
+
+/// CR 702.85b: "As you cascade, you may put a <type> card from among the
+/// exiled cards onto the battlefield [tapped]." (Averna, the Chaos Bloom).
+fn parse_as_you_cascade(lower: &str, text: &str) -> Option<StaticDefinition> {
+    const FROM_AMONG: &str = " from among the exiled cards onto the battlefield";
+    let lower = lower.trim_end_matches('.');
+    let (rest, (_, _, type_phrase, _, enter_tapped)) = (
+        tag::<_, _, OracleError<'_>>("as you cascade, "),
+        tag("you may put "),
+        take_until(FROM_AMONG),
+        tag(FROM_AMONG),
+        alt((
+            value(EtbTapState::Tapped, tag(" tapped")),
+            value(EtbTapState::Unspecified, eof),
+        )),
+    )
+        .parse(lower)
+        .ok()?;
+    let (filter, type_rest) = parse_type_phrase_folding(type_phrase);
+    if !rest.is_empty() || !type_rest.is_empty() || !matches!(filter, TargetFilter::Typed(_)) {
+        return None;
+    }
+    Some(
+        StaticDefinition::new(StaticMode::AsYouCascadePutOntoBattlefield {
+            filter,
+            enter_tapped,
+        })
+        .description(text.to_string()),
     )
 }
 
@@ -1624,7 +1664,8 @@ pub(crate) fn parse_static_line_inner(
     // Use word-boundary scans only on phrases that start a token; numeric life amounts
     // sit immediately before "life" without a leading space ("3 life to cast").
     if nom_primitives::scan_contains(tp.lower, "cost an additional")
-        && nom_primitives::scan_contains(tp.lower, "life to cast")
+        && (nom_primitives::scan_contains(tp.lower, "life to cast")
+            || nom_primitives::scan_contains(tp.lower, "life to activate"))
     {
         if let Some(def) = try_parse_impose_additional_cost(&text, &lower) {
             return Some(def);
@@ -3762,6 +3803,13 @@ pub(crate) fn parse_static_line_inner(
         return Some(def);
     }
 
+    // --- "<subject> can't cycle cards" ---
+    // CR 602.1 + CR 702.29a: Stabilizer — the cycling abilities are prohibited
+    // for the subject via the keyword axis (`keyword = Some(Cycling)`).
+    if let Some(def) = parse_subject_cant_cycle(&tp, &text) {
+        return Some(def);
+    }
+
     // --- "~ can be attached only to {filter}" ---
     // CR 301.5 + CR 303.4 + CR 701.3a: Positive attachment restriction on an
     // Aura/Equipment — the source can only attach to a host matching the parsed
@@ -3833,6 +3881,7 @@ pub(crate) fn parse_static_line_inner(
             exemption,
             // CR 606.2: self-reference form blocks any activated ability.
             kind: None,
+            keyword: None,
         })
         .affected(TargetFilter::SelfRef)
         .description(text.to_string());
@@ -4253,6 +4302,12 @@ pub(crate) fn parse_static_line_inner(
         return Some(def);
     }
 
+    // CR 702.85b: "As you cascade, you may put a land card from among the
+    // exiled cards onto the battlefield tapped." (Averna, the Chaos Bloom).
+    if let Some(def) = parse_as_you_cascade(tp.lower, &text) {
+        return Some(def);
+    }
+
     // --- "You may look at the top card of your library any time." ---
     if nom_tag_tp(&tp, "you may look at the top card of your library").is_some() {
         return Some(
@@ -4416,20 +4471,17 @@ pub(crate) fn parse_static_line_inner(
         }
     }
 
-    // --- "The first activated ability [of <subject>] you activate ... that targets <X> costs {N} less to activate" ---
+    // --- "The first activated ability [of <subject>] you activate ... [that targets <X>] costs {N} less to activate" ---
     // CR 118.7 + CR 602.2b: once-per-turn activation-cost discount. The
     // frequency applies to the turn's first QUALIFYING activation (including
     // any target gate), read from the turn's activation journal (CR 611.3a:
     // activations made before this source existed count too).
     //
-    // CR 605.1a: admitted ONLY when the line carries a target restriction. A
-    // mana ability "doesn't require a target", so a target-restricted ability can
-    // never be a mana ability. Without a target restriction a mana ability can be
+    // CR 605.1a + CR 605.3a: without a target restriction a mana ability can be
     // the turn's first activation (Tezzeret, Betrayer of Flesh's own ruling: the
-    // discount "does not exclude mana abilities"), and the mana-ability path
-    // applies no `ReduceAbilityCost`, so the discount would go unapplied to it: a
-    // misprice. Such lines (Tezzeret) decline here and stay a strict parse
-    // failure until the mana-ability path prices activations.
+    // discount "does not exclude mana abilities"). The journal records mana
+    // abilities and the mana-ability path prices its activations through the
+    // same `ReduceAbilityCost` authority, so both readings are admitted.
     if let Some(((affected, timing, targets, amount), _)) =
         nom_on_lower(tp.original, tp.lower, |i| {
             let (i, _) = tag("the first activated ability ").parse(i)?;
@@ -4468,7 +4520,6 @@ pub(crate) fn parse_static_line_inner(
             let (i, _) = tag("} less to activate").parse(i)?;
             Ok((i, (affected, timing, targets, amount)))
         })
-        .filter(|((_, _, targets, _), _)| targets.is_some())
     {
         let mut def = StaticDefinition::new(StaticMode::ReduceAbilityCost {
             mode: CostModifyMode::Reduce,

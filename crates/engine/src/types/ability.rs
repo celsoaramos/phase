@@ -556,6 +556,7 @@ mod resolution_cast_face_policy_serde_tests {
                 TypedFilter::default().with_type(TypeFilter::Creature),
             )),
             duration: None,
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
         };
 
         // FreeCastWindow — an empty rider is skipped on the wire and the
@@ -608,6 +609,7 @@ mod resolution_cast_face_policy_serde_tests {
             modifications: rider.modifications.clone(),
             cast_filter: None,
             duration: None,
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
         };
         let encoded_unqualified = serde_json::to_value(&unqualified).unwrap();
         assert!(
@@ -925,6 +927,7 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
         | Effect::Ungoad { .. }
+        | Effect::EnterWithNotedCounters { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -5340,6 +5343,7 @@ impl ResolvedAbility {
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
             | Effect::Ungoad { .. }
+            | Effect::EnterWithNotedCounters { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }

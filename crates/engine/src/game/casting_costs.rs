@@ -11724,11 +11724,19 @@ fn surface_next_interactive_activation_cost_leg(
     // chooses ("untap a tapped creature you control" — Halo Fountain) is paid a
     // leg at a time. A leg is offered only the objects after which every
     // repetition of it still left in the cost can be paid.
-    if let Some(leg @ AbilityCost::EffectCost { effect }) =
+    if let Some(leg @ AbilityCost::EffectCost { effect, constraint }) =
         first_activation_cost_component_matching(cost, |cost| {
             cost.chosen_object_effect_filter().is_some()
         })
     {
+        // CR 601.2h: the activation payer takes one object per leg; a leg whose
+        // objects must share an owner ("from a single graveyard") is paid only
+        // by the unless payment, so it can't be paid here.
+        if constraint.is_some() {
+            return Err(EngineError::ActionNotAllowed(
+                "This cost can't be paid while activating".to_string(),
+            ));
+        }
         let repetitions = match cost {
             AbilityCost::Composite { costs } => costs.iter().filter(|other| *other == leg).count(),
             _ => 1,
@@ -11740,6 +11748,7 @@ fn surface_next_interactive_activation_cost_leg(
             effect,
             &[],
             u32::try_from(repetitions).unwrap_or(u32::MAX),
+            None,
         )?;
         if options.is_empty() {
             return Err(EngineError::ActionNotAllowed(
@@ -11755,7 +11764,7 @@ fn surface_next_interactive_activation_cost_leg(
                 .expect("checked activation cost is present"),
             |cost| *cost == leg,
         );
-        let AbilityCost::EffectCost { effect } = leg else {
+        let AbilityCost::EffectCost { effect, .. } = leg else {
             unreachable!("matched an effect cost above");
         };
         return Ok(Some(WaitingFor::PayCost {
@@ -11764,6 +11773,7 @@ fn surface_next_interactive_activation_cost_leg(
                 effect,
                 chosen: Vec::new(),
                 legs: 1,
+                constraint: None,
             },
             choices: options,
             count: 1,
@@ -16897,7 +16907,7 @@ fn pay_additional_cost_with_source(
         // CR 601.2h: unpayable costs can't be paid. A life-gain effect-cost the
         // recipient view does not recognize has no payer; refuse it rather than
         // cast the spell without the gain. Recognized shapes were deferred above.
-        AbilityCost::EffectCost { effect }
+        AbilityCost::EffectCost { effect, .. }
             if matches!(effect.as_ref(), Effect::GainLife { .. }) =>
         {
             return Err(EngineError::ActionNotAllowed(
@@ -17048,7 +17058,7 @@ fn exile_any_number_typed_cost_parts(
 fn exile_any_number_effect_cost_parts(
     cost: &AbilityCost,
 ) -> Option<(ExileCostSourceZone, &TargetFilter)> {
-    let AbilityCost::EffectCost { effect } = cost else {
+    let AbilityCost::EffectCost { effect, .. } = cost else {
         return None;
     };
     let Effect::ChangeZone {
@@ -20357,7 +20367,19 @@ fn finalize_cast_with_phyrexian_choices_inner(
         graveyard_enters_mods,
         library_enters_mods,
     ] {
-        if enters_rider_applies(state, object_id, &rider) {
+        if !enters_rider_applies(state, object_id, &rider) {
+            continue;
+        }
+        // CR 614.1d: the rider's "it enters tapped" half (Kaldring, the
+        // Rimestaff) — latched on the spell like the static permission's
+        // enter-tapped rider above, and offered as a CR 616.1 replacement
+        // candidate when the spell resolves onto the battlefield.
+        if rider.enter_tapped.is_tapped() {
+            if let Some(obj) = state.objects.get_mut(&object_id) {
+                obj.cast_permission_enter_tapped = rider.enter_tapped;
+            }
+        }
+        if !rider.modifications.is_empty() {
             state.add_transient_continuous_effect(
                 object_id,
                 player,
@@ -40818,6 +40840,7 @@ its replicate cost was paid.)\nDraw a card.";
                         amount: QuantityExpr::Fixed { value: 1 },
                         player: TargetFilter::Controller,
                     }),
+                    constraint: None,
                 },
             ),
             (
@@ -42102,6 +42125,7 @@ its replicate cost was paid.)\nDraw a card.";
                 face_down_profile: None,
                 enters_modified_if: None,
             }),
+            constraint: None,
         };
         assert!(
             is_exile_any_number_cost(&legacy),
@@ -42294,6 +42318,7 @@ its replicate cost was paid.)\nDraw a card.";
                 face_down_profile: None,
                 enters_modified_if: None,
             }),
+            constraint: None,
         };
         let typed = AbilityCost::Exile {
             count: EXILE_COST_ANY_NUMBER,

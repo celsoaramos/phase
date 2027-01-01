@@ -7199,6 +7199,7 @@ fn legacy_equip_effect_cost_one_of_is_legal_without_mana_when_discard_available(
             ],
             kind: ChooseOneOfKind::Ordinary,
         }),
+        constraint: None,
     };
     let source = create_colorless_tap_activated_source(
         &mut state,
@@ -21789,6 +21790,7 @@ fn graveyard_cast_this_way_enters_with_type_grant_rider() {
                 }],
                 cast_filter: None,
                 duration: None,
+                enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             },
         },
         vec![],
@@ -22240,6 +22242,7 @@ fn exact_permission_does_not_inherit_sibling_permanent_modification() {
                         modifications: enters_with_modifications,
                         cast_filter: None,
                         duration: None,
+                        enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     },
                     mana_spend_permission: None,
                     cast_cost_modifier: None,
@@ -22339,6 +22342,7 @@ fn resolution_cast_request_mods_apply_exactly_once() {
                     modifications: mods,
                     cast_filter: None,
                     duration: None,
+                    enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 },
                 cost: ResolutionCastCost::Free,
             },
@@ -22475,6 +22479,7 @@ fn resolution_request_mods_do_not_leak_from_sibling_permission() {
                         modifications: vec![ContinuousModification::AddKeyword { keyword }],
                         cast_filter: None,
                         duration: None,
+                        enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     },
                     mana_spend_permission: None,
                     cast_cost_modifier: None,
@@ -35367,6 +35372,7 @@ fn add_cant_be_activated_source(
             exemption: ActivationExemption::None,
             // CR 606.2: Karn/Clarion family is not kind-narrowed.
             kind: None,
+            keyword: None,
         }));
     id
 }
@@ -35512,6 +35518,7 @@ fn cant_be_activated_selfref_blocks_only_this_permanent() {
                 source_filter: TargetFilter::SelfRef,
                 exemption: ActivationExemption::None,
                 kind: None,
+                keyword: None,
             }));
         Arc::make_mut(&mut obj.abilities).push(
             crate::types::ability::AbilityDefinition::new(
@@ -36080,6 +36087,7 @@ fn pithing_needle_blocks_named_non_mana_ability_but_not_mana_ability() {
                 source_filter: TargetFilter::HasChosenName,
                 exemption: ActivationExemption::ManaAbilities,
                 kind: None,
+                keyword: None,
             }));
     }
 
@@ -36165,6 +36173,7 @@ fn cant_be_activated_bool_and_sources_drivers_agree() {
                 source_filter: TargetFilter::HasChosenName,
                 exemption: ActivationExemption::ManaAbilities,
                 kind: None,
+                keyword: None,
             }));
         needles.push(needle);
     }
@@ -54637,6 +54646,7 @@ fn plot_special_action_bypasses_activated_ability_prohibitions() {
                     source_filter: TargetFilter::HasChosenName,
                     exemption: ActivationExemption::ManaAbilities,
                     kind: None,
+                    keyword: None,
                 }));
         }
         let plot_def = state.objects[&plot_card].abilities[0].clone();
@@ -57220,6 +57230,7 @@ fn resolve_graveyard_paid_grant_with_gains_rider(
                     }],
                     cast_filter,
                     duration: None,
+                    enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 },
             },
             vec![],
@@ -61318,7 +61329,7 @@ fn land_grant_alt_cost_offered_with_no_lands_in_hand() {
     assert!(
         matches!(
             land_grant_offered_cost(&state, PlayerId(0), land_grant),
-            Some(AbilityCost::EffectCost { ref effect })
+            Some(AbilityCost::EffectCost { ref effect, .. })
                 if matches!(**effect, Effect::RevealHand { .. })
         ),
         "no land cards in hand meets the gate; reveal-hand alt-cost must be offered"
@@ -64738,6 +64749,7 @@ fn an_activation_journal_row_round_trips() {
         source_zone: crate::types::zones::Zone::Battlefield,
         ability_tag: Some(crate::types::ability::AbilityTag::Boast),
         is_loyalty_ability: true,
+        is_mana_ability: false,
         activation_cost: crate::types::events::BoundActivationCost::Unknown,
         targets: vec![
             ActivationTargetFact::Player(PlayerId(1)),
@@ -64756,10 +64768,8 @@ fn an_activation_journal_row_round_trips() {
 ///
 /// Tezzeret, Betrayer of Flesh ("The first activated ability of an artifact you
 /// activate each turn costs {2} less to activate.") is the nearest printed card,
-/// but its line is a strict parse failure today (`dispatch.rs` declines it; see
-/// `professor_hojo_activation_cost.rs::
-/// once_per_turn_discount_without_a_target_restriction_stays_unsupported`), so
-/// no supported card reaches this arm. The journal arm is therefore pinned with
+/// but no printed card scopes such a discount to creatures while admitting a
+/// graveyard activation. The journal arm is therefore pinned with
 /// a hand-built definition: a once-per-turn reducer whose scope is "a creature
 /// you control" must not count an activation announced from a graveyard as its
 /// qualifying first activation, while a battlefield activation of the same shape

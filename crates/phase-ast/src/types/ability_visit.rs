@@ -704,7 +704,7 @@ where
     F: $($bound)+,
 {
     match cost {
-        AbilityCost::EffectCost { effect } => visit_effect_scoped(effect, scope, visit)?,
+        AbilityCost::EffectCost { effect, .. } => visit_effect_scoped(effect, scope, visit)?,
         AbilityCost::Composite { costs } | AbilityCost::OneOf { costs } => {
             for sub in costs {
                 visit_cost_scoped(sub, scope, visit)?;
@@ -1144,6 +1144,7 @@ where
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
         | Effect::Ungoad { .. }
+        | Effect::EnterWithNotedCounters { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -1557,7 +1558,7 @@ fn ability_cost(cost: &$($mut_)? AbilityCost, v: &mut impl FnMut(Symbol<'_>)) {
         AbilityCost::Blight {
             count: BlightCount::AnnouncedX { maximum },
         } => quantity(maximum, v),
-        AbilityCost::EffectCost { effect: e } => effect(e, v),
+        AbilityCost::EffectCost { effect: e, .. } => effect(e, v),
         AbilityCost::Composite { costs } | AbilityCost::OneOf { costs } => {
             for c in costs {
                 ability_cost(c, v);
@@ -2381,6 +2382,7 @@ mod tests {
     fn mana_cost(color: ManaColor) -> AbilityCost {
         AbilityCost::EffectCost {
             effect: Box::new(mana(color)),
+            constraint: None,
         }
     }
 

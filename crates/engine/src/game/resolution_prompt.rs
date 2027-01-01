@@ -218,6 +218,11 @@ pub(crate) fn effect_offers_choice(e: &Effect) -> bool {
         Effect::NoteManaSpent | Effect::CompletePlayerAction { .. } => false,
         // "note <number>" evaluates its operand silently — no player prompt.
         Effect::NoteNumber { .. } => false,
+        // CR 607.2e: the noted counters come from last known information, never a prompt.
+        Effect::EnterWithNotedCounters {
+            target: _,
+            noted: _,
+        } => false,
         // ---- SCOPE FILTER. DESTRUCTURED WITHOUT `..` on every arm, exactly as
         //      HEAD's three allow arms are, so a new field on any of them forces
         //      a re-audit of whether the class is still in scope.

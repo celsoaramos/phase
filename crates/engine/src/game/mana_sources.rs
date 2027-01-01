@@ -2276,6 +2276,13 @@ pub(crate) fn object_mana_ability_penalty(
     object_id: ObjectId,
     ability: &AbilityDefinition,
 ) -> ManaSourcePenalty {
+    // CR 118.8 + CR 602.2b: an imposed additional activation cost (Thran
+    // Portal's 1 life) is part of what activating this ability costs its
+    // controller, so it classifies the same as a printed one.
+    let activated = state.objects.get(&object_id).map(|object| {
+        super::casting::with_imposed_activation_costs(state, object.controller, object_id, ability)
+    });
+    let ability = activated.as_deref().unwrap_or(ability);
     let own = mana_ability_penalty(ability);
     if !has_tap_component(&ability.cost) {
         return own;

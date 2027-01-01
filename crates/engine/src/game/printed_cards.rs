@@ -5911,6 +5911,7 @@ mod tests {
                 library_position: None,
                 library_players: None,
             }),
+            constraint: None,
         });
         def.unless_pay = Some(UnlessPayModifier {
             cost: AbilityCost::EffectCost {
@@ -5926,6 +5927,7 @@ mod tests {
                     library_position: None,
                     library_players: None,
                 }),
+                constraint: None,
             },
             payer: TargetFilter::Controller,
         });
@@ -6140,6 +6142,7 @@ mod tests {
                     library_position: None,
                     library_players: None,
                 }),
+                constraint: None,
             },
             payer: TargetFilter::Controller,
         });
@@ -6174,6 +6177,7 @@ mod tests {
                     library_position: None,
                     library_players: None,
                 }),
+                constraint: None,
             },
             decline: Some(Box::new(conjure_ability(
                 "repl_maycost_decline",

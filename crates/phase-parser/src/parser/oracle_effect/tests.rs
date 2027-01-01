@@ -1182,6 +1182,62 @@ fn assert_grip_of_phyresis_chain(text: &str) {
 /// CR 108.3 + CR 119.3 + CR 121.1 + CR 608.2c: an immediately preceding
 /// owner-subject clause anchors "each other player" to the object's owner, not
 /// to the ability controller.
+/// The first `GenericEffect` in a chain: its target and its statics' affected.
+fn first_grant_subjects(
+    def: &AbilityDefinition,
+) -> (Option<TargetFilter>, Vec<Option<TargetFilter>>) {
+    let mut node = Some(def);
+    while let Some(current) = node {
+        if let Effect::GenericEffect {
+            target,
+            static_abilities,
+            ..
+        } = current.effect.as_ref()
+        {
+            return (
+                target.clone(),
+                static_abilities
+                    .iter()
+                    .map(|s| s.affected.clone())
+                    .collect(),
+            );
+        }
+        node = current.sub_ability.as_deref();
+    }
+    panic!("no grant in {def:?}");
+}
+
+#[test]
+fn self_exile_then_it_gains_grants_to_the_exiled_source() {
+    // CR 400.7j + CR 608.2c: "exile ~. If you do, it gains …" — the grant's
+    // "it" is the source the head just exiled, not an absent parent target.
+    let def = parse_effect_chain(
+        "exile ~. If you do, it gains \"At the beginning of your upkeep, if ~ is exiled, draw a card.\"",
+        AbilityKind::Spell,
+    );
+    let (target, affected) = first_grant_subjects(&def);
+    assert!(
+        matches!(target, None | Some(TargetFilter::SelfRef)),
+        "{target:?}"
+    );
+    assert!(
+        affected.iter().all(|a| *a == Some(TargetFilter::SelfRef)),
+        "{affected:?}"
+    );
+
+    // Control: after a targeted head, "it" stays the target.
+    let def = parse_effect_chain(
+        "exile target creature card from a graveyard. If you do, it gains \"At the beginning of your upkeep, if this card is exiled, draw a card.\"",
+        AbilityKind::Spell,
+    );
+    let (target, affected) = first_grant_subjects(&def);
+    assert!(
+        target != Some(TargetFilter::SelfRef)
+            && affected.iter().all(|a| *a != Some(TargetFilter::SelfRef)),
+        "{target:?} {affected:?}"
+    );
+}
+
 #[test]
 fn owner_subject_anchors_each_other_player_scope() {
     let def = parse_effect_chain(
@@ -5064,6 +5120,27 @@ fn counter_suffix_body_dynamic_count_parses_its_mana_value() {
             },
         },
     );
+}
+
+#[test]
+fn counter_suffix_body_keeps_a_bare_x_as_the_variable() {
+    // CR 107.3a + CR 107.3i: "with X +1/+1 counters on it" keeps X as the
+    // variable, for a later "where X is …" (or the cost's X) to define.
+    let (rest, (counter, count)) =
+        parse_counter_suffix_body_combinator("x +1/+1 counters on it").unwrap();
+    assert_eq!(rest, "");
+    assert_eq!(counter, crate::types::counter::CounterType::Plus1Plus1);
+    assert_eq!(
+        count,
+        QuantityExpr::Ref {
+            qty: QuantityRef::Variable {
+                name: "X".to_string(),
+            },
+        },
+    );
+    // Control: a number stays a fixed count.
+    let (_, (_, count)) = parse_counter_suffix_body_combinator("two +1/+1 counters on it").unwrap();
+    assert_eq!(count, QuantityExpr::Fixed { value: 2 });
 }
 
 #[test]
@@ -10719,7 +10796,7 @@ fn effect_counter_unless_parses_non_mana_costs() {
     assert!(matches!(*exile.effect, Effect::Counter { .. }));
     let unless_pay = exile.unless_pay.expect("graveyard exile unless must parse");
     assert_eq!(unless_pay.payer, TargetFilter::ParentTargetController);
-    let AbilityCost::EffectCost { effect } = &unless_pay.cost else {
+    let AbilityCost::EffectCost { effect, .. } = &unless_pay.cost else {
         panic!("expected an effect cost, got {:?}", unless_pay.cost);
     };
     let Effect::ChangeZoneAll {
@@ -12840,7 +12917,7 @@ fn blazing_salvo_unless_have_deal_damage() {
         .expect("Blazing Salvo must attach unless_pay");
     assert_eq!(unless_pay.payer, TargetFilter::ParentTargetController);
     match &unless_pay.cost {
-        AbilityCost::EffectCost { effect } => match effect.as_ref() {
+        AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
             Effect::DealDamage {
                 amount: QuantityExpr::Fixed { value: 5 },
                 ..
@@ -12916,7 +12993,7 @@ fn lava_blister_its_controller_unless_have_deal_damage() {
         .expect("Lava Blister must attach unless_pay");
     assert_eq!(unless_pay.payer, TargetFilter::ParentTargetController);
     match &unless_pay.cost {
-        AbilityCost::EffectCost { effect } => match effect.as_ref() {
+        AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
             Effect::DealDamage {
                 amount: QuantityExpr::Fixed { value: 6 },
                 target: TargetFilter::Player,
@@ -12946,7 +13023,7 @@ fn decoy_gambit_unless_have_you_draw_a_card() {
         .expect("Decoy Gambit bounce line must attach unless_pay");
     assert_eq!(unless_pay.payer, TargetFilter::ParentTargetController);
     match &unless_pay.cost {
-        AbilityCost::EffectCost { effect } => match effect.as_ref() {
+        AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
             Effect::Draw {
                 count: QuantityExpr::Fixed { value: 1 },
                 target: TargetFilter::OriginalController,
@@ -12974,7 +13051,7 @@ fn molten_influence_unless_have_deal_damage() {
         .expect("Molten Influence must attach unless_pay");
     assert_eq!(unless_pay.payer, TargetFilter::ParentTargetController);
     match &unless_pay.cost {
-        AbilityCost::EffectCost { effect } => match effect.as_ref() {
+        AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
             Effect::DealDamage {
                 amount: QuantityExpr::Fixed { value: 4 },
                 target: TargetFilter::Player,
@@ -13003,7 +13080,7 @@ fn skullscorch_unless_that_player_have_deal_damage() {
         .expect("Skullscorch must attach unless_pay");
     assert_eq!(unless_pay.payer, TargetFilter::Player);
     match &unless_pay.cost {
-        AbilityCost::EffectCost { effect } => match effect.as_ref() {
+        AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
             Effect::DealDamage {
                 amount: QuantityExpr::Fixed { value: 4 },
                 target: TargetFilter::Player,
@@ -33416,6 +33493,7 @@ fn cant_be_activated_effect_standalone_targets_creature() {
                         source_filter: TargetFilter::SelfRef,
                         exemption: ActivationExemption::None,
                         kind: None,
+                        keyword: _,
                     }
                 ),
                 "expected CantBeActivated(AllPlayers), got {:?}",
@@ -35202,16 +35280,32 @@ fn self_departure_pin_preserves_demonstrative_and_disjunctive_cards() {
         ),
         "Tawnos's Coffin: got condition {condition:?}"
     );
+    // CR 607.2e + CR 122.6: the noted counters are placed on the returning
+    // card, so the return rides under the wrapper that carries them.
     assert!(
         matches!(
             payload.effect.as_ref(),
-            Effect::ChangeZone {
+            Effect::EnterWithNotedCounters {
                 target: TargetFilter::ParentTarget,
-                ..
+                noted: None,
             }
         ),
         "Tawnos's Coffin: got payload {:?}",
         payload.effect
+    );
+    assert!(
+        matches!(
+            payload
+                .sub_ability
+                .as_deref()
+                .map(|sub| sub.effect.as_ref()),
+            Some(Effect::ChangeZone {
+                target: TargetFilter::ParentTarget,
+                ..
+            })
+        ),
+        "Tawnos's Coffin: got return {:?}",
+        payload.sub_ability
     );
 }
 
@@ -56037,22 +56131,28 @@ fn reveal_until_passive_count_mind_funeral() {
     );
     assert_eq!(*count, QuantityExpr::Fixed { value: 4 });
 
-    // CR 404.3: moving multiple cards into the same graveyard simultaneously
-    // requires an owner-ordering choice that the engine does not provide for
-    // this mass remainder move (matching the nearby remainder route at sequence.rs:6017
-    // and reviving_vapors_hand_and_rest.rs:192). Rather than delivering in
-    // arbitrary engine order, the remainder survives as an honest gap.
-    let rest = def
-        .sub_ability
-        .as_deref()
-        .expect("the graveyard remainder instruction follows RevealUntil");
+    // CR 701.20a + CR 404.3: the whole pile goes to the graveyard as one
+    // instruction folded into the reveal, and P1 (the owner) arranges it.
+    match &*def.effect {
+        Effect::RevealUntil {
+            kept_destination,
+            rest_destination,
+            rest_order,
+            ..
+        } => {
+            assert_eq!(*kept_destination, Zone::Graveyard);
+            assert_eq!(*rest_destination, Zone::Graveyard);
+            assert_eq!(
+                *rest_order,
+                crate::types::ability::DigRestOrder::PlayerChoice
+            );
+        }
+        other => panic!("expected RevealUntil, got {other:?}"),
+    }
     assert!(
-        matches!(
-            &*rest.effect,
-            Effect::Unimplemented { name, .. } if name == "revealed_remainder_graveyard_order"
-        ),
-        "expected revealed_remainder_graveyard_order, got {:?}",
-        rest.effect
+        def.sub_ability.is_none(),
+        "the placement is folded into the reveal, got {:?}",
+        def.sub_ability
     );
 }
 
@@ -57322,13 +57422,13 @@ fn reveal_library_possessor_survives_the_owner_anchor() {
     }
 }
 
-/// CR 115.1c + CR 608.2d: Teferi, Temporal Pilgrim's −12 "target opponent
-/// chooses a permanent they control and returns it" needs a resolution-time
-/// choice by the announced opponent. Until that lowering lands, both the choice
-/// and the following quantified shuffle must be explicit gaps, with no
-/// announced permanent target or battlefield-wide ChangeZoneAll.
+/// CR 115.1 + CR 608.2d + CR 701.24c: Teferi, Temporal Pilgrim's −12 announces
+/// only the opponent. The permanent is that player's own choice while the
+/// return resolves (a resolution-timed choice scoped to the target player),
+/// and the quantified shuffle moves the nonland permanents that player
+/// controls, each to its owner's library, before every such owner shuffles.
 #[test]
-fn teferi_minus_twelve_resolution_choice_is_explicitly_unsupported() {
+fn teferi_minus_twelve_target_opponent_chooses_returns_and_shuffles() {
     let parsed = crate::parser::parse_oracle_text(
         "Whenever you draw a card, put a loyalty counter on Teferi.\n0: Draw a card.\n−2: Create a 2/2 blue Spirit creature token with vigilance and \"Whenever you draw a card, put a +1/+1 counter on this token.\"\n−12: Target opponent chooses a permanent they control and returns it to its owner's hand. Then they shuffle each nonland permanent they control into its owner's library.",
         "Teferi, Temporal Pilgrim",
@@ -57336,7 +57436,7 @@ fn teferi_minus_twelve_resolution_choice_is_explicitly_unsupported() {
         &["Planeswalker".to_string()],
         &["Teferi".to_string()],
     );
-    let minus_twelve = parsed
+    let root = parsed
         .abilities
         .iter()
         .find(|ability| {
@@ -57347,70 +57447,121 @@ fn teferi_minus_twelve_resolution_choice_is_explicitly_unsupported() {
         })
         .expect("the −12 ability parsed");
     assert!(
-        matches!(&*minus_twelve.effect, Effect::Unimplemented { .. }),
-        "the choice clause must be an explicit gap: {:?}",
-        minus_twelve.effect
+        matches!(&*root.effect, Effect::TargetOnly { target: TargetFilter::Typed(filter) }
+            if filter.type_filters.is_empty()
+                && filter.controller == Some(ControllerRef::Opponent)),
+        "the root announces the opponent only: {root:#?}"
     );
-    let mut node = Some(minus_twelve);
-    let mut gaps: Vec<(&str, &str)> = Vec::new();
-    while let Some(ability) = node {
-        if let Effect::Unimplemented { name, description } = &*ability.effect {
-            gaps.push((name.as_str(), description.as_deref().unwrap_or("")));
+    let choice = root.sub_ability.as_deref().expect("the choice");
+    assert!(
+        matches!(&*choice.effect, Effect::TargetOnly { target: TargetFilter::Typed(filter) }
+            if filter.type_filters.contains(&TypeFilter::Permanent)
+                && filter.controller == Some(ControllerRef::ScopedPlayer)),
+        "the permanent is one the choosing player controls: {choice:#?}"
+    );
+    assert_eq!(choice.target_choice_timing, TargetChoiceTiming::Resolution);
+    assert_eq!(choice.player_scope, Some(PlayerFilter::TargetPlayer));
+    let bounce = choice.sub_ability.as_deref().expect("the return");
+    assert!(matches!(
+        &*bounce.effect,
+        Effect::Bounce {
+            target: TargetFilter::ParentTarget,
+            ..
         }
+    ));
+    assert_eq!(bounce.player_scope, Some(PlayerFilter::TargetPlayer));
+    let shuffle_away = bounce.sub_ability.as_deref().expect("the mass shuffle");
+    assert!(
+        matches!(&*shuffle_away.effect, Effect::ChangeZoneAll {
+            destination: Zone::Library,
+            target: TargetFilter::Typed(filter),
+            ..
+        } if filter.controller == Some(ControllerRef::TargetPlayer)
+            && filter.type_filters.contains(&TypeFilter::Non(Box::new(TypeFilter::Land)))),
+        "{shuffle_away:#?}"
+    );
+    let shuffle = shuffle_away
+        .sub_ability
+        .as_deref()
+        .expect("the owners shuffle");
+    assert!(matches!(&*shuffle.effect, Effect::Shuffle { .. }));
+    let mut node = Some(root);
+    while let Some(ability) = node {
         assert!(
-            !matches!(
-                &*ability.effect,
-                Effect::TargetOnly { .. } | Effect::ChangeZoneAll { .. } | Effect::Bounce { .. }
-            ),
-            "no announced permanent target, executable return, or mass shuffle may remain: {:?}",
+            !matches!(&*ability.effect, Effect::Unimplemented { .. }),
+            "no gap remains: {:?}",
             ability.effect
         );
         node = ability.sub_ability.as_deref();
     }
-    assert_eq!(gaps.len(), 2, "two clause-specific gaps: {gaps:?}");
-    assert_eq!(gaps[0].0, "target-opponent permanent choice");
-    assert!(
-        gaps[0]
-            .1
-            .contains("chooses a permanent they control and returns it"),
-        "first gap names the choice-and-return: {gaps:?}"
-    );
-    assert_eq!(gaps[1].0, "shuffle");
-    assert!(
-        gaps[1]
-            .1
-            .contains("shuffle each nonland permanent they control"),
-        "second gap names the quantified shuffle: {gaps:?}"
-    );
 }
 
-/// CR 608.2c: the refusal drops only the unsupported choice-and-return
-/// instruction; a later independent instruction remains in the chain.
+/// CR 608.2c: the re-formed choice keeps a later independent instruction, which
+/// stays the caster's (unscoped).
 #[test]
-fn teferi_refusal_retains_a_later_independent_instruction() {
+fn target_opponent_choice_and_return_keeps_a_later_independent_instruction() {
     let def = parse_effect_chain(
         "Target opponent chooses a permanent they control and returns it to its owner's hand. Draw a card.",
         AbilityKind::Spell,
     );
     assert!(
-        matches!(&*def.effect, Effect::Unimplemented { .. }),
-        "the choice-and-return is a gap: {:?}",
-        def.effect
+        matches!(&*def.effect, Effect::TargetOnly { .. }),
+        "{def:#?}"
     );
-    let later = def.sub_ability.as_deref().expect("later sibling retained");
+    let choice = def.sub_ability.as_deref().expect("the choice");
+    let bounce = choice.sub_ability.as_deref().expect("the return");
+    assert!(matches!(&*bounce.effect, Effect::Bounce { .. }));
+    let later = bounce
+        .sub_ability
+        .as_deref()
+        .expect("later sibling retained");
     assert!(
         matches!(&*later.effect, Effect::Draw { .. }),
-        "the later independent Draw survives the refusal: {:?}",
+        "the later independent Draw survives: {:?}",
         later.effect
     );
-    let mut node = Some(later);
-    while let Some(ability) = node {
+    assert_eq!(later.player_scope, None, "the draw stays the caster's");
+}
+
+/// CR 400.3 + CR 701.24c: a quantified population with a bound controller
+/// moves as one mass move into its owners' libraries, followed by the owners'
+/// shuffle; the same phrase with no controller stays an explicit gap rather
+/// than widening to every such permanent.
+#[test]
+fn quantified_shuffle_into_owners_libraries_needs_a_bound_controller() {
+    for (text, controller) in [
+        (
+            "Shuffle each creature you control into its owner's library.",
+            ControllerRef::You,
+        ),
+        (
+            "Shuffle all nonland permanents you control into their owners' libraries.",
+            ControllerRef::You,
+        ),
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let moved = std::iter::successors(Some(&def), |node| node.sub_ability.as_deref())
+            .find(|node| matches!(&*node.effect, Effect::ChangeZoneAll { .. }))
+            .unwrap_or_else(|| panic!("{text}: {def:#?}"));
         assert!(
-            !matches!(&*ability.effect, Effect::Bounce { .. }),
-            "the executable return must be removed"
+            matches!(&*moved.effect, Effect::ChangeZoneAll {
+                destination: Zone::Library,
+                target: TargetFilter::Typed(filter),
+                ..
+            } if filter.controller == Some(controller.clone())),
+            "{text}: {moved:#?}"
         );
-        node = ability.sub_ability.as_deref();
+        let shuffle = moved.sub_ability.as_deref().expect("owners shuffle");
+        assert!(matches!(&*shuffle.effect, Effect::Shuffle { .. }), "{text}");
     }
+    let unbound = parse_effect_chain(
+        "Shuffle each creature into its owner's library.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(&*unbound.effect, Effect::Unimplemented { .. }),
+        "{unbound:#?}"
+    );
 }
 
 /// CR 701.24c + CR 400.6: "each card not put onto the battlefield this way" is
@@ -70594,6 +70745,7 @@ fn cast_this_way_enters_with_finality_counter_rider_parses() {
                 }],
                 cast_filter: None,
                 duration: None,
+                enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             },
         },
         "the type tail must lower to AddSubtype(Vampire)"
@@ -71178,6 +71330,7 @@ fn cast_this_way_gains_rider_prefix_and_body_grammar() {
                     TypedFilter::default().with_type(TypeFilter::Creature)
                 )),
                 duration: Some(Box::new(Duration::UntilEndOfTurn)),
+                enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             },
             "the payload must carry the modifications, quality and stated duration for {text:?}"
         );
@@ -71755,6 +71908,7 @@ fn thundermane_static_route_carries_duration_rider() {
                 TypedFilter::default().with_type(TypeFilter::Creature)
             )),
             duration: Some(Box::new(Duration::UntilEndOfTurn)),
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
         },
         "the static must carry the gains rider with its stated duration"
     );
@@ -85617,6 +85771,7 @@ fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
         | Effect::Ungoad { .. }
+        | Effect::EnterWithNotedCounters { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -119851,7 +120006,7 @@ fn unless_damage_that_much_binds_to_primary_damage_amount() {
         .expect("the unless alternative")
         .cost
     {
-        AbilityCost::EffectCost { effect } => match effect.as_ref() {
+        AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
             Effect::DealDamage { amount, .. } => amount,
             other => panic!("expected unless DealDamage, got {other:?}"),
         },
@@ -131570,4 +131725,33 @@ fn scoped_up_to_object_choice_is_a_resolution_time_pick() {
         single.abilities[0].effect.as_ref(),
         Effect::ChooseObjectsIntoTrackedSet { .. }
     ));
+}
+
+/// CR 614.1d + CR 608.2c: "If you do, it enters tapped." after a lingering
+/// play grant (Kaldring, the Rimestaff) rides the grant as its entry rider,
+/// never a clause of its own; the bare grant carries no rider.
+#[test]
+fn play_grant_if_you_do_enters_tapped_rides_the_grant() {
+    let def = parse_effect_chain(
+        "You may play target snow permanent card from your graveyard this turn. If you do, it enters tapped.",
+        AbilityKind::Activated,
+    );
+    assert!(matches!(def.effect.as_ref(), Effect::CastFromZone { .. }));
+    let rider = def
+        .sub_ability
+        .as_deref()
+        .expect("the rider rides the grant");
+    let Effect::AddPendingEntersModifications { rider } = rider.effect.as_ref() else {
+        panic!("expected the entry rider, got {:?}", rider.effect);
+    };
+    assert!(rider.enter_tapped.is_tapped());
+    assert!(rider.modifications.is_empty());
+    assert!(rider.cast_filter.is_none());
+
+    let bare = parse_effect_chain(
+        "You may play target snow permanent card from your graveyard this turn.",
+        AbilityKind::Activated,
+    );
+    assert!(matches!(bare.effect.as_ref(), Effect::CastFromZone { .. }));
+    assert!(bare.sub_ability.is_none());
 }

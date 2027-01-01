@@ -7504,6 +7504,7 @@ mod resolution_cast_face_policy_serde_tests {
             }],
             cast_filter: None,
             duration: None,
+            enter_tapped: Default::default(),
         };
 
         // Legacy permission: a populated bare array under the field name.
@@ -7571,6 +7572,7 @@ mod resolution_cast_face_policy_serde_tests {
                     TypedFilter::default().with_type(TypeFilter::Creature),
                 )),
                 duration: Some(Box::new(Duration::UntilEndOfTurn)),
+                enter_tapped: Default::default(),
             },
         };
         let encoded = serde_json::to_value(&current_effect).unwrap();
@@ -12697,6 +12699,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::NotedCreatureTypes
@@ -13687,6 +13690,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::NotedCreatureTypes
@@ -14543,6 +14547,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
         | Effect::Ungoad { .. }
+        | Effect::EnterWithNotedCounters { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -15615,19 +15620,20 @@ pub enum ObjectScope {
 /// journal axis cannot grow an X / X′ sibling cluster on
 /// `CardTypeSetSource` itself.
 ///
-/// NEXT MEMBER, ALREADY IDENTIFIED: `PermanentsSacrificed` (Korvold, Gleeful
-/// Glutton — "for each card type among permanents you've sacrificed this turn").
-/// BLOCKER: `GameState` has no sacrifice journal. Verified absent — the only
-/// per-turn journals today are `spells_cast_this_turn_by_player` and its
-/// game-scoped mirror. Adding Korvold costs one variant here plus its state and
-/// write site; it costs NOTHING in `CardTypeSetSource`, whose shape absorbs it
-/// unchanged.
+/// `PermanentsSacrificed` reads the per-turn sacrifice journal
+/// (`GameState::sacrificed_permanents_this_turn`), so it costs nothing in
+/// `CardTypeSetSource`, whose shape absorbs it unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum TurnJournalKind {
     /// CR 601.2a + CR 112.1: spells cast this turn, as recorded in
     /// `GameState::spells_cast_this_turn_by_player` at `finalize_cast`.
     SpellsCast,
+    /// CR 701.21a: permanents sacrificed this turn, as recorded in
+    /// `GameState::sacrificed_permanents_this_turn` with their characteristics
+    /// as they were sacrificed (Korvold, Gleeful Glutton: "for each card type
+    /// among permanents you've sacrificed this turn").
+    PermanentsSacrificed,
 }
 
 /// Source set (population) whose members' characteristics are counted.
@@ -16397,6 +16403,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
         | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
         | QuantityRef::CardsDiscardedThisTurn { player }
+        | QuantityRef::LifePaidThisWay { player }
         | QuantityRef::PlayerChosenNumber { player }
         | QuantityRef::PlayerActionsThisTurn { player, .. }
         | QuantityRef::LandsPlayedThisTurn { player, .. } => {
@@ -18224,6 +18231,13 @@ pub enum QuantityRef {
     /// `p.life_gained_this_turn` directly; `Opponent { Sum }` totals across
     /// opponents (Needlebite Trap "if an opponent gained life this turn").
     LifeGainedThisTurn { player: PlayerScope },
+    /// CR 119.4 + CR 608.2c: Amount of life `player` paid at this resolution's
+    /// "pay any amount of life" instructions, summed over every pass of a
+    /// repeated process — "for each 1 life they paid this way" (Plague of
+    /// Vermin). `ScopedPlayer` reads the fan-out seat ("they"), `Controller`
+    /// reads "you". Resolution-scoped: a payment made in another resolution
+    /// is not "this way".
+    LifePaidThisWay { player: PlayerScope },
     /// CR 121.1: Number of cards drawn this turn, scoped by `player`.
     /// Mirrors `LifeGainedThisTurn` / `LifeLost` so conditions like
     /// "you've drawn two or more cards this turn" and "an opponent has drawn
@@ -18782,6 +18796,7 @@ impl QuantityRef {
             | QuantityRef::StartingDeckSize { player }
             | QuantityRef::BattlefieldEntriesThisTurn { player, .. }
             | QuantityRef::LandsPlayedThisTurn { player, .. }
+            | QuantityRef::LifePaidThisWay { player }
             | QuantityRef::PlayerChosenNumber { player }
             | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
             | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
@@ -19053,6 +19068,7 @@ impl QuantityRef {
             | QuantityRef::LandsPlayedThisTurn { .. }
             | QuantityRef::TurnsTaken
             | QuantityRef::ChosenNumber
+            | QuantityRef::LifePaidThisWay { .. }
             | QuantityRef::PlayerChosenNumber { .. }
             | QuantityRef::NotedNumber
             | QuantityRef::NotedCreatureTypes
@@ -19113,6 +19129,7 @@ impl QuantityRef {
             | QuantityRef::StartingDeckSize { player }
             | QuantityRef::BattlefieldEntriesThisTurn { player, .. }
             | QuantityRef::LandsPlayedThisTurn { player, .. }
+            | QuantityRef::LifePaidThisWay { player }
             | QuantityRef::PlayerChosenNumber { player }
             | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
             | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
@@ -19299,6 +19316,12 @@ pub enum AggregateFunction {
     /// aggregate (`AbilityCost::ExileWithAggregate`); the per-player reductions
     /// treat it like `Max` (they never receive it).
     DistinctCardTypes,
+    /// CR 120.1: the NUMBER of members of the reduced set, not their values:
+    /// "you've been dealt damage by two or more creatures this turn" (Inferno
+    /// Trap) counts the distinct sources among the turn's damage records — a
+    /// `DamageDealtThisTurn` grouped by source reduces to how many groups there
+    /// are. Over a plain value set it counts the values.
+    Count,
 }
 
 /// CR 608.2c: selects which object-id set a [`QuantityRef::TrackedSetAggregate`]
@@ -20454,6 +20477,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
+        | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::LandsPlayedThisTurn { .. } | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
         | QuantityRef::AbilitiesActivatedThisTurn { .. } | QuantityRef::CardsDiscardedThisTurn { .. }
@@ -20718,6 +20742,7 @@ impl Effect {
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
             | Effect::Ungoad { .. }
+            | Effect::EnterWithNotedCounters { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -21049,6 +21074,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
         | Effect::Ungoad { .. }
+        | Effect::EnterWithNotedCounters { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -23817,6 +23843,20 @@ pub enum RuntimeHandler {
     /// `GameState::repeat_process_requested`, which the chain root's
     /// `EffectOutcomeSignal::RepeatDirectiveReached` loop predicate reads.
     RepeatProcess,
+    /// CR 702.85a + CR 702.85b: the rest of a cascade, run once its "as you
+    /// cascade" actions are done — offer to cast `hit_card`, or put the cards
+    /// exiled this way that are still in exile on the bottom of the library.
+    /// Runtime continuation payload: built by the cascade resolver, never
+    /// parsed.
+    ResumeCascade {
+        /// The spell with cascade whose trigger is resolving.
+        cascade_source: ObjectId,
+        hit_card: Option<ObjectId>,
+        exiled_misses: Vec<ObjectId>,
+        source_mv: u32,
+        /// Sources of "as you cascade" actions not yet offered this cascade.
+        pending_actions: Vec<ObjectId>,
+    },
 }
 
 /// Which object a Host/Augment combine effect should merge onto a Host.
@@ -24905,6 +24945,15 @@ pub enum AbilityCost {
     /// the effect on the source before the ability's own effect fires.
     EffectCost {
         effect: Box<Effect>,
+        /// CR 118.3 + CR 400.3: a relation the objects the payer chooses for one
+        /// instruction must have to one another — "put two cards from a single
+        /// graveyard on the bottom of their owner's library" (Jötun Grunt) is
+        /// `ChooseFromZoneConstraint::SameOwner`: each card in a graveyard is in
+        /// its owner's graveyard, so the two cards share an owner. `None` when the
+        /// effect's own description constrains each object. Boxed: rarely
+        /// present, and `AbilityCost` is held inline in every cost.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        constraint: Option<Box<ChooseFromZoneConstraint>>,
     },
     /// CR 702.24a: A cost that multiplies a base cost by the number of
     /// counters of `counter` type on `target`. The runtime resolves the
@@ -25211,7 +25260,7 @@ macro_rules! define_ability_cost_quantity_walk {
             AbilityCost::PerCounter { base, .. } => base.$name(f),
             // CR 118.3: the cost's effect body resolves on the source before
             // the ability's own effect — its quantity slots are live.
-            AbilityCost::EffectCost { effect } => effect.$name(f),
+            AbilityCost::EffectCost { effect, .. } => effect.$name(f),
             // --- Quantity-free costs: static mana pips, fixed `u32`/`i32`
             // --- counts and aggregate thresholds, or purely structural
             // --- payments with no `QuantityExpr` field.
@@ -25315,7 +25364,7 @@ impl AbilityCost {
         self.for_each_cost_node(&mut |node| {
             found |= match node {
                 AbilityCost::Unimplemented { .. } => true,
-                AbilityCost::EffectCost { effect } => {
+                AbilityCost::EffectCost { effect, .. } => {
                     matches!(effect.as_ref(), Effect::Unimplemented { .. })
                 }
                 _ => false,
@@ -25438,7 +25487,7 @@ impl AbilityCost {
 
             // CR 602.1a: "The activation cost is everything before the colon (:)"
             // — an effect written there is performed as a cost. Delegate one node.
-            AbilityCost::EffectCost { effect } => effect.moves_card_to_or_from_library(),
+            AbilityCost::EffectCost { effect, .. } => effect.moves_card_to_or_from_library(),
 
             // ---------- FALSE: no library endpoint ----------
             // Mana, energy, speed, life, and loyalty payments move no card at all.
@@ -25799,7 +25848,7 @@ impl AbilityCost {
     /// refusing it. Only the spell payer
     /// (`casting_costs::pay_additional_cost_with_source`) performs it.
     pub fn supports_effect_cost_payment(&self) -> bool {
-        let AbilityCost::EffectCost { effect } = self else {
+        let AbilityCost::EffectCost { effect, .. } = self else {
             return false;
         };
         match effect.as_ref() {
@@ -25846,9 +25895,26 @@ impl AbilityCost {
     /// parent target) names its object without a choice and is paid by
     /// [`Self::supports_effect_cost_payment`] instead.
     pub fn chosen_object_effect_filter(&self) -> Option<&TargetFilter> {
-        let AbilityCost::EffectCost { effect } = self else {
+        let AbilityCost::EffectCost { effect, constraint } = self else {
             return None;
         };
+        // CR 118.3 + CR 400.3: the only relation the chosen-object payment
+        // enforces is one owner for the several cards one library placement
+        // names ("two cards from a single graveyard"); any other relation has no
+        // payer here, so the cost is not offered as a chosen-object payment.
+        if let Some(constraint) = constraint {
+            let same_owner_placement = matches!(**constraint, ChooseFromZoneConstraint::SameOwner)
+                && matches!(
+                    effect.as_ref(),
+                    Effect::PutAtLibraryPosition {
+                        count: QuantityExpr::Fixed { value },
+                        ..
+                    } if *value >= 2
+                );
+            if !same_owner_placement {
+                return None;
+            }
+        }
         match effect.as_ref() {
             Effect::PutCounter {
                 count: QuantityExpr::Fixed { .. },
@@ -25914,7 +25980,7 @@ impl AbilityCost {
     /// a literal fails closed, because the zone pipeline would place an
     /// unevaluated depth at the bottom.
     pub fn is_self_library_position_cost(&self) -> bool {
-        let AbilityCost::EffectCost { effect } = self else {
+        let AbilityCost::EffectCost { effect, .. } = self else {
             return false;
         };
         let Effect::PutAtLibraryPosition {
@@ -25934,7 +26000,7 @@ impl AbilityCost {
     /// (payability, the spell payer) match the returned view exhaustively, so a
     /// new recipient shape is a compile error at each of them.
     pub fn player_recipient_cost(&self) -> Option<PlayerRecipientCost<'_>> {
-        let AbilityCost::EffectCost { effect } = self else {
+        let AbilityCost::EffectCost { effect, .. } = self else {
             return None;
         };
         let Effect::GainLife {
@@ -25977,7 +26043,7 @@ impl AbilityCost {
     /// The instruction of a chosen-opponent effect cost, addressed to `recipient`
     /// in the place of "an opponent". `None` for every other cost.
     pub fn chosen_opponent_effect_for(&self, recipient: TargetFilter) -> Option<Effect> {
-        let AbilityCost::EffectCost { effect } = self else {
+        let AbilityCost::EffectCost { effect, .. } = self else {
             return None;
         };
         let mut addressed = effect.as_ref().clone();
@@ -26077,7 +26143,7 @@ impl AbilityCost {
                 vec![CostCategory::KeywordCost]
             }
             AbilityCost::NinjutsuFamily { .. } => vec![CostCategory::KeywordCost],
-            AbilityCost::EffectCost { effect } => match effect.as_ref() {
+            AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
                 Effect::PutCounter { .. } | Effect::PutCounterAll { .. } => {
                     vec![CostCategory::PutsCounters]
                 }
@@ -26234,7 +26300,7 @@ impl AbilityCost {
             AbilityCost::PerCounter { base, .. } => base.sacrifices_only_source(),
             // An effect paid as a cost sacrifices whatever its own filter
             // names; only a non-sacrifice effect is known to need nothing.
-            AbilityCost::EffectCost { effect } => !matches!(**effect, Effect::Sacrifice { .. }),
+            AbilityCost::EffectCost { effect, .. } => !matches!(**effect, Effect::Sacrifice { .. }),
             // Every other variant pays something other than a sacrifice.
             AbilityCost::Mana { .. }
             | AbilityCost::ManaDynamic { .. }
@@ -28712,6 +28778,16 @@ pub struct PendingEntersModifications {
     /// `Duration::Permanent`). `Some(d)` = "… until end of turn" (Thundermane Dragon).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration: Option<Box<Duration>>,
+    /// CR 614.1d: the rider's "enters tapped" half — "You may play target snow
+    /// permanent card from your graveyard this turn. If you do, it enters
+    /// tapped." (Kaldring, the Rimestaff). The permanent the cast spell becomes
+    /// and the land played through the same grant enter the battlefield
+    /// tapped. `Unspecified` when the rider states no tap state.
+    #[serde(
+        default,
+        skip_serializing_if = "super::zones::EtbTapState::is_unspecified"
+    )]
+    pub enter_tapped: super::zones::EtbTapState,
 }
 
 /// CR 614.1c + CR 122.6: a cast permission's "If you cast <quality> spell
@@ -28734,7 +28810,7 @@ impl PendingEntersModifications {
     /// the serde skip predicate so an absent rider keeps the wire shape of a
     /// pre-rider payload.
     pub fn is_empty(&self) -> bool {
-        self.modifications.is_empty()
+        self.modifications.is_empty() && self.enter_tapped.is_unspecified()
     }
 }
 
@@ -28764,6 +28840,7 @@ where
             modifications,
             cast_filter: None,
             duration: None,
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
         },
         RiderCompat::Current(rider) => rider,
     })
@@ -31204,6 +31281,22 @@ pub enum Effect {
         target: TargetFilter,
         #[serde(default = "default_effect_scope_single")]
         scope: EffectScope,
+    },
+    /// CR 607.2e + CR 122.2 + CR 122.6: "Note the number and kind of counters
+    /// that were on that creature. … return that exiled card to the battlefield
+    /// … with the noted number and kind of counters on it" (Tawnos's Coffin).
+    /// The counters `target` had as it last existed on the battlefield — they
+    /// cease to exist when it leaves (CR 122.2) — are the noted information,
+    /// and the object is given them as it next enters the battlefield
+    /// (CR 122.6), so this precedes the move that returns it. `noted` is `None`
+    /// as parsed: the note is read from the object's last known information
+    /// when this resolves, or, when this rides a delayed trigger, when the
+    /// delayed trigger is created, in the resolution that noted it (CR 603.7),
+    /// so the note survives the wait.
+    EnterWithNotedCounters {
+        target: TargetFilter,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        noted: Option<Vec<(CounterType, u32)>>,
     },
     /// CR 701.50a: Target creature connives (draw a card, then discard a card;
     /// if a nonland card is discarded, put a +1/+1 counter on it).
@@ -35677,6 +35770,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
         | QuantityRef::CombatDamageTakenSinceLastTurn { player }
         | QuantityRef::LandsPlayedThisTurn { player, .. }
+        | QuantityRef::LifePaidThisWay { player }
         | QuantityRef::PlayerChosenNumber { player }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
         | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
@@ -39415,6 +39509,20 @@ impl Effect {
 
     /// CR 608.2c: true for the structural "repeat this process" directive
     /// node (`RuntimeHandled { RepeatProcess }`).
+    /// An instruction a resolving chain passes over: an unimplemented clause or
+    /// a runtime-handled marker the engine acts on elsewhere. A cascade's
+    /// `ResumeCascade` continuation (CR 702.85b) is the one runtime payload the
+    /// chain resolves itself.
+    pub fn is_inert_in_chain(&self) -> bool {
+        match self {
+            Effect::Unimplemented { .. } => true,
+            Effect::RuntimeHandled { handler } => {
+                !matches!(handler, RuntimeHandler::ResumeCascade { .. })
+            }
+            _ => false,
+        }
+    }
+
     pub fn is_repeat_directive(&self) -> bool {
         matches!(
             self,
@@ -39689,6 +39797,7 @@ impl Effect {
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
             | Effect::Ungoad { .. }
+            | Effect::EnterWithNotedCounters { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -39961,6 +40070,7 @@ impl Effect {
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
             | Effect::Ungoad { .. }
+            | Effect::EnterWithNotedCounters { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -40560,6 +40670,7 @@ impl Effect {
                 scope: EffectScope::Single,
                 target,
             }
+            | Effect::EnterWithNotedCounters { target, .. }
             | Effect::Ungoad {
                 scope: EffectScope::Single,
                 target,
@@ -41200,6 +41311,7 @@ impl Effect {
                 scope: EffectScope::Single,
                 target,
             }
+            | Effect::EnterWithNotedCounters { target, .. }
             | Effect::Ungoad {
                 scope: EffectScope::Single,
                 target,
@@ -42124,6 +42236,7 @@ impl Effect {
             | Effect::UnattachAll { .. }
             | Effect::Unsuspect { .. }
             | Effect::Ungoad { .. }
+            | Effect::EnterWithNotedCounters { .. }
             | Effect::ReproduceEventCounters { .. }
             | Effect::GameIsDraw
             | Effect::WinTheGame { .. } => false,
@@ -42433,6 +42546,7 @@ impl Effect {
             | Effect::Unimplemented { .. }
             | Effect::Unsuspect { .. }
             | Effect::Ungoad { .. }
+            | Effect::EnterWithNotedCounters { .. }
             | Effect::VentureInto { .. }
             | Effect::VentureIntoDungeon
             | Effect::GameIsDraw
@@ -43101,6 +43215,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
             | Effect::Ungoad { .. }
+            | Effect::EnterWithNotedCounters { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
             | Effect::ForceBlock { .. }
@@ -43453,6 +43568,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
             | Effect::Ungoad { .. }
+            | Effect::EnterWithNotedCounters { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -43774,6 +43890,7 @@ impl Effect {
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
             | Effect::Ungoad { .. }
+            | Effect::EnterWithNotedCounters { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -44067,6 +44184,7 @@ impl Effect {
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
             | Effect::Ungoad { .. }
+            | Effect::EnterWithNotedCounters { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -44324,6 +44442,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::Suspect { .. } => "Suspect",
         Effect::Unsuspect { .. } => "Unsuspect",
         Effect::Ungoad { .. } => "Ungoad",
+        Effect::EnterWithNotedCounters { .. } => "EnterWithNotedCounters",
         Effect::Connive { .. } => "Connive",
         Effect::PhaseOut { .. } => "PhaseOut",
         Effect::PhaseIn { .. } => "PhaseIn",
@@ -44447,6 +44566,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::RuntimeHandled { handler } => match handler {
             RuntimeHandler::NinjutsuFamily => "RuntimeHandled:NinjutsuFamily",
             RuntimeHandler::RepeatProcess => "RuntimeHandled:RepeatProcess",
+            RuntimeHandler::ResumeCascade { .. } => "RuntimeHandled:ResumeCascade",
         },
         Effect::Learn => "Learn",
         Effect::Forage => "Forage",
@@ -44608,6 +44728,7 @@ pub enum EffectKind {
     Suspect,
     Unsuspect,
     Ungoad,
+    EnterWithNotedCounters,
     Connive,
     PhaseOut,
     PhaseIn,
@@ -44915,6 +45036,7 @@ impl From<&Effect> for EffectKind {
             Effect::Suspect { .. } => EffectKind::Suspect,
             Effect::Unsuspect { .. } => EffectKind::Unsuspect,
             Effect::Ungoad { .. } => EffectKind::Ungoad,
+            Effect::EnterWithNotedCounters { .. } => EffectKind::EnterWithNotedCounters,
             Effect::Connive { .. } => EffectKind::Connive,
             Effect::PhaseOut { .. } => EffectKind::PhaseOut,
             Effect::PhaseIn { .. } => EffectKind::PhaseIn,
@@ -46744,6 +46866,7 @@ const LEGACY_ORIGIN_DROPPED_ACTIVATION_COSTS: &[LegacyOriginDroppedCost] = &[
                         position: LibraryPosition::Bottom,
                         arranger: None,
                     }),
+                    constraint: None,
                 },
             ],
         },
@@ -58355,6 +58478,7 @@ mod tests {
                                     count: fixed(42),
                                     target: TargetFilter::Controller,
                                 }),
+                                constraint: None,
                             }),
                         }],
                     },
@@ -58475,7 +58599,7 @@ mod tests {
                         unreachable!()
                     };
                     assert!(
-                        matches!(&**base, AbilityCost::EffectCost { effect } if matches!(&**effect, Effect::Draw { count, .. } if *count == fixed(142)))
+                        matches!(&**base, AbilityCost::EffectCost { effect, .. } if matches!(&**effect, Effect::Draw { count, .. } if *count == fixed(142)))
                     );
                     assert_eq!(scale, &Some(fixed(143)));
                 }
@@ -59446,6 +59570,7 @@ mod tests {
         // spell's original controller).
         let draw_cost = |count: QuantityExpr, target: TargetFilter| AbilityCost::EffectCost {
             effect: Box::new(Effect::Draw { count, target }),
+            constraint: None,
         };
         assert!(
             draw_cost(QuantityExpr::Fixed { value: 1 }, TargetFilter::Controller)
@@ -59485,6 +59610,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 target,
             }),
+            constraint: None,
         };
         let draw_one = draw(TargetFilter::Controller);
         let composite = |costs: Vec<AbilityCost>| AbilityCost::Composite { costs };
@@ -59940,6 +60066,7 @@ mod tests {
                     position,
                     arranger: None,
                 }),
+                constraint: None,
             }
         }
         let bottom = leaf(TargetFilter::SelfRef, 1, LibraryPosition::Bottom);
@@ -60086,6 +60213,7 @@ mod tests {
                     position: position.clone(),
                     arranger: None,
                 }),
+                constraint: None,
             };
             assert_eq!(
                 self_leaf.is_self_library_position_cost(),
@@ -63037,6 +63165,7 @@ mod tests {
                 name: "static_structure".to_string(),
                 description: None,
             }),
+            constraint: None,
         }
         .contains_unimplemented());
         assert!(!AbilityCost::EffectCost {
@@ -63044,6 +63173,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 target: TargetFilter::Any,
             }),
+            constraint: None,
         }
         .contains_unimplemented());
     }

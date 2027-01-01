@@ -1343,7 +1343,7 @@ fn fishing_pole_tap_cost_names_the_granter() {
     let tap = cost_parts(def.cost.as_ref().expect("a cost"))
         .into_iter()
         .find_map(|c| match c {
-            AbilityCost::EffectCost { effect } => match effect.as_ref() {
+            AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
                 Effect::SetTapState { target, .. } => Some(target.clone()),
                 _ => None,
             },

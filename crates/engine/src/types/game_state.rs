@@ -2100,7 +2100,7 @@ pub struct CyclingOccurrence {
     pub journal_index: usize,
 }
 
-/// CR 602.2 + CR 601.2c: one NON-MANA activated ability that was activated this
+/// CR 602.2 + CR 601.2c: one activated ability that was activated this
 /// turn, with the facts a "the first activated ability you activate each turn
 /// that …" modifier (Professor Hojo) needs, captured when the ability was
 /// activated, before any of its cost was paid. The activation analog of
@@ -2108,10 +2108,11 @@ pub struct CyclingOccurrence {
 /// a target that afterwards changes controller or leaves still qualified or
 /// didn't exactly as it did when the ability was activated.
 ///
-/// Mana abilities (CR 605) are not journaled, manual or automatic: every
-/// supported reader is target-gated, and a mana ability has no target (CR
-/// 605.1a). An untargeted "first activated ability" reader that counts mana
-/// abilities (Tezzeret, Betrayer of Flesh) needs mana-ability history first.
+/// Activated mana abilities (CR 605.1a) are journaled too, manual or
+/// automatic, flagged by `is_mana_ability`: they are activated abilities (CR
+/// 605.3a), so an untargeted "the first activated ability of an artifact you
+/// activate each turn" reader (Tezzeret, Betrayer of Flesh) counts them. A
+/// target-gated reader never matches one, since a mana ability has no target.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AbilityActivationRecord {
     pub activator: PlayerId,
@@ -2133,6 +2134,11 @@ pub struct AbilityActivationRecord {
     pub ability_tag: Option<crate::types::ability::AbilityTag>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_loyalty_ability: bool,
+    /// CR 605.1a + CR 605.3a: an activated mana ability. It never used the
+    /// stack (CR 605.3b), so it is journaled when it completes, with its source
+    /// as it was announced.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_mana_ability: bool,
     /// CR 602.1a + CR 602.2b: the activation cost of the announcement-bound
     /// definition, captured with the record's other facts before payment. The
     /// placement publishes it on the activation's event; the record is its
@@ -17177,6 +17183,13 @@ pub struct PendingManaAbility {
     /// never overwritten; carried through every payment pause and resume.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub announced_usage_key: Option<AbilityUsageKey>,
+    /// CR 601.2f via CR 602.2b: the total cost locked in when this mana ability
+    /// was announced, when a cost modifier changed its printed cost (the turn's
+    /// first artifact ability under Tezzeret, Betrayer of Flesh). A mana ability
+    /// activated later to pay it (CR 601.2g) can't reprice it. `None`: the
+    /// announced definition's own cost.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub announced_cost: Option<crate::types::ability::AbilityCost>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color_override: Option<ProductionOverride>,
     /// CR 106.3 + CR 608.2d: selected triggered producers belong to this
@@ -19196,6 +19209,11 @@ pub enum PayCostKind {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         chosen: Vec<ObjectId>,
         legs: u32,
+        /// CR 118.3 + CR 400.3: the cost's relation among the objects one
+        /// instruction names ("two cards from a single graveyard" —
+        /// `SameOwner`), carried so every later choice keeps to it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        constraint: Option<Box<crate::types::ability::ChooseFromZoneConstraint>>,
     },
 }
 
@@ -25512,7 +25530,7 @@ impl GameState {
                 && !(cost.supports_effect_cost_payment()
                     && matches!(
                         cost,
-                        AbilityCost::EffectCost { effect }
+                        AbilityCost::EffectCost { effect, .. }
                             if matches!(effect.as_ref(), super::ability::Effect::Draw { .. })
                     ))
             {
@@ -26300,6 +26318,7 @@ fn pay_cost_choice_zones(kind: &PayCostKind) -> &[Zone] {
         PayCostKind::EffectOnChosen { effect, .. } => {
             let cost = crate::types::ability::AbilityCost::EffectCost {
                 effect: effect.clone(),
+                constraint: None,
             };
             match cost.chosen_object_effect_zone() {
                 Some(Zone::Library) => &[Zone::Library],
@@ -27094,6 +27113,14 @@ pub struct LibraryTopSet {
     pub cards: Vec<ObjectId>,
 }
 
+fn reveal_order_destination_library() -> Zone {
+    Zone::Library
+}
+
+fn is_reveal_order_destination_library(zone: &Zone) -> bool {
+    *zone == Zone::Library
+}
+
 // clippy::large_enum_variant: Intentional. `WaitingFor` is stored inline in
 // `GameState`; the stack budget that matters is the `GameState` ceiling in
 // `types/game_state_size.rs`, and this enum's inline size is already inside
@@ -27664,7 +27691,8 @@ pub enum WaitingFor {
         final_cast: Option<ObjectId>,
     },
     /// CR 701.20a + CR 608.2d: In a `RevealUntil` resolution where cards are
-    /// put on the bottom of their owner's library "in any order" (`DigRestOrder::PlayerChoice`),
+    /// put into their owner's graveyard and the owner arranges them (CR 404.3),
+    /// or put on the bottom of their owner's library "in any order" (`DigRestOrder::PlayerChoice`),
     /// the controller announces the order for the revealed cards. The response is
     /// `GameAction::SelectCards { cards }` carrying a permutation of `cards`;
     /// the engine places them on the library bottom in that submitted order.
@@ -27673,6 +27701,14 @@ pub enum WaitingFor {
         player: PlayerId,
         source_id: ObjectId,
         cards: Vec<ObjectId>,
+        /// Where the ordered pile goes: the bottom of the library (CR 401.4), or
+        /// the owner's graveyard (CR 404.3), entering in the submitted order so
+        /// the last card submitted is on top.
+        #[serde(
+            default = "reveal_order_destination_library",
+            skip_serializing_if = "is_reveal_order_destination_library"
+        )]
+        destination: Zone,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         clear_markers: Vec<ObjectId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -36277,15 +36313,15 @@ declare_game_state! {
     #[serde(default)]
     #[serde(serialize_with = "crate::types::deterministic_serde::hash_set")]
     pub alt_cost_grant_permissions_used: HashSet<ObjectId>,
-    /// CR 602.2 + CR 601.2i: Per-player history of the NON-MANA activated
+    /// CR 602.2 + CR 601.2i: Per-player history of the activated
     /// abilities activated this turn, in activation order: the activation
     /// analog of `spells_cast_this_turn_by_player`. Each record is captured
     /// before the activation's cost is paid and appended only when it is placed
     /// on the stack, so a "the first activated ability you activate each turn
     /// …" modifier (CR 611.3a: applied to whatever its text indicates,
     /// including activations made before the modifier's source existed) reads
-    /// the whole turn. Mana abilities are not journaled (see
-    /// [`AbilityActivationRecord`]). Engine authority, cleared from every
+    /// the whole turn. An activated mana ability is appended when it completes
+    /// (see [`AbilityActivationRecord`]). Engine authority, cleared from every
     /// viewer projection.
     ///
     /// Boxed to preserve the `GameState` stack budget (see
@@ -37375,6 +37411,15 @@ declare_game_state! {
     /// its resolution.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub die_rolls_this_way: Option<Box<Vec<PlayerDieResult>>>,
+
+    /// CR 119.4 + CR 608.2c: the life each player paid at the current top-level
+    /// resolution's "pay any amount of life" instructions, summed per player
+    /// over every pass of a repeated process — what "for each 1 life they paid
+    /// this way" reads (Plague of Vermin). Reset where the top-level chain
+    /// starts, like `die_rolls_this_way`. Boxed and optional (8 B inline):
+    /// populated only between a payment and the end of its resolution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub life_paid_this_way: Option<Box<Vec<(PlayerId, u32)>>>,
 
     /// CR 120.1 + CR 608.2c: where the current top-level resolution's damage
     /// begins in `damage_dealt_this_turn` — the records from this index on were
@@ -47516,6 +47561,32 @@ impl GameState {
             .skip(self.damage_this_way_from)
     }
 
+    /// CR 119.4 + CR 608.2c: the life `player` paid at this top-level
+    /// resolution's "pay any amount of life" instructions (0 when none).
+    pub fn life_paid_this_way(&self, player: PlayerId) -> u32 {
+        self.life_paid_this_way
+            .as_deref()
+            .into_iter()
+            .flatten()
+            .filter(|(payer, _)| *payer == player)
+            .map(|(_, amount)| *amount)
+            .sum()
+    }
+
+    /// CR 119.4 + CR 119.4b: record a resolution-time payment of `amount` life
+    /// by `player` — the amount "they paid this way" and, when more than 0, the
+    /// player's `PaidLife` action of this pass. Paying 0 life is no payment.
+    pub(crate) fn record_life_paid_this_way(&mut self, player: PlayerId, amount: u32) {
+        if amount == 0 {
+            return;
+        }
+        self.life_paid_this_way
+            .get_or_insert_with(Box::default)
+            .push((player, amount));
+        self.player_actions_this_way
+            .insert((player, PlayerActionKind::PaidLife));
+    }
+
     /// CR 706.4: record one surviving die result and its roller.
     pub(crate) fn record_die_roll_this_way(&mut self, player: PlayerId, result: i32) {
         self.die_rolls_this_way
@@ -48247,6 +48318,7 @@ impl GameState {
             player_actions_this_way: HashSet::new(),
             settled_discards_this_way: None,
             die_rolls_this_way: None,
+            life_paid_this_way: None,
             damage_this_way_from: 0,
             tracked_sets_this_way_from: 0,
             last_effect_amount: None,
@@ -52656,6 +52728,7 @@ impl GameState {
             player_actions_this_way: _,
             settled_discards_this_way: _,
             die_rolls_this_way: _,
+            life_paid_this_way: _,
             damage_this_way_from: _,
             tracked_sets_this_way_from: _,
             last_effect_amount: _,
@@ -54372,6 +54445,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         player_actions_this_way: _,
         settled_discards_this_way: _,
         die_rolls_this_way: _,
+        life_paid_this_way: _,
         // EXCLUDED from `impl PartialEq for GameState`: a resolution-scoped index into
         // the damage history, read only while a resolution runs.
         damage_this_way_from: _,
@@ -55163,6 +55237,7 @@ impl PartialEq for GameState {
             && self.player_actions_this_way == other.player_actions_this_way
             && self.settled_discards_this_way == other.settled_discards_this_way
             && self.die_rolls_this_way == other.die_rolls_this_way
+            && self.life_paid_this_way == other.life_paid_this_way
             && self.last_effect_count == other.last_effect_count
             && self.last_effect_counts_by_player == other.last_effect_counts_by_player
             && self.current_trigger_match_count == other.current_trigger_match_count
@@ -57073,6 +57148,7 @@ mod tests {
             source_zone: Zone::Battlefield,
             ability_tag: None,
             is_loyalty_ability: false,
+            is_mana_ability: false,
             activation_cost: BoundActivationCost::Cost(Box::new(
                 crate::types::ability::AbilityCost::Mana {
                     cost: ManaCost::Cost {
@@ -58018,6 +58094,7 @@ mod tests {
                     .with_type(crate::types::ability::TypeFilter::Creature),
             )),
             duration: None,
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
         };
         let policy =
             ResolutionCastFacePolicy::new(TargetFilter::Any, ObjectId(7), PlayerId(0), None);
@@ -58157,6 +58234,7 @@ mod tests {
                 }],
                 cast_filter: None,
                 duration: None,
+                enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             },
             "a populated legacy offer array must restore as the unconditional rider"
         );
@@ -64483,6 +64561,7 @@ mod tests {
                         cost_paid_object: None,
                         cost_removed_counters: None,
                         batch_siblings: Vec::new(),
+                        announced_cost: None,
                     }),
                 },
             };
@@ -64603,6 +64682,7 @@ mod tests {
                     cost_paid_object: None,
                     cost_removed_counters: None,
                     batch_siblings: Vec::new(),
+                    announced_cost: None,
                 })),
             };
             state
@@ -72210,6 +72290,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                 cost_paid_object: None,
                 cost_removed_counters: None,
                 batch_siblings: Vec::new(),
+                announced_cost: None,
             };
             let mut state = GameState::new_two_player(7);
             state.pending_deferred_life_cost_resume = Some(DeferredLifeCostResume::ManaRoot {
@@ -77314,6 +77395,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                     cost_paid_object: None,
                     cost_removed_counters: None,
                     batch_siblings: Vec::new(),
+                    announced_cost: None,
                 }),
             },
         };
@@ -77580,6 +77662,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost: None,
         };
         let empty = serde_json::to_value(&pending).unwrap();
         assert!(empty.get("selected_taps_for_mana").is_none());
@@ -77674,6 +77757,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost: None,
         };
         let mut state = GameState::new_two_player(42);
         state.waiting_for = WaitingFor::Priority {
@@ -83389,6 +83473,7 @@ mod restored_exact_attack_authority_tests {
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost: None,
         };
         let effect_pay_cost = ManaAbilityResume::EffectPayCost {
             payer: P0,
@@ -84895,6 +84980,7 @@ mod announcement_in_flight_recipient_tests {
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
+            announced_cost: None,
         }
     }
 

@@ -2352,12 +2352,16 @@ fn parse_target_with_referent<'a>(
     // of the chain's set: the card the earlier instruction returned has left
     // exile, so the members still there are exactly "the other" ones. Matched
     // before the bare "the other" prefix below, which would bind the whole set.
-    if let Ok((rest_lower, _)) = (
+    // "the other exiled cards" (Tawnos's Coffin) is the same referent with the
+    // participle before the noun.
+    if let Ok((rest_lower, _)) = preceded(
         tag::<_, _, OracleError<'_>>("the other "),
-        alt((tag("cards"), tag("card"))),
-        tag(" exiled this way"),
+        alt((
+            terminated(alt((tag("cards"), tag("card"))), tag(" exiled this way")),
+            preceded(tag("exiled "), alt((tag("cards"), tag("card")))),
+        )),
     )
-        .parse(lower.as_str())
+    .parse(lower.as_str())
     {
         return (
             exiled_caused_tracked_set_matching(TargetFilter::Typed(TypedFilter::card())),
@@ -15056,6 +15060,17 @@ pub(crate) fn parse_that_clause_suffix<'a>(
             FilterProp::AttackedThisTurn { defender: None },
         ),
         ("blocked this turn", FilterProp::BlockedThisTurn),
+        // CR 508.1a: "that attacked during their controller's last turn" (Halls
+        // of Mist) — declared as an attacker during the most recent turn of the
+        // player who controls it now; "its" is the singular agreement form.
+        (
+            "attacked during their controller's last turn",
+            FilterProp::AttackedDuringControllersLastTurn,
+        ),
+        (
+            "attacked during its controller's last turn",
+            FilterProp::AttackedDuringControllersLastTurn,
+        ),
         // CR 701.14a: "that fought this turn" (Boxing Ring).
         ("fought this turn", FilterProp::FoughtThisTurn),
         // CR 602.2: "that was activated this turn" — one of the permanent's
