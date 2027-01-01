@@ -508,6 +508,7 @@ fn finish_simultaneous_token_clause(state: &mut GameState, events: &mut Vec<Game
         Effect::Token {
             enters_blocking: None,
             name: String::new(),
+            mana_cost: None,
             power: PtValue::Fixed(0),
             toughness: PtValue::Fixed(0),
             types: Vec::new(),
@@ -11710,6 +11711,7 @@ mod tests {
                 power: Some(2),
                 toughness: Some(2),
                 loyalty: None,
+                mana_cost: None,
                 core_types: vec![CoreType::Creature],
                 subtypes: vec!["Soldier".to_string()],
                 supertypes: Vec::new(),
@@ -11800,6 +11802,7 @@ mod tests {
                 Effect::Token {
                     enters_blocking: None,
                     name: name.to_string(),
+                    mana_cost: None,
                     power: PtValue::Fixed(2),
                     toughness: PtValue::Fixed(2),
                     types: types.into_iter().map(str::to_string).collect(),
@@ -11846,6 +11849,7 @@ mod tests {
                 power: None,
                 toughness: None,
                 loyalty: None,
+                mana_cost: None,
                 core_types: vec![CoreType::Artifact],
                 subtypes: vec!["Treasure".to_string()],
                 supertypes: Vec::new(),
@@ -11968,6 +11972,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Cat".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(2),
                 toughness: PtValue::Fixed(2),
                 types: vec!["Creature".to_string(), "Cat".to_string()],
@@ -12014,6 +12019,7 @@ mod tests {
                     power: None,
                     toughness: None,
                     loyalty: None,
+                    mana_cost: None,
                     core_types: vec![CoreType::Artifact],
                     subtypes: vec!["Treasure".to_string()],
                     supertypes: Vec::new(),
@@ -12091,6 +12097,7 @@ mod tests {
                 Effect::Token {
                     enters_blocking: None,
                     name: "Soldier".to_string(),
+                    mana_cost: None,
                     power: PtValue::Fixed(1),
                     toughness: PtValue::Fixed(1),
                     types: vec!["Creature".to_string(), "Soldier".to_string()],

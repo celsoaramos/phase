@@ -220,6 +220,7 @@ fn create_gift_token(
         Effect::Token {
             enters_blocking: None,
             name: token.name.to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(token.power_toughness),
             toughness: PtValue::Fixed(token.power_toughness),
             types: vec![token.core_type.to_string(), token.name.to_string()],

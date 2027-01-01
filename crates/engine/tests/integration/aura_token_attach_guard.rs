@@ -192,6 +192,7 @@ fn token_effect(name: &str, types: Vec<String>, attach_to: Option<TargetFilter>)
     Effect::Token {
         enters_blocking: None,
         name: name.to_string(),
+        mana_cost: None,
         power: PtValue::Fixed(0),
         toughness: PtValue::Fixed(0),
         types,
@@ -385,6 +386,7 @@ fn a_replacement_that_leaves_a_non_aura_entrant_still_creates_the_token() {
             power: Some(1),
             toughness: Some(1),
             loyalty: None,
+            mana_cost: None,
             core_types: vec![CoreType::Creature],
             // What the replacement left behind: no Aura subtype.
             subtypes: vec!["Spirit".to_string()],
@@ -454,6 +456,7 @@ fn an_unbound_aura_entrant_is_denied_at_the_apply_seam() {
             power: Some(0),
             toughness: Some(0),
             loyalty: None,
+            mana_cost: None,
             core_types: vec![CoreType::Enchantment],
             subtypes: vec!["Aura".to_string(), "Role".to_string()],
             supertypes: vec![],

@@ -9395,3 +9395,971 @@ fn chosen_stack_object_with_one_or_more_targets_is_the_retarget_subject() {
         assert_eq!(*target, TargetFilter::ParentTarget);
     }
 }
+
+/// CR 122.1 + CR 122.5 + CR 608.2d: "a counter of each kind not on <the
+/// destination>" and "one or more counters" are counter-move selections.
+#[test]
+fn counter_moves_of_each_kind_and_one_or_more_are_selections() {
+    use crate::types::ability::{CounterKindScope, CounterMoveSelection};
+
+    let def = parse(
+        "{T}: Move a counter of each kind not on Goldberry from another target permanent you control onto Goldberry.\n{U}, {T}: Move one or more counters from Goldberry onto another target permanent you control. If you do, draw a card.",
+        "Goldberry, River-Daughter",
+        &[],
+        &["Creature"],
+        &["Nymph"],
+    );
+    let Effect::MoveCounters {
+        source,
+        counter_type: None,
+        count: None,
+        selection,
+        target: TargetFilter::SelfRef,
+        ..
+    } = &*def.abilities[0].effect
+    else {
+        panic!(
+            "expected a move onto Goldberry, got {:?}",
+            def.abilities[0].effect
+        );
+    };
+    assert_eq!(
+        *selection,
+        CounterMoveSelection::OneOfEachKind {
+            kinds: CounterKindScope::AbsentFromDestination,
+        }
+    );
+    assert!(
+        matches!(source, TargetFilter::Typed(_)),
+        "the source is the targeted permanent: {source:?}"
+    );
+
+    let second = &def.abilities[1];
+    let Effect::MoveCounters {
+        source: TargetFilter::SelfRef,
+        selection,
+        target: TargetFilter::Typed(_),
+        ..
+    } = &*second.effect
+    else {
+        panic!("expected a move off Goldberry, got {:?}", second.effect);
+    };
+    assert_eq!(*selection, CounterMoveSelection::StackTargetOneOrMore);
+    let draw = second
+        .sub_ability
+        .as_deref()
+        .expect("\"If you do, draw a card\" follows");
+    assert!(matches!(&*draw.effect, Effect::Draw { .. }), "{draw:?}");
+}
+
+/// CR 727.1 + CR 727.5: Karn Liberated's −14 restarts the game, exempting the
+/// non-Aura permanent cards exiled with Karn; "those cards" afterwards are the
+/// exempt cards, put onto the battlefield under Karn's controller.
+#[test]
+fn restart_the_game_carries_its_exempt_cards() {
+    use crate::types::zones::Zone;
+
+    let def = parse(
+        "[+4]: Target player exiles a card from their hand.\n[−3]: Exile target permanent.\n[−14]: Restart the game, leaving in exile all non-Aura permanent cards exiled with Karn. Then put those cards onto the battlefield under your control.",
+        "Karn Liberated",
+        &[],
+        &["Legendary", "Planeswalker"],
+        &["Karn"],
+    );
+    let restart = &def.abilities[2];
+    let Effect::RestartGame {
+        exempt: Some(exempt),
+    } = &*restart.effect
+    else {
+        panic!("expected a restart, got {:?}", restart.effect);
+    };
+    let text = format!("{exempt:?}");
+    assert!(
+        text.contains("ExiledBySource") || text.contains("ExiledWithSource"),
+        "the exempt cards are the ones exiled with Karn: {text}"
+    );
+    assert!(text.contains("Aura"), "Auras are not exempt: {text}");
+    let then = restart.sub_ability.as_ref().expect("then put those cards");
+    assert!(
+        matches!(
+            &*then.effect,
+            Effect::ChangeZoneAll {
+                destination: Zone::Battlefield,
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            }
+        ),
+        "those cards come onto the battlefield: {:?}",
+        then.effect
+    );
+}
+
+/// CR 608.2d: "a <A> card and/or a <B> card from among them" keeps up to one
+/// card for each description — two cards when both are there — not one card
+/// matching either (In the Presence of Ages).
+#[test]
+fn dig_keep_of_a_card_and_or_another_card_keeps_one_of_each() {
+    use crate::types::ability::ChooseFromZoneConstraint;
+
+    let def = parse(
+        "Reveal the top four cards of your library. You may put a creature card and/or a land card from among them into your hand. Put the rest into your graveyard.",
+        "In the Presence of Ages",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let Effect::Dig {
+        keep_count,
+        up_to,
+        filter,
+        constraint,
+        ..
+    } = &*def.abilities[0].effect
+    else {
+        panic!("expected a dig, got {:?}", def.abilities[0].effect);
+    };
+    assert_eq!(*keep_count, Some(2), "one card for each description");
+    assert!(*up_to, "and/or: either or both may go unchosen");
+    assert!(matches!(filter, TargetFilter::Or { filters } if filters.len() == 2));
+    assert!(
+        matches!(
+            constraint,
+            Some(ChooseFromZoneConstraint::MatchEachFilter { filters }) if filters.len() == 2
+        ),
+        "each kept card fills a different description: {constraint:?}"
+    );
+}
+
+/// Green Sun's Twilight: "the top X plus one cards"; the chosen creature and/or
+/// land card go to the hand, or, with X 5 or more, all of them onto the
+/// battlefield or all into the hand (the controller's choice).
+#[test]
+fn green_suns_twilight_reveals_x_plus_one_and_chooses_the_kept_zone() {
+    use crate::types::ability::{AbilityCondition, ChooseFromZoneConstraint};
+    use crate::types::zones::Zone;
+
+    let def = parse(
+        "Reveal the top X plus one cards of your library. Choose a creature card and/or a land card from among them. Put those cards into your hand and the rest on the bottom of your library in a random order. If X is 5 or more, instead put the chosen cards onto the battlefield or into your hand and the rest on the bottom of your library in a random order.",
+        "Green Sun's Twilight",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let dig = &def.abilities[0];
+    let Effect::Dig {
+        count,
+        keep_count,
+        up_to,
+        constraint,
+        destination,
+        rest_destination,
+        rest_order,
+        reveal,
+        ..
+    } = &*dig.effect
+    else {
+        panic!("expected a dig, got {:?}", dig.effect);
+    };
+    let count_text = format!("{count:?}");
+    assert!(count_text.contains("Offset"), "X plus one: {count_text}");
+    assert!(*reveal);
+    assert_eq!(*keep_count, Some(2));
+    assert!(!*up_to, "choosing is mandatory");
+    assert!(matches!(
+        constraint,
+        Some(ChooseFromZoneConstraint::MatchEachFilter { .. })
+    ));
+    assert_eq!(
+        *destination, None,
+        "the chosen cards wait for the next instruction"
+    );
+    assert_eq!(*rest_destination, Some(Zone::Library));
+    assert_eq!(format!("{rest_order:?}"), "Random");
+    let to_hand = dig
+        .sub_ability
+        .as_ref()
+        .expect("put those cards into your hand");
+    assert!(
+        matches!(
+            &*to_hand.effect,
+            Effect::ChangeZoneAll {
+                destination: Zone::Hand,
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            }
+        ),
+        "{:?}",
+        to_hand.effect
+    );
+    let instead = to_hand
+        .sub_ability
+        .as_ref()
+        .expect("the X 5 or more branch");
+    assert!(
+        matches!(
+            instead.condition,
+            Some(AbilityCondition::ConditionInstead { .. })
+        ),
+        "{:?}",
+        instead.condition
+    );
+    let Effect::ChooseOneOf { branches, .. } = &*instead.effect else {
+        panic!("expected a zone choice, got {:?}", instead.effect);
+    };
+    let zones: Vec<_> = branches
+        .iter()
+        .map(|branch| match &*branch.effect {
+            Effect::ChangeZoneAll {
+                origin,
+                destination,
+                ..
+            } => {
+                assert_eq!(
+                    *origin,
+                    Some(Zone::Library),
+                    "the chosen cards are still there"
+                );
+                *destination
+            }
+            other => panic!("expected a move, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(zones, [Zone::Battlefield, Zone::Hand]);
+    assert!(
+        instead.sub_ability.is_none(),
+        "the rest keep the look's placement: {:?}",
+        instead.sub_ability
+    );
+}
+
+/// CR 608.2d + CR 701.17a: "a creature card and/or a land card from among them"
+/// after a mill picks one milled card per description, then moves the chosen
+/// cards; the pick is optional ("You may").
+#[test]
+fn mill_then_a_card_and_or_another_card_chooses_one_of_each_milled() {
+    use crate::types::ability::{ChooseFromZoneConstraint, ZoneChoiceCandidateSource};
+    use crate::types::zones::Zone;
+    let parsed = parse(
+        "Whenever this creature enters or attacks, mill five cards. You may put a creature card and/or a land card from among them into your hand.",
+        "Sludge Titan",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_ref().expect("execute");
+    assert!(
+        matches!(&*execute.effect, Effect::Mill { .. }),
+        "{:?}",
+        execute.effect
+    );
+    let choice = execute.sub_ability.as_ref().expect("the pick");
+    let Effect::ChooseFromZone {
+        count,
+        zone,
+        candidate_source,
+        up_to,
+        constraint,
+        ..
+    } = &*choice.effect
+    else {
+        panic!(
+            "expected a choice among the milled cards, got {:?}",
+            choice.effect
+        );
+    };
+    assert_eq!(*count, 2);
+    assert_eq!(*zone, Zone::Graveyard);
+    assert_eq!(*candidate_source, ZoneChoiceCandidateSource::Tracked);
+    assert!(*up_to, "you may");
+    assert!(matches!(
+        constraint,
+        Some(ChooseFromZoneConstraint::MatchEachFilter { filters }) if filters.len() == 2
+    ));
+    let put = choice.sub_ability.as_ref().expect("put the chosen cards");
+    assert!(
+        matches!(
+            &*put.effect,
+            Effect::ChangeZoneAll {
+                origin: Some(Zone::Graveyard),
+                destination: Zone::Hand,
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            }
+        ),
+        "{:?}",
+        put.effect
+    );
+}
+
+/// CR 614.15 + CR 608.2c: "You may put that card onto the battlefield instead
+/// of putting it into your hand if <condition>" names the delivery it replaces
+/// before its trailing condition; it overrides the search's hand delivery.
+#[test]
+fn caravan_vigil_may_put_the_found_land_onto_the_battlefield_instead() {
+    use crate::types::zones::Zone;
+    let parsed = parse(
+        "Search your library for a basic land card, reveal it, put it into your hand, then shuffle.\nMorbid — You may put that card onto the battlefield instead of putting it into your hand if a creature died this turn.",
+        "Caravan Vigil",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert_eq!(
+        parsed.abilities.len(),
+        1,
+        "the override joins the search: {json}"
+    );
+    let search = &parsed.abilities[0];
+    assert!(matches!(&*search.effect, Effect::SearchLibrary { .. }));
+    let to_hand = search.sub_ability.as_ref().expect("put it into your hand");
+    assert!(
+        matches!(
+            &*to_hand.effect,
+            Effect::ChangeZone {
+                destination: Zone::Hand,
+                ..
+            }
+        ),
+        "{:?}",
+        to_hand.effect
+    );
+    let instead = to_hand
+        .sub_ability
+        .iter()
+        .chain(
+            to_hand
+                .sub_ability
+                .as_ref()
+                .and_then(|s| s.sub_ability.as_ref()),
+        )
+        .find(|node| {
+            node.condition
+                .as_ref()
+                .is_some_and(crate::types::ability::AbilityCondition::is_instead_override)
+        })
+        .unwrap_or_else(|| panic!("the morbid override: {json}"));
+    // CR 614.15 + CR 608.2d: "you may … instead of putting it into your hand"
+    // is a choice between the two destinations, not a skippable move.
+    assert!(!instead.optional, "declining still delivers the card");
+    let Effect::ChooseOneOf { branches, .. } = &*instead.effect else {
+        panic!("expected a choice of destination, got {:?}", instead.effect);
+    };
+    let zones: Vec<_> = branches
+        .iter()
+        .map(|branch| match &*branch.effect {
+            Effect::ChangeZone { destination, .. } => *destination,
+            other => panic!("expected a move, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(zones, [Zone::Battlefield, Zone::Hand]);
+    assert!(
+        matches!(
+            instead.sub_ability.as_deref().map(|s| &*s.effect),
+            Some(Effect::Shuffle { .. })
+        ),
+        "the shuffle follows either destination: {:?}",
+        instead.sub_ability
+    );
+}
+
+/// CR 702.122b + CR 702.122c + CR 603.4: Adrestia's attack trigger is gated on
+/// an Assassin having crewed it this turn: an intervening-if over the crew
+/// ledger, read against the crewer as it was when it was tapped, so the whole
+/// trigger (the draw and the type change) is behind it.
+#[test]
+fn adrestia_attack_trigger_is_gated_on_an_assassin_crewer() {
+    use crate::types::ability::{
+        Comparator, CrewRelation, QuantityExpr, QuantityRef, TriggerCondition,
+    };
+    let parsed = parse(
+        "Islandwalk (This creature can't be blocked as long as defending player controls an Island.)\nWhenever Adrestia attacks, if an Assassin crewed it this turn, draw a card. Adrestia becomes an Assassin in addition to its other types until end of turn.\nCrew 1",
+        "Adrestia",
+        &[],
+        &["Legendary", "Artifact"],
+        &["Vehicle"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    let [trigger] = parsed.triggers.as_slice() else {
+        panic!("one trigger: {json}");
+    };
+    let Some(TriggerCondition::QuantityComparison {
+        lhs:
+            QuantityExpr::Ref {
+                qty:
+                    QuantityRef::CrewHistoryCount {
+                        relation: CrewRelation::CrewedSource,
+                        filter: Some(filter),
+                    },
+            },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    }) = &trigger.condition
+    else {
+        panic!("crewed-by-an-Assassin gate: {json}");
+    };
+    assert!(
+        serde_json::to_string(filter).unwrap().contains("Assassin"),
+        "{json}"
+    );
+    let execute = trigger.execute.as_ref().expect("execute");
+    assert!(matches!(&*execute.effect, Effect::Draw { .. }), "{json}");
+    assert!(json.contains("Assassin"), "{json}");
+    assert!(
+        execute.sub_ability.is_some(),
+        "the type change follows: {json}"
+    );
+}
+
+/// CR 205.2a + CR 608.2k + CR 614.1a: Gale's trigger casts up to one target
+/// card of the other type: an instant or sorcery card in your graveyard that
+/// shares no card type with the triggering spell. The spell cast this way is
+/// exiled instead of going to your graveyard.
+#[test]
+fn gale_casts_a_card_of_the_other_type_from_the_graveyard() {
+    use crate::types::ability::{FilterProp, SharedQuality, SharedQualityRelation, TypeFilter};
+    let parsed = parse(
+        "Whenever you cast an instant or sorcery spell from your hand, you may cast up to one target card of the other type from your graveyard. If a spell cast from your graveyard this way would be put into your graveyard, exile it instead.\nChoose a Background (You can have a Background as a second commander.)",
+        "Gale, Waterdeep Prodigy",
+        &[],
+        &["Legendary", "Creature"],
+        &["Human", "Wizard"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    let [trigger] = parsed.triggers.as_slice() else {
+        panic!("one trigger: {json}");
+    };
+    let execute = trigger.execute.as_ref().expect("execute");
+    let Effect::CastFromZone {
+        target: TargetFilter::Typed(typed),
+        driver,
+        ..
+    } = &*execute.effect
+    else {
+        panic!("a cast from the graveyard: {json}");
+    };
+    // CR 608.2g: the chosen card is cast as the trigger resolves.
+    assert_eq!(
+        *driver,
+        crate::types::ability::CastFromZoneDriver::DuringResolution,
+        "{json}"
+    );
+    assert_eq!(
+        typed.type_filters,
+        vec![TypeFilter::AnyOf(vec![
+            TypeFilter::Instant,
+            TypeFilter::Sorcery
+        ])],
+        "{json}"
+    );
+    assert!(
+        typed.properties.contains(&FilterProp::SharesQuality {
+            quality: SharedQuality::CardType,
+            reference: Some(Box::new(TargetFilter::TriggeringSource)),
+            relation: SharedQualityRelation::DoesNotShare,
+        }),
+        "{json}"
+    );
+    assert!(
+        typed.properties.contains(&FilterProp::InZone {
+            zone: crate::types::zones::Zone::Graveyard
+        }),
+        "{json}"
+    );
+    assert!(
+        json.contains("\"multi_target\""),
+        "up to one target: {json}"
+    );
+    let rider = execute
+        .sub_ability
+        .as_ref()
+        .unwrap_or_else(|| panic!("the exile rider: {json}"));
+    assert!(
+        matches!(
+            &*rider.effect,
+            Effect::ChangeZone {
+                destination: crate::types::zones::Zone::Exile,
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "{json}"
+    );
+}
+
+/// CR 614.15 + CR 608.2c + CR 608.2d: Back for Seconds' bargained rider moves
+/// ONE of the returned cards (mana value 4 or less, the player's pick) to the
+/// battlefield instead of the hand; the other cards keep their delivery.
+#[test]
+fn back_for_seconds_bargained_rider_picks_one_returned_card() {
+    use crate::types::ability::{
+        AbilityCondition, ChooseFromZoneConstraint, FilterProp, ZoneChoiceCandidateSource,
+    };
+    use crate::types::zones::Zone;
+    let parsed = parse(
+        "Bargain (You may sacrifice an artifact, enchantment, or token as you cast this spell.)\nReturn up to two target creature cards from your graveyard to your hand. If this spell was bargained, you may put one of those cards with mana value 4 or less onto the battlefield instead of putting it into your hand.",
+        "Back for Seconds",
+        &[crate::types::keywords::Keyword::Bargain],
+        &["Sorcery"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    let [spell] = parsed.abilities.as_slice() else {
+        panic!("one ability: {json}");
+    };
+    assert!(matches!(
+        &*spell.effect,
+        Effect::ChangeZone {
+            destination: Zone::Hand,
+            ..
+        }
+    ));
+    let instead = spell.sub_ability.as_ref().expect("the bargained rider");
+    assert_eq!(
+        instead.condition,
+        Some(AbilityCondition::AdditionalCostPaidInstead),
+        "{json}"
+    );
+    assert!(
+        !instead.optional,
+        "declining the pick still returns the cards"
+    );
+    let Effect::ChooseFromZone {
+        count: 1,
+        zone: Zone::Graveyard,
+        candidate_source: ZoneChoiceCandidateSource::ParentTargets,
+        up_to: true,
+        constraint: Some(ChooseFromZoneConstraint::MatchEachFilter { filters }),
+        ..
+    } = &*instead.effect
+    else {
+        panic!("a pick among the targets: {json}");
+    };
+    let [TargetFilter::Typed(description)] = filters.as_slice() else {
+        panic!("one description: {json}");
+    };
+    assert!(
+        description
+            .properties
+            .iter()
+            .any(|prop| matches!(prop, FilterProp::Cmc { .. })),
+        "{json}"
+    );
+    let to_battlefield = instead.sub_ability.as_ref().expect("the pick's move");
+    let rest = to_battlefield
+        .sub_ability
+        .as_ref()
+        .expect("the rest's move");
+    for (node, zone) in [(to_battlefield, Zone::Battlefield), (rest, Zone::Hand)] {
+        assert!(
+            matches!(
+                &*node.effect,
+                Effect::ChangeZone {
+                    origin: Some(Zone::Graveyard),
+                    destination,
+                    target: TargetFilter::ParentTarget,
+                    ..
+                } if *destination == zone
+            ),
+            "{json}"
+        );
+    }
+}
+
+/// CR 603.10a + CR 614.1c + CR 107.1a: Ochre Jelly's split gate compares the
+/// look-back count of +1/+1 counters, and the delayed copy enters with half of
+/// that same count, rounded down.
+#[test]
+fn ochre_jelly_split_reads_the_counters_it_had() {
+    use crate::types::ability::{
+        Comparator, DelayedTriggerCondition, ObjectScope, QuantityRef, RoundingMode,
+        TriggerCondition,
+    };
+    use crate::types::counter::CounterType;
+    let text = "Trample\nThis creature enters with X +1/+1 counters on it.\nSplit — When this creature dies, if it had two or more +1/+1 counters on it, create a token that's a copy of it at the beginning of the next end step. The token enters with half that many +1/+1 counters on it, rounded down.";
+    let parsed = parse(
+        text,
+        "Ochre Jelly",
+        &[crate::types::keywords::Keyword::Trample],
+        &["Creature"],
+        &["Ooze"],
+    );
+    let counters = QuantityRef::CountersOn {
+        scope: ObjectScope::EventSource,
+        counter_type: Some(CounterType::Plus1Plus1),
+    };
+    assert_eq!(parsed.triggers.len(), 1);
+    let trigger = &parsed.triggers[0];
+    assert_eq!(
+        trigger.condition,
+        Some(TriggerCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: counters.clone()
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 2 },
+        })
+    );
+    let execute = trigger.execute.as_deref().expect("body");
+    let Effect::CreateDelayedTrigger {
+        condition, effect, ..
+    } = &*execute.effect
+    else {
+        panic!("a delayed copy, got {:?}", execute.effect);
+    };
+    assert!(matches!(
+        condition,
+        DelayedTriggerCondition::AtNextPhase { .. }
+    ));
+    let Effect::CopyTokenOf {
+        target,
+        enter_with_counters,
+        ..
+    } = &*effect.effect
+    else {
+        panic!(
+            "the delayed payload copies the jelly, got {:?}",
+            effect.effect
+        );
+    };
+    assert_eq!(*target, TargetFilter::ParentTarget);
+    assert_eq!(
+        *enter_with_counters,
+        vec![(
+            CounterType::Plus1Plus1,
+            QuantityExpr::DivideRounded {
+                inner: Box::new(QuantityExpr::Ref { qty: counters }),
+                divisor: 2,
+                rounding: RoundingMode::Down,
+            },
+        )]
+    );
+}
+
+/// CR 603.10a + CR 122.1: the past-tense counter gate takes a threshold over
+/// any counter kind; "one or more" stays the plain look-back gate.
+#[test]
+fn had_counters_gate_reads_an_n_or_more_threshold() {
+    use crate::types::ability::{Comparator, ObjectScope, QuantityRef, TriggerCondition};
+    let gate = |text: &str| {
+        parse(text, "Probe", &[], &["Creature"], &[]).triggers[0]
+            .condition
+            .clone()
+    };
+    assert_eq!(
+        gate("When this creature dies, if it had three or more counters on it, draw a card."),
+        Some(TriggerCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::CountersOn {
+                    scope: ObjectScope::EventSource,
+                    counter_type: None,
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 3 },
+        })
+    );
+    assert_eq!(
+        gate("When this creature dies, if it had one or more counters on it, draw a card."),
+        Some(TriggerCondition::HadCounters { counter_type: None })
+    );
+}
+
+/// CR 111.3 + CR 202.1 + CR 702.16g: a named token defined by its reminder
+/// keeps the reminder's mana cost and reads "protection from black and from
+/// red" as two protection abilities.
+#[test]
+fn nivea_reminder_token_keeps_its_mana_cost() {
+    use crate::types::ability::PtValue;
+    use crate::types::card_type::Supertype;
+    use crate::types::keywords::{Keyword, ProtectionTarget};
+    use crate::types::mana::{ManaColor, ManaCost, ManaCostShard};
+    let parsed = parse(
+        "Whenever a creature you control becomes blocked, you may untap it and remove it from \
+         combat.\n{5}{W}{W}{W}, Sacrifice Nivea: Create an Akroma, Angel of Wrath token. (She's \
+         a {5}{W}{W}{W} legendary 6/6 Angel creature with flying, first strike, vigilance, \
+         trample, haste, and protection from black and from red.)",
+        "Nivea, Beloved Battlemage",
+        &[],
+        &["Creature"],
+        &["Human", "Wizard"],
+    );
+    let Effect::Token {
+        name,
+        mana_cost,
+        power,
+        toughness,
+        types,
+        supertypes,
+        keywords,
+        ..
+    } = &*parsed.abilities[0].effect
+    else {
+        panic!("expected a token: {:?}", parsed.abilities[0].effect);
+    };
+    assert_eq!(name, "Akroma, Angel of Wrath");
+    assert_eq!(
+        mana_cost,
+        &Some(ManaCost::Cost {
+            shards: vec![ManaCostShard::White; 3],
+            generic: 5,
+        })
+    );
+    assert_eq!((power, toughness), (&PtValue::Fixed(6), &PtValue::Fixed(6)));
+    assert_eq!(types, &["Creature".to_string(), "Angel".to_string()]);
+    assert_eq!(supertypes, &[Supertype::Legendary]);
+    assert_eq!(
+        keywords,
+        &[
+            Keyword::Flying,
+            Keyword::FirstStrike,
+            Keyword::Vigilance,
+            Keyword::Trample,
+            Keyword::Haste,
+            Keyword::Protection(ProtectionTarget::Color(ManaColor::Black)),
+            Keyword::Protection(ProtectionTarget::Color(ManaColor::Red)),
+        ]
+    );
+}
+
+/// A `{0}` reminder keeps the colorless form with no mana cost.
+#[test]
+fn reminder_token_zero_cost_keeps_the_colorless_form() {
+    let lotus = parse(
+        "Create a Black Lotus token. (It's a {0} artifact with \"{T}, Sacrifice this token: \
+         Add three mana of any one color.\")",
+        "Probe",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let Effect::Token {
+        name, mana_cost, ..
+    } = &*lotus.abilities[0].effect
+    else {
+        panic!("expected a token: {:?}", lotus.abilities[0].effect);
+    };
+    assert_eq!((name.as_str(), mana_cost), ("Black Lotus", &None));
+}
+
+/// CR 603.1: a trigger-shaped line is never a static ability, so a token's
+/// quoted "Whenever this token blocks, it gets +2/+2 until end of turn." keeps
+/// its trigger condition (Greensleeves' Giant Badger) instead of becoming a
+/// permanent +2/+2.
+#[test]
+fn quoted_token_trigger_is_not_read_as_a_static_pump() {
+    use crate::parser::oracle_static::parse_static_line_multi;
+    use crate::types::ability::ContinuousModification;
+    use crate::types::triggers::TriggerMode;
+    assert!(
+        parse_static_line_multi("Whenever ~ blocks, it gets +2/+2 until end of turn.").is_empty()
+    );
+    let parsed = parse(
+        "[+2]: Create a Giant Badger token. (It's a {1}{G}{G} 2/2 Badger creature with \
+         \"Whenever this token blocks, it gets +2/+2 until end of turn.\")",
+        "Greensleeves",
+        &[],
+        &["Planeswalker"],
+        &[],
+    );
+    let Effect::Token {
+        static_abilities, ..
+    } = &*parsed.abilities[0].effect
+    else {
+        panic!("expected a token: {:?}", parsed.abilities[0].effect);
+    };
+    let [grant] = static_abilities.as_slice() else {
+        panic!("expected one grant: {static_abilities:?}");
+    };
+    let [ContinuousModification::GrantTrigger { trigger }] = grant.modifications.as_slice() else {
+        panic!("expected a granted trigger: {grant:?}");
+    };
+    assert_eq!(trigger.mode, TriggerMode::Blocks);
+}
+
+/// CR 111.3 + CR 202.1 + CR 603.1: Thomil's Lord of the Pit token keeps the
+/// reminder's {4}{B}{B}{B} cost and its quoted upkeep trigger.
+#[test]
+fn thomil_lord_of_the_pit_token_keeps_cost_and_upkeep_trigger() {
+    use crate::types::ability::ContinuousModification;
+    use crate::types::mana::{ManaCost, ManaCostShard};
+    use crate::types::triggers::TriggerMode;
+    let parsed = parse(
+        "[−5]: Create a Lord of the Pit token. (It's a {4}{B}{B}{B} 7/7 Demon creature with \
+         flying, trample, and \"At the beginning of your upkeep, sacrifice another creature. If \
+         you can't, this token deals 7 damage to you.\")",
+        "Thomil, the Destroyer",
+        &[],
+        &["Planeswalker"],
+        &[],
+    );
+    let Effect::Token {
+        name,
+        mana_cost,
+        static_abilities,
+        ..
+    } = &*parsed.abilities[0].effect
+    else {
+        panic!("expected a token: {:?}", parsed.abilities[0].effect);
+    };
+    assert_eq!(name, "Lord of the Pit");
+    assert_eq!(
+        mana_cost,
+        &Some(ManaCost::Cost {
+            shards: vec![ManaCostShard::Black; 3],
+            generic: 4,
+        })
+    );
+    let [grant] = static_abilities.as_slice() else {
+        panic!("expected one grant: {static_abilities:?}");
+    };
+    let [ContinuousModification::GrantTrigger { trigger }] = grant.modifications.as_slice() else {
+        panic!("expected a granted trigger: {grant:?}");
+    };
+    assert_eq!(trigger.mode, TriggerMode::Phase);
+}
+
+/// CR 201.2a + CR 608.2k: in a spell-cast trigger, "target card with the same
+/// name as that spell" keeps the name relation to the triggering spell.
+#[test]
+fn harness_the_storm_target_keeps_the_same_name_relation() {
+    use crate::types::ability::{FilterProp, SharedQuality, SharedQualityRelation, TargetFilter};
+    let parsed = parse(
+        "Whenever you cast an instant or sorcery spell from your hand, you may cast target card \
+         with the same name as that spell from your graveyard. (You still pay its costs.)",
+        "Harness the Storm",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    let Effect::CastFromZone { target, .. } = &*execute.effect else {
+        panic!("expected CastFromZone: {:?}", execute.effect);
+    };
+    let TargetFilter::Typed(typed) = target else {
+        panic!("expected a typed target: {target:?}");
+    };
+    assert!(
+        typed.properties.contains(&FilterProp::SharesQuality {
+            quality: SharedQuality::Name,
+            reference: Some(Box::new(TargetFilter::TriggeringSource)),
+            relation: SharedQualityRelation::Shares,
+        }),
+        "{typed:?}"
+    );
+}
+
+/// CR 201.2a + CR 608.2k: Bloodbond March's mass return keeps the name
+/// relation to the creature spell that was cast.
+#[test]
+fn bloodbond_march_returns_only_cards_named_like_that_spell() {
+    use crate::types::ability::{FilterProp, SharedQuality, SharedQualityRelation, TargetFilter};
+    let parsed = parse(
+        "Whenever a player casts a creature spell, each player returns all cards with the same \
+         name as that spell from their graveyard to the battlefield.",
+        "Bloodbond March",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    let Effect::ChangeZoneAll { target, .. } = &*execute.effect else {
+        panic!("expected ChangeZoneAll: {:?}", execute.effect);
+    };
+    let TargetFilter::Typed(typed) = target else {
+        panic!("expected a typed target: {target:?}");
+    };
+    assert!(
+        typed.properties.contains(&FilterProp::SharesQuality {
+            quality: SharedQuality::Name,
+            reference: Some(Box::new(TargetFilter::TriggeringSource)),
+            relation: SharedQualityRelation::Shares,
+        }),
+        "{typed:?}"
+    );
+}
+
+/// CR 120.2a + CR 603.4: Marchesa's upkeep trigger keeps its intervening-if
+/// on the controller's combat-damage window.
+#[test]
+fn marchesa_upkeep_condition_reads_the_combat_damage_window() {
+    use crate::types::ability::{
+        Comparator, PlayerScope, QuantityExpr, QuantityRef, TriggerCondition,
+    };
+    let parsed = parse(
+        "At the beginning of your upkeep, if you haven't been dealt combat damage since your \
+         last turn, you draw a card and you lose 1 life.",
+        "Marchesa, Resolute Monarch",
+        &[],
+        &["Creature"],
+        &["Human", "Noble"],
+    );
+    let trigger = &parsed.triggers[0];
+    let expected = QuantityExpr::Ref {
+        qty: QuantityRef::CombatDamageTakenSinceLastTurn {
+            player: PlayerScope::Controller,
+        },
+    };
+    match trigger.condition.as_ref() {
+        Some(TriggerCondition::QuantityComparison {
+            lhs,
+            comparator,
+            rhs,
+        }) => {
+            assert_eq!(lhs, &expected);
+            assert_eq!(*comparator, Comparator::EQ);
+            assert_eq!(rhs, &QuantityExpr::Fixed { value: 0 });
+        }
+        other => panic!("expected the combat-damage window: {other:?}"),
+    }
+    let execute = trigger.execute.as_deref().expect("execute");
+    assert!(
+        !matches!(&*execute.effect, Effect::Unimplemented { .. }),
+        "{:?}",
+        execute.effect
+    );
+}
+
+/// CR 702.72c + CR 607.2a: "When a Faerie is championed with this creature"
+/// watches a Faerie leave the battlefield into the source's exile pile.
+#[test]
+fn mistbind_clique_championed_trigger_watches_the_champion_exile() {
+    use crate::types::ability::{FilterProp, TargetFilter};
+    use crate::types::keywords::Keyword;
+    use crate::types::triggers::TriggerMode;
+    use crate::types::zones::Zone;
+    let parsed = parse(
+        "Flash\nFlying\nChampion a Faerie (When this enters, sacrifice it unless you exile \
+         another Faerie you control. When this leaves the battlefield, that card returns to \
+         the battlefield.)\nWhen a Faerie is championed with this creature, tap all lands \
+         target player controls.",
+        "Mistbind Clique",
+        &[
+            Keyword::Flash,
+            Keyword::Flying,
+            Keyword::Champion("Faerie".to_string()),
+        ],
+        &["Creature"],
+        &["Faerie", "Wizard"],
+    );
+    let trigger = parsed
+        .triggers
+        .iter()
+        .find(|t| t.destination == Some(Zone::Exile))
+        .unwrap_or_else(|| panic!("{:?}", parsed.triggers));
+    assert_eq!(trigger.mode, TriggerMode::ChangesZone);
+    assert_eq!(trigger.origin, Some(Zone::Battlefield));
+    match trigger.valid_card.as_ref() {
+        Some(TargetFilter::Typed(typed)) => {
+            assert!(
+                typed.properties.contains(&FilterProp::ExiledWithSource),
+                "{typed:?}"
+            );
+        }
+        other => panic!("expected a typed Faerie: {other:?}"),
+    }
+}

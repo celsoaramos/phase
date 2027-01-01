@@ -186,6 +186,7 @@ pub fn try_parse_token(_lower: &str, text: &str, ctx: &mut ParseContext) -> Opti
             extra_keywords,
             additional_modifications,
             attach_to: None,
+            enter_with_counters: Vec::new(),
         });
     }
 
@@ -261,6 +262,7 @@ fn parse_token_named_after_a_card(text: &str) -> Option<Effect> {
 fn token_description_to_effect(token: TokenDescription) -> Effect {
     Effect::Token {
         name: token.name,
+        mana_cost: token.mana_cost,
         power: token.power.unwrap_or(PtValue::Fixed(0)),
         toughness: token.toughness.unwrap_or(PtValue::Fixed(0)),
         types: token.types,
@@ -788,6 +790,7 @@ fn parse_characteristic_only_token_mode(
         enters_attacking: false,
         enters_blocking: None,
         attack_destination: TokenAttackDestination::ControllerChooses,
+        mana_cost: None,
     })
 }
 
@@ -1155,6 +1158,16 @@ fn parse_token_description_with_context(
         break;
     }
 
+    // CR 111.3 + CR 202.1: the description may open with the mana cost the
+    // effect defines for the token ("a {5}{W}{W}{W} legendary 6/6 Angel
+    // creature token"). The engine derives the token's colors from it
+    // (CR 202.2).
+    let (mana_cost, mut rest) =
+        match terminated(nom_primitives::parse_mana_cost, tag(" ")).parse(rest.trim_start()) {
+            Ok((after, cost)) => (Some(cost), after),
+            Err(_) => (None, rest),
+        };
+
     let mut supertypes = Vec::new();
     rest = strip_token_supertypes(rest, &mut supertypes);
 
@@ -1381,6 +1394,7 @@ fn parse_token_description_with_context(
         enters_attacking,
         attack_destination,
         enters_blocking,
+        mana_cost,
     })
 }
 
@@ -2412,10 +2426,17 @@ pub(super) fn parse_token_keyword_clause(text: &str) -> Vec<Keyword> {
 /// recognizes exactly the same late `with <keywords> named <name>` grammar as
 /// token parsing does.
 pub(crate) fn parse_token_keyword_list(raw_clause: &str) -> Vec<Keyword> {
-    split_token_keyword_list(raw_clause)
-        .into_iter()
-        .filter_map(map_token_keyword)
+    token_keyword_fragments(raw_clause)
+        .iter()
+        .filter_map(|fragment| map_token_keyword(fragment))
         .collect()
+}
+
+/// The token keyword list's fragments, with a "from B" continuation of a
+/// "protection from A" fragment read as its own protection ability (CR 702.16g:
+/// "protection from black and from red" is two protection abilities).
+fn token_keyword_fragments(raw_clause: &str) -> Vec<Cow<'_, str>> {
+    super::super::oracle_keyword::expand_protection_parts(&split_token_keyword_list(raw_clause))
 }
 
 /// Parse a token keyword list only when every nonempty fragment is a keyword.
@@ -2425,11 +2446,14 @@ pub(crate) fn parse_token_keyword_list(raw_clause: &str) -> Vec<Keyword> {
 /// other hand, must prove the whole intervening clause is a keyword list before
 /// it can rebind the token name or mask a literal name during normalization.
 pub(crate) fn parse_complete_token_keyword_list(raw_clause: &str) -> Option<Vec<Keyword>> {
-    let fragments = split_token_keyword_list(raw_clause);
+    let fragments = token_keyword_fragments(raw_clause);
     if fragments.is_empty() {
         return None;
     }
-    fragments.into_iter().map(map_token_keyword).collect()
+    fragments
+        .iter()
+        .map(|fragment| map_token_keyword(fragment))
+        .collect()
 }
 
 pub(super) fn split_token_keyword_list(text: &str) -> Vec<&str> {

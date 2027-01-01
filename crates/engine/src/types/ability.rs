@@ -861,6 +861,7 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }
@@ -5270,6 +5271,7 @@ impl ResolvedAbility {
             | Effect::Clash
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }

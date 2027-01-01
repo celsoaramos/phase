@@ -55,6 +55,7 @@ fn artifact_token_spec(subtype: &str, controller: PlayerId) -> TokenSpec {
             power: None,
             toughness: None,
             loyalty: None,
+            mana_cost: None,
             core_types: vec![CoreType::Artifact],
             subtypes: vec![subtype.to_string()],
             supertypes: Vec::new(),

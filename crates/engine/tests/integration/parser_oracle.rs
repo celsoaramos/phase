@@ -816,10 +816,13 @@ fn render_net_effect_carrier_census() {
     // 258: + `Effect::RollPlanarDie` (CR 901.9; Fractured Powerstone). Its only field is the face a
     // die landed on.
     // 259: + `Effect::AssignSector` (CR 702.158c; Space Beleren). Never printed; an object id.
-    // 260: + `Effect::CommandPlayer` (CR 723.1; Word of Command). It has no field.
-    // 261: + `Effect::MaskedCast` (CR 708.4; Illusionary Mask). Its only field names which half of
+    // 260: + `Effect::RestartGame` (CR 727.1; Karn Liberated). Its only field is an
+    // optional `TargetFilter` (the exempt cards), which reaches no `description`, so no
+    // RENDER_DESCEND arm.
+    // 261: + `Effect::CommandPlayer` (CR 723.1; Word of Command). It has no field.
+    // 262: + `Effect::MaskedCast` (CR 708.4; Illusionary Mask). Its only field names which half of
     // the instruction it is.
-    const EFFECT_VARIANT_PIN: usize = 261;
+    const EFFECT_VARIANT_PIN: usize = 262;
     /// `(enum header, pinned variant count, the ONE variant the net destructures)`.
     const PAYLOAD_ENUM_PINS: &[(&str, usize, &str)] = &[
         ("pub enum CastingPermission {", 7, "ExileWithAltCost"),

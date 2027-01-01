@@ -265,6 +265,7 @@ fn issue_9884_token_entry_composite_stays_unbound_with_identity_control() {
                 Effect::Token {
                     enters_blocking: None,
                     name: "Classifier token".into(),
+                    mana_cost: None,
                     power: PtValue::Fixed(1),
                     toughness: PtValue::Fixed(1),
                     types: vec!["Creature".into()],

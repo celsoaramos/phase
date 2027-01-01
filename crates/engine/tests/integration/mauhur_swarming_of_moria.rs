@@ -127,6 +127,7 @@ fn squirrel_spec() -> TokenSpec {
             power: Some(1),
             toughness: Some(1),
             loyalty: None,
+            mana_cost: None,
             core_types: vec![CoreType::Creature],
             subtypes: vec!["Squirrel".to_string()],
             supertypes: Vec::new(),

@@ -17585,6 +17585,7 @@ fn copy_token_of(target: TargetFilter) -> Effect {
         extra_keywords: vec![],
         additional_modifications: vec![],
         attach_to: None,
+        enter_with_counters: Vec::new(),
     }
 }
 
@@ -18365,6 +18366,7 @@ fn token_description_to_spec(
             power,
             toughness,
             loyalty: None,
+            mana_cost: None,
             core_types,
             subtypes,
             // CR 205.4a: Carry parsed supertypes (legendary/snow) onto the

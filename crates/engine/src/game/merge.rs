@@ -1284,6 +1284,7 @@ fn is_census_publisher(effect: &Effect) -> bool {
         | Effect::OfferFromOutside { .. }
         | Effect::Behold { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Vote { .. }
         | Effect::SeparateIntoPiles { .. }

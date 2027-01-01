@@ -6081,9 +6081,16 @@ fn parse_subject_application_for(
                             .all(|t| matches!(t, TypeFilter::Card) || found.type_filters.contains(t))
             );
             if ctx.subject.is_some() && !binds_declared_target && !names_exile_until_hit {
+                // CR 509.1a + CR 608.2k: in "whenever ~ blocks a creature",
+                // "that creature" is the blocked attacker the trigger binds,
+                // not the blocker that is the event's source.
+                let anaphor = ctx
+                    .blocking_rider_antecedent
+                    .clone()
+                    .unwrap_or(TargetFilter::TriggeringSource);
                 return Some(SubjectApplication {
                     affected: filter,
-                    target: Some(TargetFilter::TriggeringSource),
+                    target: Some(anaphor),
                     multi_target: None,
                     inherits_parent: true,
                     is_optional: false,

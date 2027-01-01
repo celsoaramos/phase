@@ -2495,6 +2495,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         | QuantityRef::CardsDrawnLastTurn { .. }
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { .. }
         | QuantityRef::CardsDiscardedThisTurn { .. }
         | QuantityRef::SpellsCast { .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
@@ -4097,12 +4098,16 @@ fn legacy_effect(x: &Effect) -> bool {
             owner,
             source_filter,
             count,
+            enter_with_counters,
             ..
         } => {
             legacy_target_filter(target)
                 || legacy_target_filter(owner)
                 || otf(source_filter)
                 || legacy_quantity_expr(count)
+                || enter_with_counters
+                    .iter()
+                    .any(|(_, q)| legacy_quantity_expr(q))
         }
         Effect::CreateTokenCopyFromPool {
             owner,
@@ -4234,6 +4239,7 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::Populate { .. }
         | Effect::Clash
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Myriad
         | Effect::Encore
@@ -6566,6 +6572,7 @@ fn rw_effect(
         // ---- Creation (SetMembership, fresh ids) ----
         Effect::Token {
             name: _,
+            mana_cost: _,
             power,
             toughness,
             types,
@@ -6628,6 +6635,7 @@ fn rw_effect(
             extra_keywords: _,
             additional_modifications: _,
             attach_to: _,
+            enter_with_counters,
         } => {
             let mut p = RwProfile::empty();
             p.writes_external.set(StateKind::SetMembership);
@@ -6666,6 +6674,9 @@ fn rw_effect(
             // D5: an event-context write target (e.g. `CopyTokenOf{TriggeringSource}`)
             // retains the batch prompt (CR 603.10a).
             flag_legacy_write_target(&mut p, target);
+            for (_ct, q) in enter_with_counters {
+                p.merge(rw_quantity_expr(q));
+            }
             p.merge(rw_quantity_expr(count));
             p.merge(rw_token_attack_destination(attack_destination));
             (p, Some(WriteScope::Created))
@@ -7404,6 +7415,7 @@ fn rw_effect(
         }
         | Effect::NoOp
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase => (RwProfile::empty(), None),
 
         // CR 603.10a (PR-6.75 c5): a PERSISTED choice writes per-source storage
@@ -8000,6 +8012,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         QuantityRef::SpellsCast { .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { player: _ }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { player: _ }
         | QuantityRef::SpellsCastThisGame { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
         | QuantityRef::AbilitiesActivatedThisTurn { .. }
@@ -9684,6 +9697,7 @@ mod tests {
         Effect::Token {
             enters_blocking: None,
             name: "t".into(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: types.iter().map(|s| s.to_string()).collect(),
@@ -9737,6 +9751,7 @@ mod tests {
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         };
 
         for (label, build) in [
@@ -9796,6 +9811,7 @@ mod tests {
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         };
 
         for (label, build) in [

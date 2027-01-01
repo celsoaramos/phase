@@ -111,6 +111,7 @@ fn self_copy_trigger(state: &GameState, source: ObjectId) -> ResolvedAbility {
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         },
         vec![],
         source,

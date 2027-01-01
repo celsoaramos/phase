@@ -1479,6 +1479,7 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::OfferFromOutside { .. }
             | Effect::Behold { .. }
             | Effect::EndTheTurn
+            | Effect::RestartGame { .. }
             | Effect::EndCombatPhase
             | Effect::Vote { .. }
             | Effect::SeparateIntoPiles { .. }
@@ -5869,9 +5870,22 @@ pub(super) fn parse_search_and_creation_ast(
         .parse(input)
     }) {
         let rest_lower = &lower[lower.len() - rest.len()..];
+        // CR 107.3a: a composed count before the head noun ("the top
+        // X plus one cards" — Green Sun's Twilight, Epiphany at the Drownyard)
+        // reads through the shared count grammar.
+        let composed = parse_count_expr(rest_lower)
+            .ok()
+            .flatten()
+            .filter(|(_, after)| {
+                alt((tag::<_, _, OracleError<'_>>("cards"), tag("card")))
+                    .parse(after.trim_start())
+                    .is_ok()
+            });
         // Try numeric count first ("three cards"), then "x" as a variable
         // resolved later by apply_where_x_effect_expression.
-        let count = if let Ok((_, n)) = nom_primitives::parse_number.parse(rest_lower) {
+        let count = if let Some((count, _)) = composed {
+            count
+        } else if let Ok((_, n)) = nom_primitives::parse_number.parse(rest_lower) {
             QuantityExpr::Fixed { value: n as i32 }
         } else if tag::<_, _, OracleError<'_>>("x").parse(rest_lower).is_ok() {
             QuantityExpr::Ref {
@@ -6057,6 +6071,7 @@ pub(super) fn parse_search_and_creation_ast(
                 enters_attacking,
                 attack_destination,
                 enters_blocking,
+                mana_cost,
                 ..
             }) => Some(SearchCreationImperativeAst::Token {
                 token: Box::new(TokenDescription {
@@ -6074,6 +6089,7 @@ pub(super) fn parse_search_and_creation_ast(
                     enters_attacking,
                     attack_destination,
                     enters_blocking: enters_blocking.clone(),
+                    mana_cost: mana_cost.clone(),
                 }),
             }),
             Some(named @ Effect::CreateTokenCopyFromPool { .. }) => Some(
@@ -6343,9 +6359,11 @@ pub(super) fn lower_search_and_creation_ast(ast: SearchCreationImperativeAst) ->
             extra_keywords,
             additional_modifications,
             attach_to: None,
+            enter_with_counters: Vec::new(),
         },
         SearchCreationImperativeAst::Token { token } => Effect::Token {
             name: token.name,
+            mana_cost: token.mana_cost,
             power: token.power.unwrap_or(PtValue::Fixed(0)),
             toughness: token.toughness.unwrap_or(PtValue::Fixed(0)),
             types: token.types,
@@ -20851,6 +20869,11 @@ pub(super) fn parse_imperative_family_ast(
         return Some(ImperativeFamilyAst::GainKeyword(Effect::EndTheTurn));
     }
 
+    // CR 727.1 + CR 727.5: "restart the game" (Karn Liberated).
+    if let Some(effect) = parse_restart_game(lower.trim()) {
+        return Some(ImperativeFamilyAst::GainKeyword(effect));
+    }
+
     // CR 724.2: "end the combat phase" (Mandate of Peace). Whole-phrase
     // imperative with no target; anchored nom production mirroring the
     // "end the turn" parse so unrelated clauses cannot accidentally match it.
@@ -24155,6 +24178,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                 AbilityKind::Spell,
                 Effect::Token {
                     name: "Human Soldier".to_string(),
+                    mana_cost: None,
                     power: PtValue::Fixed(1),
                     toughness: PtValue::Fixed(1),
                     types: vec![
@@ -27145,6 +27169,29 @@ fn try_parse_bolster(lower: &str) -> Option<Effect> {
     Some(Effect::Bolster { count })
 }
 
+/// CR 727.1 + CR 727.5: "restart the game", optionally followed by
+/// ", leaving in exile <cards>" — the cards the effect exempts from the
+/// restart procedure (Karn Liberated: "all non-Aura permanent cards exiled
+/// with ~"). The exempt phrase must be read whole.
+fn parse_restart_game(lower: &str) -> Option<Effect> {
+    let (rest, ()) = value((), tag::<_, _, OracleError<'_>>("restart the game"))
+        .parse(lower)
+        .ok()?;
+    let rest = rest.strip_suffix('.').unwrap_or(rest);
+    if rest.is_empty() {
+        return Some(Effect::RestartGame { exempt: None });
+    }
+    let (cards, ()) = value((), tag::<_, _, OracleError<'_>>(", leaving in exile "))
+        .parse(rest)
+        .ok()?;
+    let (exempt, remainder) = parse_target(cards);
+    if !remainder.trim().is_empty() || matches!(exempt, TargetFilter::Any) {
+        return None;
+    }
+    Some(Effect::RestartGame {
+        exempt: Some(exempt),
+    })
+}
 #[cfg(test)]
 mod tests {
     use super::*;

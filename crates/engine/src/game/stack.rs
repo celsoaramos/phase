@@ -11628,6 +11628,7 @@ mod tests {
             Effect::Token {
                 enters_blocking: None,
                 name: "Insect".to_string(),
+                mana_cost: None,
                 power: PtValue::Fixed(1),
                 toughness: PtValue::Fixed(1),
                 types: vec!["Creature".to_string()],
@@ -11895,6 +11896,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             };
             let mut sub = ResolvedAbility::new(copy_effect, vec![], src, PlayerId(0));
             sub.condition = Some(AbilityCondition::ConditionInstead {
@@ -13852,6 +13854,7 @@ mod tests {
                     power: Some(1),
                     toughness: Some(1),
                     loyalty: None,
+                    mana_cost: None,
                     core_types: vec![CoreType::Creature],
                     subtypes: vec!["Insect".to_string()],
                     supertypes: vec![],
@@ -13954,6 +13957,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             };
             let mut sub = ResolvedAbility::new(copy_effect, vec![], src, PlayerId(0));
             sub.condition = Some(AbilityCondition::ConditionInstead {
@@ -14223,6 +14227,7 @@ mod tests {
                 extra_keywords: vec![],
                 additional_modifications: vec![],
                 attach_to: None,
+                enter_with_counters: Vec::new(),
             };
             let mut sub = ResolvedAbility::new(copy_effect, vec![], src, PlayerId(0));
             sub.condition = Some(AbilityCondition::ConditionInstead {

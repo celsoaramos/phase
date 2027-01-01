@@ -15583,6 +15583,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::OfferFromOutside { .. }
                 | Effect::Behold { .. }
                 | Effect::EndTheTurn
+                | Effect::RestartGame { .. }
                 | Effect::EndCombatPhase
                 | Effect::Vote { .. }
                 | Effect::SeparateIntoPiles { .. }
@@ -20990,6 +20991,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::CardsDrawnLastTurn { player }
         | QuantityRef::TurnStartSnapshot { player, .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
+        | QuantityRef::CombatDamageTakenSinceLastTurn { player }
         | QuantityRef::CardsDiscardedThisTurn { player }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
         | QuantityRef::AbilitiesActivatedThisTurn { player, .. } => {
@@ -45232,6 +45234,7 @@ pub mod tests {
                             Effect::Token {
                                 enters_blocking: None,
                                 name: "Illusion".to_string(),
+                                mana_cost: None,
                                 power: crate::types::ability::PtValue::Quantity(
                                     QuantityExpr::Ref {
                                         qty: QuantityRef::PropertyAggregate(
@@ -49461,6 +49464,7 @@ pub mod tests {
             extra_keywords: vec![],
             additional_modifications: vec![],
             attach_to: None,
+            enter_with_counters: Vec::new(),
         };
         assert!(
             extract_target_filter_from_effect(&effect).is_none(),

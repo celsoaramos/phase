@@ -10023,9 +10023,32 @@ fn split_forward_instead_clause(text: &str) -> Option<(String, String, InsteadCl
 fn split_inverted_instead_clause(text: &str) -> Option<(String, String)> {
     let lower = text.to_lowercase();
     let tp = TextPair::new(text, &lower);
-    let (before, after) = tp.rsplit_around(" instead if ")?;
-    let effect_text = before.original.trim().trim_end_matches('.').trim();
-    let cond_text = after.original.trim().trim_end_matches('.').trim();
+    let (effect_text, cond_text) = match tp.rsplit_around(" instead if ") {
+        Some((before, after)) => (before.original, after.original),
+        // CR 614.15: the marker may name the delivery it replaces before the
+        // trailing condition ("You may put that card onto the battlefield
+        // instead of putting it into your hand if a creature died this turn" —
+        // Caravan Vigil); the replaced delivery is the antecedent's own.
+        None => {
+            let ascii_lower = text.to_ascii_lowercase();
+            let (start, (), rest) =
+                nom_primitives::scan_at_word_boundaries_with_offset(&ascii_lower, |input| {
+                    value(
+                        (),
+                        (
+                            tag("instead of "),
+                            parse_putting_into_hand_tail,
+                            tag(" if "),
+                        ),
+                    )
+                    .parse(input)
+                })?;
+            // The lowering is ASCII-only, so offsets into it hold in `text`.
+            (&text[..start], &text[text.len() - rest.len()..])
+        }
+    };
+    let effect_text = effect_text.trim().trim_end_matches('.').trim();
+    let cond_text = cond_text.trim().trim_end_matches('.').trim();
     if effect_text.is_empty() || cond_text.is_empty() {
         return None;
     }
@@ -10298,6 +10321,20 @@ fn parse_putting_into_hand_tail(input: &str) -> OracleResult<'_, ()> {
         ),
     )
     .parse(input)
+}
+
+/// CR 614.15: whether `text` is a self-replacement that names the hand delivery
+/// it replaces ("… onto the battlefield instead of putting it into your hand").
+/// The delivery it names is an instruction of the ability it modifies, so the
+/// override reads in that ability's own instruction sequence, even when it is
+/// printed as a separate ability-word paragraph (Caravan Vigil).
+pub(crate) fn replaces_named_hand_delivery(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    !nom_primitives::scan_contains(&lower, "would")
+        && nom_primitives::scan_at_word_boundaries(&lower, |input| {
+            preceded(tag("instead of "), parse_putting_into_hand_tail).parse(input)
+        })
+        .is_some()
 }
 
 // Keep gap construction off the conditional parser's recursive frame.

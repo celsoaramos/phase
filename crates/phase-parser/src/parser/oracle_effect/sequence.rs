@@ -1235,6 +1235,34 @@ pub(super) fn choose_each_description_effect(
     }
 }
 
+/// CR 608.2d + CR 701.17a: a pick of one milled card per description ("You may
+/// put a creature card and/or a land card from among them into your hand"):
+/// the choice reads only the cards the mill moved (the chain's tracked set),
+/// and `then` moves the chosen cards, so a declined or empty choice moves
+/// nothing.
+fn choose_milled_each_description(
+    kind: AbilityKind,
+    filters: Vec<TargetFilter>,
+    zone: Zone,
+    up_to: bool,
+    then: Effect,
+) -> AbilityDefinition {
+    let mut choice =
+        choose_each_description_effect(filters, crate::types::ability::Chooser::Controller, zone);
+    if let Effect::ChooseFromZone {
+        candidate_source,
+        up_to: choice_up_to,
+        ..
+    } = &mut choice
+    {
+        *candidate_source = crate::types::ability::ZoneChoiceCandidateSource::Tracked;
+        *choice_up_to = up_to;
+    }
+    let mut def = AbilityDefinition::new(kind, choice);
+    def.sub_ability = Some(Box::new(AbilityDefinition::new(kind, then)));
+    def
+}
+
 /// The end of one card description in a "choose a <description>, a
 /// <description>, and a <description>" list: the end of the sentence, or a list
 /// separator followed by the next description's article.
@@ -2980,6 +3008,9 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
     if let Some(restated) = restate_exile_until_found_card_and_rest(text) {
         return split_clause_sequence(&restated);
     }
+    if let Some(restated) = restate_chosen_cards_and_rest(text) {
+        return split_clause_sequence(&restated);
+    }
     let mut chunks = Vec::new();
     let mut current = String::new();
     let mut chars = text.chars().peekable();
@@ -3770,6 +3801,101 @@ fn restate_exile_until_found_card_and_rest(text: &str) -> Option<String> {
     let head = &text[..before_rest];
     let tail = &text[before_rest + " and the rest ".len()..];
     Some(format!("{head}. Put the rest {tail}"))
+}
+
+/// CR 608.2c + CR 608.2d: a move of the chosen cards of a look ("put those
+/// cards into your hand"), or a choice among such moves.
+fn moves_chosen_cards(effect: &Effect) -> bool {
+    match effect {
+        Effect::ChangeZoneAll {
+            target: TargetFilter::TrackedSet { .. },
+            ..
+        } => true,
+        Effect::ChooseOneOf { branches, .. } => {
+            !branches.is_empty()
+                && branches
+                    .iter()
+                    .all(|branch| moves_chosen_cards(&branch.effect))
+        }
+        _ => false,
+    }
+}
+
+/// CR 608.2c + CR 701.20e: after a choice from among looked-at cards, "Put those
+/// cards <zone> and the rest on the bottom of your library …" (Green Sun's
+/// Twilight) is two instructions, followed in order: the chosen cards move,
+/// then the rest. As one clause the rest's placement is lost, so restate it as
+/// its own sentence ("… . Put the rest …"), the shape a printed "Put the rest …"
+/// sentence already has. The "instead" form of the same sentence ("If X is 5 or
+/// more, instead put the chosen cards onto the battlefield or into your hand
+/// and the rest …") is restated the same way, so the override moves only the
+/// chosen cards and the rest keep the look's placement.
+fn restate_chosen_cards_and_rest(text: &str) -> Option<String> {
+    type E<'a> = OracleError<'a>;
+    fn within_sentence(s: &str) -> bool {
+        all_consuming(take_till::<_, _, E>(|c| c == '.'))
+            .parse(s)
+            .is_ok()
+    }
+    let lower = text.to_ascii_lowercase();
+    let (_, (before_rest, instead), _) =
+        nom_primitives::scan_at_word_boundaries_with_offset(&lower, |input| {
+            let (input, instead) = (
+                alt((
+                    value(
+                        false,
+                        (
+                            tag::<_, _, E>("choose "),
+                            verify(take_until(" from among them. "), within_sentence),
+                            tag(" from among them. "),
+                        ),
+                    ),
+                    value(true, tag("instead ")),
+                )),
+                tag("put "),
+                alt((tag("those cards "), tag("the chosen cards "))),
+                peek(alt((tag("onto "), tag("into ")))),
+            )
+                .parse(input)
+                .map(|(rest, (instead, _, _, _))| (rest, instead))?;
+            let (after_and, dest) = terminated(
+                verify(take_until(" and the rest "), within_sentence),
+                tag(" and the rest "),
+            )
+            .parse(input)?;
+            Ok((after_and, (lower.len() - input.len() + dest.len(), instead)))
+        })?;
+    // The lowering is ASCII-only, so offsets into `lower` hold in `text`.
+    let head = &text[..before_rest];
+    let tail = &text[before_rest + " and the rest ".len()..];
+    if !instead {
+        return Some(format!("{head}. Put the rest {tail}"));
+    }
+    // CR 608.2c: the override restates the rest's placement the look already
+    // gives them ("… and the rest on the bottom of your library in a random
+    // order"); it replaces only where the chosen cards go. Keep the override
+    // to that move when its rest sentence is the one already stated.
+    let rest_lower = &lower[before_rest + " and ".len()..];
+    let (after_rest, _) = parse_rest_on_bottom_tail(rest_lower).ok()?;
+    let rest_sentence = &rest_lower[..rest_lower.len() - after_rest.len()];
+    let restated_before = nom_primitives::scan_at_word_boundaries(&lower[..before_rest], |i| {
+        preceded(
+            tag::<_, _, E>("put "),
+            tag(rest_sentence.trim_end_matches('.')),
+        )
+        .parse(i)
+    })
+    .is_some();
+    if !restated_before {
+        return None;
+    }
+    let after = &text[text.len() - after_rest.len()..];
+    let separator = if rest_sentence.ends_with('.') {
+        "."
+    } else {
+        ""
+    };
+    Some(format!("{head}{separator}{after}"))
 }
 
 /// CR 608.2c + CR 701.20e: a from-among keep whose sentence names a second keep
@@ -9775,6 +9901,53 @@ pub(super) fn apply_clause_continuation(
                     ));
                     return;
                 }
+                // CR 608.2d: "a <description> and/or a <description> from among
+                // them" picks one card for each description among the milled
+                // cards: a choice from the milled set, then the chosen cards move
+                // together (Sludge Titan, Eivor, Wolf-Kissed).
+                if let Some(ChooseFromZoneConstraint::MatchEachFilter { filters }) = &budget {
+                    let keep = match &quantity {
+                        PutCount::Up(QuantityExpr::Fixed { value })
+                        | PutCount::Exactly(QuantityExpr::Fixed { value }) => {
+                            usize::try_from(*value).ok()
+                        }
+                        _ => None,
+                    };
+                    if keep == Some(filters.len())
+                        && enters_under.is_none()
+                        && face_down_profile.is_none()
+                        && enter_with_counters.is_empty()
+                        && kept_dest.is_some_and(|zone| zone != Zone::Library)
+                    {
+                        defs.push(gated(choose_milled_each_description(
+                            kind,
+                            filters.clone(),
+                            mill_destination,
+                            matches!(quantity, PutCount::Up(_)),
+                            Effect::ChangeZoneAll {
+                                actor: crate::types::ability::LibraryInstructionActor::Controller,
+                                origin: Some(mill_destination),
+                                destination: kept_dest.unwrap_or(Zone::Hand),
+                                target: TargetFilter::TrackedSet {
+                                    id: crate::types::identifiers::TrackedSetId(0),
+                                },
+                                enters_under: None,
+                                enter_tapped: crate::types::zones::EtbTapState::from_legacy_bool(
+                                    enter_tapped,
+                                ),
+                                enters_attacking,
+                                enter_with_counters: vec![],
+                                conditional_enter_with_counters: vec![],
+                                face_down_profile: None,
+                                library_position: None,
+                                library_shuffle: Default::default(),
+                                random_order: false,
+                                host_restriction: None,
+                            },
+                        )));
+                        return;
+                    }
+                }
                 // CR 608.2d: the milled-set selection has no budget carrier.
                 if budget.is_some() {
                     defs.push(AbilityDefinition::new(
@@ -10515,6 +10688,10 @@ pub(super) fn apply_clause_continuation(
                 enter_with_counters,
                 ..
             } = &mut *previous.effect
+            {
+                enter_with_counters.push((counter_type, count));
+            } else if let Some(enter_with_counters) =
+                copy_token_entry_counters_mut(&mut previous.effect)
             {
                 enter_with_counters.push((counter_type, count));
             }
@@ -11415,10 +11592,14 @@ pub(super) fn unsupported_budgeted_keep(
             relation: crate::types::ability::SharedQualityRelation::DoesNotShare,
             ..
         } => !(up_to && keep_count.is_some_and(|keep| keep > 0)),
+        // CR 608.2d: one kept card per description — the keep holds exactly
+        // as many cards as there are descriptions.
+        ChooseFromZoneConstraint::MatchEachFilter { filters } => {
+            keep_count != u32::try_from(filters.len()).ok()
+        }
         ChooseFromZoneConstraint::TotalManaValue { .. }
         | ChooseFromZoneConstraint::DistinctCardTypes { .. }
         | ChooseFromZoneConstraint::DistinctCardTypesOfSpellsCast { .. }
-        | ChooseFromZoneConstraint::MatchEachFilter { .. }
         | ChooseFromZoneConstraint::SharesQualities { .. }
         | ChooseFromZoneConstraint::SameOwner
         | ChooseFromZoneConstraint::SameNumberPerController => true,
@@ -11898,6 +12079,23 @@ fn parse_dig_from_among_filter<'a>(
     }
 }
 
+/// CR 608.2d: "a <A> card and/or a <B> card" heading a dig keep — the two
+/// descriptions, each read as its own card filter. `None` when the keep names
+/// one description, or when either member does not read as a whole filter.
+fn parse_dig_keep_each_description(
+    keep_text: &str,
+    ctx: &mut ParseContext,
+) -> Option<Vec<TargetFilter>> {
+    let (left, right) = super::search::split_article_led_and_or_pair(keep_text)?;
+    [left, right]
+        .into_iter()
+        .map(|member| match parse_dig_from_among_filter(member, ctx) {
+            (filter, rest) if rest.trim().is_empty() && filter != TargetFilter::Any => Some(filter),
+            _ => None,
+        })
+        .collect()
+}
+
 pub(super) const UNREADABLE_DIG_FILTER: &str = "dig_from_among_filter";
 
 pub(super) fn unreadable_dig_filter(fragment: String) -> Effect {
@@ -11924,9 +12122,12 @@ enum DigKeepVerb {
     Return,
     Reveal,
     Exile,
+    /// "choose <cards> from among them" names the kept cards and moves none;
+    /// the next instruction routes "those cards" (Green Sun's Twilight).
+    Choose,
 }
 
-/// "[you may] put/return/reveal/exile " heading a dig keep clause. The
+/// "[you may] put/return/reveal/exile/choose " heading a dig keep clause. The
 /// optional "you may " is returned so each keep form decides what it means.
 fn parse_dig_keep_lead(input: &str) -> OracleResult<'_, (Option<&str>, DigKeepVerb)> {
     (
@@ -11936,6 +12137,7 @@ fn parse_dig_keep_lead(input: &str) -> OracleResult<'_, (Option<&str>, DigKeepVe
             value(DigKeepVerb::Return, tag("return ")),
             value(DigKeepVerb::Reveal, tag("reveal ")),
             value(DigKeepVerb::Exile, tag("exile ")),
+            value(DigKeepVerb::Choose, tag("choose ")),
         )),
     )
         .parse(input)
@@ -12231,8 +12433,20 @@ pub(super) fn parse_dig_from_among(
         // Parse "up to N" or "a/an" or just a number
         // Delegate to nom combinator (input already lowercase from lower).
         let mut selection = CardSelectionMode::Chosen;
+        // CR 608.2d: "a <A> card and/or a <B> card" keeps up to one card for
+        // each description, each kept card standing for a different one.
+        let each_description = (!mass)
+            .then(|| parse_dig_keep_each_description(after_put, ctx))
+            .flatten();
         let (quantity, filter_text) = if mass {
             (PutCount::All, after_put_q)
+        } else if each_description.is_some() {
+            let count = if you_may {
+                PutCount::up(2)
+            } else {
+                PutCount::exactly(2)
+            };
+            (count, "")
         } else if let Ok((rest, count)) = parse_random_keep_count(after_put) {
             // CR 608.2d + CR 701.20e: "a random creature card from among them" —
             // the game picks, so the keep is mandatory whenever a card matches.
@@ -12268,12 +12482,20 @@ pub(super) fn parse_dig_from_among(
         };
 
         // Parse the filter from the remaining text (e.g., "creature cards with mana value 3 or less").
-        let (filter, rest) = parse_dig_from_among_filter(filter_text, ctx);
+        let (filter, rest) = match &each_description {
+            Some(filters) => (
+                TargetFilter::Or {
+                    filters: filters.clone(),
+                },
+                "",
+            ),
+            None => parse_dig_from_among_filter(filter_text, ctx),
+        };
         // CR 608.2d + CR 202.3: a whole-set budget on the kept cards follows
         // the per-card filter ("nonland permanent cards with total mana value
         // 4 or less"). Its shape is validated where it is bound
         // (`unsupported_budgeted_keep`).
-        let (rest, constraint) = opt(preceded(
+        let (rest, budget) = opt(preceded(
             multispace0,
             alt((
                 super::search::parse_total_mana_value_budget,
@@ -12282,6 +12504,10 @@ pub(super) fn parse_dig_from_among(
         ))
         .parse(rest)
         .unwrap_or((rest, None));
+        let constraint = match each_description {
+            Some(filters) => Some(ChooseFromZoneConstraint::MatchEachFilter { filters }),
+            None => budget,
+        };
         if !rest
             .trim_end_matches(|ch: char| ch.is_whitespace() || ch == '.')
             .is_empty()
@@ -13315,6 +13541,7 @@ pub(super) fn clause_is_dig_lookback_transparent(effect: &Effect) -> bool {
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
         | Effect::EndTheTurn
+        | Effect::RestartGame { .. }
         | Effect::EndCombatPhase
         | Effect::Populate { .. }
         | Effect::Clash
@@ -14621,6 +14848,27 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
                     .map(Box::new),
             })
         }
+        // CR 608.2c + CR 701.20e: "Put the rest on the bottom of your library …"
+        // after the chosen cards of a look left it ("Put those cards into your
+        // hand. Put the rest …") places the look's unchosen cards: the rest pile
+        // of the look the chosen cards came from. A choice of where the chosen
+        // cards go ("onto the battlefield or into your hand") is the same move.
+        Effect::ChangeZoneAll { .. } | Effect::ChooseOneOf { .. }
+            if moves_chosen_cards(previous_effect)
+                && parse_put_rest_on_bottom_line(lower.trim()).is_ok() =>
+        {
+            let rest_order = parse_put_rest_on_bottom_line(lower.trim())
+                .map(|(_, order)| order)
+                .unwrap_or(DigRestOrder::Preserve);
+            Some(ContinuationAst::PutRest {
+                destination: Zone::Library,
+                reorder_all: false,
+                rest_order,
+                complement_of_put: None,
+                rest_library_position: super::parse_put_rest_library_position(&lower)
+                    .map(Box::new),
+            })
+        }
         // CR 608.2c + CR 701.20b (Portent of Calamity / Sanar class): "Put the
         // rest into your graveyard" after a per-category exile from among the
         // revealed cards. The rest are the revealed cards still in the library
@@ -15276,7 +15524,11 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         // phrase — if the clause carried its own destination, the previous
         // arm (with inline-destination requirement) would have matched first.
         Effect::Dig { .. }
-            if nom_primitives::scan_contains(&lower, "reveal")
+            if (nom_primitives::scan_contains(&lower, "reveal")
+                || matches!(
+                    parse_dig_keep_lead(lower.trim_start()),
+                    Ok((_, (_, DigKeepVerb::Choose)))
+                ))
                 && (nom_primitives::scan_contains(&lower, "from among them")
                     || nom_primitives::scan_contains(&lower, "from among those cards"))
                 && !nom_primitives::scan_contains(&lower, "onto the battlefield")
@@ -15393,6 +15645,60 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
             })
             .or_else(|| try_parse_token_enters_with_counters(&lower))
             .or_else(|| try_parse_put_counters_on_token_followup(&lower)),
+        // CR 614.1c + CR 122.6: "The token enters with N counters on it" after a
+        // copy-token instruction — including one a delayed trigger performs later
+        // ("create a token that's a copy of it at the beginning of the next end
+        // step. The token enters with half that many +1/+1 counters on it" —
+        // Ochre Jelly): the copy's own entry counters.
+        Effect::CopyTokenOf { .. } | Effect::CreateDelayedTrigger { .. }
+            if copy_token_entry_counters(previous_effect).is_some() =>
+        {
+            try_parse_token_enters_with_counters(&lower)
+        }
+        _ => None,
+    }
+}
+
+/// CR 614.1c + CR 603.7a: the entry counters of the copy-token instruction a
+/// "The token enters with …" rider names — the instruction itself, or the single
+/// copy-token instruction a delayed trigger's payload performs when it fires.
+fn copy_token_entry_counters(effect: &Effect) -> Option<&Vec<(CounterType, QuantityExpr)>> {
+    match effect {
+        Effect::CopyTokenOf {
+            enter_with_counters,
+            ..
+        } => Some(enter_with_counters),
+        Effect::CreateDelayedTrigger { effect, .. } if effect.sub_ability.is_none() => {
+            match &*effect.effect {
+                Effect::CopyTokenOf {
+                    enter_with_counters,
+                    ..
+                } => Some(enter_with_counters),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Mutable twin of [`copy_token_entry_counters`].
+fn copy_token_entry_counters_mut(
+    effect: &mut Effect,
+) -> Option<&mut Vec<(CounterType, QuantityExpr)>> {
+    match effect {
+        Effect::CopyTokenOf {
+            enter_with_counters,
+            ..
+        } => Some(enter_with_counters),
+        Effect::CreateDelayedTrigger { effect, .. } if effect.sub_ability.is_none() => {
+            match &mut *effect.effect {
+                Effect::CopyTokenOf {
+                    enter_with_counters,
+                    ..
+                } => Some(enter_with_counters),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
@@ -15821,6 +16127,15 @@ fn try_parse_token_enters_with_counters(lower: &str) -> Option<ContinuationAst> 
     .parse(lower)
     .ok()?;
 
+    // CR 107.1a: "half that many <type> counters on it, rounded down" — a
+    // fraction of the preceding count, whose rounding trails the counter noun.
+    let (rest, fraction) = opt(terminated(
+        super::super::oracle_nom::quantity::parse_fraction_divisor,
+        tag::<_, _, OracleError<'_>>("that many "),
+    ))
+    .parse(rest)
+    .ok()?;
+
     // Parse count: could be "x", a number, or "a number of"
     let (rest, count_prefix) = alt((
         // "x " — variable resolved later via "where X is"
@@ -15857,6 +16172,25 @@ fn try_parse_token_enters_with_counters(lower: &str) -> Option<ContinuationAst> 
     ))
     .parse(rest)
     .ok()?;
+
+    if let Some(divisor) = fraction {
+        let (_, rounding) = all_consuming(terminated(
+            super::super::oracle_nom::quantity::parse_explicit_rounding_suffix,
+            opt(tag(".")),
+        ))
+        .parse(rest)
+        .ok()?;
+        return Some(ContinuationAst::TokenEntersWithCounters {
+            counter_type,
+            count: QuantityExpr::DivideRounded {
+                inner: Box::new(QuantityExpr::Ref {
+                    qty: QuantityRef::EventContextAmount,
+                }),
+                divisor,
+                rounding,
+            },
+        });
+    }
 
     // Parse optional ", where x is [quantity]"
     let quantity = if let Ok((rest_where, _)) =
@@ -19136,6 +19470,7 @@ mod tests {
     fn tokens_goaded_continuation_after_create_token() {
         let token_effect = Effect::Token {
             name: "Warrior".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string()],
@@ -19172,6 +19507,7 @@ mod tests {
     fn tokens_goaded_continuation_after_create_token_while_host_on_battlefield() {
         let token_effect = Effect::Token {
             name: "Warrior".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string()],
@@ -19206,6 +19542,7 @@ mod tests {
     fn token_goaded_continuation_after_create_token() {
         let token_effect = Effect::Token {
             name: "Goblin".to_string(),
+            mana_cost: None,
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
             types: vec!["Creature".to_string()],
