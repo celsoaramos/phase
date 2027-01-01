@@ -262,15 +262,45 @@ pub(super) fn patch_self_ref_head_tap_anaphor(def: &mut AbilityDefinition) {
             // permanent referent — carry the antecedent through unchanged.
             _ => carried_self_ref,
         };
+        // CR 400.7j: only a head that itself moved the source ("exile ~")
+        // makes a following targetless grant's "it" that moved object. After
+        // any other self head, a `ParentTarget` grant names another object
+        // ("sacrifice ~ and that land gains …", "~ and that creature each …").
+        let head_moved_self = matches!(
+            def.effect.as_ref(),
+            Effect::ChangeZone {
+                target: TargetFilter::SelfRef,
+                ..
+            }
+        );
         if let Some(sub) = def.sub_ability.as_deref_mut() {
             if active_self_ref {
-                if let Effect::SetTapState {
-                    target: target @ TargetFilter::ParentTarget,
-                    scope: EffectScope::Single,
-                    ..
-                } = sub.effect.as_mut()
-                {
-                    *target = TargetFilter::SelfRef;
+                match sub.effect.as_mut() {
+                    Effect::SetTapState {
+                        target: target @ TargetFilter::ParentTarget,
+                        scope: EffectScope::Single,
+                        ..
+                    } => *target = TargetFilter::SelfRef,
+                    // CR 400.7j + CR 608.2c: "exile ~. If you do, it gains …"
+                    // (Cosima, God of the Voyage) — the targetless grant's "it"
+                    // is the source the head just moved. `SelfRef` finds that
+                    // new object through the resolution's own relatch; an empty
+                    // `ParentTarget` would name no object and grant nothing.
+                    Effect::GenericEffect {
+                        target: target @ (None | Some(TargetFilter::ParentTarget)),
+                        static_abilities,
+                        ..
+                    } if head_moved_self => {
+                        if target.is_some() {
+                            *target = Some(TargetFilter::SelfRef);
+                        }
+                        for static_def in static_abilities.iter_mut() {
+                            if static_def.affected == Some(TargetFilter::ParentTarget) {
+                                static_def.affected = Some(TargetFilter::SelfRef);
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
             walk(sub, active_self_ref);
@@ -20401,13 +20431,32 @@ pub(crate) fn parse_counter_suffix_body_combinator(
         }
     }
 
-    // Count: digits, English word, or article ("a"/"an").
-    let (rest, count) = nom_primitives::parse_number.parse(input)?;
+    // Count: digits, English word, or article ("a"/"an"), or a bare X.
+    // CR 107.3a + CR 107.3i: "with X +1/+1 counters on it" keeps X as the
+    // variable it is; a trailing "where X is …" rebinds it through
+    // `bind_where_x_enter_with_counters` (Cosima, God of the Voyage), and with
+    // no definition it is the X announced for the spell's cost.
+    let (rest, count) = alt((
+        map(nom_primitives::parse_number, |n: u32| QuantityExpr::Fixed {
+            value: n as i32,
+        }),
+        value(
+            QuantityExpr::Ref {
+                qty: QuantityRef::Variable {
+                    name: "X".to_string(),
+                },
+            },
+            tag("x"),
+        ),
+    ))
+    .parse(input)?;
     let (rest, _) = tag(" ").parse(rest)?;
     // "N fewer [type] counter(s)" — counter-relative-to-LKI pattern (Nine-Lives Familiar class).
     // CR 603.7c + CR 107.1b: The delayed trigger reads the source's pre-death counter count
     // via LKI and subtracts N, clamped to zero.
-    if let Ok((fewer_rest, _)) = tag::<_, _, OracleError<'_>>("fewer ").parse(rest) {
+    if let (QuantityExpr::Fixed { value: fewer }, Ok((fewer_rest, _))) =
+        (&count, tag::<_, _, OracleError<'_>>("fewer ").parse(rest))
+    {
         let (fewer_rest, type_token) = take_until(" counter").parse(fewer_rest)?;
         let counter_type = crate::types::counter::parse_counter_type(type_token);
         let (fewer_rest, _) = tag(" counter").parse(fewer_rest)?;
@@ -20427,7 +20476,7 @@ pub(crate) fn parse_counter_suffix_body_combinator(
                                 counter_type: Some(counter_type),
                             },
                         }),
-                        offset: -(count as i32),
+                        offset: -*fewer,
                     }),
                     minimum: 0,
                 },
@@ -20459,15 +20508,7 @@ pub(crate) fn parse_counter_suffix_body_combinator(
     // grammar does not determine whether its caller is an entry clause.
     let (rest, _) = nom::combinator::opt(tag::<_, _, OracleError<'_>>(" on it")).parse(rest)?;
 
-    Ok((
-        rest,
-        (
-            counter_type,
-            QuantityExpr::Fixed {
-                value: count as i32,
-            },
-        ),
-    ))
+    Ok((rest, (counter_type, count)))
 }
 
 /// Parses "a number of <type> counter(s) on it equal to <quantity>" dynamic

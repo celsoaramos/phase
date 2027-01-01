@@ -1182,6 +1182,62 @@ fn assert_grip_of_phyresis_chain(text: &str) {
 /// CR 108.3 + CR 119.3 + CR 121.1 + CR 608.2c: an immediately preceding
 /// owner-subject clause anchors "each other player" to the object's owner, not
 /// to the ability controller.
+/// The first `GenericEffect` in a chain: its target and its statics' affected.
+fn first_grant_subjects(
+    def: &AbilityDefinition,
+) -> (Option<TargetFilter>, Vec<Option<TargetFilter>>) {
+    let mut node = Some(def);
+    while let Some(current) = node {
+        if let Effect::GenericEffect {
+            target,
+            static_abilities,
+            ..
+        } = current.effect.as_ref()
+        {
+            return (
+                target.clone(),
+                static_abilities
+                    .iter()
+                    .map(|s| s.affected.clone())
+                    .collect(),
+            );
+        }
+        node = current.sub_ability.as_deref();
+    }
+    panic!("no grant in {def:?}");
+}
+
+#[test]
+fn self_exile_then_it_gains_grants_to_the_exiled_source() {
+    // CR 400.7j + CR 608.2c: "exile ~. If you do, it gains …" — the grant's
+    // "it" is the source the head just exiled, not an absent parent target.
+    let def = parse_effect_chain(
+        "exile ~. If you do, it gains \"At the beginning of your upkeep, if ~ is exiled, draw a card.\"",
+        AbilityKind::Spell,
+    );
+    let (target, affected) = first_grant_subjects(&def);
+    assert!(
+        matches!(target, None | Some(TargetFilter::SelfRef)),
+        "{target:?}"
+    );
+    assert!(
+        affected.iter().all(|a| *a == Some(TargetFilter::SelfRef)),
+        "{affected:?}"
+    );
+
+    // Control: after a targeted head, "it" stays the target.
+    let def = parse_effect_chain(
+        "exile target creature card from a graveyard. If you do, it gains \"At the beginning of your upkeep, if this card is exiled, draw a card.\"",
+        AbilityKind::Spell,
+    );
+    let (target, affected) = first_grant_subjects(&def);
+    assert!(
+        target != Some(TargetFilter::SelfRef)
+            && affected.iter().all(|a| *a != Some(TargetFilter::SelfRef)),
+        "{target:?} {affected:?}"
+    );
+}
+
 #[test]
 fn owner_subject_anchors_each_other_player_scope() {
     let def = parse_effect_chain(
@@ -5064,6 +5120,27 @@ fn counter_suffix_body_dynamic_count_parses_its_mana_value() {
             },
         },
     );
+}
+
+#[test]
+fn counter_suffix_body_keeps_a_bare_x_as_the_variable() {
+    // CR 107.3a + CR 107.3i: "with X +1/+1 counters on it" keeps X as the
+    // variable, for a later "where X is …" (or the cost's X) to define.
+    let (rest, (counter, count)) =
+        parse_counter_suffix_body_combinator("x +1/+1 counters on it").unwrap();
+    assert_eq!(rest, "");
+    assert_eq!(counter, crate::types::counter::CounterType::Plus1Plus1);
+    assert_eq!(
+        count,
+        QuantityExpr::Ref {
+            qty: QuantityRef::Variable {
+                name: "X".to_string(),
+            },
+        },
+    );
+    // Control: a number stays a fixed count.
+    let (_, (_, count)) = parse_counter_suffix_body_combinator("two +1/+1 counters on it").unwrap();
+    assert_eq!(count, QuantityExpr::Fixed { value: 2 });
 }
 
 #[test]

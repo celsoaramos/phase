@@ -327,7 +327,6 @@ face = [
   { key = "corrosion", class = "wrong_object", clauses = ["Then destroy each artifact with mana value less than or equal to the number of rust counters on it."] },
   { key = "corrupting licid", class = "missing_effect", clauses = ["{B}, {T}: This creature loses this ability and becomes an Aura enchantment with enchant creature."] },
   { key = "corruption of towashi", class = "dropped_qualifier", clauses = ["Whenever a permanent you control transforms or a permanent you control enters transformed, you may draw a card."] },
-  { key = "cosima, god of the voyage", class = "missing_effect", clauses = ["If you don't, return Cosima to the battlefield with X +1/+1 counters on it"] },
   { key = "cosmic cube", class = "dropped_qualifier", clauses = ["Put the rest on the bottom of your library in a random order."] },
   { key = "cosmic horror", class = "missing_effect", clauses = ["If this creature is destroyed this way, it deals 7 damage to you."] },
   { key = "courier of comestibles", class = "condition_wrong", clauses = ["If you don't put a card into your hand this way, create a Food token."] },

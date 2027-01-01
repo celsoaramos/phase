@@ -1108,6 +1108,7 @@ impl TriggerCollectionSession {
             TriggerCollectionOperation::PrepareEventBatch { events } => {
                 super::layers::flush_layers(state);
                 reconcile_off_zone_keyword_triggers(state);
+                reconcile_off_zone_granted_triggers(state);
                 observe_object_taps(state, &events);
                 observe_object_counter_placements(state, &events);
                 observe_life_losses(state, &events);
@@ -3388,6 +3389,100 @@ fn reconcile_off_zone_keyword_triggers(state: &mut GameState) {
     }
 }
 
+fn is_plain_grant_producer(producer: &TriggerGrantProducerKey) -> bool {
+    matches!(producer, TriggerGrantProducerKey::Granted { .. })
+}
+
+/// Reconciles the plain triggered abilities that continuous effects grant to
+/// cards in the zones the layer pass does not own, before trigger matching.
+/// CR 611.2a + CR 613.1f + CR 113.6b: a resolved effect can give a card in
+/// exile or a graveyard a triggered ability that functions there — the "if ~
+/// is exiled" trigger an exiled Cosima, God of the Voyage gains, the "when the
+/// last time counter is removed from this card, if it's exiled" trigger of
+/// Alaundo the Seer's exiled card. The layer pass materializes grants only on
+/// the battlefield, in hand and on the stack (`layers::layer_pass_materializes_keywords`),
+/// so without this pass such a trigger is never on its card.
+///
+/// Each grant is keyed by the same producer identity the layer pass gives a
+/// battlefield grant (`TriggerGrantProducerKey::Granted`) and kept only where
+/// the trigger functions in the card's zone. The grant effects are gathered
+/// once for the whole pass. A card with no candidate and no plain grant is not
+/// touched, and a card whose rebuilt list equals what it holds is not written.
+fn reconcile_off_zone_granted_triggers(state: &mut GameState) {
+    let effects = crate::game::off_zone_characteristics::gather_trigger_grant_effects(state);
+    let object_ids = [Zone::Graveyard, Zone::Exile, Zone::Command]
+        .into_iter()
+        .filter(|zone| !crate::game::layers::layer_pass_materializes_keywords(*zone))
+        .flat_map(|zone| super::targeting::zone_object_ids(state, zone))
+        .collect::<Vec<_>>();
+    let mut staged = Vec::new();
+    for object_id in object_ids {
+        let Some(obj) = state.objects.get(&object_id) else {
+            continue;
+        };
+        let candidates = if effects.is_empty() {
+            Vec::new()
+        } else {
+            crate::game::off_zone_characteristics::off_zone_granted_triggers(
+                state, object_id, &effects,
+            )
+            .into_iter()
+            .filter(|(_, definition)| trigger_definition_functions_in_zone(definition, obj.zone))
+            .map(|(origin, definition)| {
+                (
+                    TriggerGrantProducerKey::Granted {
+                        origin,
+                        output_index: 0,
+                    },
+                    definition,
+                )
+            })
+            .collect::<Vec<_>>()
+        };
+        let holds_plain_grant = obj.trigger_definitions.iter_all().any(|entry| {
+            matches!(
+                entry.occurrence,
+                TriggerDefinitionOccurrenceRef::Granted { .. }
+            )
+        });
+        if candidates.is_empty() && !holds_plain_grant {
+            continue;
+        }
+        let mut occurrence_state = obj.trigger_occurrence_state.clone();
+        let granted = occurrence_state
+            .reconcile_trigger_entries_matching(candidates, is_plain_grant_producer)
+            .expect(
+                "off-zone trigger grant producers must be distinct and allocator capacity checked",
+            );
+        let rebuilt = || {
+            obj.trigger_definitions
+                .iter_all()
+                .filter(|entry| {
+                    !matches!(
+                        entry.occurrence,
+                        TriggerDefinitionOccurrenceRef::Granted { .. }
+                    )
+                })
+                .chain(granted.iter())
+        };
+        if occurrence_state == obj.trigger_occurrence_state
+            && rebuilt().eq(obj.trigger_definitions.iter_all())
+        {
+            continue;
+        }
+        let trigger_definitions = rebuilt().cloned().collect::<Vec<TriggerEntry>>();
+        staged.push((object_id, occurrence_state, trigger_definitions));
+    }
+    for (object_id, occurrence_state, trigger_definitions) in staged {
+        let obj = state
+            .objects
+            .get_mut(&object_id)
+            .expect("staged off-zone trigger recipient must remain addressable");
+        obj.trigger_occurrence_state = occurrence_state;
+        obj.trigger_definitions = trigger_definitions.into();
+    }
+}
+
 /// Project a currently functioning source through the same owned source
 /// snapshot authority used for a zone-change record. The synthetic `to` is
 /// never emitted as an event; it only lets the existing snapshot constructor
@@ -3794,6 +3889,7 @@ pub(crate) fn latch_logical_zone_change_group_immediately_after(
 ) {
     super::layers::flush_layers(state);
     reconcile_off_zone_keyword_triggers(state);
+    reconcile_off_zone_granted_triggers(state);
 
     let retained_events: Vec<&GameEvent> = group
         .all_origin_occurrences
@@ -13535,13 +13631,14 @@ pub(crate) fn retire_departed_controller_contexts(
 }
 
 /// CR 603.10: the game as it was immediately before an event, with layers
-/// flushed and off-zone keyword triggers reconciled: the authority that
+/// flushed and off-zone keyword and granted triggers reconciled: the authority that
 /// look-back triggers read their sources from. Shared by the logical
 /// zone-change owner and the player-leaves-game procedure.
 fn immediately_before_projection(state: &GameState) -> GameState {
     let mut immediately_before_state = state.clone();
     super::layers::flush_layers(&mut immediately_before_state);
     reconcile_off_zone_keyword_triggers(&mut immediately_before_state);
+    reconcile_off_zone_granted_triggers(&mut immediately_before_state);
     immediately_before_state
 }
 

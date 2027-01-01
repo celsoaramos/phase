@@ -290,11 +290,11 @@ fn valgavoth_board(on_battlefield: bool) -> ValgavothBoard {
     }
 }
 
-fn valgavoth_counters(runner: &GameRunner, valgavoth: ObjectId) -> u32 {
+fn plus_counters(runner: &GameRunner, object: ObjectId) -> u32 {
     runner
         .state()
         .objects
-        .get(&valgavoth)
+        .get(&object)
         .and_then(|object| {
             object
                 .counters
@@ -317,11 +317,11 @@ fn valgavoth_triggers_on_the_opponents_first_loss_of_their_turn_only() {
     let hand = runner.state().players[0].hand.len();
 
     activate_and_settle(&mut runner, P1, drains[0], None);
-    assert_eq!(valgavoth_counters(&runner, valgavoth), 1);
+    assert_eq!(plus_counters(&runner, valgavoth), 1);
     assert_eq!(runner.state().players[0].hand.len(), hand + 1);
 
     activate_and_settle(&mut runner, P1, drains[1], None);
-    assert_eq!(valgavoth_counters(&runner, valgavoth), 1, "second loss");
+    assert_eq!(plus_counters(&runner, valgavoth), 1, "second loss");
     assert_eq!(runner.state().players[0].hand.len(), hand + 1);
 }
 
@@ -349,7 +349,7 @@ fn valgavoth_entering_after_the_first_loss_does_not_trigger() {
     let hand = runner.state().players[0].hand.len();
 
     activate_and_settle(&mut runner, P1, drains[1], None);
-    assert_eq!(valgavoth_counters(&runner, valgavoth), 0);
+    assert_eq!(plus_counters(&runner, valgavoth), 0);
     assert_eq!(runner.state().players[0].hand.len(), hand);
 }
 
@@ -670,4 +670,130 @@ fn mimeoplasm_becomes_a_copy_of_a_card_it_exiled_and_keeps_the_ability() {
     let obj = &runner.state().objects[&mimeoplasm];
     assert_eq!(obj.name, "Grizzly Bears");
     assert_eq!((obj.power, obj.toughness), (Some(6), Some(6)));
+}
+
+// ---------------------------------------------------------------------------
+// Cosima, God of the Voyage — "If you don't, return Cosima to the battlefield
+// with X +1/+1 counters on it and draw X cards, where X is the number of voyage
+// counters on it." (CR 107.3i: one X for both instructions, read from the
+// exiled Cosima's voyage counters.)
+// ---------------------------------------------------------------------------
+
+const COSIMA_GOD_OF_THE_VOYAGE: &str = "At the beginning of your upkeep, you may exile Cosima. If you do, it gains \"Whenever a land you control enters, if Cosima is exiled, you may put a voyage counter on it. If you don't, return Cosima to the battlefield with X +1/+1 counters on it and draw X cards, where X is the number of voyage counters on it.\"";
+
+/// Three players. P0 controls Cosima, exiles it in its upkeep, then plays
+/// one land per answer in `answers` during its main phase (each answer is
+/// whether to put a voyage counter on Cosima). Returns the runner, the
+/// Cosima on the battlefield (if it came back) and the cards drawn by the
+/// land triggers.
+fn cosima_voyage(answers: &[bool]) -> (GameRunner, Option<ObjectId>, usize) {
+    let mut s = GameScenario::new_n_player(3, 59);
+    s.at_phase(Phase::Untap);
+    s.add_creature_from_oracle(
+        P0,
+        "Cosima, God of the Voyage",
+        2,
+        4,
+        COSIMA_GOD_OF_THE_VOYAGE,
+    );
+    let lands: Vec<ObjectId> = (0..answers.len())
+        .map(|n| s.add_land_to_hand(P0, &format!("Voyage Land {n}")).id())
+        .collect();
+    s.add_land_to_hand(P0, "Spare Land");
+    for _ in 0..8 {
+        s.add_card_to_library_top(P0, "Library Card");
+    }
+    let mut runner = s.build();
+    runner.advance_to_upkeep();
+    settle_answering(&mut runner, &mut std::iter::repeat(true));
+    let cosima_in_exile = runner
+        .state()
+        .objects
+        .values()
+        .any(|o| o.name == "Cosima, God of the Voyage" && o.zone == Zone::Exile);
+    assert!(cosima_in_exile, "Cosima was exiled in the upkeep");
+    runner.advance_to_phase(Phase::PreCombatMain);
+    // One land more than the answers: the spare one is for the control below.
+    runner.state_mut().max_lands_per_turn = u8::try_from(answers.len() + 1).unwrap();
+
+    let mut drawn = 0;
+    for (land, answer) in lands.into_iter().zip(answers.iter().copied()) {
+        let card_id = runner.state().objects[&land].card_id;
+        runner
+            .act(GameAction::PlayLand {
+                object_id: land,
+                card_id,
+            })
+            .expect("play the land");
+        let hand = runner.state().players[0].hand.len();
+        settle_answering(&mut runner, &mut std::iter::once(answer));
+        drawn += runner.state().players[0].hand.len() - hand;
+    }
+    let returned = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .find(|id| runner.state().objects[id].name == "Cosima, God of the Voyage");
+    (runner, returned, drawn)
+}
+
+/// Settle the stack, answering each optional choice with the next answer.
+fn settle_answering(runner: &mut GameRunner, answers: &mut dyn Iterator<Item = bool>) {
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                let accept = answers.next().expect("an answer for the optional choice");
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept })
+                    .expect("answer the optional choice");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            WaitingFor::Priority { .. } => return,
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("the stack never settled");
+}
+
+/// Two voyage counters, then a declined third: Cosima returns with two
+/// +1/+1 counters and P0 draws two cards.
+#[test]
+fn cosima_returns_with_x_counters_and_draws_x_cards() {
+    let (runner, returned, drawn) = cosima_voyage(&[true, true, false]);
+    let cosima = returned.expect("Cosima returned to the battlefield");
+    assert_eq!(plus_counters(&runner, cosima), 2);
+    assert_eq!(drawn, 2);
+}
+
+/// Control: declining at the first land returns Cosima with no counters
+/// and draws nothing.
+#[test]
+fn cosima_declined_at_once_returns_bare_and_draws_nothing() {
+    let (mut runner, returned, drawn) = cosima_voyage(&[false]);
+    let cosima = returned.expect("Cosima returned to the battlefield");
+    assert_eq!(plus_counters(&runner, cosima), 0);
+    assert_eq!(drawn, 0);
+
+    // CR 400.7: the ability was granted to the exiled Cosima. Once it came
+    // back it is a new object, so exiling it by other means does not give it
+    // the old ability back: a land entering now triggers nothing.
+    let mut events = Vec::new();
+    engine::game::zones::move_to_zone(runner.state_mut(), cosima, Zone::Exile, &mut events);
+    let spare = runner.state().players[0]
+        .hand
+        .iter()
+        .copied()
+        .find(|id| runner.state().objects[id].name == "Spare Land")
+        .expect("the spare land");
+    let card_id = runner.state().objects[&spare].card_id;
+    runner
+        .act(GameAction::PlayLand {
+            object_id: spare,
+            card_id,
+        })
+        .expect("play the spare land");
+    assert!(runner.state().stack.is_empty(), "the old grant is gone");
 }
