@@ -3282,10 +3282,10 @@
   },
   {
    "carta": "Pygmy Hippo",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 256,
-   "branch": "card/mf-cobertura-20270101-jog40",
-   "motivo": "o defensor precisa ativar uma habilidade de mana de cada terreno durante a resolução (escolhendo a habilidade e a cor em cada um) e depois perder a mana; a quantidade perdida vira {C} na próxima fase principal. Falta ao motor ativar habilidades de mana por ordem de um efeito, peça compartilhada com Drain Power (próximo bloco da faixa A)"
+   "branch": "card/mf-cobertura-20270101-jog41",
+   "motivo": "lido e jogado: se você quiser, o defensor ativa uma habilidade de mana de cada terreno e perde a mana não gasta; o Hipopótamo não causa dano de combate e, na sua próxima fase principal deste turno, você adiciona {C} igual à mana que o defensor perdeu; recusado, causa o dano e não adiciona nada; teste com 3 jogadores"
   },
   {
    "carta": "Convert to Slime",
@@ -11506,8 +11506,9 @@
   },
   {
    "carta": "Drain Power",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: lose all unspent mana and you add the mana lost this way"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o jogador-alvo ativa uma habilidade de mana de cada terreno que controla (escolhendo a habilidade quando há mais de uma), perde a mana não gasta, e você adiciona exatamente a mana perdida desta forma; teste com 3 jogadores, o terceiro intocado, e alvo em si mesmo como controle",
+   "branch": "card/mf-cobertura-20270101-jog41"
   },
   {
    "carta": "Journey to the Lost City",
