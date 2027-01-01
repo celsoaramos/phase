@@ -2372,21 +2372,20 @@ fn evaluate_condition_for_granter(
             comparator,
             rhs,
         } => {
-            // CR 109.5: "you" is the player the condition is asked about — the caster a
-            // static binds (Damping Engine) need not control its source.
-            let read = |expr| {
-                crate::game::quantity::resolve_quantity_with_ctx(
-                    state,
-                    expr,
-                    player,
-                    crate::game::quantity::QuantityContext {
-                        scoped_player: Some(player),
-                        granting_object,
-                        ..crate::game::quantity::QuantityContext::new(source_id)
-                    },
-                )
-            };
-            let (lhs_val, rhs_val) = (read(lhs), read(rhs));
+            let lhs_val = crate::game::quantity::resolve_quantity_scoped(
+                state,
+                lhs,
+                source_id,
+                player,
+                granting_object,
+            );
+            let rhs_val = crate::game::quantity::resolve_quantity_scoped(
+                state,
+                rhs,
+                source_id,
+                player,
+                granting_object,
+            );
             comparator.evaluate(lhs_val, rhs_val)
         }
         ParsedCondition::CreaturesYouControlTotalPowerAtLeast { minimum } => {
