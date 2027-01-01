@@ -284,7 +284,7 @@ fn tale(scenario: &mut GameScenario, lore: u32) {
     scenario.with_counter(saga, CounterType::Lore, lore);
 }
 
-/// CR 714.3b: o próximo marcador de conhecimento entra no início da fase principal do dono.
+/// CR 714.3c: o próximo marcador de conhecimento entra no início da fase principal do dono.
 fn to_the_next_chapter(runner: &mut GameRunner) {
     play_until(
         runner,
@@ -901,6 +901,16 @@ fn frantic_scapegoat_passes_the_blame_to_a_newcomer() {
 
 const OPTIMUS: &str = "Living metal (During your turn, this Vehicle is also a creature.)\nTrample\nWhenever you attack, bolster 2. The chosen creature gains trample until end of turn. When that creature deals combat damage to a player this turn, convert Optimus Prime.";
 
+/// O verso e o poder e a resistência impressos do Optimus.
+fn other_side(runner: &mut GameRunner, optimus: ObjectId) {
+    let object = runner.state_mut().objects.get_mut(&optimus).expect("him");
+    object.back_face = Some(other_face("Optimus Prime, Hero", vec![CoreType::Creature]));
+    object.power = Some(6);
+    object.toughness = Some(8);
+    object.base_power = Some(6);
+    object.base_toughness = Some(8);
+}
+
 /// CR 603.7 + CR 701.39a: a criatura reforçada, e não outra atacante, converte o Optimus quando
 /// causa dano de combate a um jogador.
 #[test]
@@ -916,12 +926,7 @@ fn optimus_converts_when_the_bolstered_creature_connects() {
         let elk = scenario.add_creature(P0, "Quiet Elk", 3, 3).id();
         let wall = scenario.add_creature(P1, "Quiet Wall", 0, 9).id();
         let mut runner = scenario.build();
-        let object = runner.state_mut().objects.get_mut(&optimus).expect("him");
-        object.back_face = Some(other_face("Optimus Prime, Hero", vec![CoreType::Creature]));
-        object.power = Some(6);
-        object.toughness = Some(8);
-        object.base_power = Some(6);
-        object.base_toughness = Some(8);
+        other_side(&mut runner, optimus);
         to_attack(&mut runner, P0);
         attack(
             &mut runner,
@@ -944,6 +949,42 @@ fn optimus_converts_when_the_bolstered_creature_connects() {
         assert_eq!(runner.life(P1), if blocked { 17 } else { 13 });
         assert_eq!(runner.state().objects[&optimus].transformed, !blocked);
     }
+}
+
+/// CR 701.39a: com empate, quem escolhe é o controlador, e é a escolhida que ganha atropelar.
+#[test]
+fn optimus_lets_you_break_the_tie() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let optimus = scenario
+        .add_artifact_from_oracle(P0, "Optimus Prime, Autobot Leader", OPTIMUS)
+        .id();
+    let cubs = [0, 1].map(|index| {
+        scenario
+            .add_creature(P0, &format!("Quiet Cub {index}"), 2, 2)
+            .id()
+    });
+    let mut runner = scenario.build();
+    other_side(&mut runner, optimus);
+    to_attack(&mut runner, P0);
+    attack(
+        &mut runner,
+        cubs.iter()
+            .map(|cub| (*cub, AttackTarget::Player(P1)))
+            .collect(),
+    );
+    settle(&mut runner, |runner| match &runner.state().waiting_for {
+        WaitingFor::ChooseFromZoneChoice { .. } => Some(GameAction::SelectCards {
+            cards: vec![cubs[1]],
+        }),
+        _ => None,
+    });
+    let trample = |id: ObjectId| {
+        runner.state().objects[&id].has_keyword(&engine::types::keywords::Keyword::Trample)
+    };
+    assert_eq!(cubs.map(trample), [false, true]);
+    play_until(&mut runner, at(P0, Phase::PostCombatMain), |_| None);
+    assert!(runner.state().objects[&optimus].transformed);
 }
 
 // ---------------------------------------------------------------------------
