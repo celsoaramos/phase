@@ -1329,7 +1329,8 @@
         "commander": "tu comandante",
         "notOwnedByCaster": "hechizos que no posees",
         "noAbilities": "hechizos sin habilidades",
-        "withoutXInManaCost": "hechizos sin {X} en su coste de maná"
+        "withoutXInManaCost": "hechizos sin {X} en su coste de maná",
+        "kicked": "hechizos estimulados"
       },
       "impossible": "Este maná no se puede gastar.",
       "convokePayment": "Solo para este pago de convocar.",

@@ -1329,7 +1329,8 @@
         "commander": "seu comandante",
         "notOwnedByCaster": "mágicas que você não possui",
         "noAbilities": "mágicas sem habilidades",
-        "withoutXInManaCost": "mágicas sem {X} no custo de mana"
+        "withoutXInManaCost": "mágicas sem {X} no custo de mana",
+        "kicked": "mágicas com reforço pago"
       },
       "impossible": "Este mana não pode ser gasto.",
       "convokePayment": "Apenas para este pagamento de convocar.",
