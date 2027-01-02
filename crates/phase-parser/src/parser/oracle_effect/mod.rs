@@ -21344,6 +21344,14 @@ fn parse_effect_clause_fallback(
         };
     }
 
+    // Digital-only Alchemy: "the duplicate perpetually gets +N/+M and gains
+    // <keywords/prismatic/"ability">" / "the duplicate perpetually gains …"
+    // right after a conjure (the Viconia cycle). Tried before the generic
+    // perpetual P/T arm, whose gap fallback would otherwise claim the compound.
+    if let Some(clause) = try_parse_conjured_duplicate_perpetual(tp, ctx) {
+        return clause;
+    }
+
     // Digital-only Alchemy: "[~/that X] perpetually gets +N/+M" — persistent
     // base P/T modifier (Heir to Dragonfire, Tiana's Vehicle).
     if let Some(effect) = try_parse_perpetual_modify_pt(tp, ctx) {
@@ -22966,6 +22974,151 @@ fn try_parse_perpetual_grant_keywords(tp: TextPair, ctx: &ParseContext) -> Optio
         modification: crate::types::ability::PerpetualModification::GrantKeywords { keywords },
         selection: Default::default(),
     })
+}
+
+/// Digital-only Alchemy (no CR entry for "perpetually"): "the duplicate
+/// perpetually gets +N/+M[ and gains <list>]" / "the duplicate perpetually
+/// gains <list>", where `<list>` mixes evergreen keywords, "prismatic" and
+/// quoted abilities ("haste and prismatic"; "prismatic and \"When this
+/// creature enters, …\""). The Viconia cycle: "conjure a duplicate of target
+/// creature card exiled with this creature into your hand. The duplicate
+/// perpetually …".
+///
+/// "The duplicate" names the card the conjure just made, so it binds only when
+/// the chain's latest object referent is a created one (the same gate the bare
+/// "it" uses, `counter_anaphor_created_token_binding`) and then resolves to
+/// `LastCreated`. Without that antecedent the clause declines and stays a gap:
+/// binding `ParentTarget` would edit the ORIGINAL card the duplicate was made
+/// from. Every list item must be recognized, or the whole clause declines —
+/// a partial grant would silently drop part of the printed text.
+#[inline(never)]
+fn try_parse_conjured_duplicate_perpetual(
+    tp: TextPair,
+    ctx: &ParseContext,
+) -> Option<ParsedEffectClause> {
+    use crate::types::ability::{PerpetualGrantModification, PerpetualModification};
+
+    let (after_subject, _) = tag::<_, _, OracleError<'_>>("the duplicate perpetually ")
+        .parse(tp.lower)
+        .ok()?;
+    let target = counter::counter_anaphor_created_token_binding("it", ctx)?;
+    if !matches!(target, TargetFilter::LastCreated) {
+        return None;
+    }
+
+    // "gets +N/+M" with an optional " and gains <list>" rider, or "gains <list>".
+    let (pt, list_lower) = if let Ok((rest, _)) =
+        alt((tag::<_, _, OracleError<'_>>("gets "), tag("get "))).parse(after_subject)
+    {
+        let (rest, pt) = nom_primitives::parse_pt_modifier(rest).ok()?;
+        if rest.is_empty() || rest == "." {
+            (Some(pt), None)
+        } else {
+            let (rest, _) = alt((tag::<_, _, OracleError<'_>>(" and gains "), tag(" and gain ")))
+                .parse(rest)
+                .ok()?;
+            (Some(pt), Some(rest))
+        }
+    } else {
+        let (rest, _) = alt((tag::<_, _, OracleError<'_>>("gains "), tag("gain ")))
+            .parse(after_subject)
+            .ok()?;
+        (None, Some(rest))
+    };
+
+    let mut keywords: Vec<Keyword> = Vec::new();
+    let mut grants: Vec<PerpetualGrantModification> = Vec::new();
+    if let Some(list_lower) = list_lower {
+        // Quoted bodies are classified with their printed casing.
+        let mut rest = tp.original_remainder(list_lower)?;
+        loop {
+            if rest.starts_with('"') {
+                let (after, body) = parse_perpetual_quoted_ability_body(rest)?;
+                let classified = super::oracle_static::classify_quoted_inner(body);
+                if classified.is_empty() {
+                    return None;
+                }
+                for modification in classified {
+                    grants.push(PerpetualGrantModification::try_from(modification).ok()?);
+                }
+                rest = after;
+            } else {
+                let end = [", and ", " and ", ", ", "."]
+                    .iter()
+                    .filter_map(|sep| rest.find(sep))
+                    .min()
+                    .unwrap_or(rest.len());
+                let item = rest[..end].to_ascii_lowercase();
+                if item == "prismatic" {
+                    grants.push(PerpetualGrantModification::AddStaticMode {
+                        mode: crate::types::statics::StaticMode::SpendManaAsAnyColor {
+                            input_type: None,
+                            spell_filter: Some(TargetFilter::SelfRef),
+                            activation_source_filter: None,
+                            concession: crate::types::ability::ManaSpendPermission::AnyColor,
+                        },
+                    });
+                } else {
+                    let (parsed, tail) = sequence::parse_keyword_grant_list(&item)?;
+                    if !tail.is_empty()
+                        || parsed.len() != 1
+                        || parsed.iter().any(|k| matches!(k, Keyword::Unknown(_)))
+                    {
+                        return None;
+                    }
+                    keywords.extend(parsed);
+                }
+                rest = &rest[end..];
+            }
+            if rest.is_empty() || rest == "." {
+                break;
+            }
+            let (after, _) = alt((tag::<_, _, OracleError<'_>>(", and "), tag(" and "), tag(", ")))
+                .parse(rest)
+                .ok()?;
+            rest = after;
+        }
+    }
+
+    let grant_effect = |mut modifications: Vec<PerpetualGrantModification>, keywords: Vec<Keyword>| {
+        let mut all: Vec<PerpetualGrantModification> = keywords
+            .into_iter()
+            .map(|keyword| PerpetualGrantModification::AddKeyword { keyword })
+            .collect();
+        all.append(&mut modifications);
+        Effect::ApplyPerpetual {
+            target: TargetFilter::LastCreated,
+            modification: PerpetualModification::GrantAbility { modifications: all },
+            selection: Default::default(),
+        }
+    };
+
+    match pt {
+        Some((power, toughness)) => {
+            let mut clause = parsed_clause(Effect::ApplyPerpetual {
+                target: TargetFilter::LastCreated,
+                modification: PerpetualModification::ModifyPowerToughness {
+                    power: QuantityExpr::Fixed { value: power },
+                    toughness: QuantityExpr::Fixed { value: toughness },
+                    keywords,
+                },
+                selection: Default::default(),
+            });
+            if !grants.is_empty() {
+                clause.sub_ability = Some(Box::new(AbilityDefinition::new(
+                    AbilityKind::Spell,
+                    grant_effect(grants, Vec::new()),
+                )));
+            }
+            Some(clause)
+        }
+        // A keyword-only grant ("the duplicate perpetually gains flying") is
+        // left to the other arms on purpose: Ace Flockbringer's conjure still
+        // duplicates the wrong card, and that gap is what keeps the card from
+        // looking supported.
+        None if grants.is_empty() => None,
+        None => Some(parsed_clause(grant_effect(grants, keywords))),
+    }
 }
 
 /// A single `"<ability text>"` segment: consumes the opening and closing
