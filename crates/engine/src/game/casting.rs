@@ -25735,6 +25735,28 @@ fn continue_with_prepared(
             // chooser (the controller for standard modals; the opponent for
             // "an opponent chooses —"). Target selection still belongs to the
             // controller (CR 115.1) — `pending_cast` keeps the caster.
+            // CR 700.2e: with several opponents who could choose, the caster
+            // names which one does first.
+            let candidates = super::ability_utils::modal_chooser_candidates(
+                state,
+                &capped,
+                player,
+                prepared.object_id,
+            );
+            if capped.chooser == crate::types::ability::PlayerFilter::Opponent
+                && candidates.len() > 1
+            {
+                return Ok(WaitingFor::ChooseGiftRecipient {
+                    player,
+                    candidates,
+                    gift_kind: None,
+                    purpose: CastOpponentChoicePurpose::ModeChooser {
+                        modal: Box::new(capped),
+                        unavailable_modes,
+                    },
+                    pending_cast: Box::new(pending_modal),
+                });
+            }
             let mode_chooser = resolve_modal_chooser(state, &capped, player, prepared.object_id);
             let prompt = WaitingFor::ModeChoice {
                 player: mode_chooser,

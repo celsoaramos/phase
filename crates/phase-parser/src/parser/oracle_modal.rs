@@ -2047,6 +2047,12 @@ fn parse_modal_mode_irs(
             // mode never admits a declared-slot referent.
             mode_ctx.body_scope = super::oracle_ir::context::BodyScope::ModalMode;
             mode_ctx.diagnostics.clear();
+            // CR 700.2e: when another player chooses the mode ("an opponent
+            // chooses one —"), "that player" in a mode names that chooser. The
+            // cast records the chooser as the spell's first chosen player.
+            if header.is_some_and(|header| header.chooser == PlayerFilter::Opponent) {
+                mode_ctx.relative_player_scope = Some(ControllerRef::ChosenPlayer { index: 0 });
+            }
             let mut ability = parse_ability_ir_with_context(&mode.body, kind, &mut mode_ctx);
             if let Some(header) = header {
                 if let Some(effect) =
@@ -5843,6 +5849,35 @@ When The Ruinous Wrecking Crew enters, choose up to X —\n\
         assert_eq!((modal.min_choices, modal.max_choices), (1, 1));
         assert_eq!(modal.mode_count, 2);
         assert_eq!(parsed.abilities.len(), 2);
+    }
+
+    #[test]
+    fn that_player_in_an_opponent_chosen_mode_is_the_chooser() {
+        // CR 700.2e: the opponent who chose the mode is the modes' "that
+        // player", recorded as the spell's first chosen player.
+        const ORACLE: &str =
+            "An opponent chooses one —\n• You gain 4 life.\n• ~ deals 4 damage to that player.";
+        let parsed = parse_oracle_text(ORACLE, "Test Opponent Mode", &[], &[], &[]);
+        let Effect::DealDamage { target, .. } = &*parsed.abilities[1].effect else {
+            panic!("expected DealDamage, got {:?}", parsed.abilities[1].effect);
+        };
+        assert_eq!(
+            target,
+            &TargetFilter::Typed(
+                TypedFilter::default().controller(ControllerRef::ChosenPlayer { index: 0 })
+            )
+        );
+        // Control: a controller-chosen mode keeps "that player" unbound to a
+        // chooser.
+        const CONTROL: &str =
+            "Choose one —\n• You gain 4 life.\n• ~ deals 4 damage to that player.";
+        let control = parse_oracle_text(CONTROL, "Test Own Mode", &[], &[], &[]);
+        assert!(
+            !matches!(&*control.abilities[1].effect, Effect::DealDamage { target, .. }
+                if *target == TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::ChosenPlayer { index: 0 }))),
+            "{:?}",
+            control.abilities[1].effect
+        );
     }
 
     #[test]

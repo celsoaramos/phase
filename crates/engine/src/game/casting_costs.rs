@@ -2180,6 +2180,25 @@ pub(crate) fn handle_choose_gift_recipient(
                 ),
             }
         }
+        // CR 700.2e: the named opponent now chooses the spell's modes.
+        CastOpponentChoicePurpose::ModeChooser {
+            modal,
+            unavailable_modes,
+        } => {
+            // CR 104.3a + CR 800.4a: an offered opponent may have left while asked.
+            if !super::players::choosable_opponents(state, player).contains(&opponent) {
+                return Err(EngineError::InvalidAction(
+                    "That opponent can no longer be chosen".to_string(),
+                ));
+            }
+            let prompt = WaitingFor::ModeChoice {
+                player: opponent,
+                modal: (**modal).clone(),
+                pending_cast: Box::new(pending),
+                unavailable_modes: unavailable_modes.clone(),
+            };
+            super::casting_targets::mode_prompt_or_draw(state, prompt, events)
+        }
     }
 }
 

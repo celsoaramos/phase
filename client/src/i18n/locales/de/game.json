@@ -2247,6 +2247,9 @@
   "definedXRecipient": {
     "subtitle": "X wird anhand der Karten des Gegners gezählt, den du wählst."
   },
+  "modeChooserRecipient": {
+    "subtitle": "Der Gegner, den du wählst, bestimmt den Modus dieses Zauberspruchs."
+  },
   "entryController": {
     "title": "Kontrolleur beim Eintreten wählen",
     "subtitle": "Wähle, welcher Gegner diese bleibende Karte beim Eintreten kontrolliert."

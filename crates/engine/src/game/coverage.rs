@@ -11935,6 +11935,11 @@ fn is_modal_header_line(lower: &str) -> bool {
     if CHOOSE_PHRASES.iter().any(|p| lower.contains(p)) {
         return true;
     }
+    // CR 700.2e: "an opponent chooses one —" hands the mode choice to an
+    // opponent; the header and its bullets are still one modal unit.
+    if lower.contains("an opponent chooses one") {
+        return true;
+    }
     // CR 700.2 + CR 107.3m: a dynamic modal header ("choose up to X —",
     // "choose up to that many.") plus its bulleted modes is one logical unit;
     // fold the bullets into the header so a parsed modal (1 parent + N

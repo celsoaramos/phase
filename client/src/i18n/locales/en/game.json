@@ -2288,6 +2288,9 @@
   "definedXRecipient": {
     "subtitle": "X is counted from the cards of the opponent you choose."
   },
+  "modeChooserRecipient": {
+    "subtitle": "The opponent you choose picks this spell's mode."
+  },
   "entryController": {
     "title": "Choose Entry Controller",
     "subtitle": "Choose which opponent controls this permanent as it enters."

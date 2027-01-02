@@ -2247,6 +2247,9 @@
   "definedXRecipient": {
     "subtitle": "X est compté d'après les cartes de l'adversaire que vous choisissez."
   },
+  "modeChooserRecipient": {
+    "subtitle": "L'adversaire que vous choisissez décide du mode de ce sort."
+  },
   "entryController": {
     "title": "Choisir le contrôleur à l'arrivée",
     "subtitle": "Choisissez quel adversaire contrôle ce permanent à son arrivée."

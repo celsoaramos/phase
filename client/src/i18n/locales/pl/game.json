@@ -2247,6 +2247,9 @@
   "definedXRecipient": {
     "subtitle": "X jest liczone z kart przeciwnika, którego wybierzesz."
   },
+  "modeChooserRecipient": {
+    "subtitle": "Wybrany przeciwnik decyduje o trybie tego czaru."
+  },
   "entryController": {
     "title": "Wybierz kontrolującego przy wejściu",
     "subtitle": "Wybierz przeciwnika, który kontroluje ten permanent, gdy wchodzi na pole bitwy."

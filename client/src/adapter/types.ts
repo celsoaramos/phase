@@ -2973,11 +2973,13 @@ export type TapOneDisplay =
  * `ChooseGiftRecipient` — engine-provided purpose; absent = Gift (serde default).
  * `EffectCost` carries the spell cost being paid for the chosen opponent.
  * `DefinedX` is the opponent whose cards define X, chosen on announcement (CR 601.2b).
+ * `ModeChooser` is the opponent who chooses the spell's modes (CR 700.2e).
  */
 export type CastOpponentChoicePurpose =
   | { type: "Gift" }
   | { type: "EffectCost"; cost: SerializedAbilityCost }
-  | { type: "DefinedX" };
+  | { type: "DefinedX" }
+  | { type: "ModeChooser"; modal: unknown; unavailable_modes?: number[] };
 
 /**
  * CR 508.4 + CR 508.7: why `EntryAttackTargetChoice` asks for a destination —

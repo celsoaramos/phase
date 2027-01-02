@@ -2247,6 +2247,9 @@
   "definedXRecipient": {
     "subtitle": "X é contado pelas cartas do oponente que você escolher."
   },
+  "modeChooserRecipient": {
+    "subtitle": "O oponente que você escolher decide o modo desta mágica."
+  },
   "entryController": {
     "title": "Escolher controlador ao entrar",
     "subtitle": "Escolha qual oponente controla esta permanente ao entrar."

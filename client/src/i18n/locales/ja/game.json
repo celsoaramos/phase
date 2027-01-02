@@ -2288,6 +2288,9 @@
   "definedXRecipient": {
     "subtitle": "X は、あなたが選んだ対戦相手のカードから数えます。"
   },
+  "modeChooserRecipient": {
+    "subtitle": "あなたが選んだ対戦相手がこの呪文のモードを選ぶ。"
+  },
   "entryController": {
     "title": "戦場に出る際のコントローラーを選択",
     "subtitle": "このパーマネントが戦場に出る際にコントロールする対戦相手を選択"

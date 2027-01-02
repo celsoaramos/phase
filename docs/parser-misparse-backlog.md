@@ -3235,7 +3235,6 @@ per-player target announcement.
 - Mercenaries
 - Mikey & Mona, Mutant Sitters
 - Mire in Misery
-- Misfortune
 - Momentum Breaker
 - Mortal Flesh Is Weak
 - Nicol Bolas, the Arisen

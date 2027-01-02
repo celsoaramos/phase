@@ -248,6 +248,12 @@ pub(crate) fn handle_select_modes(
     // finish_pending_cast_cost_or_pay, deferred-X and deferred-target-selection via
     // PendingCast::new), so the top-level context carries the count to finalize.
     resolved.context.chosen_modes = sorted_indices.clone();
+    // CR 700.2e: when another player chose the modes ("an opponent chooses
+    // one —"), the modes' "that player" names that chooser, recorded as the
+    // spell's first chosen player.
+    if mode_chooser != controller {
+        resolved.set_chosen_players_recursive(&[mode_chooser]);
+    }
     // CR 601.2b + CR 700.2a + CR 700.2e + CR 603.2: the mode chooser faces one
     // dilemma as the modes are announced.
     // Latch it for the placement commit, and stage a spell's

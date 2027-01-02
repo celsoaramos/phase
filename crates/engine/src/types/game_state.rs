@@ -27110,6 +27110,14 @@ pub enum CastOpponentChoicePurpose {
     /// in an opponent's hand" — Bargaining Table; Spoils of War), chosen on announcement,
     /// before X is worked out (latched into `SpellContext::announced_opponent`).
     DefinedX,
+    /// CR 700.2e: the opponent who chooses the modes of an "an opponent
+    /// chooses one —" spell when several could. The answer opens `modal`'s
+    /// mode choice for that opponent, with `unavailable_modes` excluded.
+    ModeChooser {
+        modal: Box<crate::types::ability::ModalChoice>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unavailable_modes: Vec<usize>,
+    },
 }
 
 impl CastOpponentChoicePurpose {

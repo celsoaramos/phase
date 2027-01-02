@@ -1318,6 +1318,9 @@
   "definedXRecipient": {
     "subtitle": "X 按你所选对手的牌计算。"
   },
+  "modeChooserRecipient": {
+    "subtitle": "你选择的对手决定此咒语的模式。"
+  },
   "costReductionOrder": {
     "announcedHybrids": "已宣告的混血法术力支付",
     "appliedFirst": "最先应用",
