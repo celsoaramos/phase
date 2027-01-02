@@ -4569,8 +4569,23 @@ fn parse_subject_application_for(
 
     // CR 108.3 + CR 115.1: the owner is the actor, while the printed object
     // (including its optional cardinality) is the only announced target.
-    if let Some(((), object_text)) = nom_on_lower(subject, &lower, |i| {
-        value((), tag::<_, _, OracleError<'_>>("the owner of ")).parse(i)
+    // CR 109.4: "the controller of target X" is the same shape with the
+    // object's controller acting ("The controller of target artifact
+    // sacrifices it" — Shape Anew; "The controller of target instant or
+    // sorcery spell copies it" — Meletis Charlatan), as the possessive
+    // "target X's controller" below.
+    if let Some((actor, object_text)) = nom_on_lower(subject, &lower, |i| {
+        alt((
+            value(
+                TargetFilter::ParentTargetOwner,
+                tag::<_, _, OracleError<'_>>("the owner of "),
+            ),
+            value(
+                TargetFilter::ParentTargetController,
+                tag("the controller of "),
+            ),
+        ))
+        .parse(i)
     }) {
         let (object_text, multi_target) = super::strip_optional_target_prefix(object_text);
         let object_lower = object_text.to_lowercase();
@@ -4587,7 +4602,7 @@ fn parse_subject_application_for(
         }
         *ctx = trial;
         return Some(SubjectApplication {
-            affected: TargetFilter::ParentTargetOwner,
+            affected: actor,
             target: Some(filter),
             multi_target,
             inherits_parent: false,
@@ -11906,6 +11921,7 @@ pub(crate) fn starts_with_subject_prefix(lower: &str) -> bool {
             value((), (opt(tag("the ")), tag("attacking player "))),
             value((), tag("the player ")),
             value((), tag("the owner of ")),
+            value((), tag("the controller of ")),
             // CR 102.2 + CR 608.2c: "the opponent with/who has the most
             // <property>" as an effect subject — the sibling of the "the
             // player " superlative arm above, routed through the same

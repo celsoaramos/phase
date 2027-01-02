@@ -51513,6 +51513,21 @@ impl CarriedPlayerSubject {
     fn from_leading_subject(application: &SubjectApplication) -> Option<Self> {
         match &application.target {
             Some(target) if target_filter_can_target_player(target) => Some(Self::Declared),
+            // CR 109.4 + CR 608.2c: "the controller of target artifact
+            // sacrifices it, then reveals ..." (Shape Anew) — the object is the
+            // announced target, but the actor the continuation inherits is that
+            // object's controller (or owner), not the object.
+            Some(_)
+                if matches!(
+                    application.affected,
+                    TargetFilter::ParentTargetController | TargetFilter::ParentTargetOwner
+                ) =>
+            {
+                Some(Self::Reference {
+                    filter: application.affected.clone(),
+                    lifetime: CarryLifetime::Sentence,
+                })
+            }
             None if application.affected == TargetFilter::ScopedPlayer => Some(Self::Reference {
                 filter: TargetFilter::ScopedPlayer,
                 lifetime: CarryLifetime::Sentence,
@@ -52482,6 +52497,20 @@ fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, origin
         // subject when one is parsed.
         | Effect::RevealHand { target, .. }
             if *target == TargetFilter::Any || *target == TargetFilter::Controller =>
+        {
+            *target = subject_filter;
+        }
+        // CR 701.20a + CR 608.2c: "reveals cards from the top of their library
+        // until …" — the revealing player is the clause subject, printed or
+        // carried from the previous instruction (Shape Anew's "the controller
+        // of target artifact sacrifices it, then reveals …"). A printed "your
+        // library" names the controller's library and keeps it.
+        Effect::RevealUntil { player: target, .. }
+            if (*target == TargetFilter::Any || *target == TargetFilter::Controller)
+                && !nom_primitives::scan_contains(
+                    &original_clause.to_lowercase(),
+                    "of your library",
+                ) =>
         {
             *target = subject_filter;
         }
