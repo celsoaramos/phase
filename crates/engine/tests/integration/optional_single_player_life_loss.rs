@@ -552,62 +552,64 @@ fn ob_nixilis_counters_depend_on_its_target_being_able_to_lose_life() {
     }
 }
 
-/// The opponent's number, then the printed continuation: the optional life loss and,
-/// including the actual sacrifice, "if you don't".
+/// Choice of Damnations cast through the pipeline: the target opponent names the
+/// number, and the caster's "you may" is offered even when the loss is zero. A declined
+/// loss makes that player sacrifice all but that many permanents (CR 608.2c: "if you
+/// don't"); Platinum Emperion keeps every life total at 20 either way (CR 119.8).
 #[test]
 fn choice_of_damnations_zero_loss_and_negative_rider() {
+    use engine::types::mana::{ManaType, ManaUnit};
     let db = cards();
     for (number, accept, prompts, permanents) in
         [(0, true, 1, 1), (0, false, 1, 0), (1, true, 0, 1)]
     {
         let mut s = GameScenario::new();
+        s.at_phase(Phase::PreCombatMain);
         let source = s.add_real_card(P0, "Choice of Damnations", Zone::Hand, &db);
         let emperor = s.add_real_card(P1, "Platinum Emperion", Zone::Battlefield, &db);
         let forest = (number == 1).then(|| s.add_real_card(P1, "Forest", Zone::Battlefield, &db));
+        s.with_mana_pool(
+            P0,
+            (0..6)
+                .map(|_| ManaUnit::new(ManaType::Black, ObjectId(0), false, Vec::new()))
+                .collect(),
+        );
         let mut r = s.build();
-        let head = &r.state().objects[&source].abilities[0];
-        let mut spell = engine::game::ability_utils::build_resolved_from_def(head, source, P0);
-        assert!(spell.sub_ability.as_ref().unwrap().optional);
-        // Every clause refers to the same opponent, as casting the spell would announce it.
-        let mut clause = Some(&mut spell);
-        while let Some(step) = clause {
-            step.targets = vec![TargetRef::Player(P1)];
-            clause = step.sub_ability.as_deref_mut();
-        }
-        engine::game::effects::resolve_ability_chain(r.state_mut(), &spell, &mut vec![], 0)
-            .unwrap();
-        assert!(matches!(
-            r.state().waiting_for,
-            WaitingFor::NamedChoice { player: P1, .. }
-        ));
-        r.act(GameAction::ChooseOption {
-            choice: number.to_string(),
-        })
-        .unwrap();
+        r.cast(source).target_player(P1).commit();
         let mut choices = 0;
-        for _ in 0..12 {
-            let a = match prompt(&r.state().waiting_for) {
-                Prompt::Optional(player) => {
-                    assert_eq!(player, P0);
-                    choices += 1;
-                    GameAction::DecideOptionalEffect { accept }
+        for _ in 0..24 {
+            let a = match &r.state().waiting_for {
+                WaitingFor::NamedChoice { player, .. } => {
+                    assert_eq!(*player, P1);
+                    GameAction::ChooseOption {
+                        choice: number.to_string(),
+                    }
                 }
-                Prompt::SelectCards(player, cards) => {
-                    assert_eq!(player, P1);
-                    let id = forest.unwrap_or(emperor);
-                    assert!(cards.contains(&id));
-                    GameAction::SelectCards { cards: vec![id] }
-                }
-                Prompt::Priority(_) => break,
-                Prompt::SelectTarget
-                | Prompt::OrderTriggers(_)
-                | Prompt::Attackers
-                | Prompt::Blockers
-                | Prompt::Unexpected => panic!("unexpected {:?}", r.state().waiting_for),
+                waiting => match prompt(waiting) {
+                    Prompt::Optional(player) => {
+                        assert_eq!(player, P0);
+                        choices += 1;
+                        GameAction::DecideOptionalEffect { accept }
+                    }
+                    Prompt::SelectCards(player, cards) => {
+                        assert_eq!(player, P1);
+                        let id = forest.unwrap_or(emperor);
+                        assert!(cards.contains(&id));
+                        GameAction::SelectCards { cards: vec![id] }
+                    }
+                    Prompt::Priority(_) if r.state().stack.is_empty() => break,
+                    Prompt::Priority(_) => GameAction::PassPriority,
+                    Prompt::SelectTarget
+                    | Prompt::OrderTriggers(_)
+                    | Prompt::Attackers
+                    | Prompt::Blockers
+                    | Prompt::Unexpected => panic!("unexpected {:?}", r.state().waiting_for),
+                },
             };
             r.act(a).unwrap();
         }
-        assert_eq!(choices, prompts);
+        assert!(r.state().stack.is_empty(), "the spell resolved");
+        assert_eq!(choices, prompts, "number {number}, accepted {accept}");
         let remaining = [Some(emperor), forest]
             .into_iter()
             .flatten()

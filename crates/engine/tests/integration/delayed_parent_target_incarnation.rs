@@ -302,8 +302,8 @@ fn pure_intentions_does_not_capture_a_set_for_a_future_discard() {
     else {
         panic!("expected the future discard watcher")
     };
-    // CR 603.2c: read once for each card the opponent's spell or ability makes you discard; what
-    // returns is the card of that event, never a set captured when the spell resolved.
+    // CR 603.7c + CR 701.9a: each future discard returns the card that discard named, so
+    // the watcher reads the event and captures no set at creation.
     assert_eq!(trigger.mode, TriggerMode::Discarded);
     assert!(matches!(
         effect.effect.as_ref(),
