@@ -121314,8 +121314,15 @@ mod targeted_opponent_causative_tests {
             ),
             Some(TargetedOpponentMay::ChooseTo)
         );
+        // CR 608.2d: "choose one of <cards>" — the announced opponent makes the
+        // choice (Dubious Challenge).
+        assert_eq!(
+            classify_targeted_opponent_may("target opponent may choose one of the exiled cards"),
+            Some(TargetedOpponentMay::ZoneChoice)
+        );
         for other in [
             "target opponent may exile a card from their hand",
+            "target opponent may choose that you remove an echo counter",
             "target opponent may have it deal 4 damage to them",
             "defending player may have you draw a card",
             "you may have target opponent draw a card",

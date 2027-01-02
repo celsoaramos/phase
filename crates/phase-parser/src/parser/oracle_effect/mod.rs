@@ -48393,7 +48393,9 @@ fn lower_targeted_opponent_causative(
             value((), tag("choose to ")).parse(input)
         })
         .map(|(_, action)| lower_imperative_clause(action, ctx, damage_context)),
-        subject::TargetedOpponentMay::Causative | subject::TargetedOpponentMay::AnnouncedActor => {
+        subject::TargetedOpponentMay::Causative
+        | subject::TargetedOpponentMay::AnnouncedActor
+        | subject::TargetedOpponentMay::ZoneChoice => {
             try_parse_have_causative(TextPair::new(pred_text, &pred_lower), ctx, damage_context)
         }
     };
@@ -48424,6 +48426,68 @@ fn lower_targeted_opponent_causative(
         crate::parser::oracle_ir::history_provenance::InstructionStep::SubAbility,
     );
     clause
+}
+
+/// CR 608.2d + CR 110.2a: "target opponent may choose one of <cards> and put it
+/// onto the battlefield under their control" (Dubious Challenge). The announced
+/// opponent makes the choice as the spell resolves and declines by choosing
+/// nothing; the card they choose is put onto the battlefield by them, so it
+/// enters under the control of that declared opponent. The instruction after
+/// " and " acts on the chosen card, so it is the choice's continuation.
+fn lower_targeted_opponent_zone_choice(
+    subject: &SubjectPhraseAst,
+    pred_text: &str,
+    ctx: &mut ParseContext,
+    damage_context: DamageTargetContext,
+) -> ParsedEffectClause {
+    let gap = || {
+        parsed_clause(Effect::unimplemented(
+            "target_opponent_zone_choice",
+            pred_text,
+        ))
+    };
+    let pred_lower = pred_text.to_lowercase();
+    let Some((choice_len, then_text)) = nom_on_lower(pred_text, &pred_lower, |input| {
+        map(terminated(take_until(" and "), tag(" and ")), str::len).parse(input)
+    }) else {
+        return gap();
+    };
+    // CR 608.2c + CR 115.1: the same group protocol as
+    // `lower_targeted_opponent_causative`: the declared group names the
+    // announced opponent inside both halves.
+    let group = ChosenGroupId::declared_player(ctx.next_declared_player_group);
+    ctx.next_declared_player_group += 1;
+    let player = ControllerRef::DeclaredPlayer { group };
+    let outer_scope = ctx.declared_player_scope.replace(player.clone());
+    let outer_prior = std::mem::replace(&mut ctx.prior_player_declaration, true);
+    let choice = lower_imperative_clause(&pred_text[..choice_len], ctx, damage_context);
+    // CR 110.2a: the opponent puts the chosen card onto the battlefield, so
+    // "under their control" names that opponent.
+    let outer_entry = ctx.entry_instructing_subject.replace(player);
+    let then = lower_imperative_clause(then_text, ctx, damage_context);
+    ctx.entry_instructing_subject = outer_entry;
+    ctx.declared_player_scope = outer_scope;
+    ctx.prior_player_declaration = outer_prior;
+    if [&choice.effect, &then.effect]
+        .iter()
+        .any(|effect| matches!(effect, Effect::Unimplemented { .. }))
+        || choice.sub_ability.is_some()
+    {
+        return gap();
+    }
+    let mut choice = choice;
+    let (then, history) = ability_definition_from_clause(AbilityKind::Spell, then);
+    choice.sub_ability = Some(Box::new(then));
+    carry_nested_clause_history(
+        &mut choice.history,
+        history,
+        crate::parser::oracle_ir::history_provenance::InstructionStep::SubAbility,
+    );
+    let Some(wrapped) = targeted_opponent_zone_choice(subject, &choice) else {
+        return gap();
+    };
+    ctx.clause_declared_group = Some(group);
+    wrapped
 }
 
 /// CR 701.8a + CR 608.2d: "you destroy four lands you control" / "target
@@ -48615,34 +48679,47 @@ fn targeted_opponent_zone_choice(
     // Forgotten Lore) or the chooser's own, named through the subject's
     // anaphor ("in their graveyard" — Scrounge), which resolves to the same
     // announced target.
+    //
+    // CR 608.2c: or the cards an earlier instruction of this resolution exiled
+    // ("one of the exiled cards" — Dubious Challenge), the chain's tracked set.
     let Effect::ChooseFromZone {
         zone_owner:
             crate::types::ability::ZoneOwner::Controller
             | crate::types::ability::ZoneOwner::TargetedPlayer,
-        filter: Some(_),
+        filter,
         chooser,
         candidate_source,
         reciprocal_role: None,
         selection,
+        up_to,
         ..
     } = &mut choice
     else {
         return None;
     };
-    if selection.is_random() {
+    let names_zone = filter.is_some();
+    let reads_chain_set = filter.is_none()
+        && *candidate_source == crate::types::ability::ZoneChoiceCandidateSource::Legacy;
+    if selection.is_random() || !(names_zone || reads_chain_set) {
         return None;
     }
     *chooser = ZoneChoiceChooser::Opponent;
     // The clause names the zone itself, so an earlier published set never
     // supplies the candidates.
-    *candidate_source = crate::types::ability::ZoneChoiceCandidateSource::Direct;
+    if names_zone {
+        *candidate_source = crate::types::ability::ZoneChoiceCandidateSource::Direct;
+    }
+    // CR 608.2d: "target opponent MAY choose" leaves the decision to the
+    // chooser, who declines by choosing nothing; the controller is never asked.
+    if subject.is_optional {
+        *up_to = true;
+    }
     let mut sub = AbilityDefinition::new(AbilityKind::Spell, choice);
     sub.sub_ability = clause.sub_ability.clone();
     let mut wrapped = parsed_clause(Effect::TargetOnly {
         target: target.clone(),
     });
     wrapped.sub_ability = Some(Box::new(sub));
-    wrapped.optional = subject.is_optional;
     Some(wrapped)
 }
 
@@ -48775,6 +48852,14 @@ fn lower_subject_predicate_ast_body(
                 subject.target.as_ref(),
                 subject::classify_targeted_opponent_may(&original_clause.to_lowercase()),
             ) {
+                if form == subject::TargetedOpponentMay::ZoneChoice {
+                    return lower_targeted_opponent_zone_choice(
+                        &subject,
+                        &text,
+                        ctx,
+                        damage_context,
+                    );
+                }
                 if matches!(
                     form,
                     subject::TargetedOpponentMay::Causative

@@ -8718,16 +8718,22 @@ fn try_parse_choose_unclaimed_battlefield_object(
 /// the chain's tracked set and not a scan of the exile zone, either of which
 /// could offer cards this ability's cost never touched.
 ///
-/// The context gate is the whole point: without a non-self exile cost on the
-/// enclosing ability (`ctx.current_ability_exile_cost_zone`, the same provenance
+/// The context decides the pool: with a non-self exile cost on the enclosing
+/// ability (`ctx.current_ability_exile_cost_zone`, the same provenance
 /// `parse_cost_paid_object_reference` gates its singular "the exiled card" on)
-/// there is no such record, so the phrase means something else and this
-/// production declines. That is what keeps the phrase's other corpus members put:
+/// the cards are that cost's record; without one, CR 608.2c reads "the exiled
+/// cards" as the cards an earlier instruction of this resolution exiled — the
+/// chain's tracked set (`Legacy`: Dubious Challenge's "look at the top ten
+/// cards of your library, exile up to two creature cards from among them, …
+/// Target opponent may choose one of the exiled cards"). The phrase's other
+/// corpus members stay put:
 ///   * `Thieves' Auction` — "each player chooses" over a repeat/turn-order
 ///     iteration with a "hasn't been chosen" exclusion, and no activated exile
 ///     cost; the prefix, the all-consuming tail, and the gate each reject it.
-///   * `Dubious Challenge` — "target opponent may choose …", a targeted/optional
-///     chooser this production does not accept.
+///   * `Dubious Challenge` — reaches this production with its "target
+///     opponent may" subject already peeled; the subject layer binds the
+///     announced chooser and the optional choice
+///     (`targeted_opponent_zone_choice`).
 ///   * `Greatest Show in the Multiverse` — a spell's additional cost with an
 ///     "at random" choice; no activated-ability cost context and no random arm.
 ///   * `Wake to Slaughter` — says "one of them", so it never reaches this
@@ -8749,9 +8755,13 @@ fn try_parse_choose_cost_paid_exiled_cards(
 ) -> Option<ChooseImperativeAst> {
     type E<'a> = OracleError<'a>;
 
-    // CR 400.7j + CR 608.2k: no cost-paid exile record on this ability ⇒ no
-    // referent for the anaphor to name.
-    ctx.current_ability_exile_cost_zone?;
+    // CR 400.7j + CR 608.2k: a cost-paid exile record on this ability is the
+    // anaphor's referent; without one, CR 608.2c: the cards this resolution
+    // exiled earlier, which the chain's tracked set holds.
+    let candidate_source = match ctx.current_ability_exile_cost_zone {
+        Some(_) => crate::types::ability::ZoneChoiceCandidateSource::CostPaidObjects,
+        None => crate::types::ability::ZoneChoiceCandidateSource::Legacy,
+    };
 
     let (rest, chooser) = alt((
         value(Chooser::Opponent, tag::<_, _, E>("an opponent chooses ")),
@@ -8779,7 +8789,7 @@ fn try_parse_choose_cost_paid_exiled_cards(
         chooser,
         // CR 608.2d: the chooser picks; this production accepts no random form.
         selection: CardSelectionMode::Chosen,
-        candidate_source: crate::types::ability::ZoneChoiceCandidateSource::CostPaidObjects,
+        candidate_source,
     })
 }
 
@@ -34782,28 +34792,29 @@ mod tests {
         }
     }
 
-    /// The context gate IS the production: with no non-self exile cost on the
+    /// The context decides the pool: with no non-self exile cost on the
     /// enclosing ability there is no cost-payment record for the anaphor to
-    /// name, so the clause must NOT become a cost-paid choice.
+    /// name, so the clause reads the cards this resolution exiled earlier —
+    /// the chain's tracked set (`Legacy`) — and never a cost-payment record.
     ///
-    /// Revert probe: delete the `current_ability_exile_cost_zone` guard in
-    /// `try_parse_choose_cost_paid_exiled_cards` and this flips — every card
-    /// printing the phrase outside an exile-cost ability would be claimed.
+    /// Revert probe: make the `current_ability_exile_cost_zone` match in
+    /// `try_parse_choose_cost_paid_exiled_cards` always pick `CostPaidObjects`
+    /// and this flips.
     #[test]
-    fn choose_one_of_the_exiled_cards_without_cost_context_is_not_claimed() {
+    fn choose_one_of_the_exiled_cards_without_cost_context_reads_the_chain_set() {
         let text = "choose one of the exiled cards";
         let lower = text.to_lowercase();
         let result = parse_choose_ast(text, &lower, &mut ParseContext::default());
         assert!(
-            !matches!(
+            matches!(
                 result,
                 Some(ChooseImperativeAst::FromTrackedSet {
-                    candidate_source:
-                        crate::types::ability::ZoneChoiceCandidateSource::CostPaidObjects,
+                    count: 1,
+                    candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Legacy,
                     ..
                 })
             ),
-            "without an exile cost this phrase must not bind to a cost-payment record, got {result:?}"
+            "without an exile cost this phrase names the chain's exiled set, got {result:?}"
         );
     }
 

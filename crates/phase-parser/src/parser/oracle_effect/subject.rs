@@ -209,6 +209,11 @@ pub(crate) enum TargetedOpponentMay {
     /// opponent may choose to put those cards into your hand"). "You" in the
     /// predicate stays the controller (CR 109.5).
     ChooseTo,
+    /// "target opponent may choose one of <cards>": the targeted opponent makes
+    /// the choice and declines by choosing nothing (CR 608.2d) — Dubious
+    /// Challenge: "Target opponent may choose one of the exiled cards and put
+    /// it onto the battlefield under their control".
+    ZoneChoice,
 }
 
 /// CR 608.2d + CR 109.5: the causative head "have <causee> ": the causee is the
@@ -250,6 +255,10 @@ pub(crate) fn classify_targeted_opponent_may(lower: &str) -> Option<TargetedOppo
             ),
             value(TargetedOpponentMay::Causative, parse_causative_head),
             value(TargetedOpponentMay::ChooseTo, tag("choose to ")),
+            value(
+                TargetedOpponentMay::ZoneChoice,
+                (tag("choose "), peek(tag("one of "))),
+            ),
         )),
     )
     .parse(lower)
