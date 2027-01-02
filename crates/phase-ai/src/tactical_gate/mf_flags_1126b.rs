@@ -62,7 +62,7 @@ pub(super) fn assess_idle_protection(ctx: &PolicyContext<'_>) -> Option<GateDeci
     // change", which answers an opponent's spell or ability, or combat.
     let locks_life = effects.iter().any(|effect| is_life_lock(effect));
     if locks_life
-        && (ctx.state.combat.is_some()
+        && (combat_involves_the_robot(ctx)
             || ctx
                 .state
                 .stack
@@ -297,6 +297,9 @@ fn combat_damage_still_ahead(ctx: &PolicyContext<'_>) -> bool {
     let Some(combat) = ctx.state.combat.as_ref() else {
         return false;
     };
+    if !combat_involves_the_robot(ctx) {
+        return false;
+    }
     // CR 509.1a + CR 510.1: only a creature attacks or blocks, so only a creature takes combat
     // damage that indestructible answers. 31/12/2026 ("jogada ruim do robô" 6b9817c6): Heroic
     // Intervention against a lone attacker with nothing but lands in play. A land or Vehicle
@@ -340,6 +343,25 @@ fn combat_damage_still_ahead(ctx: &PolicyContext<'_>) -> bool {
             }),
         _ => false,
     }
+}
+
+/// 02/01/2027 (report dbd44224): in a pod the robot sacrificed Loran of the Third Path for
+/// Flare of Fortitude while one opponent attacked another. CR 509.1a + CR 510.1: only the
+/// defending player's creatures block and only creatures in that combat deal or take its
+/// damage, so an attack between two other players reaches nothing of the robot's. An attack on
+/// its planeswalker names the robot as the defending player (CR 508.5). Before attackers are
+/// declared nobody is attacked yet, and the same cast is available once somebody is.
+fn combat_involves_the_robot(ctx: &PolicyContext<'_>) -> bool {
+    ctx.state.combat.as_ref().is_some_and(|combat| {
+        combat.attackers.iter().any(|attacker| {
+            !is_opponent(ctx.state, ctx.ai_player, attacker.defending_player)
+                || ctx
+                    .state
+                    .objects
+                    .get(&attacker.object_id)
+                    .is_none_or(|object| !is_opponent(ctx.state, ctx.ai_player, object.controller))
+        })
+    })
 }
 
 /// "Until end of turn, your life total can't change" (CR 119.7 + CR 119.8).
