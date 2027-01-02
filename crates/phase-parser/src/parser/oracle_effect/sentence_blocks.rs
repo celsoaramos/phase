@@ -4196,9 +4196,9 @@ fn tapped_states_swapped(lower: &str, kind: AbilityKind) -> Option<AbilityDefini
 /// "If target spell has only one target and that target is a creature, change that spell's
 /// target to another creature." (Meddle, Quicksilver Dragon) — CR 608.2c: any spell may be
 /// targeted; what it targets is read as the ability resolves. "Change the target of target
-/// spell with a single target if that target is you. The new target must be a player. X is
-/// twice the mana value of that spell." (Reflecting Mirror) — CR 601.2b: X is announced
-/// before the target, so only a spell the announced X pays for may be chosen. "You may change
+/// spell with a single target if that target is you. The new target must be a player."
+/// (Reflecting Mirror) — its closing "X is twice the mana value of that spell." is left to
+/// `bind_defined_x_activation_costs` (CR 107.3c: X is defined, not chosen). "You may change
 /// the targets of target instant or sorcery spell" (Goblin Flectomancer) — CR 115.7a: each
 /// target goes to another legal one.
 fn its_only_target_changes(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
@@ -4261,8 +4261,6 @@ fn its_only_target_changes(lower: &str, kind: AbilityKind) -> Option<AbilityDefi
         tag("change the target of target spell with a single target if that target is you"),
         clause_joint,
         tag("the new target must be a player"),
-        clause_joint,
-        tag("x is twice the mana value of that spell"),
     ))
     .parse(lower);
     if mirrored.is_ok() {
@@ -4273,18 +4271,6 @@ fn its_only_target_changes(lower: &str, kind: AbilityKind) -> Option<AbilityDefi
                     single(),
                     FilterProp::TargetsOnly {
                         filter: Box::new(TargetFilter::Controller),
-                    },
-                    FilterProp::Cmc {
-                        comparator: Comparator::EQ,
-                        value: QuantityExpr::DivideRounded {
-                            inner: Box::new(QuantityExpr::Ref {
-                                qty: QuantityRef::Variable {
-                                    name: "X".to_string(),
-                                },
-                            }),
-                            divisor: 2,
-                            rounding: RoundingMode::Up,
-                        },
                     },
                 ]),
                 RetargetScope::Single,

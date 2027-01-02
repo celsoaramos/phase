@@ -25,6 +25,7 @@ use crate::types::ability::{
     StaticCondition, StaticDefinition, SubAbilityLink, TapStateChange, TargetFilter,
     TriggerCondition, TriggerDefinition, TypeFilter, TypedFilter, UnloweredGuard, VoteSubject,
 };
+use crate::types::ability::{quantity_expr_contains_scope, ObjectScope};
 use crate::types::ability_visit::{
     granter_symbols, visit_ability_def_scoped, visit_direct_effect_ability_payloads,
     DefinitionNode, ResolutionScope,
@@ -7539,9 +7540,28 @@ fn bind_defined_x_activation_costs(result: &mut ParsedAbilities) {
         if matches!(ability.effect.as_ref(), Effect::Unimplemented { .. }) {
             continue;
         }
-        let Some(quantity) = trailing_x_definition(ability.sub_ability.as_deref()) else {
+        let Some(mut quantity) = trailing_x_definition(ability.sub_ability.as_deref()) else {
             continue;
         };
+        // CR 115.1 + CR 608.2c: an activated ability has no triggering spell, so "that
+        // spell" names the spell it targets (Reflecting Mirror); with no target it names
+        // nothing and the definition stays unread.
+        let names_that_object = [ObjectScope::EventSource, ObjectScope::Target]
+            .into_iter()
+            .any(|scope| quantity_expr_contains_scope(&quantity, scope));
+        if names_that_object {
+            let declares_target =
+                crate::types::ability::extract_target_filter_from_effect(&ability.effect)
+                    .is_some_and(|filter| !filter.is_context_ref());
+            if !declares_target {
+                continue;
+            }
+            super::oracle_effect::retarget_object_scope(
+                &mut quantity,
+                ObjectScope::EventSource,
+                ObjectScope::Target,
+            );
+        }
         if ability
             .cost
             .as_mut()
@@ -7785,21 +7805,33 @@ fn trailing_x_definition(node: Option<&AbilityDefinition>) -> Option<QuantityExp
         return None;
     }
     let lower = description.trim().trim_end_matches('.').to_lowercase();
-    let (_, qty) = all_consuming(preceded(
+    let (_, (factor, qty)) = all_consuming(preceded(
         tag::<_, _, OracleError<'_>>("x is "),
-        alt((
-            // CR 601.2b + CR 602.2b + CR 115.10a: "the number of cards in an opponent's hand"
-            // (Bargaining Table) counts the opponent the activator names on announcement.
-            preceded(
-                tag("the number of "),
-                super::oracle_nom::quantity::parse_announcement_zone_card_count,
-            ),
-            super::oracle_nom::quantity::parse_quantity_ref_complete,
-        )),
+        (
+            // CR 107.3c: "twice the mana value of that spell" (Reflecting Mirror).
+            opt(super::oracle_util::parse_count_multiplier),
+            alt((
+                // CR 601.2b + CR 602.2b + CR 115.10a: "the number of cards in an opponent's
+                // hand" (Bargaining Table) counts the opponent the activator names on
+                // announcement.
+                preceded(
+                    tag("the number of "),
+                    super::oracle_nom::quantity::parse_announcement_zone_card_count,
+                ),
+                super::oracle_nom::quantity::parse_quantity_ref_complete,
+            )),
+        ),
     ))
     .parse(lower.as_str())
     .ok()?;
-    Some(QuantityExpr::Ref { qty })
+    let reference = QuantityExpr::Ref { qty };
+    Some(match factor {
+        Some(factor) => QuantityExpr::Multiply {
+            factor,
+            inner: Box::new(reference),
+        },
+        None => reference,
+    })
 }
 
 /// "{4}, {T}: Draw a card. For each mana in this ability's activation cost, you may tap an
@@ -7977,6 +8009,27 @@ fn drop_trailing_sub_ability(slot: &mut Option<Box<AbilityDefinition>>) {
 /// requirements and charge for each occurrence of X.
 fn bind_printed_x_cost(cost: &mut AbilityCost, quantity: &QuantityExpr) -> bool {
     match cost {
+        // CR 107.3c + CR 601.2f: an X defined by the ability's target is known only once the
+        // target is chosen, so it is priced with the total cost, after targets, rather than
+        // on announcement. Only a lone printed {X} is read this way: the defined quantity is
+        // then the whole generic payment.
+        AbilityCost::Mana { cost: printed }
+            if quantity_expr_contains_scope(quantity, ObjectScope::Target) =>
+        {
+            if *printed
+                != (ManaCost::Cost {
+                    shards: vec![ManaCostShard::X],
+                    generic: 0,
+                })
+            {
+                return false;
+            }
+            *cost = AbilityCost::ManaDynamic {
+                printed: None,
+                quantity: quantity.clone(),
+            };
+            true
+        }
         AbilityCost::Mana { cost: printed } if printed.has_x() => {
             *cost = AbilityCost::ManaDynamic {
                 printed: Some(printed.clone()),

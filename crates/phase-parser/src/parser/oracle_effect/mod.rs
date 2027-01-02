@@ -43772,6 +43772,13 @@ fn rebind_object_scope_ref(
     }
 }
 
+/// CR 608.2c + CR 115.1: retarget every per-object reference of `expr` that reads `from`
+/// so that it reads `to` ("the mana value of that spell" in an activated ability names its
+/// target spell, not a triggering one).
+pub(crate) fn retarget_object_scope(expr: &mut QuantityExpr, from: ObjectScope, to: ObjectScope) {
+    rebind_object_scope_amount(expr, from, to, SourceRefRebind::AllObjectRefs);
+}
+
 /// `QuantityExpr` walker for `rebind_object_scope_ref` (mirrors
 /// `rebind_anaphoric_object_scope`'s recursion).
 fn rebind_object_scope_amount(

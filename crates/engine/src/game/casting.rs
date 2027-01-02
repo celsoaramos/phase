@@ -39139,7 +39139,11 @@ fn activate_with_cost_carrier(
             // such a lock waits for X. The discriminator is the typed cost
             // structure (a mana leg carrying an `X` shard); a non-mana X (remove
             // X counters, pay X energy) changes no mana and locks here.
-            let point = if may_gain_target_gated_modifiers(state, &ability_def, player, source_id) {
+            // CR 107.3c + CR 601.2f: a mana payment the text defines by the target ("X is
+            // twice the mana value of that spell") is known only once the target is chosen.
+            let point = if may_gain_target_gated_modifiers(state, &ability_def, player, source_id)
+                || activation_cost_reads_targets(&base_cost)
+            {
                 ActivationCostLockPoint::TargetSettlement
             } else if casting_costs::extract_x_mana_cost(&base_cost).is_some()
                 || casting_costs::activation_has_announced_tap_count(&base_cost)
@@ -39207,12 +39211,18 @@ fn activate_with_cost_carrier(
                 .reductions,
             );
         }
+        // CR 601.2f: a target-defined payment previews its best case too (its cheapest
+        // legal target), and settlement prices it from the targets actually chosen.
+        let mut base_cost = snapshot.base_cost.clone();
+        price_target_defined_activation_mana(&mut base_cost, &mut |quantity| {
+            cheapest_target_defined_price(state, &ability_def, player, source_id, quantity)
+        });
         finish_activation_fold(
             state,
             player,
             &ability_def,
             fold_activation_cost(
-                &snapshot.base_cost,
+                &base_cost,
                 snapshot.raise_total,
                 &reductions,
                 locked_activation_order(snapshot),
@@ -42803,6 +42813,15 @@ fn fold_activation_cost_for_feasibility(
     defined_x: Option<u32>,
     life: &ActivationLifeWindow,
 ) -> bool {
+    // CR 601.2c + CR 601.2f: a payment the text defines by the target is judged at the
+    // cheapest target the ability may legally choose now.
+    if let Some(mut cost) = ability_def.cost.take() {
+        let def: &AbilityDefinition = ability_def;
+        price_target_defined_activation_mana(&mut cost, &mut |quantity| {
+            cheapest_target_defined_price(state, def, player, source_id, quantity)
+        });
+        ability_def.cost = Some(cost);
+    }
     if !may_gain_target_gated_modifiers(state, ability_def, player, source_id) {
         apply_cost_reduction(state, ability_def, player, source_id);
         return false;
@@ -43216,6 +43235,82 @@ pub(crate) fn settle_activation_cost(
     }
 }
 
+/// CR 107.3c + CR 601.2f: whether `cost` carries a mana payment its text defines by the
+/// ability's target (Reflecting Mirror: "X is twice the mana value of that spell").
+pub(crate) fn activation_cost_reads_targets(cost: &AbilityCost) -> bool {
+    let mut reads = false;
+    cost.for_each_cost_node(&mut |leg| {
+        reads |= matches!(
+            leg,
+            AbilityCost::ManaDynamic {
+                quantity,
+                printed: None,
+            } if crate::types::ability::quantity_expr_contains_scope(
+                quantity,
+                crate::types::ability::ObjectScope::Target,
+            )
+        );
+    });
+    reads
+}
+
+/// CR 107.3c + CR 601.2f: replace each target-defined mana payment of `cost` with the
+/// generic amount `price` gives it.
+fn price_target_defined_activation_mana(
+    cost: &mut AbilityCost,
+    price: &mut impl FnMut(&QuantityExpr) -> u32,
+) {
+    match cost {
+        AbilityCost::ManaDynamic {
+            quantity,
+            printed: None,
+        } if crate::types::ability::quantity_expr_contains_scope(
+            quantity,
+            crate::types::ability::ObjectScope::Target,
+        ) =>
+        {
+            *cost = AbilityCost::Mana {
+                cost: ManaCost::generic(price(quantity)),
+            };
+        }
+        AbilityCost::Composite { costs } => {
+            for leg in costs {
+                price_target_defined_activation_mana(leg, price);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// CR 601.2c + CR 601.2f: the least a target-defined mana payment can come to over the
+/// targets the ability may legally choose now, each read as its lone target. Only a
+/// projection: settlement prices the targets actually chosen. Nothing (0) when no target
+/// can be chosen, which the target check refuses on its own.
+fn cheapest_target_defined_price(
+    state: &GameState,
+    ability_def: &AbilityDefinition,
+    player: PlayerId,
+    source_id: ObjectId,
+    quantity: &QuantityExpr,
+) -> u32 {
+    let resolved = build_resolved_from_def(ability_def, source_id, player);
+    let Ok(TargetSlotBuildOutcome::Slots(slots)) =
+        build_target_slots_for_announcement(state, &resolved)
+    else {
+        return 0;
+    };
+    slots
+        .iter()
+        .flat_map(|slot| slot.legal_targets.iter())
+        .map(|target| {
+            let mut probe = resolved.clone();
+            probe.targets = vec![target.clone()];
+            super::quantity::resolve_quantity_with_targets(state, quantity, &probe).max(0) as u32
+        })
+        .min()
+        .unwrap_or(0)
+}
+
 /// What the settlement lock decided for an `Open` carrier.
 enum SettlementLock {
     /// Locked under the default order and written back.
@@ -43253,12 +43348,20 @@ fn lock_activation_cost_at_settlement(
     } else {
         ManaCarrier::Split
     };
-    let base = match mana_carrier {
+    let mut base = match mana_carrier {
         ManaCarrier::Whole => pending.activation_cost.clone(),
         ManaCarrier::Split => Some(AbilityCost::Mana {
             cost: pending.cost.clone(),
         }),
     };
+    // CR 107.3c + CR 601.2f: with the targets committed, a payment the text defines by
+    // them becomes its generic amount before the total cost is folded and locked.
+    if let Some(base) = base.as_mut() {
+        price_target_defined_activation_mana(base, &mut |quantity| {
+            super::quantity::resolve_quantity_with_targets(state, quantity, &pending.ability).max(0)
+                as u32
+        });
+    }
     let committed = {
         // The collector reads the definition's cost only for its shape
         // (loyalty, mana ability), so it sees the carried one.

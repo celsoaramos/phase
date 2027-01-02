@@ -46946,6 +46946,59 @@ fn activated_cost_x_defined_by_trailing_sentence_binds_the_printed_x() {
     );
 }
 
+/// CR 107.3c + CR 601.2f: "X is twice the mana value of that spell" in an activated ability
+/// reads the spell the ability targets, so the {X} is priced from the chosen target (never
+/// chosen, never a mana value filter on the target). With no target, "that spell" names
+/// nothing and the printed {X} stays as it is.
+#[test]
+fn activated_cost_x_defined_by_the_targets_mana_value_is_priced_from_the_target() {
+    let parse_card = |oracle: &str, name: &str| {
+        parse_oracle_text(oracle, name, &[], &["Artifact".to_string()], &[])
+    };
+    let mirror = parse_card(
+        "{X}, {T}: Change the target of target spell with a single target if that target is you. The new target must be a player. X is twice the mana value of that spell.",
+        "Reflecting Mirror",
+    );
+    let ability = &mirror.abilities[0];
+    assert!(ability.sub_ability.is_none(), "{ability:?}");
+    let AbilityCost::Composite { costs } = ability.cost.as_ref().expect("cost") else {
+        panic!("expected {{X}}, {{T}}: {:?}", ability.cost);
+    };
+    assert_eq!(
+        costs[0],
+        AbilityCost::ManaDynamic {
+            printed: None,
+            quantity: QuantityExpr::Multiply {
+                factor: 2,
+                inner: Box::new(QuantityExpr::Ref {
+                    qty: QuantityRef::ObjectManaValue {
+                        scope: ObjectScope::Target,
+                    },
+                }),
+            },
+        }
+    );
+    assert!(
+        !format!("{:?}", ability.effect).contains("Cmc"),
+        "{:?}",
+        ability.effect
+    );
+
+    let untargeted = parse_card(
+        "{X}, {T}: Draw a card. X is twice the mana value of that spell.",
+        "Probe",
+    );
+    assert!(
+        matches!(
+            untargeted.abilities[0].cost.as_ref(),
+            Some(AbilityCost::Composite { costs })
+                if matches!(&costs[0], AbilityCost::Mana { cost } if cost.has_x())
+        ),
+        "{:?}",
+        untargeted.abilities[0].cost
+    );
+}
+
 /// CR 611.3a + CR 615.1a: an Otherwise tail that is a prevention shield
 /// becomes a replacement under the complement of the head's gate, with a
 /// recipient-relative gate re-anchored on the attached object.
