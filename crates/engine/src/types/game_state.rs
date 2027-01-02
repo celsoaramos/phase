@@ -30686,6 +30686,14 @@ pub struct PendingCombatLifelink {
     /// CR 615.12: selected counter removals that still follow this batch's damage.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unpreventable_counter_riders: Vec<HeldBatchRider>,
+    /// CR 510.2 + CR 614.6 + CR 615.5: the damage replacements' actions and riders this batch
+    /// held while it settled its replacement choices: each substitution's action (Dralnu, Lich
+    /// Lord's sacrifice), which happens with the batch's damage, and each prevention's
+    /// additional effect (Test of Faith's counters), which follows it. Once they begin, it
+    /// holds those not yet run: one that left its prompt standing parks the batch with the
+    /// later ones here (CR 608.2c).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub combat_riders: Vec<HeldBatchRider>,
     /// CR 510.4: which sub-step owns this batch. Snapshotted because
     /// `combat.first_strike_done` mutates during the resume.
     pub sub_step: CombatDamageSubStep,
@@ -42709,9 +42717,8 @@ pub(crate) struct DamageBatchLedger {
     pub(crate) settled_guards: Vec<crate::types::ability::SettledDamageGuard>,
     /// CR 615.5 + CR 608.2c: the frame of the first rider in this batch that left its prompt
     /// standing (`replacement::drain_damage_rider`). A noncombat batch's later riders queue
-    /// behind it (`replacement::damage_rider_placement`). In combat it is a leg's: a damage
-    /// substitution's action that ran ahead of an earlier rider and paused (Dralnu, Lich Lord's
-    /// sacrifice before Test of Faith's counters); `replacement::settle_combat_damage_replacement`
+    /// behind it (`replacement::damage_rider_placement`). In combat it is a leg's: a rider that
+    /// ran inside the leg's pipeline and paused; `replacement::settle_combat_damage_replacement`
     /// takes it and parks the pass on that prompt, so it never outlives the leg.
     pub(crate) paused_rider: Option<PostReplacementFrameId>,
     /// CR 614.6 + CR 615.5 + CR 616.1: `Some` while a two-phase noncombat batch is settling its
@@ -42721,6 +42728,13 @@ pub(crate) struct DamageBatchLedger {
     pub(crate) held_riders: Option<Vec<HeldBatchRider>>,
     /// CR 615.12: combat holds only the selected unpreventable counter removals.
     pub(crate) unpreventable_combat_riders: Option<Vec<HeldBatchRider>>,
+    /// CR 510.2 + CR 614.6 + CR 615.5: `Some` while a combat damage batch settles its
+    /// replacement choices. A damage replacement's action or rider is held here
+    /// (`replacement::hold_damage_rider`) and runs after the batch's damage, exactly as
+    /// `held_riders` does for a noncombat batch: run between the recipients' choices, a
+    /// substitution's action (Dralnu, Lich Lord's sacrifice) would change the board the other
+    /// recipients' replacements are still chosen against.
+    pub(crate) combat_riders: Option<Vec<HeldBatchRider>>,
     /// `ContinuationPortion` identifies an already-started legacy instruction
     /// finishing its work under the replacement policy it started with.
     pub(crate) damage_instruction_result: Option<DamageInstructionResult>,
@@ -61354,6 +61368,7 @@ mod tests {
                 damage_source: None,
             }],
             unpreventable_counter_riders: Vec::new(),
+            combat_riders: Vec::new(),
             sub_step: CombatDamageSubStep::Regular,
             replacement: None,
             phase_c_remnant: None,

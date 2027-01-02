@@ -1286,9 +1286,8 @@ fn stash_post_replacement_continuation(
 /// Faith: "For each 1 damage prevented this way, put a +1/+1 counter on that creature.") takes
 /// place immediately afterward, each reading the amount latched on its own drain
 /// (`replaced_event_amount`). A rider queued behind another recipient's paused rider keeps its
-/// place in that queue (Command Zone #172). In combat the same order holds: a substitute that
-/// leaves its prompt standing parks the leg on it (`settle_combat_damage_replacement`), and the
-/// earlier rider runs after that answer (CR 615.5).
+/// place in that queue (Command Zone #172). In combat the same order holds, after the batch's
+/// damage: the action and the rider behind it are both held (`hold_damage_rider`).
 fn stash_damage_substitute(
     state: &mut GameState,
     substitute: PostReplacementDrain,
@@ -1314,9 +1313,10 @@ fn stash_damage_substitute(
 }
 
 /// CR 614.6 + CR 615.5 + CR 616.1: hold a damage replacement's action or rider in the batch
-/// settling its original choices (`DamageBatchLedger::held_riders`), so it runs after the
-/// batch's damage instead of between those choices. Hands the drain back when no batch is
-/// holding, for the caller to install as usual.
+/// settling its original choices (`DamageBatchLedger::held_riders`, or
+/// `DamageBatchLedger::combat_riders` in combat), so it runs after the batch's damage instead of
+/// between those choices. Hands the drain back when no batch is holding, for the caller to
+/// install as usual.
 fn hold_damage_rider(
     state: &mut GameState,
     rid: ReplacementId,
@@ -1342,11 +1342,14 @@ fn hold_damage_rider(
         })
         .or(drain.controller)
         .unwrap_or(state.active_player);
-    if let Some(held) = state
-        .damage_batch_ledger
-        .as_mut()
-        .and_then(|ledger| ledger.held_riders.as_mut())
-    {
+    if let Some(held) = state.damage_batch_ledger.as_mut().and_then(|ledger| {
+        let DamageBatchLedger {
+            held_riders,
+            combat_riders,
+            ..
+        } = &mut **ledger;
+        held_riders.as_mut().or(combat_riders.as_mut())
+    }) {
         held.push(HeldBatchRider {
             authority,
             timing,
@@ -1357,13 +1360,14 @@ fn hold_damage_rider(
     None
 }
 
-/// CR 616.1: whether a two-phase batch is settling its original replacement choices, so a
-/// damage replacement's action or rider waits for its damage (`hold_damage_rider`).
+/// CR 616.1 + CR 510.2: whether a two-phase batch (a noncombat one, or a combat damage batch)
+/// is settling its original replacement choices, so a damage replacement's action or rider
+/// waits for its damage (`hold_damage_rider`).
 pub(crate) fn damage_batch_holds_riders(state: &GameState) -> bool {
     state
         .damage_batch_ledger
         .as_ref()
-        .is_some_and(|ledger| ledger.held_riders.is_some())
+        .is_some_and(|ledger| ledger.held_riders.is_some() || ledger.combat_riders.is_some())
 }
 
 /// CR 614.6: a mandatory post-effect's drain: the replacement's own actions, and the event
@@ -4820,6 +4824,7 @@ fn with_settled_damage_guards<T>(
             paused_rider: None,
             held_riders: None,
             unpreventable_combat_riders: None,
+            combat_riders: None,
             damage_instruction_result: None,
             split_portions: None,
             shield_allotments: Vec::new(),
@@ -20755,7 +20760,17 @@ pub(crate) fn drain_held_unpreventable_damage_rider(
     if !held_damage_rider_host_is_current(state, &rider) {
         return DamageRiderDrain::Completed;
     }
+    drain_held_damage_rider(state, rider, events)
+}
 
+/// CR 614.6 + CR 615.5 + CR 608.2c: dispatch one held batch action or rider in its own frame,
+/// so a prompt it leaves standing is owned by that frame and the rest of the batch can wait
+/// beneath it.
+pub(crate) fn drain_held_damage_rider(
+    state: &mut GameState,
+    rider: HeldBatchRider,
+    events: &mut Vec<GameEvent>,
+) -> DamageRiderDrain {
     let mut frame = PostReplacementDrainStack::default();
     frame.install(rider.drain, ResidentDrainPolicy::KeepResident);
     state.resolution_stack.push_post_replacement(frame);
@@ -20841,6 +20856,7 @@ pub(crate) fn replace_combat_damage_batch(
             unpreventable_combat_riders: Some(std::mem::take(
                 &mut pass.unpreventable_counter_riders,
             )),
+            combat_riders: Some(std::mem::take(&mut pass.combat_riders)),
             damage_instruction_result: None,
             split_portions: Some(Vec::new()),
             shield_allotments: Vec::new(),
@@ -21063,6 +21079,7 @@ pub(crate) fn replace_combat_damage_batch(
         pass.one_shot_applications = ledger.applications;
         pass.settled_guards = ledger.settled_guards;
         pass.unpreventable_counter_riders = ledger.unpreventable_combat_riders.unwrap_or_default();
+        pass.combat_riders = ledger.combat_riders.unwrap_or_default();
     }
     state.damage_batch_ledger = restore_ledger;
     outcome
@@ -21417,6 +21434,9 @@ pub(crate) struct CombatDamageReplacementPass {
     pub(crate) tally: CombatPreventionTally,
     /// CR 615.12: actions selected by the pass that follow the batch results.
     pub(crate) unpreventable_counter_riders: Vec<HeldBatchRider>,
+    /// CR 614.6 + CR 615.5: the damage replacements' actions and riders held for the batch's
+    /// damage (installed as `DamageBatchLedger::combat_riders` while the pass runs).
+    pub(crate) combat_riders: Vec<HeldBatchRider>,
     /// CR 615.8: successful one-shot applications so far (installed as
     /// `DamageBatchLedger::applications` while the pass runs).
     pub(crate) one_shot_applications: Vec<(AppliedReplacementKey, ObjectId)>,
@@ -21532,10 +21552,10 @@ fn settle_combat_damage_replacement(
             return CombatDamageReplacementStep::NeedsChoice(player)
         }
     };
-    // CR 614.6 + CR 615.5 + CR 616.1g: a damage substitution's action ran inside this leg's
-    // pipeline ahead of an earlier rider and left its prompt standing (Dralnu, Lich Lord's
-    // sacrifice before Test of Faith's counters); the rider waits behind it, and the pass parks
-    // on that prompt.
+    // CR 615.5 + CR 616.1g: a backstop. Combat holds the damage replacements' actions and
+    // riders for the batch's damage (`hold_damage_rider`); a rider that still ran inside this
+    // leg's pipeline and left its prompt standing (`drain_damage_rider`) parks the pass on that
+    // prompt, with the work behind it waiting.
     let paused = state
         .damage_batch_ledger
         .as_mut()
@@ -27991,6 +28011,7 @@ mod tests {
             paused_rider: None,
             held_riders: None,
             unpreventable_combat_riders: None,
+            combat_riders: None,
             damage_instruction_result: None,
             split_portions: None,
             shield_allotments: Vec::new(),
@@ -28062,6 +28083,7 @@ mod tests {
             paused_rider: None,
             held_riders: None,
             unpreventable_combat_riders: None,
+            combat_riders: None,
             damage_instruction_result: None,
             split_portions: None,
             shield_allotments: Vec::new(),

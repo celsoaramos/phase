@@ -2536,7 +2536,7 @@ pub(crate) enum CombatDamageBatch {
     Complete(Vec<GameEvent>),
     /// CR 616.1 + CR 616.1g: the batch parked on a choice made while one of its
     /// events is applied, and the unfinished rest is in
-    /// `state.pending_combat_lifelink`. Five park points:
+    /// `state.pending_combat_lifelink`. Six park points:
     /// * Phase B (`PendingCombatLifelink::replacement` is `Some`): a damage
     ///   event met two or more co-applicable replacements and the affected
     ///   player orders them (`state.pending_replacement` holds that event), or
@@ -2553,6 +2553,10 @@ pub(crate) enum CombatDamageBatch {
     ///   substitute asked a choice of its own (Nefarious Lich's draws meeting
     ///   Abundance). The gain itself is settled; `remaining` holds the later
     ///   gains.
+    /// * The held actions and riders (CR 614.6 + CR 615.5 + CR 608.2c): a damage
+    ///   substitution's action (Dralnu, Lich Lord's sacrifice) or a prevention
+    ///   rider held for the batch's damage asked its choice. All damage is dealt
+    ///   and every gain settled; `combat_riders` holds those not yet run.
     /// * Phase D (CR 615.5 + CR 608.2d): a prevention rider asked its player a
     ///   choice (Channel Harm's "may"). `prevention_tally` holds the shields not
     ///   yet published.
@@ -3431,6 +3435,7 @@ pub(crate) fn apply_combat_damage(
         damage_to_players: Vec::new(),
         prevention_tally: Vec::new(),
         unpreventable_counter_riders: Vec::new(),
+        combat_riders: Vec::new(),
         sub_step,
         replacement: None,
         phase_c_remnant: None,
@@ -3484,6 +3489,7 @@ fn run_combat_damage_replacements(
             // serializes identically however the map iterated.
             record.prevention_tally = sorted_prevention_entries(pass.tally);
             record.unpreventable_counter_riders = pass.unpreventable_counter_riders;
+            record.combat_riders = pass.combat_riders;
             record.replacement = Some(PendingCombatDamageReplacement {
                 entries: pass.entries,
                 resolved: pass.resolved,
@@ -3519,6 +3525,7 @@ fn resume_combat_damage_replacements(
         resolved: parked.resolved,
         tally: tally_map_from_record_entries(&std::mem::take(&mut record.prevention_tally)),
         unpreventable_counter_riders: std::mem::take(&mut record.unpreventable_counter_riders),
+        combat_riders: std::mem::take(&mut record.combat_riders),
         one_shot_applications: parked.one_shot_applications,
         settled_guards: parked.settled_guards,
     };
@@ -3567,6 +3574,7 @@ fn apply_combat_damage_survivors(
     // drain would have seen; Phase C never touches the tally.
     let prevention_tally = sorted_prevention_entries(pass.tally);
     record.unpreventable_counter_riders = pass.unpreventable_counter_riders;
+    record.combat_riders = pass.combat_riders;
 
     // --- Phase C: Apply survivors + combat bookkeeping (CR 120.3 + CR 510.2) ---
     // Owned legs so a leg pause parks the unapplied tail in the remnant and the
@@ -3736,6 +3744,34 @@ fn drain_combat_lifelink(
     // is on a batch that never paused. It records damage already dealt in Phase
     // C. The terminal path above also retains damage already dealt.
     record.batch_events.append(&mut record.damage_to_players);
+    // CR 510.2 + CR 614.6: a damage substitution's action is the modified event, so it happens
+    // with the batch's damage, not while the other recipients' replacements are still being
+    // chosen; CR 615.5: a prevention's additional effect takes place immediately afterward, so
+    // every action precedes every rider. Within each, CR 101.4: APNAP order of the affected
+    // player. One that leaves its prompt standing parks the batch with the rest (CR 608.2c),
+    // and the resume re-enters this drain.
+    let rank = apnap_ranker(state);
+    let mut held = std::mem::take(&mut record.combat_riders);
+    held.sort_by_key(|rider| (rider.timing, rank(rider.authority)));
+    let mut held = held.into_iter();
+    while state.game_end.is_none() {
+        let Some(rider) = held.next() else {
+            break;
+        };
+        if let replacement::DamageRiderDrain::Paused { .. } =
+            replacement::drain_held_damage_rider(state, rider, &mut record.batch_events)
+        {
+            if state.game_end.is_none() {
+                record.combat_riders = held.collect();
+                let events = record.batch_events.clone();
+                state.pending_combat_lifelink = Some(Box::new(record));
+                return CombatDamageBatch::Paused {
+                    events,
+                    waiting_for: Box::new(state.waiting_for.clone()),
+                };
+            }
+        }
+    }
     // CR 615.5 + CR 615.13: Phase D fires once per shield, and only here — after
     // the last gain, so no rider continuation can ever run while a CR 616.1
     // prompt is open, and after nothing else can stamp `last_effect_count`.
@@ -4328,6 +4364,7 @@ mod tests {
             sub_step: CombatDamageSubStep::Regular,
             replacement: None,
             unpreventable_counter_riders: Vec::new(),
+            combat_riders: Vec::new(),
             phase_c_remnant: remnant.then(|| PendingCombatPhaseCRemnant {
                 remaining: Vec::new(),
                 lifelink_by_source: Vec::new(),

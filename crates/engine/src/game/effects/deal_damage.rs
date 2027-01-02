@@ -4884,6 +4884,7 @@ pub(crate) fn hold_riders_for_awaited_portion<T>(
         held_riders: Some(Vec::new()),
         split_portions: Some(Vec::new()),
         unpreventable_combat_riders: None,
+        combat_riders: None,
         damage_instruction_result,
         shield_allotments,
         ..ledger

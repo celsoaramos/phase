@@ -12555,12 +12555,6 @@ enum StructuralFeature {
     /// parses, every node is a real variant, and the printed instruction after
     /// the rider never happens.
     CounterExileRiderTailDropped,
-    /// CR 614.6 + CR 615.5 + CR 616.1: a combat damage substitute can move a chosen or
-    /// filtered permanent other than its own source off the battlefield during the modified
-    /// damage event. Combat may run another recipient's prevention rider before that move,
-    /// leaving an effect the rider depends on in play (Command Zone #348). Putting counters
-    /// on the substitute's own source leaves those permanents on the battlefield.
-    DamageSubstituteCrossRecipientOrder,
     /// Fork (MagicFinder) — CR 707.12: "exile … target … cards … Copy them. You may
     /// cast any number of the copies" (The Tale of Tamiyo, Bloodthirsty Adversary).
     /// The copy of a TARGETED exile (`CopySpell { ParentTarget }`) followed by an
@@ -12592,9 +12586,6 @@ impl StructuralFeature {
             }
             InertProtectionQualityGrant => "structural:inert_protection_quality_grant",
             CounterExileRiderTailDropped => "structural:counter_exile_rider_tail_dropped",
-            DamageSubstituteCrossRecipientOrder => {
-                "structural:damage_substitute_cross_recipient_order"
-            }
             TargetedExileCopyCastsOriginal => "structural:targeted_exile_copy_casts_original",
         }
     }
@@ -12623,7 +12614,6 @@ impl StructuralFeature {
             // MEASURED UNHANDLED: a tail outside `counter_tail_family_has_runtime_evidence`
             // never runs (`effects::counter_exile_rider_runs_tail`).
             CounterExileRiderTailDropped => FeatureSupport::Unhandled,
-            DamageSubstituteCrossRecipientOrder => FeatureSupport::Unhandled,
             // MEASURED UNHANDLED: `mf_cobertura_20261217_19` — the free cast of the
             // copies cast the exiled original (it ended in the graveyard).
             TargetedExileCopyCastsOriginal => FeatureSupport::Unhandled,
@@ -12678,88 +12668,9 @@ fn extract_replacement_features(
     replacement: &ReplacementDefinition,
     features: &mut HashMap<String, FeatureSupport>,
 ) {
-    if replacement.combat_scope != Some(CombatDamageScope::NoncombatOnly)
-        && super::replacement::is_damage_substitution(replacement)
-        && replacement
-            .execute
-            .as_deref()
-            .is_some_and(substitute_can_remove_other_permanent)
-    {
-        emit_structural(
-            features,
-            StructuralFeature::DamageSubstituteCrossRecipientOrder,
-        );
-    }
     visit_replacement_ability_payloads(replacement, |traversal, payload| {
         extract_ability_features_with_token_statics(payload, features, traversal);
     });
-}
-
-fn substitute_can_remove_other_permanent(def: &AbilityDefinition) -> bool {
-    let moves_permanent = |target: &TargetFilter, origin: Option<Zone>| {
-        let zones = target.population_zones();
-        (matches!(target, TargetFilter::Any) || target.names_enumerable_population())
-            && origin.is_none_or(|zone| zone == Zone::Battlefield)
-            && (zones.is_empty() || zones.contains(&Zone::Battlefield))
-    };
-    let removes_permanent = match def.effect.as_ref() {
-        Effect::Sacrifice { target, .. }
-        | Effect::ChooseAndSacrificeRest {
-            sacrifice_filter: target,
-            ..
-        }
-        | Effect::Destroy { target, .. }
-        | Effect::DestroyAll { target, .. }
-        | Effect::ExileFaceDownPile { object: target, .. }
-        | Effect::PutAtLibraryPosition { target, .. }
-        | Effect::PutOnTopOrBottom { target, .. } => moves_permanent(target, None),
-        Effect::Bounce {
-            target,
-            destination,
-            ..
-        }
-        | Effect::BounceAll {
-            target,
-            destination,
-            ..
-        } => *destination != Some(Zone::Battlefield) && moves_permanent(target, None),
-        Effect::ChangeZone {
-            origin,
-            destination,
-            target,
-            ..
-        }
-        | Effect::ChangeZoneAll {
-            origin,
-            destination,
-            target,
-            ..
-        } => *destination != Zone::Battlefield && moves_permanent(target, *origin),
-        _ => false,
-    };
-    if removes_permanent
-        || def
-            .sub_ability
-            .iter()
-            .chain(&def.else_ability)
-            .map(Box::as_ref)
-            .chain(&def.mode_abilities)
-            .any(substitute_can_remove_other_permanent)
-    {
-        return true;
-    }
-    let mut found = false;
-    visit_direct_effect_ability_payloads(&def.effect, |edge, payload| {
-        if !matches!(
-            edge,
-            DirectEffectPayloadEdge::CreateDelayedTriggerEffect
-                | DirectEffectPayloadEdge::CreateDrawReplacementEffect
-                | DirectEffectPayloadEdge::CreateBoonTrigger
-        ) {
-            found |= substitute_can_remove_other_permanent(payload);
-        }
-    });
-    found
 }
 
 /// TRACKED-SET-RETURN-DEFECT detector — see
@@ -19320,9 +19231,6 @@ mod tests {
         &'static [&'static str],
     );
 
-    const CROSS_RECIPIENT_ORDER_GAP: &str =
-        "ResolverFeature:structural:damage_substitute_cross_recipient_order";
-
     #[test]
     fn damage_substitutions_that_leave_other_permanents_in_play_have_no_order_gap() {
         let cases: [DamageShieldCase; 6] = [
@@ -19372,13 +19280,6 @@ mod tests {
                 "{name}: reach guard — the substitution parses"
             );
             assert_eq!(card_face_gaps(&face), Vec::<String>::new(), "{name}");
-            let mut features = HashMap::new();
-            extract_card_features(&face, &mut features);
-            assert!(
-                !features
-                    .contains_key(StructuralFeature::DamageSubstituteCrossRecipientOrder.tag()),
-                "{name}"
-            );
         }
     }
 
@@ -19532,30 +19433,15 @@ mod tests {
         ),
     ];
 
-    #[test]
-    fn damage_substitute_cross_recipient_order_tags_permanent_removal() {
-        for (name, oracle, keywords, types) in COMBAT_DAMAGE_RIDER_CASES {
-            let face = counter_rider_face(name, oracle, keywords, types);
-            let mut features = HashMap::new();
-            extract_card_features(&face, &mut features);
-            assert_eq!(
-                features.contains_key(StructuralFeature::DamageSubstituteCrossRecipientOrder.tag()),
-                name == "Dralnu, Lich Lord",
-                "{name}"
-            );
-        }
-    }
-
     /// CR 608.2d + CR 510.2 + CR 616.1: a combat damage batch asks a damage replacement's or
-    /// prevention rider's own choice at the leg or after the batch's damage. Dralnu reports
-    /// only the cross-recipient substitution order gap. Nefarious Lich and Outfitted Jouster
-    /// report only their committed confirmed-misparse rows. Jouster's delayed trigger
+    /// prevention rider's own choice after the batch's damage, so Dralnu, Battletide Alchemist
+    /// and Channel Harm report no gap. Nefarious Lich and Outfitted Jouster report only their
+    /// committed confirmed-misparse rows. Jouster's delayed trigger
     /// (CR 603.7a) currently runs as a rider once per damage event instead of triggering once
     /// per simultaneous prevention application (CR 615.13).
     #[test]
     fn a_combat_damage_rider_choice_is_not_a_coverage_gap() {
         use crate::types::ability::SubAbilityLink;
-        const STRUCTURAL: &str = "ResolverFeature:structural:";
         for (name, oracle, keywords, types) in COMBAT_DAMAGE_RIDER_CASES {
             let mut face = counter_rider_face(name, oracle, keywords, types);
             // Reach guard: the parse holds its damage shield: a damage replacement with an action
@@ -19583,7 +19469,7 @@ mod tests {
                 "Outfitted Jouster" => Some(("outfitted jouster", MisparseClass::TriggerWrong)),
                 _ => None,
             };
-            let mut expected_gaps: Vec<_> = misparse
+            let expected_gaps: Vec<_> = misparse
                 .map(|(key, class)| {
                     let entry = ConfirmedMisparses::committed()
                         .get(key)
@@ -19594,18 +19480,8 @@ mod tests {
                 })
                 .into_iter()
                 .collect();
-            if name == "Dralnu, Lich Lord" {
-                expected_gaps.push(CROSS_RECIPIENT_ORDER_GAP);
-            }
             assert_eq!(card_face_gaps(&face), expected_gaps, "{name}");
         }
-        // Instrument control: the structural family is reported where it applies (Dralnu, Lich
-        // Lord's cross-recipient order gap, asserted in the loop), so the negative above is not
-        // vacuous.
-        assert!(CROSS_RECIPIENT_ORDER_GAP.starts_with(STRUCTURAL));
-        assert!(COMBAT_DAMAGE_RIDER_CASES
-            .iter()
-            .any(|case| case.0 == "Dralnu, Lich Lord"));
     }
 
     /// CR 608.2c + CR 614.1a: the card-level verdict. Transcendent Dragon's
