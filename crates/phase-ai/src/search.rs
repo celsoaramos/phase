@@ -3366,11 +3366,22 @@ fn score_candidates_uncertified_searched(
         std::collections::HashMap::new();
     let mut counts: std::collections::HashMap<GameActionKey, usize> =
         std::collections::HashMap::new();
+    let mut scored_samples = 0;
     for sampled in determinized_samples(state, ai_player, k) {
+        // The shared ceiling stops the search inside a world, not the work
+        // around it (validating every candidate, the policies), so a slow device
+        // paid that K times after the budget was gone. A world entered past the
+        // ceiling is not searched either: its tactical-only scores would be
+        // averaged with searched ones. One world always runs, so the decision
+        // has scores.
+        if scored_samples > 0 && deadline.expired() {
+            break;
+        }
         let scored = score_candidates_core(&sampled, ai_player, config, session, Some(deadline));
         merge_into(&mut acc, &mut positions, &mut counts, scored);
+        scored_samples += 1;
     }
-    let mut out = finalize_mean(acc, counts, k as usize);
+    let mut out = finalize_mean(acc, counts, scored_samples);
     // Issue #4878: canonical order after K-sample merge (measurement + play).
     out.sort_by(|a, b| a.0.cmp_stable(&b.0));
     out
@@ -10934,6 +10945,30 @@ mod tests {
             !out.is_empty(),
             "K-sample ensemble must return a floor, never empty"
         );
+    }
+
+    #[test]
+    fn determinization_stops_sampling_once_the_shared_deadline_expires() {
+        // A slow device spends the whole budget inside the first world. The
+        // worlds after it used to repeat the work no deadline cuts, K times.
+        let mut state = make_state();
+        add_mana(&mut state, PlayerId(0), ManaType::Colorless, 3);
+        add_spell_to_hand(&mut state, PlayerId(0), "SpellA", 1);
+        add_spell_to_hand(&mut state, PlayerId(0), "SpellB", 2);
+        set_opp_deck(&mut state, &["Alpha", "Beta"]);
+        add_opp_hidden(&mut state, "Hidden", Zone::Hand);
+        let session = AiSession::arc_from_game(&state);
+        let worlds = |budget_ms| {
+            let mut config = create_config(AiDifficulty::Hard, Platform::Native);
+            config.search.time_budget_ms = budget_ms;
+            config.search.determinization_samples = 3;
+            ROOT_SEARCH_DEADLINES.with_borrow_mut(Vec::clear);
+            let scored = score_candidates_with_session(&state, PlayerId(0), &config, &session);
+            assert!(!scored.is_empty());
+            ROOT_SEARCH_DEADLINES.with_borrow(Vec::len)
+        };
+        assert_eq!(worlds(Some(0)), 1, "past the ceiling one world is enough");
+        assert_eq!(worlds(None), 3, "with time left every world is scored");
     }
 
     #[test]
