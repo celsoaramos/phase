@@ -16476,6 +16476,15 @@ pub(crate) fn is_for_each_player_exile_controlled(lower: &str) -> bool {
     imperative::is_for_each_player_exile_controlled(lower)
 }
 
+/// CR 404.1 + CR 608.2c: Is this clause a per-player put from each graveyard
+/// ("for each opponent, put a creature card from that player's graveyard onto
+/// the battlefield under your control")? Like
+/// `is_for_each_player_exile_controlled`, the two `for each` repeat peels keep
+/// its population on the text.
+pub(crate) fn is_for_each_player_put_from_graveyard(lower: &str) -> bool {
+    imperative::is_for_each_player_put_from_graveyard(lower)
+}
+
 /// CR 608.2g + CR 108.3: Is this clause a per-owner free cast from a "this way"
 /// batch ("for each player, you may cast a card that player milled this way
 /// …")? The `for each` repeat peels keep its prefix, which is the per-owner
@@ -20380,6 +20389,13 @@ fn parse_effect_clause_inner_with_damage_context(
     // Esper Valigarmanda, King Narfi's Betrayal, Kefka, Dancing Mad). Same
     // per-player choose + mass-exile shape as Kaya above.
     if let Some(clause) = imperative::parse_exile_one_card_from_each_graveyard(tp.lower, ctx) {
+        return clause;
+    }
+
+    // CR 404.1 + CR 110.2a + CR 608.2c: "for each opponent, put a <type> card
+    // from that player's graveyard … onto the battlefield under your control"
+    // (The Weaver King) — the same per-graveyard choose + mass move.
+    if let Some(clause) = imperative::parse_for_each_player_put_from_graveyard(tp.lower, ctx) {
         return clause;
     }
 
@@ -74809,6 +74825,7 @@ fn parse_effect_chain_ir_body(
             // the prefix would lose the population "that player" refers to.
             || is_for_each_opponent_choose_controlled(&text.to_lowercase())
             || is_for_each_player_exile_controlled(&text.to_lowercase())
+            || is_for_each_player_put_from_graveyard(&text.to_lowercase())
             || is_for_each_player_cast_this_way(&text.to_lowercase())
             // CR 608.2c: "for each card exiled this way, the player who
             // exiled it may play it" is one per-card grant.
