@@ -53898,10 +53898,10 @@ fn crewed_by_exactly_n_creatures_hoists_to_event_amount_check() {
 
 /// CR 603.10a + CR 704.5n: an "equipped/enchanted creature dies" trigger whose
 /// body never reads the attachment relation (Hateful Eidolon, Stone Haven
-/// Outfitter) is parsed through; one whose body reads the live relation to the
-/// departed creature (Rhuk, Hexgold Nabber) stays an honest gap.
+/// Outfitter) is parsed through; one whose body names what was attached to the
+/// departed creature (Rhuk, Hexgold Nabber) reads the relation as it was.
 #[test]
-fn departure_attachment_trigger_gates_only_bodies_reading_the_live_relation() {
+fn departure_attachment_trigger_reads_the_relation_as_it_was() {
     for line in [
         "Whenever an enchanted creature dies, draw a card for each Aura you controlled that was attached to it.",
         "Whenever an equipped creature you control dies, draw a card.",
@@ -53919,10 +53919,14 @@ fn departure_attachment_trigger_gates_only_bodies_reading_the_live_relation() {
         "Whenever an equipped creature you control other than Rhuk dies, you may attach all Equipment attached to that creature to Rhuk.",
         "Rhuk, Hexgold Nabber",
     );
-    assert!(matches!(
-        rhuk.execute.as_deref().map(|e| e.effect.as_ref()),
-        Some(Effect::Unimplemented { name, .. }) if name == "departure_attachment_relation"
-    ));
+    let Some(Effect::Attach { attachment, .. }) = rhuk
+        .execute
+        .as_deref()
+        .map(|execute| execute.effect.as_ref())
+    else {
+        panic!("Rhuk attaches what the creature had: {:?}", rhuk.execute);
+    };
+    assert!(format!("{attachment:?}").contains("WasAttachedToEventObject"));
 }
 
 /// Fork (MagicFinder) — CR 603.2c + CR 608.2c + CR 205.2a: in a batched
