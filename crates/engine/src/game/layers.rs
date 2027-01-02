@@ -8672,7 +8672,7 @@ fn apply_layers_incremental(
 
     // Rebuild the TriggerIndex so the next event scan
     // sees the entered objects' (and any granted) trigger sets.
-    crate::types::game_state::TriggerIndex::rebuild_from_battlefield(state);
+    crate::types::game_state::TriggerIndex::settle_entered(state, &recipient_ids);
 
     // CR 616.1 + CR 613.1: same tail settle as the full pass (see
     // `settle_resolution_replacements_to_tail`). `evaluate_layers` and
