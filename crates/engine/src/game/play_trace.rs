@@ -1096,7 +1096,10 @@ fn classify(action: &GameAction, prompt: &WaitingFor) -> Choice {
         | GameAction::ChooseSpecializeColor { .. }
         | GameAction::PassParadigmOffer
         | GameAction::EndContinuousEffect { .. }
-        | GameAction::IgnoreStaticEffect { .. } => Choice::Answer(Answer::Take),
+        | GameAction::IgnoreStaticEffect { .. }
+        // CR 113.1b + CR 605.1a: a player-held mana ability has no object to
+        // key a play on; activating it is an optional choice.
+        | GameAction::ActivatePlayerManaAbility { .. } => Choice::Answer(Answer::Take),
         GameAction::PassPriority | GameAction::Concede { .. } => Choice::Answer(Answer::Pass),
     }
 }

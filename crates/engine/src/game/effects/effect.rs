@@ -2333,6 +2333,7 @@ pub(crate) fn snapshot_transient_modifications(
         .iter()
         .flat_map(|modification| latch_keyword_family(state, ability, modification))
         .map(|modification| latch_announced_x_tax(ability, &modification))
+        .map(|modification| latch_chosen_landwalk(state, ability, modification))
         .flat_map(|modification| latch_referent_color_protection(state, ability, &modification))
         .map(|modification| match &modification {
             ContinuousModification::AddDynamicPower { value }
@@ -2639,6 +2640,37 @@ pub(crate) fn snapshot_transient_modifications(
             _ => modification.clone(),
         })
         .collect()
+}
+
+/// CR 702.14a + CR 608.2h: "landwalk of the chosen type" given by a resolving ability
+/// (Barbarian Guides, Illusionary Presence) is landwalk of the type just chosen, whatever its
+/// source chooses later.
+fn latch_chosen_landwalk(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    modification: ContinuousModification,
+) -> ContinuousModification {
+    use crate::types::ability::ChoiceValue;
+    let ContinuousModification::AddKeyword {
+        keyword: crate::types::keywords::Keyword::Landwalk(qualifier),
+    } = &modification
+    else {
+        return modification;
+    };
+    let chosen = match &state.last_named_choice {
+        Some(ChoiceValue::LandType(chosen)) => Some(chosen.clone()),
+        Some(ChoiceValue::BasicLandType(chosen)) => Some(chosen.as_subtype_str().to_string()),
+        _ => state
+            .objects
+            .get(&ability.source_id)
+            .and_then(|source| source.chosen_land_type()),
+    };
+    let Some(qualifier) = crate::game::keywords::landwalk_of_chosen_type(qualifier, chosen) else {
+        return modification;
+    };
+    ContinuousModification::AddKeyword {
+        keyword: crate::types::keywords::Keyword::Landwalk(qualifier),
+    }
 }
 
 /// CR 608.2h + CR 611.2c: "creatures you control gain landwalk [if a creature you

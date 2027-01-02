@@ -10644,11 +10644,11 @@ fn remand_counter_spell_zone_redirect_hand_and_draw_chains() {
     );
 }
 
-/// NEGATIVE: Hinder — "put that card on your choice of the top or bottom ..."
-/// is NOT supported (no fixed destination); the recognizer must return None
-/// so the card is honestly gapped, not silently misparsed.
+/// CR 401.7 + CR 608.2d: Hinder — "put that card on your choice of the top or
+/// bottom ..." lowers to the chosen-end library redirect, with no trailing
+/// graveyard move left behind.
 #[test]
-fn hinder_counter_spell_zone_redirect_unsupported_is_none() {
+fn hinder_counter_spell_zone_redirect_is_the_chosen_library_end() {
     let ability = parse_effect_chain(
             "Counter target spell. If that spell is countered this way, put that card on your choice of the top or bottom of its owner's library instead of into that player's graveyard.",
             AbilityKind::Spell,
@@ -10660,10 +10660,16 @@ fn hinder_counter_spell_zone_redirect_unsupported_is_none() {
     else {
         panic!("expected Counter effect, got {:?}", ability.effect);
     };
+    assert_eq!(
+        countered_spell_zone,
+        &Some(SpellStackToGraveyardReplacement::LibraryTopOrBottom),
+        "Hinder's 'your choice of top or bottom' is the chosen-end redirect"
+    );
     assert!(
-            countered_spell_zone.is_none(),
-            "Hinder's 'your choice of top or bottom' must not match the recognizer, got {countered_spell_zone:?}"
-        );
+        ability.sub_ability.is_none(),
+        "the redirect clause leaves no sub-ability, got {:?}",
+        ability.sub_ability
+    );
 }
 
 /// NEGATIVE: a plain "Counter target spell." has no redirect — the field
@@ -85260,7 +85266,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         FilterProp::TargetsOnly { filter } => filter_has_chosen_color(filter),
         FilterProp::Targets { filter }
         | FilterProp::AbilitySourceMatches { filter }
-        | FilterProp::AttachmentMatches { filter } => filter_has_chosen_color(filter),
+        | FilterProp::AttachmentMatches { filter, .. } => filter_has_chosen_color(filter),
         // CR 701.3a: the filter-matched host axis boxes a whole `TargetFilter`,
         // so a stamped prop can sit inside it.
         FilterProp::AttachedTo {
@@ -103942,12 +103948,30 @@ fn bottom_card_per_player_library_fails_closed() {
 fn perpetual_pt_unmodelable_subject_or_amount_is_unimplemented() {
     for text in [
         "Creature cards in your graveyard perpetually get +X/+X, where X is the number of lands you control.",
+        "Creatures you control perpetually get +X/+X, where X is the number of lands you control.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        assert!(
+            matches!(def.effect.as_ref(), Effect::Unimplemented { name, .. } if name == "perpetual_modify_pt"),
+            "{text}: {:?}",
+            def.effect
+        );
+    }
+    // Fixed-delta battlefield populations are modelled as untargeted perpetual
+    // population edits (Legion of Clay; Lae'zel, Primal Warrior).
+    for text in [
         "Creatures you control perpetually get +1/+1.",
         "Creatures you control and creature cards in your hand perpetually get +1/+1.",
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
         assert!(
-            matches!(def.effect.as_ref(), Effect::Unimplemented { name, .. } if name == "perpetual_modify_pt"),
+            matches!(
+                def.effect.as_ref(),
+                Effect::ApplyPerpetual {
+                    selection: crate::types::ability::PerpetualSelection::All,
+                    ..
+                }
+            ),
             "{text}: {:?}",
             def.effect
         );
@@ -104425,7 +104449,6 @@ fn a_perpetual_pt_clause_never_lowers_to_a_plain_pump() {
     for text in [
         "Hurkyl's Prodigy can't be blocked this turn and it perpetually gets +2/+0",
         "return ~ to the battlefield tapped and it perpetually gets +1/+0",
-        "~ and that Dragon card each perpetually get +1/+1",
         "those duplicates perpetually get +X/+X",
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
@@ -104448,6 +104471,9 @@ fn a_perpetual_pt_clause_never_lowers_to_a_plain_pump() {
     for text in [
         "it perpetually gets +1/+1",
         "return ~ to the battlefield, and it perpetually gets +1/+1",
+        // The compound self + demonstrative subject (Darigaaz's Whelp) is two
+        // perpetual edits, one per conjunct.
+        "~ and that Dragon card each perpetually get +1/+1",
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
         let effects = chain_effects(&def);
@@ -104472,24 +104498,30 @@ fn a_perpetual_pt_clause_never_lowers_to_a_plain_pump() {
 /// gap, so the row does not pass by the arm having stopped matching.
 #[test]
 fn a_perpetual_subject_holding_a_serial_zone_list_is_one_gap() {
-    for text in [
-        "creatures you control and creature cards in your hand, library, and graveyard perpetually get +1/+1",
-        "creatures you control and creature cards in your hand and library perpetually get +1/+1",
-        "Creatures you control and creature cards in your hand, library, and graveyard perpetually get +1/+1.",
+    for (text, populations) in [
+        ("creatures you control and creature cards in your hand, library, and graveyard perpetually get +1/+1", 4),
+        ("creatures you control and creature cards in your hand and library perpetually get +1/+1", 3),
+        ("Creatures you control and creature cards in your hand, library, and graveyard perpetually get +1/+1.", 4),
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
         let effects = chain_effects(&def);
+        // One perpetual edit per population (battlefield + each zone), all of
+        // them untargeted populations — never a pump, never a split-off gap.
         assert_eq!(
             effects.len(),
-            1,
-            "{text:?} must stay a single clause, got {effects:?}"
+            populations,
+            "{text:?} must lower one edit per population, got {effects:?}"
         );
         assert!(
-            matches!(
-                &effects[0],
-                Effect::Unimplemented { name, .. } if name == "perpetual_modify_pt"
-            ),
-            "{text:?} must fail closed on the perpetual gap, got {effects:?}"
+            effects.iter().all(|e| matches!(
+                e,
+                Effect::ApplyPerpetual {
+                    modification: PerpetualModification::ModifyPowerToughness { .. },
+                    selection: crate::types::ability::PerpetualSelection::All,
+                    ..
+                }
+            )),
+            "{text:?} must be perpetual population edits, got {effects:?}"
         );
     }
 }
@@ -105591,7 +105623,8 @@ fn p5b_rhuk_parses_attack_and_dies_legs() {
 }
 
 /// P5: family D — Rhuk attaches every Equipment attached to the triggering
-/// creature to itself (`Host{TriggeringSource}`, not `ParentTarget`).
+/// creature to itself (`Host{TriggeringSource}`, not `ParentTarget`). Once that
+/// creature has died it is what was attached to it as it left (CR 603.10a).
 #[test]
 fn p5_rhuk_attaches_triggering_creatures_equipment_to_itself() {
     let text = "Trample, haste\nWhenever an equipped creature you control other than Rhuk attacks or dies, you may attach all Equipment attached to that creature to Rhuk.";
@@ -105602,14 +105635,14 @@ fn p5_rhuk_attaches_triggering_creatures_equipment_to_itself() {
         &["Legendary".to_string()],
         &attached_set_type_list("Creature"),
     );
-    let bodies: Vec<&AbilityDefinition> = parsed
+    let bodies: Vec<_> = parsed
         .triggers
         .iter()
-        .filter_map(|trigger| trigger.execute.as_deref())
+        .filter_map(|trigger| Some((&trigger.mode, trigger.execute.as_deref()?)))
         .collect();
     assert!(!bodies.is_empty(), "reach guard: Rhuk has trigger bodies");
     let mut saw_attach = false;
-    for body in bodies {
+    for (mode, body) in bodies {
         if let Effect::Attach {
             attachment,
             target,
@@ -105626,8 +105659,15 @@ fn p5_rhuk_attaches_triggering_creatures_equipment_to_itself() {
                 },
                 "all Equipment attached to the creature is a determined set"
             );
+            let after_death = *mode == crate::types::triggers::TriggerMode::ChangesZone;
+            assert_eq!(
+                format!("{attachment:?}").contains("WasAttachedToEventObject"),
+                after_death,
+                "got {attachment:?}"
+            );
             assert!(
-                all_typed_legs_carry_host(attachment, &TargetFilter::TriggeringSource),
+                after_death
+                    || all_typed_legs_carry_host(attachment, &TargetFilter::TriggeringSource),
                 "the host is the triggering creature, got {attachment:?}"
             );
         }
@@ -124815,14 +124855,24 @@ fn search_without_stated_destination_does_not_move_the_card() {
             grim_effects.as_slice(),
             [
                 Effect::SearchLibrary { reveal: true, .. },
-                Effect::Unimplemented { name, .. },
+                Effect::LoseLife { .. },
                 Effect::Shuffle {
                     target: TargetFilter::Controller,
                 },
-            ] if name == "unbound_subject"
+            ]
         ),
-        "expected revealing search -> unbound_subject -> shuffle with no Library->Hand delivery, \
+        "expected revealing search -> life loss -> shuffle with no Library->Hand delivery, \
          got: {grim_effects:?}"
+    );
+    let loss = grim_spells[0].sub_ability.as_deref().expect("life loss");
+    assert!(
+        loss.condition.is_some(),
+        "only who cast that name: {loss:?}"
+    );
+    assert_eq!(
+        loss.sub_ability.as_deref().expect("shuffle").sub_link,
+        SubAbilityLink::SequentialSibling,
+        "the shuffle happens even if nobody cast that name"
     );
 
     let lay_of_the_land = parse_card(
@@ -125847,7 +125897,7 @@ fn named_power_quantity_declares_its_object_target() {
 }
 
 #[test]
-fn sentinel_retains_the_base_unparsed_quantity() {
+fn sentinel_sets_its_base_toughness_from_the_creature_it_fights() {
     let parsed = parse_oracle_text(
         "{0}: This creature's base toughness becomes equal to 1 plus the power of target creature blocking or blocked by this creature. (This effect lasts indefinitely.)",
         "Sentinel",
@@ -125859,13 +125909,18 @@ fn sentinel_retains_the_base_unparsed_quantity() {
         panic!("expected one activated ability: {:?}", parsed.abilities);
     };
     assert_eq!(ability.kind, AbilityKind::Activated);
-    assert_eq!(
-        *ability.effect,
-        Effect::unimplemented(
-            "unparsed_quantity",
-            "~'s base toughness becomes equal to 1 plus the power of target creature blocking or blocked by ~",
-        )
-    );
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = ability.effect.as_ref()
+    else {
+        panic!("expected the toughness change, got {:?}", ability.effect);
+    };
+    assert!(matches!(
+        static_abilities[0].modifications.as_slice(),
+        [ContinuousModification::SetToughnessDynamic {
+            value: QuantityExpr::Offset { offset: 1, .. }
+        }]
+    ));
     assert!(ability.sub_ability.is_none());
 }
 

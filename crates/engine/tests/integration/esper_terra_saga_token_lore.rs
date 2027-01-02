@@ -72,6 +72,18 @@ fn resolve_chapter_over(
     let mut events = Vec::new();
     resolve_ability_chain(runner.state_mut(), &resolved, &mut events, 0)
         .expect("chapter chain resolves");
+    // Fork (MagicFinder) — CR 608.2d: "up to three" is the controller's choice;
+    // these tests take the maximum.
+    if let engine::types::game_state::WaitingFor::ChooseOneOfBranch { branches, .. } =
+        runner.state().waiting_for.clone()
+    {
+        let answered = runner
+            .act(engine::types::actions::GameAction::ChooseBranch {
+                index: branches.len() - 1,
+            })
+            .expect("choose three");
+        events.extend(answered.events);
+    }
     let token = runner
         .state()
         .last_created_token_ids

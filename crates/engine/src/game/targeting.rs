@@ -4293,6 +4293,9 @@ pub(crate) fn extract_source_from_event(
         GameEvent::Saddled { mount_id, .. } => Some(*mount_id),
         GameEvent::Evolved { object_id } => Some(*object_id),
         GameEvent::Trained { object_id } => Some(*object_id),
+        // CR 702.134c: "whenever equipped creature mentors a creature, … that
+        // creature" (Aegis of the Legion) names the one it mentored.
+        GameEvent::Mentored { student, .. } => Some(*student),
         // Un-card Gotcha: "that card" is the card being returned.
         GameEvent::GotchaSaid { returns, .. } => Some(returns.reference.object_id),
         // Un-card touch: "it" is the object that was touched.
@@ -4499,6 +4502,7 @@ pub(crate) fn extract_target_object_from_event(
         | GameEvent::SagaChapterAbilityResolved { .. }
         | GameEvent::ObjectIntensified { .. }
         | GameEvent::Evolved { .. }
+        | GameEvent::Mentored { .. }
         | GameEvent::Trained { .. }
         | GameEvent::UnTellPerformed { .. }
         | GameEvent::PhraseSaid { .. }

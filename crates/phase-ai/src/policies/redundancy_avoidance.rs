@@ -428,6 +428,10 @@ fn redundancy_delta(
         // CR 701.26a/b: mass tap/untap (legacy `TapAll`/`UntapAll`) has no
         // shipped redundancy check.
         | Effect::SetTapState {
+            state: TapStateChange::Swap,
+            ..
+        }
+        | Effect::SetTapState {
             scope: EffectScope::All,
             ..
         }
@@ -1488,6 +1492,7 @@ fn quoted_static_mode_supports_redundancy(mode: &StaticMode) -> bool {
         | StaticMode::DoubleTriggers { .. }
         | StaticMode::IgnoreHexproof
         | StaticMode::ExtraBlockers { .. }
+        | StaticMode::ExtraBlockersEqualTo { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
         | StaticMode::RevealFirstDraw { .. }
@@ -1542,6 +1547,7 @@ fn quoted_static_mode_supports_redundancy(mode: &StaticMode) -> bool {
         | StaticMode::MustAttackAwayFromSource
         | StaticMode::MustAttackIfControllerAttacks
         | StaticMode::MustAttackWithAtLeastOneCreature { .. }
+        | StaticMode::MustAttackIfAttacks { .. }
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn

@@ -2594,7 +2594,9 @@ pub(super) fn parse_all_sacrifice<'a>(
     ctx: &mut ParseContext,
 ) -> Option<(QuantityExpr, TargetFilter, &'a str)> {
     let lower = text.to_lowercase();
-    let ((), rest) = nom_on_lower(text, &lower, |input| value((), tag("all ")).parse(input))?;
+    let ((), rest) = nom_on_lower(text, &lower, |input| {
+        value((), alt((tag("all "), tag("each ")))).parse(input)
+    })?;
     let (mut target, rem) = parse_target_with_ctx(rest.trim_start(), ctx);
     if matches!(target, TargetFilter::Any) {
         return None;
@@ -3307,6 +3309,8 @@ pub(super) fn parse_targeted_action_ast(
                             target,
                             multi_target,
                         },
+                        // Only a whole-sentence block builds this one.
+                        TapStateChange::Swap => return None,
                     });
                 }
             }
@@ -3323,6 +3327,7 @@ pub(super) fn parse_targeted_action_ast(
                 target,
                 multi_target,
             },
+            TapStateChange::Swap => return None,
         });
     }
     if let Some((_, rest)) = nom_on_lower(text, lower, |input| value((), tag("goad ")).parse(input))
@@ -11741,6 +11746,7 @@ pub(super) fn parse_utility_imperative_ast(
             }),
             "regenerate" => Some(UtilityImperativeAst::Regenerate {
                 text: text.to_string(),
+                parent_target_available: ctx.parent_target_available,
             }),
             "copy" => {
                 // CR 707.9a + CR 707.10: peel a trailing "[,] except <body>"
@@ -12956,7 +12962,10 @@ pub(super) fn lower_utility_imperative_ast(ast: UtilityImperativeAst) -> Effect 
             parent_target_available,
             object_pronoun_ref,
         } => parse_prevent_effect_with_context(&text, parent_target_available, object_pronoun_ref),
-        UtilityImperativeAst::Regenerate { text } => {
+        UtilityImperativeAst::Regenerate {
+            text,
+            parent_target_available,
+        } => {
             let lower = text.to_lowercase();
             let rest = tag::<_, _, OracleError<'_>>("regenerate ")
                 .parse(&*lower)
@@ -12980,6 +12989,12 @@ pub(super) fn lower_utility_imperative_ast(ast: UtilityImperativeAst) -> Effect 
                 EffectScope::Single
             };
             let (target, _) = parse_target(rest);
+            // Fork (MagicFinder) — CR 608.2k: with no target chosen earlier in the
+            // ability, "it" is the permanent the ability is on.
+            let target = match target {
+                TargetFilter::ParentTarget if !parent_target_available => TargetFilter::SelfRef,
+                target => target,
+            };
             Effect::Regenerate { target, scope }
         }
         UtilityImperativeAst::Copy {

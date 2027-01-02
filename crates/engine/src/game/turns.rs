@@ -5066,6 +5066,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::DoubleTriggers { .. }
         | StaticMode::IgnoreHexproof
         | StaticMode::ExtraBlockers { .. }
+        | StaticMode::ExtraBlockersEqualTo { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
         | StaticMode::RevealFirstDraw { .. }
@@ -5123,6 +5124,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::MustAttackAwayFromSource
         | StaticMode::MustAttackIfControllerAttacks
         | StaticMode::MustAttackWithAtLeastOneCreature { .. }
+        | StaticMode::MustAttackIfAttacks { .. }
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn

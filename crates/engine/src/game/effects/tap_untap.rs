@@ -222,7 +222,7 @@ fn resolve_single(
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
     let effect_kind = match change {
-        TapStateChange::Tap => EffectKind::Tap,
+        TapStateChange::Tap | TapStateChange::Swap => EffectKind::Tap,
         TapStateChange::Untap => EffectKind::Untap,
     };
     if prompt_resolution_battlefield_choice(state, ability, target, effect_kind, events) {
@@ -236,6 +236,17 @@ fn resolve_single(
         let outcome = match change {
             TapStateChange::Tap => process_one_tap(state, obj_id, ability.source_id, events)?,
             TapStateChange::Untap => process_one_untap(state, obj_id, events)?,
+            TapStateChange::Swap => {
+                let tapped = state
+                    .objects
+                    .get(&obj_id)
+                    .is_some_and(|object| object.tapped);
+                if tapped {
+                    process_one_untap(state, obj_id, events)?
+                } else {
+                    process_one_tap(state, obj_id, ability.source_id, events)?
+                }
+            }
         };
         if let TapUntapOutcome::NeedsChoice(player) = outcome {
             state.waiting_for =
@@ -610,6 +621,17 @@ fn resolve_all(
         let outcome = match change {
             TapStateChange::Tap => process_one_tap(state, obj_id, ability.source_id, events)?,
             TapStateChange::Untap => process_one_untap(state, obj_id, events)?,
+            TapStateChange::Swap => {
+                let tapped = state
+                    .objects
+                    .get(&obj_id)
+                    .is_some_and(|object| object.tapped);
+                if tapped {
+                    process_one_untap(state, obj_id, events)?
+                } else {
+                    process_one_tap(state, obj_id, ability.source_id, events)?
+                }
+            }
         };
         if let TapUntapOutcome::NeedsChoice(player) = outcome {
             state.waiting_for = replacement::replacement_choice_waiting_for(player, state);

@@ -822,9 +822,27 @@ pub(crate) fn parse_extra_blockers_static(text: &str) -> Option<StaticDefinition
     let (before, count, rest) =
         nom_primitives::scan_preceded(&lower, parse_can_block_extra_blockers_predicate)?;
     let (rest, _) = opt(tag::<_, _, OracleError<'_>>(".")).parse(rest).ok()?;
-    if !rest.trim().is_empty() {
-        return None;
-    }
+    // CR 509.1b: "… each combat for each Equipment attached to this creature"
+    // (Kemba's Legion) — that many creatures for each object counted.
+    let mode = match (rest.trim(), count) {
+        ("", count) => StaticMode::ExtraBlockers { count },
+        (per, Some(each)) => {
+            let (_, counted) = all_consuming(preceded(
+                tag::<_, _, OracleError<'_>>("for each "),
+                nom::combinator::rest,
+            ))
+            .parse(per.trim_end_matches('.'))
+            .ok()?;
+            let counted = crate::parser::oracle_quantity::parse_for_each_clause_expr(counted)?;
+            StaticMode::ExtraBlockersEqualTo {
+                count: QuantityExpr::Multiply {
+                    factor: i32::try_from(each).ok()?,
+                    inner: Box::new(counted),
+                },
+            }
+        }
+        _ => return None,
+    };
 
     let subject_len = before
         .trim_end_matches(|ch: char| ch == ',' || ch.is_whitespace())
@@ -838,11 +856,7 @@ pub(crate) fn parse_extra_blockers_static(text: &str) -> Option<StaticDefinition
         return None;
     }
     let affected = parse_rule_static_subject_filter(subject).unwrap_or(TargetFilter::SelfRef);
-    Some(subject_static_mode_definition(
-        affected,
-        StaticMode::ExtraBlockers { count },
-        text,
-    ))
+    Some(subject_static_mode_definition(affected, mode, text))
 }
 
 /// CR 302.6 + CR 702.10b: "<subject> can attack as though it had haste
@@ -1017,6 +1031,9 @@ pub(crate) fn is_forced_block_static_candidate(lower: &str) -> bool {
 #[inline(never)]
 pub(crate) fn parse_conditional_attack_requirement_static(text: &str) -> Option<StaticDefinition> {
     let lower = text.to_lowercase();
+    if let Some(led) = parse_led_attack_requirement_static(text, &lower) {
+        return Some(led);
+    }
     let (rest, lead) = preceded(
         tag::<_, _, OracleError<'_>>("if a creature "),
         alt((
@@ -1077,6 +1094,46 @@ pub(crate) fn parse_conditional_attack_requirement_static(text: &str) -> Option<
     Some(
         StaticDefinition::new(StaticMode::MustAttackIfControllerAttacks)
             .affected(TargetFilter::Typed(creatures))
+            .description(text.to_string()),
+    )
+}
+
+/// CR 508.1d: the conditional requirement whose condition names WHICH creature
+/// attacks — "If this creature attacks, all creatures you control attack if
+/// able" (Viashino Bey); "If a creature with a magnet counter on it attacks, all
+/// creatures with magnet counters on them attack if able" (Magnetic Web).
+/// "If a creature you control attacks" keeps the controller-keyed reading.
+fn parse_led_attack_requirement_static(text: &str, lower: &str) -> Option<StaticDefinition> {
+    let (_, (leader, followers)) = all_consuming((
+        preceded(
+            tag::<_, _, OracleError<'_>>("if "),
+            alt((
+                value(None, alt((tag("~"), tag("this creature")))),
+                map(
+                    recognize((tag("a creature with "), take_until(" attacks, "))),
+                    Some,
+                ),
+            )),
+        ),
+        nom::sequence::delimited(
+            tag(" attacks, all "),
+            recognize((tag("creatures "), take_until(" attack if able"))),
+            (tag(" attack if able"), opt(tag(".")), space0),
+        ),
+    ))
+    .parse(lower)
+    .ok()?;
+    let described = |phrase: &str| {
+        let (filter, rest) = parse_type_phrase_folding(phrase);
+        (rest.trim().is_empty() && matches!(filter, TargetFilter::Typed(_))).then_some(filter)
+    };
+    let leader = match leader {
+        Some(phrase) => described(phrase)?,
+        None => TargetFilter::SelfRef,
+    };
+    Some(
+        StaticDefinition::new(StaticMode::MustAttackIfAttacks { leader })
+            .affected(described(followers)?)
             .description(text.to_string()),
     )
 }

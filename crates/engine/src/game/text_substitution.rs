@@ -18,6 +18,8 @@ use crate::types::definitions::Definitions;
 use crate::types::game_state::{GameState, StaticSourceIndex};
 use crate::types::identifiers::ObjectId;
 use crate::types::layers::{ActiveContinuousEffect, Layer};
+use crate::types::mana::ManaColor;
+use crate::types::statics::StaticMode;
 
 pub use crate::types::text_word_carriers::{
     carrier_class, classified_word_occurrences, unclassified_word_positions, WordCarrier,
@@ -331,6 +333,12 @@ fn active_text_changes(state: &GameState) -> BTreeMap<ObjectId, Vec<TextChange>>
         };
         by_recipient.entry(*id).or_default().push(effect);
     }
+    for effect in standing_color_word_changes(state) {
+        let TargetFilter::SpecificObject { id } = &effect.affected_filter else {
+            continue;
+        };
+        by_recipient.entry(*id).or_default().push(effect);
+    }
 
     by_recipient
         .into_iter()
@@ -357,6 +365,68 @@ fn active_text_changes(state: &GameState) -> BTreeMap<ObjectId, Vec<TextChange>>
             (id, changes)
         })
         .collect()
+}
+
+/// CR 612.2 + CR 613.7a: "All instances of color words in the text of spells and permanents are
+/// changed to the chosen color word" (Swirl the Mists), spelled out as one `Fixed` change for
+/// each other color word on each spell and permanent.
+fn standing_color_word_changes(state: &GameState) -> Vec<ActiveContinuousEffect> {
+    let mut changes = Vec::new();
+    for source in state
+        .battlefield
+        .iter()
+        .filter_map(|id| state.objects.get(id))
+        .filter(|source| source.is_phased_in())
+    {
+        let Some(to) = source.chosen_color() else {
+            continue;
+        };
+        for (def_index, def) in source.static_definitions.iter_all().enumerate() {
+            let changes_every_word = def.modifications.iter().any(|modification| {
+                matches!(
+                    modification,
+                    ContinuousModification::SubstituteTextWord {
+                        substitution: TextSubstitutionSpec::EveryColorWordToSourceChoice,
+                    }
+                )
+            });
+            if !changes_every_word {
+                continue;
+            }
+            let words = ManaColor::ALL
+                .into_iter()
+                .filter_map(|from| TextSubstitution::color(from, to))
+                .enumerate();
+            for (mod_index, substitution) in words {
+                let spells = state.stack.iter().map(|entry| entry.id);
+                for id in state.battlefield.iter().copied().chain(spells) {
+                    changes.push(ActiveContinuousEffect {
+                        source_id: source.id,
+                        controller: source.controller,
+                        def_index: Some(def_index),
+                        transient_id: None,
+                        trigger_producer_origin: None,
+                        expanded_trigger_provider: None,
+                        mod_index,
+                        layer: Layer::Text,
+                        timestamp: source.timestamp,
+                        modification: ContinuousModification::SubstituteTextWord {
+                            substitution: TextSubstitutionSpec::Fixed(substitution.clone()),
+                        },
+                        affected_filter: TargetFilter::SpecificObject { id },
+                        condition: None,
+                        mode: StaticMode::Continuous,
+                        characteristic_defining: false,
+                        granter: None,
+                        bound_actor: None,
+                        protection_rider: None,
+                        fixed_affected_set: None,
+                    });
+                }
+            }
+        }
+    }
+    changes
 }
 
 /// CR 612.1 + CR 613.1c: the Layer 3 pre-pass runs before the statics of layers 4-7 are gathered so a changed static generates its effects from the changed text, and spells on the stack are read through [`restamp_resolving_spell_text`] instead.

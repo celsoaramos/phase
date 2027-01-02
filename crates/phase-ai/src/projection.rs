@@ -733,6 +733,7 @@ fn resolve_choice(
                 | GameAction::PrecastCopyShortcut { .. }
                 | GameAction::EndContinuousEffect { .. }
                 | GameAction::IgnoreStaticEffect { .. }
+                | GameAction::ActivatePlayerManaAbility { .. }
                 | GameAction::BeginResolveAll { .. }
                 | GameAction::RespondResolveAllConsent { .. }
                 | GameAction::RevokeResolveAllConsent { .. } => None,

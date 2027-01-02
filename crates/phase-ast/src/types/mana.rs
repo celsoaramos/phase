@@ -239,6 +239,10 @@ pub struct SpellMeta {
     /// MV/X spend restrictions (`OnlyForSpellMatchingCostCriteria`). `false` at
     /// payment sites with no associated spell, or when the spell has no `{X}`.
     pub has_x_in_cost: bool,
+    /// CR 106.6 + CR 107.4c: Whether the total cost being paid for the spell
+    /// contains a colorless mana symbol `{C}` ("pay a cost that contains {C}",
+    /// Cultivator Drone). `false` at payment sites with no associated spell.
+    pub cost_contains_colorless: bool,
     /// CR 708.4: Whether the spell is being CAST FACE DOWN (morph/disguise/cloak
     /// cast as a 2/2 face-down creature). Consulted by the "cast face-down
     /// spells" spend restriction ([`ManaRestriction::OnlyForFaceDownSpell`],
@@ -278,7 +282,7 @@ pub struct SpellMeta {
     /// CR 601.2b / CR 601.2h: "Spend only [colors] mana on X."
     /// When present, `spend_only_on_x_generic_count` of the generic mana pips must be paid
     /// using only the specified `spend_only_on_x_colors`.
-    pub spend_only_on_x_colors: Option<Vec<ManaColor>>,
+    pub spend_only_on_x_colors: Option<ManaForX>,
     pub spend_only_on_x_generic_count: u32,
     /// CR 903.3 + CR 903.3d / CR 108.3: the caster's relation to the spell's
     /// card (own / own commander / not owned), consulted by
@@ -292,6 +296,32 @@ pub struct SpellMeta {
     /// case axis to parameterize, the same shape as `has_x_in_cost`,
     /// `is_face_down`, and `cant_spend_mana`.
     pub has_no_abilities: bool,
+}
+
+/// CR 601.2h: the mana a spell lets its {X} be paid with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManaForX {
+    pub colors: Vec<ManaColor>,
+    /// Whether one mana of each color is the most that may be spent (Emblazoned Golem).
+    pub one_of_each: bool,
+}
+
+/// CR 106.6 + CR 107.4c: what the mana cost being paid contains, as a spend
+/// restriction reads it ("pay a cost that contains {C}", Cultivator Drone).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CostSymbols {
+    /// CR 107.4c: the cost has at least one colorless mana symbol `{C}`.
+    pub colorless: bool,
+}
+
+impl CostSymbols {
+    /// The symbols of `cost` (CR 107.4c: `{C}` is its own symbol, distinct from
+    /// the monocolored hybrid `{C/W}` family).
+    pub fn of(cost: &ManaCost) -> Self {
+        Self {
+            colorless: cost.has_colorless_symbol(),
+        }
+    }
 }
 
 /// CR 106.6: Context for a mana-payment decision. Distinguishes "paying for a
@@ -322,11 +352,14 @@ pub enum PaymentContext<'a> {
         mana_color_constraint: ActivationManaColorConstraint,
         /// CR 609.4b: The payment rider of the exact activated grant.
         granted_mana_spending: Option<crate::types::ability::GrantedActivationManaSpending>,
+        /// CR 106.6 + CR 107.4c: the symbols of the activation cost being paid.
+        cost_symbols: CostSymbols,
     },
-    /// Payment for a cost during spell or ability resolution. Current
-    /// restriction variants name spell-casting or ability-activation use, so
-    /// restricted mana is not eligible here.
-    Effect,
+    /// Payment for a cost during spell or ability resolution, with the symbols
+    /// of that cost (CR 107.4c). Restrictions that name spell-casting or
+    /// ability-activation use don't authorize it; a restriction on the cost's
+    /// own symbols can (Cultivator Drone's ruling: "you may pay {1}{C}").
+    Effect(CostSymbols),
     /// CR 116.2: Payment for a special action's mana cost (e.g. a Room's
     /// unlock cost, CR 116.2m / CR 709.5e). Special actions don't use the stack
     /// and are neither spell casts nor ability activations, so they need a
@@ -349,7 +382,7 @@ impl PaymentContext<'_> {
                 mana_color_constraint,
                 ..
             } => mana_color_constraint.permits(mana_type),
-            Self::Spell(_) | Self::Effect | Self::SpecialAction(_) => true,
+            Self::Spell(_) | Self::Effect(_) | Self::SpecialAction(_) => true,
         }
     }
 
@@ -361,7 +394,7 @@ impl PaymentContext<'_> {
                 .mana_sources
                 .as_ref()
                 .is_none_or(|sources| sources.contains(&source)),
-            Self::Activation { .. } | Self::Effect | Self::SpecialAction(_) => true,
+            Self::Activation { .. } | Self::Effect(_) | Self::SpecialAction(_) => true,
         }
     }
 }
@@ -664,6 +697,10 @@ pub enum ManaRestriction {
     /// "Spend this mana only on costs that include {X}."
     /// Only permits spending on spells or abilities with {X} in their cost.
     OnlyForXCosts,
+    /// CR 106.6 + CR 107.4c: "Spend this mana only to … pay a cost that
+    /// contains {C}" (Cultivator Drone) — any payment, spell, activation or
+    /// effect cost, whose mana cost has a `{C}` symbol.
+    OnlyForColorlessCosts,
     /// "Spend this mana only to cast spells with flashback."
     OnlyForSpellWithKeywordKind(KeywordKind),
     /// "Spend this mana only to cast spells with flashback from a graveyard."
@@ -943,6 +980,8 @@ impl ManaRestriction {
             ManaRestriction::OnlyForTaggedActivation(_) => false,
             // CR 106.6: X-cost restriction — spell must have {X} in its mana cost.
             ManaRestriction::OnlyForXCosts => meta.has_x_in_cost,
+            // CR 106.6 + CR 107.4c: the spell's cost must contain {C}.
+            ManaRestriction::OnlyForColorlessCosts => meta.cost_contains_colorless,
             ManaRestriction::OnlyForSpellWithKeywordKind(required_keyword) => {
                 meta.keyword_kinds.contains(required_keyword)
             }
@@ -1092,6 +1131,9 @@ impl ManaRestriction {
             // X-cost mana can be used for abilities with {X} in their cost.
             // TODO: Check if the ability has {X} in its cost once that data is available.
             ManaRestriction::OnlyForXCosts | ManaRestriction::ConvokePayment => false,
+            // CR 107.4c: the activation cost's symbols are read by `allows`,
+            // which has them; a bare source description can't authorize it.
+            ManaRestriction::OnlyForColorlessCosts => false,
         }
     }
 
@@ -1100,6 +1142,22 @@ impl ManaRestriction {
     /// runtime payment site must flow through this method so the two halves
     /// stay in lockstep (single authority for restriction enforcement).
     pub fn allows(&self, ctx: &PaymentContext<'_>) -> bool {
+        match self {
+            // CR 106.6: Disjunction — payable if any branch allows this payment,
+            // each branch read against the whole context.
+            ManaRestriction::OnlyForAny(subs) => return subs.iter().any(|r| r.allows(ctx)),
+            // CR 106.6 + CR 107.4c: "pay a cost that contains {C}" reads the
+            // cost being paid, whatever kind of payment it is.
+            ManaRestriction::OnlyForColorlessCosts => {
+                return match ctx {
+                    PaymentContext::Spell(meta) => meta.cost_contains_colorless,
+                    PaymentContext::Activation { cost_symbols, .. }
+                    | PaymentContext::Effect(cost_symbols) => cost_symbols.colorless,
+                    PaymentContext::SpecialAction(_) => false,
+                };
+            }
+            _ => {}
+        }
         match ctx {
             PaymentContext::Spell(meta) => self.allows_spell(meta),
             PaymentContext::Activation {
@@ -1108,7 +1166,7 @@ impl ManaRestriction {
                 ability_tag,
                 ..
             } => self.allows_activation(source_types, source_subtypes, *ability_tag),
-            PaymentContext::Effect => match self {
+            PaymentContext::Effect(_) => match self {
                 ManaRestriction::CannotCastSpellFromZone(_) => true,
                 ManaRestriction::OnlyForTypeSpellsOrAbilities { ability, .. } => match ability {
                     AbilityActivationScope::AnyNonSpellPayment => true,
@@ -1153,6 +1211,7 @@ impl ManaRestriction {
             | ManaRestriction::OnlyForActivation
             | ManaRestriction::OnlyForTaggedActivation(_)
             | ManaRestriction::OnlyForXCosts
+            | ManaRestriction::OnlyForColorlessCosts
             | ManaRestriction::OnlyForSpellWithKeywordKind(_)
             | ManaRestriction::OnlyForSpellWithKeywordKindFromZone(_, _)
             | ManaRestriction::OnlyForSpellWithManaValue { .. }
@@ -2262,6 +2321,19 @@ impl ManaCost {
     /// mana value. Consulted by spend restrictions whose Oracle text reads
     /// "spells with {X} in their mana costs" (Helga, Skittish Seer; Troyan,
     /// Gutsy Explorer).
+    /// CR 107.4c: whether this cost has a colorless mana symbol `{C}`.
+    pub fn has_colorless_symbol(&self) -> bool {
+        match self {
+            ManaCost::NoCost
+            | ManaCost::SelfManaCost
+            | ManaCost::SelfManaValue
+            | ManaCost::SelfManaCostReduced { .. } => false,
+            ManaCost::Cost { shards, .. } => {
+                shards.iter().any(|s| matches!(s, ManaCostShard::Colorless))
+            }
+        }
+    }
+
     pub fn has_x(&self) -> bool {
         match self {
             ManaCost::NoCost
@@ -2777,6 +2849,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -2795,6 +2868,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -2813,6 +2887,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -2850,6 +2925,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -2921,6 +2997,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -2939,6 +3016,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -2957,6 +3035,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3013,6 +3092,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3031,6 +3111,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3049,6 +3130,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3213,6 +3295,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3231,9 +3314,10 @@ mod tests {
             source_subtypes: &source_subtypes,
             ability_tag: None,
             granted_mana_spending: None,
+            cost_symbols: Default::default(),
             mana_color_constraint: ActivationManaColorConstraint::Unrestricted,
         }));
-        assert!(!restriction.allows(&PaymentContext::Effect));
+        assert!(!restriction.allows(&PaymentContext::Effect(Default::default())));
     }
 
     #[test]
@@ -3248,6 +3332,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3266,6 +3351,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3284,6 +3370,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3316,6 +3403,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3334,6 +3422,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3352,6 +3441,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3370,6 +3460,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3402,6 +3493,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3420,6 +3512,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3438,6 +3531,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3500,6 +3594,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3518,6 +3613,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3565,6 +3661,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3583,6 +3680,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3601,6 +3699,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3619,6 +3718,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3641,6 +3741,7 @@ mod tests {
             source_subtypes: &["Human".to_string()],
             ability_tag: None,
             granted_mana_spending: None,
+            cost_symbols: Default::default(),
             mana_color_constraint: ActivationManaColorConstraint::Unrestricted,
         }));
         assert!(restriction.allows(&PaymentContext::Activation {
@@ -3648,6 +3749,7 @@ mod tests {
             source_subtypes: &[],
             ability_tag: None,
             granted_mana_spending: None,
+            cost_symbols: Default::default(),
             mana_color_constraint: ActivationManaColorConstraint::Unrestricted,
         }));
     }
@@ -3667,6 +3769,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3685,6 +3788,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3705,6 +3809,7 @@ mod tests {
             source_subtypes: &no_subtypes,
             ability_tag: None,
             granted_mana_spending: None,
+            cost_symbols: Default::default(),
             mana_color_constraint: ActivationManaColorConstraint::Unrestricted,
         }));
         assert!(!restriction.allows(&PaymentContext::Activation {
@@ -3712,9 +3817,10 @@ mod tests {
             source_subtypes: &no_subtypes,
             ability_tag: None,
             granted_mana_spending: None,
+            cost_symbols: Default::default(),
             mana_color_constraint: ActivationManaColorConstraint::Unrestricted,
         }));
-        assert!(!restriction.allows(&PaymentContext::Effect));
+        assert!(!restriction.allows(&PaymentContext::Effect(Default::default())));
     }
 
     // CR 106.6 + CR 903.3d / CR 108.3 / CR 113.1 + CR 113.3 / CR 202.1 + CR 107.3:
@@ -3765,6 +3871,7 @@ mod tests {
             ManaRestriction::OnlyForSpellProperty(SpellProperty::WithoutXInManaCost);
         let with_x = SpellMeta {
             has_x_in_cost: true,
+            cost_contains_colorless: false,
             ..SpellMeta::default()
         };
         assert!(without_x_restriction.allows_spell(&SpellMeta::default()));
@@ -3813,9 +3920,10 @@ mod tests {
             source_subtypes: &[],
             ability_tag: None,
             granted_mana_spending: None,
+            cost_symbols: Default::default(),
             mana_color_constraint: ActivationManaColorConstraint::Unrestricted,
         }));
-        assert!(!restriction.allows(&PaymentContext::Effect));
+        assert!(!restriction.allows(&PaymentContext::Effect(Default::default())));
         assert!(!restriction.allows(&PaymentContext::SpecialAction(SpecialAction::UnlockDoor)));
         assert!(!restriction.allows(&PaymentContext::SpecialAction(SpecialAction::TurnFaceUp)));
     }
@@ -3847,9 +3955,10 @@ mod tests {
             source_subtypes: &[],
             ability_tag: None,
             granted_mana_spending: None,
+            cost_symbols: Default::default(),
             mana_color_constraint: ActivationManaColorConstraint::Unrestricted,
         }));
-        assert!(!restriction.allows(&PaymentContext::Effect));
+        assert!(!restriction.allows(&PaymentContext::Effect(Default::default())));
     }
 
     // CR 106.6: Creeping Peeper's three-way disjunction
@@ -3933,6 +4042,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3951,6 +4061,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -3969,6 +4080,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -4019,6 +4131,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -4037,6 +4150,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -4063,6 +4177,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -4076,6 +4191,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -4104,6 +4220,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -4117,6 +4234,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -4155,6 +4273,7 @@ mod tests {
             color_count: Some(3),
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -4167,6 +4286,7 @@ mod tests {
             color_count: Some(2),
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -4196,6 +4316,7 @@ mod tests {
             color_count: Some(0),
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -4208,6 +4329,7 @@ mod tests {
             color_count: Some(1),
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -4236,6 +4358,7 @@ mod tests {
             color_count: Some(3),
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -4248,6 +4371,7 @@ mod tests {
             color_count: Some(1),
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -4603,6 +4727,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -4623,6 +4748,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,

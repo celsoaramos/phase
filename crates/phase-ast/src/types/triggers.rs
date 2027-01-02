@@ -438,6 +438,9 @@ impl UpkeepCostKeyword {
             | AbilityTag::Equip
             | AbilityTag::Augment
             | AbilityTag::ClassLevel
+            | AbilityTag::Mentor
+            | AbilityTag::Embalm
+            | AbilityTag::Eternalize
             | AbilityTag::Modular => None,
         }
     }
@@ -1357,6 +1360,10 @@ impl FromStr for TriggerMode {
             "NinjutsuActivated" => TriggerMode::NinjutsuActivated,
             "BoastAbilityActivated" => TriggerMode::KeywordAbilityActivated(AbilityTag::Boast),
             "ExhaustAbilityActivated" => TriggerMode::KeywordAbilityActivated(AbilityTag::Exhaust),
+            "EmbalmAbilityActivated" => TriggerMode::KeywordAbilityActivated(AbilityTag::Embalm),
+            "EternalizeAbilityActivated" => {
+                TriggerMode::KeywordAbilityActivated(AbilityTag::Eternalize)
+            }
             "OutlastAbilityActivated" => TriggerMode::KeywordAbilityActivated(AbilityTag::Outlast),
             "PayCumulativeUpkeep" => TriggerMode::PayCumulativeUpkeep,
             "CumulativeUpkeepUnpaid" => TriggerMode::CumulativeUpkeepUnpaid,

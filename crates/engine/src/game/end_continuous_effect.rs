@@ -111,6 +111,25 @@ fn permissions_for(state: &GameState, player: PlayerId) -> Vec<EndContinuousEffe
             cost: permission.cost.clone(),
         });
     }
+    // CR 116.2c: "… or to stop a delayed triggered ability from triggering"
+    // (Glass Asp). The permission is the payer's, whoever created the trigger.
+    for delayed in state.delayed_triggers.iter() {
+        let Some((payer, permission)) = delayed.kind.stopping_permission() else {
+            continue;
+        };
+        if payer != player {
+            continue;
+        }
+        out.push(EndContinuousEffectCandidate {
+            group: permission.group,
+            source_name: state
+                .objects
+                .get(&delayed.source_id)
+                .map(|source| source.name.clone())
+                .unwrap_or_default(),
+            cost: permission.cost.clone(),
+        });
+    }
     out
 }
 
@@ -127,6 +146,18 @@ pub(crate) fn source_of_group(state: &GameState, group: EndEffectGroupId) -> Opt
                 .is_some_and(|permission| permission.group == group)
         })
         .map(|tce| tce.source_id)
+        .or_else(|| {
+            state
+                .delayed_triggers
+                .iter()
+                .find(|delayed| {
+                    delayed
+                        .kind
+                        .stopping_permission()
+                        .is_some_and(|(_, permission)| permission.group == group)
+                })
+                .map(|delayed| delayed.source_id)
+        })
 }
 
 /// CR 116.2c: the non-payment preconditions for ending `group`. Kept separate

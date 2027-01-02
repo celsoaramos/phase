@@ -1374,6 +1374,10 @@ pub const RETURNS_AS_YOU_UNTAP: &str = "ReturnsAsYouUntap";
 /// Ashiok, Wicked Manipulator).
 pub const LIFE_PAYMENTS_EXILE_LIBRARY: &str = "LifePaymentsExileLibrary";
 
+/// Fork (MagicFinder): the name of the `StaticMode::Other` a permanent has while it "has all
+/// names of nonlegendary creature cards in addition to its name" (CR 201.2a, Spy Kit).
+pub const ALL_NONLEGENDARY_CREATURE_NAMES: &str = "AllNonlegendaryCreatureNames";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StaticMode {
     Continuous,
@@ -1998,6 +2002,12 @@ pub enum StaticMode {
     /// `None` = any number, `Some(n)` = n additional creatures beyond the default 1.
     ExtraBlockers {
         count: Option<u32>,
+    },
+    /// CR 509.1a + CR 509.1b: This creature can block as many additional
+    /// creatures as `count`, read on the blocker as blocks are declared ("for
+    /// each Equipment attached to this creature", Kemba's Legion).
+    ExtraBlockersEqualTo {
+        count: QuantityExpr,
     },
     /// CR 400.2: Play with the top card of your library revealed.
     /// Variants: "your library" (controller only) or "their libraries" (all players).
@@ -2752,6 +2762,15 @@ pub enum StaticMode {
     /// obeys it only by including the creature. Nullary; enforced by the
     /// CR 508.1d declaration solver in `combat.rs`.
     MustAttackIfControllerAttacks,
+    /// CR 508.1d: Conditional attack requirement keyed on WHICH creature
+    /// attacks — each affected creature attacks if able in any attack
+    /// declaration in which a creature matching `leader` attacks (Viashino Bey:
+    /// "If this creature attacks, all creatures you control attack if able.";
+    /// Magnetic Web: "If a creature with a magnet counter on it attacks, …").
+    /// `leader` is read relative to the static's source.
+    MustAttackIfAttacks {
+        leader: TargetFilter,
+    },
     /// CR 508.1d: Player-level attack requirement — each affected PLAYER
     /// attacks with at least one creature each combat if able ("Each opponent
     /// must attack with at least one creature each combat if able." — Seeker
@@ -3356,6 +3375,7 @@ pub enum StaticModeKind {
     DoubleTriggers,
     IgnoreHexproof,
     ExtraBlockers,
+    ExtraBlockersEqualTo,
     RevealTopOfLibrary,
     RevealHand,
     RevealFirstDraw,
@@ -3413,6 +3433,7 @@ pub enum StaticModeKind {
     MustAttackAwayFromSource,
     MustAttackIfControllerAttacks,
     MustAttackWithAtLeastOneCreature,
+    MustAttackIfAttacks,
     CombatAlone,
     CantCrew,
     CantPhaseIn,
@@ -3590,6 +3611,7 @@ impl StaticMode {
             StaticMode::DoubleTriggers { .. } => StaticModeKind::DoubleTriggers,
             StaticMode::IgnoreHexproof => StaticModeKind::IgnoreHexproof,
             StaticMode::ExtraBlockers { .. } => StaticModeKind::ExtraBlockers,
+            StaticMode::ExtraBlockersEqualTo { .. } => StaticModeKind::ExtraBlockersEqualTo,
             StaticMode::RevealTopOfLibrary { .. } => StaticModeKind::RevealTopOfLibrary,
             StaticMode::RevealHand { .. } => StaticModeKind::RevealHand,
             StaticMode::RevealFirstDraw { .. } => StaticModeKind::RevealFirstDraw,
@@ -3656,6 +3678,7 @@ impl StaticMode {
             StaticMode::MustAttackIfControllerAttacks => {
                 StaticModeKind::MustAttackIfControllerAttacks
             }
+            StaticMode::MustAttackIfAttacks { .. } => StaticModeKind::MustAttackIfAttacks,
             StaticMode::MustAttackWithAtLeastOneCreature { .. } => {
                 StaticModeKind::MustAttackWithAtLeastOneCreature
             }
@@ -3816,6 +3839,7 @@ impl StaticMode {
             | StaticMode::DoubleTriggers { .. }
             | StaticMode::IgnoreHexproof
             | StaticMode::ExtraBlockers { .. }
+            | StaticMode::ExtraBlockersEqualTo { .. }
             | StaticMode::RevealTopOfLibrary { .. }
             | StaticMode::RevealHand { .. }
             | StaticMode::RevealFirstDraw { .. }
@@ -3861,6 +3885,7 @@ impl StaticMode {
             | StaticMode::MustAttackAwayFromSource
             | StaticMode::MustAttackIfControllerAttacks
             | StaticMode::MustAttackWithAtLeastOneCreature { .. }
+            | StaticMode::MustAttackIfAttacks { .. }
             | StaticMode::CombatAlone { .. }
             | StaticMode::CantCrew
             | StaticMode::CantPhaseIn
@@ -4284,6 +4309,7 @@ impl StaticMode {
             | StaticMode::DoubleTriggers { .. }
             | StaticMode::IgnoreHexproof
             | StaticMode::ExtraBlockers { .. }
+            | StaticMode::ExtraBlockersEqualTo { .. }
             | StaticMode::RevealTopOfLibrary { .. }
             | StaticMode::RevealHand { .. }
             | StaticMode::RevealFirstDraw { .. }
@@ -4329,6 +4355,7 @@ impl StaticMode {
             | StaticMode::MustAttackAwayFromSource
             | StaticMode::MustAttackIfControllerAttacks
             | StaticMode::MustAttackWithAtLeastOneCreature { .. }
+            | StaticMode::MustAttackIfAttacks { .. }
             | StaticMode::CombatAlone { .. }
             | StaticMode::CantCrew
             | StaticMode::CantPhaseIn
@@ -4783,6 +4810,9 @@ impl fmt::Display for StaticMode {
             StaticMode::PerTurnVentureLimit { who, max } => {
                 write!(f, "PerTurnVentureLimit({who},{max})")
             }
+            StaticMode::ExtraBlockersEqualTo { count } => {
+                write!(f, "ExtraBlockersEqualTo({count:?})")
+            }
             StaticMode::ExtraBlockers { count } => match count {
                 None => write!(f, "ExtraBlockers(any)"),
                 Some(n) => write!(f, "ExtraBlockers({n})"),
@@ -4885,6 +4915,9 @@ impl fmt::Display for StaticMode {
             StaticMode::MustAttackAwayFromSource => write!(f, "MustAttackAwayFromSource"),
             StaticMode::MustAttackIfControllerAttacks => {
                 write!(f, "MustAttackIfControllerAttacks")
+            }
+            StaticMode::MustAttackIfAttacks { leader } => {
+                write!(f, "MustAttackIfAttacks({leader:?})")
             }
             StaticMode::MustAttackWithAtLeastOneCreature { defended: None } => {
                 write!(f, "MustAttackWithAtLeastOneCreature")

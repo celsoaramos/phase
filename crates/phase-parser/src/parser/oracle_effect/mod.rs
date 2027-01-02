@@ -17,6 +17,7 @@ mod multi_target_list;
 mod per_opponent_choice;
 mod search;
 pub(crate) mod sentence_blocks;
+pub(crate) use sentence_blocks::token_and_source_leave_together;
 pub(crate) mod sequence;
 mod split_targets;
 pub(crate) mod subject;
@@ -431,6 +432,7 @@ fn clause_delayed_combat_step(clause: &ClauseIr) -> Option<Phase> {
         DelayedTriggerCondition::AtNextPhase { phase }
         | DelayedTriggerCondition::AtNextPhaseForPlayer { phase, .. }
         | DelayedTriggerCondition::AtBeginningOfAddedPhase { phase, .. }
+        | DelayedTriggerCondition::AtNextPhaseOf { phase, .. }
         | DelayedTriggerCondition::AtBeginningOfGrantedTurn { phase, .. } => {
             Some(*phase).filter(|phase| phase.is_combat())
         }
@@ -5626,6 +5628,9 @@ fn try_parse_whenever_this_turn_from<'a>(
     tp: TextPair<'a>,
     unwindowed: UnwindowedWhenever,
 ) -> Option<(ParsedEffectClause, Option<&'a str>)> {
+    if let Some(each) = rewrite_forced_discards_returned(tp.original) {
+        return forced_discards_returned_clause(&each).map(|clause| (clause, None));
+    }
     let source_text = tp.original;
     // A leading "this turn, " window: the condition then ends at the clause's
     // own effect boundary, and the expiry is the default end of turn. Read
@@ -21516,6 +21521,20 @@ fn parse_effect_clause_fallback(
         };
     }
 
+    // Digital-only Alchemy: compound self + demonstrative subject, "this
+    // creature and that creature [each] perpetually get +N/+M" (Leaf-Leap
+    // Guide, Darigaaz's Whelp). Tried before the single-subject arm, whose
+    // gap fallback would otherwise claim the compound.
+    if let Some(clause) = try_parse_compound_perpetual_modify_pt(tp, ctx) {
+        return clause;
+    }
+    // Digital-only Alchemy: mass populations, "[other] creatures you control
+    // [and creature cards in your hand[, library, and graveyard]] perpetually
+    // get +N/+M" (Legion of Clay, Lae'zel, Arming Gala, Stalwart Speartail).
+    if let Some(clause) = try_parse_mass_perpetual_modify_pt(tp) {
+        return clause;
+    }
+
     // Digital-only Alchemy: "[~/that X] perpetually gets +N/+M" — persistent
     // base P/T modifier (Heir to Dragonfire, Tiana's Vehicle).
     if let Some(effect) = try_parse_perpetual_modify_pt(tp, ctx) {
@@ -22100,6 +22119,229 @@ fn perpetual_base_pt_verb(input: &str) -> OracleResult<'_, ContinuousEffectOnset
 /// [`TargetFilter::ParentTarget`] (the trigger/event object, e.g. Tiana's
 /// crewed Vehicle). The clause tail must be fully consumed so compound riders
 /// on other perpetual forms fall through to `Unimplemented`.
+/// Digital-only Alchemy (no CR entry for "perpetually"): "<self> and that
+/// <noun> [each] perpetually get(s) +N/+M" — two single-subject perpetual P/T
+/// edits sharing one delta (Leaf-Leap Guide: "this creature and that creature
+/// perpetually get +1/+1"; Darigaaz's Whelp: "This creature and that Dragon
+/// card each perpetually get +1/+1").
+///
+/// Narrow by design: exactly two conjuncts, the first a self form and the
+/// second a "that <noun>" demonstrative, each re-parsed through the
+/// single-subject arm (so the demonstrative keeps its own validation and its
+/// seek/trigger binding). Dynamic "+X/+X, where X is …" tails are declined —
+/// "its" would be ambiguous across the two subjects. Anything else falls
+/// through to the single-subject arm and its honest gap.
+///
+/// The self edit is the head: it has no propagated target, so its `Any`
+/// resolves to the source. The demonstrative edit rides as the sub-ability;
+/// its `ParentTarget` (the trigger's object) and `TrackedSet` (the seek's
+/// published card) are read before any propagated target. The other order
+/// edits the trigger's object twice: the head's object propagates into the
+/// sub-ability and a self filter there picks it up.
+#[inline(never)]
+fn try_parse_compound_perpetual_modify_pt(
+    tp: TextPair,
+    ctx: &ParseContext,
+) -> Option<ParsedEffectClause> {
+    let (subject, rest) = split_perpetual_get_clause(tp.lower)?;
+    if scan_contains_phrase(rest, "where") {
+        return None;
+    }
+    let subject = subject.strip_suffix(" each").unwrap_or(subject);
+    let (_, (first, second)) = nom_primitives::split_once_on(subject, " and ").ok()?;
+    let self_form = [
+        "~",
+        "this creature",
+        "this artifact",
+        "this enchantment",
+        "this permanent",
+    ]
+    .contains(&first);
+    if !self_form
+        || tag::<_, _, OracleError<'_>>("that ").parse(second).is_err()
+        || scan_contains_phrase(second, "and")
+        || second.contains(',')
+    {
+        return None;
+    }
+    let rest_at = tp.lower.len() - rest.len();
+    let second_at = second.as_ptr() as usize - tp.lower.as_ptr() as usize;
+    let half = |at: usize, len: usize| -> (String, String) {
+        let tail = " perpetually gets ";
+        (
+            format!(
+                "{}{tail}{}",
+                &tp.original[at..at + len],
+                &tp.original[rest_at..]
+            ),
+            format!("{}{tail}{}", &tp.lower[at..at + len], &tp.lower[rest_at..]),
+        )
+    };
+    let (self_orig, self_lower) = half(0, first.len());
+    let (that_orig, that_lower) = half(second_at, second.len());
+    let head = try_parse_perpetual_modify_pt_single(TextPair::new(&self_orig, &self_lower), ctx)?;
+    let sub = try_parse_perpetual_modify_pt_single(TextPair::new(&that_orig, &that_lower), ctx)?;
+    if !matches!(head, Effect::ApplyPerpetual { .. })
+        || !matches!(
+            sub,
+            Effect::ApplyPerpetual {
+                target: TargetFilter::ParentTarget | TargetFilter::TrackedSet { .. },
+                ..
+            }
+        )
+    {
+        return None;
+    }
+    Some(ParsedEffectClause {
+        sub_ability: Some(Box::new(AbilityDefinition::new(AbilityKind::Spell, sub))),
+        ..parsed_clause(head)
+    })
+}
+
+/// Digital-only Alchemy (no CR entry for "perpetually"): a mass subject made
+/// of a battlefield population and/or a card population spread over zones of
+/// "your" —
+/// - "creatures you control perpetually get +1/+1" (Legion of Clay);
+/// - "other creatures you control and creature cards in your hand …" (Lae'zel,
+///   Primal Warrior);
+/// - "creatures you control and creature cards in your hand, library, and
+///   graveyard …" (Arming Gala);
+/// - "other Dinosaurs you control and Dinosaur cards in your hand and library
+///   …" (Stalwart Speartail).
+///
+/// Each population lowers to its own [`Effect::ApplyPerpetual`] with
+/// [`PerpetualSelection::All`] (no target word, CR 115.10a) over a filter
+/// pinned to one zone, chained as sub-abilities: the resolver enumerates one
+/// zone per edit. Fixed deltas only; any population the type-phrase reader
+/// does not consume whole (e.g. "of the chosen type") declines, leaving the
+/// honest gap.
+#[inline(never)]
+fn try_parse_mass_perpetual_modify_pt(tp: TextPair) -> Option<ParsedEffectClause> {
+    use crate::types::ability::PerpetualModification;
+    let (subject, rest) = split_perpetual_get_clause(tp.lower)?;
+    let (rest, (power, toughness)) = nom_primitives::parse_pt_modifier(rest).ok()?;
+    if !(rest.is_empty() || rest == ".") {
+        return None;
+    }
+    let modification = PerpetualModification::ModifyPowerToughness {
+        power: QuantityExpr::Fixed { value: power },
+        toughness: QuantityExpr::Fixed { value: toughness },
+        keywords: Vec::new(),
+    };
+    if subject.contains('"') {
+        return None;
+    }
+    // Split off the card population: "<type> card(s) in your <zones>".
+    let (battlefield, cards) = match nom_primitives::split_once_on(subject, " in your ") {
+        Ok((_, (left, zones))) => {
+            let (bf, card_type) = match nom_primitives::split_once_on(left, " and ") {
+                Ok((_, (bf, card_type))) => (Some(bf), card_type),
+                Err(_) => (None, left),
+            };
+            let card_type = card_type
+                .strip_suffix(" cards")
+                .or_else(|| card_type.strip_suffix(" card"))?;
+            (bf, Some((card_type, zones)))
+        }
+        Err(_) => (Some(subject), None),
+    };
+    let mut filters: Vec<TargetFilter> = Vec::new();
+    if let Some(bf) = battlefield {
+        if !bf.ends_with(" you control") || scan_contains_phrase(bf, "and") || bf.contains(',') {
+            return None;
+        }
+        let (filter, left) = parse_type_phrase_folding(bf);
+        let TargetFilter::Typed(typed) = &filter else {
+            return None;
+        };
+        if !left.trim().is_empty()
+            || typed.controller != Some(ControllerRef::You)
+            || typed.type_filters.is_empty()
+            || typed
+                .properties
+                .iter()
+                .any(|p| matches!(p, FilterProp::InZone { .. }))
+        {
+            return None;
+        }
+        filters.push(filter);
+    }
+    if let Some((card_type, zones)) = cards {
+        if card_type.contains(' ') {
+            return None;
+        }
+        let zones = parse_your_zone_list(zones)?;
+        // A lone one-zone card population is the zone-cards arm's shape.
+        if battlefield.is_none() && zones.len() == 1 {
+            return None;
+        }
+        let (filter, left) = parse_type_phrase_folding(card_type);
+        let TargetFilter::Typed(base) = filter else {
+            return None;
+        };
+        if !left.trim().is_empty() || base.type_filters.is_empty() || base.controller.is_some() {
+            return None;
+        }
+        for zone in zones {
+            let mut typed = base.clone();
+            typed.properties.push(FilterProp::InZone { zone });
+            typed.controller = Some(ControllerRef::You);
+            filters.push(TargetFilter::Typed(typed));
+        }
+    }
+    let edit = |target: TargetFilter| Effect::ApplyPerpetual {
+        target,
+        modification: modification.clone(),
+        selection: crate::types::ability::PerpetualSelection::All,
+    };
+    let mut filters = filters.into_iter().rev();
+    let mut sub: Option<Box<AbilityDefinition>> = None;
+    let mut head = edit(filters.next()?);
+    for filter in filters {
+        let mut def = AbilityDefinition::new(AbilityKind::Spell, head);
+        def.sub_ability = sub;
+        sub = Some(Box::new(def));
+        head = edit(filter);
+    }
+    Some(ParsedEffectClause {
+        sub_ability: sub,
+        ..parsed_clause(head)
+    })
+}
+
+/// Parser-as-detector for the trigger condition/effect boundary: true when
+/// `lower` (up to its sentence end) is a whole mass perpetual clause
+/// ("creatures you control and creature cards in your hand, library, and
+/// graveyard perpetually get +1/+1"). Its zone-list commas are not the
+/// boundary, and its type-word head is not a continuation of the condition.
+pub(crate) fn is_mass_perpetual_clause(lower: &str) -> bool {
+    let sentence = take_until::<_, _, OracleError<'_>>(". ")
+        .parse(lower)
+        .map_or(lower, |(_, sentence)| sentence);
+    try_parse_mass_perpetual_modify_pt(TextPair::new(sentence, sentence)).is_some()
+}
+
+/// "hand", "hand and library", "hand, library, and graveyard" — the zones of
+/// "your" a mass perpetual edit names, in printed order, each at most once.
+fn parse_your_zone_list(input: &str) -> Option<Vec<Zone>> {
+    let zone = |i| {
+        alt((
+            value(Zone::Hand, tag::<_, _, OracleError<'_>>("hand")),
+            value(Zone::Library, tag("library")),
+            value(Zone::Graveyard, tag("graveyard")),
+        ))
+        .parse(i)
+    };
+    let (rest, zones) = separated_list1(alt((tag(", and "), tag(", "), tag(" and "))), zone)
+        .parse(input)
+        .ok()?;
+    let distinct = zones
+        .iter()
+        .enumerate()
+        .all(|(i, zone)| !zones[..i].contains(zone));
+    (rest.is_empty() && distinct).then_some(zones)
+}
+
 fn try_parse_perpetual_modify_pt(tp: TextPair, ctx: &ParseContext) -> Option<Effect> {
     try_parse_perpetual_modify_pt_single(tp, ctx)
         .or_else(|| try_parse_zone_cards_perpetual_modify_pt(tp))
@@ -23007,12 +23249,19 @@ fn prior_clause_is_seek(ctx: &ParseContext) -> bool {
 /// `ParentTarget` never reaches at resolution (Hardened Bonds: "seek a
 /// creature card. That card perpetually gets +1/+1."). Every other noun, and
 /// every other antecedent, keeps the parent target.
+/// "card …" or "<one type word> card …" ("that Dragon card", Darigaaz's
+/// Whelp) — the demonstrative that names the card a seek just published.
+fn names_sought_card(after_that: &str) -> bool {
+    alt((
+        tag::<_, _, OracleError<'_>>("card "),
+        preceded(alpha1, tag(" card ")),
+    ))
+    .parse(after_that)
+    .is_ok()
+}
+
 fn that_card_after_seek(after_that: &str, ctx: &ParseContext) -> TargetFilter {
-    if prior_clause_is_seek(ctx)
-        && tag::<_, _, OracleError<'_>>("card ")
-            .parse(after_that)
-            .is_ok()
-    {
+    if prior_clause_is_seek(ctx) && names_sought_card(after_that) {
         TargetFilter::TrackedSet {
             id: crate::types::identifiers::TrackedSetId(0),
         }
@@ -59584,6 +59833,33 @@ pub(crate) fn parse_card_name_choice_characteristic(lower: &str) -> Option<TypeF
 /// one "choose" ("choose a creature card name and a creature type" — Psychic
 /// Paper) can re-dispatch each conjunct through this same phrase table instead
 /// of duplicating it or reconstructing a "choose "-prefixed string.
+/// CR 105.1 + CR 608.2d: "[up to ]N colors[ from among cards in your hand]" —
+/// "choose two colors" (Seal of the Guildpact) or "choose up to two colors from
+/// among cards in your hand" (Desert Cenote).
+#[inline(never)]
+fn parse_color_set_choice(input: &str) -> OracleResult<'_, ChoiceType> {
+    use crate::types::ability::{ColorChoiceCount, ColorChoicePool};
+    let (rest, up_to) = opt(tag("up to ")).parse(input)?;
+    let (rest, count) = terminated(nom_primitives::parse_number, tag(" colors")).parse(rest)?;
+    let count = u8::try_from(count).map_err(|_| oracle_err(input))?;
+    let (rest, among) = opt(value(
+        ColorChoicePool::CardsInChoosersHand,
+        tag(" from among cards in your hand"),
+    ))
+    .parse(rest)?;
+    Ok((
+        rest,
+        ChoiceType::Colors {
+            count: if up_to.is_some() {
+                ColorChoiceCount::UpTo(count)
+            } else {
+                ColorChoiceCount::Exactly(count)
+            },
+            among: among.unwrap_or(ColorChoicePool::AllColors),
+        },
+    ))
+}
+
 pub(crate) fn parse_named_choice_object(rest: &str) -> Option<ChoiceType> {
     parse_named_choice_object_with_provenance(rest, false)
 }
@@ -59785,8 +60061,8 @@ pub(crate) fn parse_named_choice_object_with_text(
         }
     } else if tag::<_, _, E>("a player").parse(rest).is_ok() {
         Some(ChoiceType::player())
-    } else if tag::<_, _, E>("two colors").parse(rest).is_ok() {
-        Some(ChoiceType::TwoColors)
+    } else if let Ok((_, choice)) = parse_color_set_choice(rest) {
+        Some(choice)
     } else if tag::<_, _, E>("a word").parse(rest).is_ok() {
         Some(ChoiceType::Word)
     } else if tag::<_, _, E>("an artist").parse(rest).is_ok() {
@@ -71863,6 +72139,75 @@ fn parse_extremum_life_player_gains_control(lower: &str) -> Option<PlayerFilter>
     })
 }
 
+/// CR 603.4: whether the trigger effect opens with an "if" that describes the objects the
+/// instruction acts on (Krovikan Vampire), so that it is no condition of the trigger.
+pub(crate) fn block_reads_its_own_if(effect_text: &str) -> bool {
+    sentence_blocks::reads_its_own_if(effect_text)
+}
+
+/// CR 603.2c: "whenever a spell or ability an opponent controls causes you to discard cards this
+/// turn, return those cards from your graveyard to your hand" (Pure Intentions) — said of each
+/// card, as its own event reports it.
+fn rewrite_forced_discards_returned(text: &str) -> Option<String> {
+    let lower = text.trim().to_lowercase();
+    let lowered: OracleResult<'_, _> = all_consuming((
+        tag("whenever a spell or ability an opponent controls causes you to discard cards this turn, return those cards from your graveyard to your hand"),
+        opt(tag(".")),
+    ))
+    .parse(lower.as_str());
+    lowered.is_ok().then(|| {
+        "Whenever a spell or ability an opponent controls causes you to discard a card this turn, return that card from your graveyard to your hand".to_string()
+    })
+}
+
+/// The rewritten text read as the delayed trigger it is: what returns is the card of the
+/// event, not a target.
+fn forced_discards_returned_clause(text: &str) -> Option<ParsedEffectClause> {
+    let lower = text.to_lowercase();
+    let (mut clause, _) = try_parse_whenever_this_turn_from(
+        TextPair::new(text, &lower),
+        UnwindowedWhenever::Delayed,
+    )?;
+    let Effect::CreateDelayedTrigger { effect, .. } = &mut clause.effect else {
+        return None;
+    };
+    let Effect::ChangeZone { target, .. } = effect.effect.as_mut() else {
+        return None;
+    };
+    *target = TargetFilter::TriggeringSource;
+    Some(clause)
+}
+
+/// What a block read as a whole ability says about how its first instruction is carried out,
+/// kept by the clause rather than by the instruction itself.
+#[derive(Default)]
+struct BlockHead {
+    repeat_until: Option<crate::types::ability::RepeatContinuation>,
+    repeat_for: Option<RepeatCount>,
+    optional_for: Option<crate::types::ability::OpponentMayScope>,
+    declares_chosen_group: Option<ChosenGroupId>,
+    optional_player: Option<TargetFilter>,
+    unless_pay: Option<crate::types::ability::UnlessPayModifier>,
+    optional: bool,
+}
+
+impl BlockHead {
+    fn take_from(def: &mut AbilityDefinition) -> Self {
+        Self {
+            repeat_until: def.repeat_until.take(),
+            repeat_for: def.repeat_for.take().map(|count| match def.repeat_timing {
+                RepeatForTiming::SimultaneousInstances => RepeatCount::for_each_prefix(count),
+                RepeatForTiming::Sequential => RepeatCount::sequential(count),
+            }),
+            optional_for: def.optional_for.take(),
+            declares_chosen_group: def.declares_chosen_group.take(),
+            optional_player: def.optional_player.take(),
+            unless_pay: def.unless_pay.take(),
+            optional: def.optional,
+        }
+    }
+}
+
 fn clause_from_pile_def(def: AbilityDefinition) -> ParsedEffectClause {
     ParsedEffectClause {
         sub_ability: def.sub_ability,
@@ -72166,7 +72511,9 @@ fn parse_effect_chain_ir_body(
     if let Some(ir) = parse_exile_top_each_library_with_collection_counter_ir(text, kind, ctx) {
         return ir;
     }
-    if let Some(bidding) = sentence_blocks::try_parse_bidding(text, kind) {
+    if let Some(bidding) = sentence_blocks::try_parse_bidding(text, kind)
+        .or_else(|| sentence_blocks::try_parse_its_own_if(text, kind))
+    {
         return EffectChainIr::single_clause(
             text,
             kind,
@@ -72897,7 +73244,7 @@ fn parse_effect_chain_ir_body(
         // CR 700.3 + CR 608.2c: the pile blocks whose chosen or turned pile is
         // read by the instructions after it (Truth or Tale, Hostile Negotiations).
         // A block that is a repeated process (Helm of Obedience) repeats the whole chain.
-        let block_repeats = std::cell::Cell::new(None);
+        let block_head = std::cell::Cell::new(BlockHead::default());
         let pile_block = pick_from_chosen_pile_clause(&chunks, chunk_idx, normalized_text, kind)
             .map(|clause| (clause, chunk_idx + PICK_FROM_CHOSEN_PILE_CHUNKS - 1))
             .or_else(|| {
@@ -72940,7 +73287,7 @@ fn parse_effect_chain_ir_body(
                 (1..=8).rev().find_map(|count| {
                     let joined = join_pile_chunks(&chunks, chunk_idx, normalized_text, count)?;
                     let mut def = sentence_blocks::try_parse(&joined, kind)?;
-                    block_repeats.set(def.repeat_until.take());
+                    block_head.set(BlockHead::take_from(&mut def));
                     Some((Box::new(clause_from_pile_def(def)), chunk_idx + count - 1))
                 })
             })
@@ -72970,7 +73317,8 @@ fn parse_effect_chain_ir_body(
                 Some((Box::new(clause_from_pile_def(def)), chunks.len() - 1))
             });
         if let Some((clause, last)) = pile_block {
-            if let Some(repeat) = block_repeats.take() {
+            let mut head = block_head.take();
+            if let Some(repeat) = head.repeat_until.take() {
                 pending_repeat_until = Some(repeat);
             }
             ctx.chosen_player_count = ctx
@@ -72987,6 +73335,12 @@ fn parse_effect_chain_ir_body(
                         intrinsic: None,
                     },
                 )
+                .repeat_for(head.repeat_for)
+                .opponent_may_scope(head.optional_for)
+                .declared_player_group(head.declares_chosen_group)
+                .optional_actor(head.optional_player)
+                .unless_pay(head.unless_pay)
+                .is_optional(head.optional)
                 .starting_with(starting_with.clone())
                 .push();
             swallowed_chunk_indices.extend(chunk_idx + 1..=last);
@@ -86567,6 +86921,7 @@ fn temporal_antecedent_is_proven(
         DelayedTriggerCondition::AtNextPhase { .. }
         | DelayedTriggerCondition::AtNextPhaseForPlayer { .. }
         | DelayedTriggerCondition::AtBeginningOfAddedPhase { .. }
+        | DelayedTriggerCondition::AtNextPhaseOf { .. }
         | DelayedTriggerCondition::WhenLeavesPlay { .. }
         | DelayedTriggerCondition::WhenDies { .. }
         | DelayedTriggerCondition::WhenLeavesPlayFiltered { .. }

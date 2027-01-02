@@ -3348,9 +3348,9 @@ fn scan_spell_graveyard_replacement(
         SpellStackToGraveyardReplacement::Library { position } => {
             scan_library_position(position, mode)
         }
-        SpellStackToGraveyardReplacement::Exile | SpellStackToGraveyardReplacement::Hand => {
-            Axes::NONE
-        }
+        SpellStackToGraveyardReplacement::Exile
+        | SpellStackToGraveyardReplacement::LibraryTopOrBottom
+        | SpellStackToGraveyardReplacement::Hand => Axes::NONE,
     }
 }
 
@@ -3414,7 +3414,7 @@ fn scan_choice_type(choice: &ChoiceType, mode: ScanMode) -> Axes<'_> {
             restriction: _,
             distinctness: _,
         }
-        | ChoiceType::TwoColors
+        | ChoiceType::Colors { .. }
         | ChoiceType::Word
         | ChoiceType::Artist
         | ChoiceType::CounterKind { options: _ } => Axes::NONE,
@@ -6311,7 +6311,9 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
         TriggerCondition::SourceIsFaceUp => Axes::NONE,
         TriggerCondition::SourceIsFaceDown => Axes::NONE,
         TriggerCondition::SourceInZone { zone: _ } => Axes::NONE,
-        TriggerCondition::SacrificedWhileCastingEmergeSpell => Axes::NONE,
+        TriggerCondition::SacrificedWhileCastingEmergeSpell
+        | TriggerCondition::EventObjectSacrificed
+        | TriggerCondition::TriggeringSpellAssisted => Axes::NONE,
         TriggerCondition::CounterAddedThisTurn => Axes {
             event: false,
             sibling: SiblingReads::None,
@@ -6625,6 +6627,12 @@ fn scan_delayed_trigger_condition(c: &DelayedTriggerCondition, mode: ScanMode) -
         // The same coordinate plus the identity of one added phase
         // (`ExtraPhaseId`). Neither reaches a filter or a quantity.
         DelayedTriggerCondition::AtBeginningOfAddedPhase { phase: _, entry: _ } => Axes::NONE,
+        // A phase, a fixed mana cost and two player references bound at creation.
+        DelayedTriggerCondition::AtNextPhaseOf {
+            phase: _,
+            player: _,
+            unless_paid_before: _,
+        } => Axes::NONE,
         // The same coordinate plus the identity of one granted extra turn
         // (`ExtraTurnId`). Neither reaches a filter or a quantity.
         DelayedTriggerCondition::AtBeginningOfGrantedTurn { phase: _, turn: _ } => Axes::NONE,
@@ -7205,7 +7213,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         FilterProp::TargetsOnly { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
         FilterProp::Targets { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
         FilterProp::AbilitySourceMatches { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
-        FilterProp::AttachmentMatches { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
+        FilterProp::AttachmentMatches { filter, .. } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
 
         // --- Box<PlayerFilter>-bearing: recurse (OpponentLostLife/… is projected).
         FilterProp::ControllerMatches { player } => scan_player_filter(player, mode),
@@ -7718,6 +7726,8 @@ fn scan_replacement_condition(x: &ReplacementCondition, mode: ScanMode) -> Axes<
         ReplacementCondition::LifeLossFrom { .. } => Axes::NONE,
         ReplacementCondition::LifeWouldFallTo { .. } => Axes::NONE,
         ReplacementCondition::OnlyExtraTurn => Axes::NONE,
+        // CR 614.1b: reads only the proposed step-begin event's phase.
+        ReplacementCondition::BeginsStep { .. } => Axes::NONE,
         ReplacementCondition::TokenSubtypeMatches { subtypes: _ } => Axes::NONE,
         ReplacementCondition::TokenCoreTypeMatches { core_types: _ } => Axes::NONE,
         ReplacementCondition::FirstTokenCreationEachTurn { active_player_req } => {
@@ -9961,6 +9971,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::DoubleTriggers { .. }
         | StaticMode::IgnoreHexproof
         | StaticMode::ExtraBlockers { .. }
+        | StaticMode::ExtraBlockersEqualTo { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
         | StaticMode::RevealFirstDraw { .. }
@@ -10007,6 +10018,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::MustAttackAwayFromSource
         | StaticMode::MustAttackIfControllerAttacks
         | StaticMode::MustAttackWithAtLeastOneCreature { .. }
+        | StaticMode::MustAttackIfAttacks { .. }
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn
@@ -15815,6 +15827,7 @@ mod tests {
             DelayedTriggerCondition::AtNextPhase { .. }
             | DelayedTriggerCondition::AtNextPhaseForPlayer { .. }
             | DelayedTriggerCondition::AtBeginningOfAddedPhase { .. }
+            | DelayedTriggerCondition::AtNextPhaseOf { .. }
             | DelayedTriggerCondition::AtBeginningOfGrantedTurn { .. }
             | DelayedTriggerCondition::WhenLeavesPlay { .. } => (false, false, false),
             DelayedTriggerCondition::WhenDies { .. }

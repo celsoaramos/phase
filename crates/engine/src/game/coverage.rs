@@ -128,12 +128,24 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             | StaticMode::ReduceAbilityCost { .. }
             // CR 118.9 + CR 602.2b: runtime enforcement is
             // `casting::activation_cost_with_alternative_keyword_costs`, which
-            // folds active grants into the Equip/Cycling activation cost. Crew
-            // has no such hook and stays a coverage gap.
+            // folds active grants into the Equip/Cycling activation cost.
             | StaticMode::AlternativeKeywordCost {
                 keyword: crate::types::keywords::KeywordKind::Cycling
                     | crate::types::keywords::KeywordKind::Equip,
                 ..
+            }
+            // CR 118.9 + CR 702.122a: runtime enforcement is
+            // `engine::alternative_crew_payment`, which pays by removing
+            // counters from one permanent. Any other cost stays a gap.
+            | StaticMode::AlternativeKeywordCost {
+                keyword: crate::types::keywords::KeywordKind::Crew,
+                cost: AbilityCost::RemoveCounter {
+                    counter_type: crate::types::counter::CounterMatch::OfType(_),
+                    target: Some(_),
+                    selection: crate::types::ability::CounterCostSelection::SingleObject,
+                    ..
+                },
+                frequency: None,
             }
             // CR 116.2 + CR 118.7a: ReduceActionCost carries `action`
             // (SpecialAction), `mode`, and `amount`. Runtime enforcement is the
@@ -260,6 +272,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // declare-attackers validation.
             | StaticMode::MustAttackDefender { .. }
             | StaticMode::MustAttackWithAtLeastOneCreature { .. }
+            | StaticMode::MustAttackIfAttacks { .. }
             // CR 509.1b + CR 702.9b: CanBlockAsThoughReach carries the attacker
             // filter (Dragon Hunter). Enforced in combat.rs block legality.
             | StaticMode::CanBlockAsThoughReach { .. }
@@ -356,6 +369,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // count (Yare, Brave the Sands). Runtime enforcement is in
             // combat.rs::extra_block_limit; the registry only keys Some(1)/None.
             | StaticMode::ExtraBlockers { .. }
+            | StaticMode::ExtraBlockersEqualTo { .. }
             // CR 702.122a / 702.171a / 702.184a: CrewContribution carries the
             // modifier kind + action list (Giant Ox, Hotshot Mechanic). Runtime
             // enforcement is in static_abilities.rs::object_crew_power_contribution.
@@ -1540,6 +1554,15 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                         "was in combat since your last upkeep"
                     }
                     ObjectHistoryClaim::MarkedBySource { .. } => "marked by this source",
+                    ObjectHistoryClaim::DiedDamagedBySource => "died after damage from the source",
+                    ObjectHistoryClaim::BandedWithSource => "banded with the source",
+                    ObjectHistoryClaim::PaidForThisAbility => "paid for the ability",
+                    ObjectHistoryClaim::PaidWithSnowOfItsColors => {
+                        "paid for with snow mana of its colors"
+                    }
+                    ObjectHistoryClaim::WasAttachedToEventObject => {
+                        "was attached to the departed creature"
+                    }
                     ObjectHistoryClaim::AttackedBattleThisTurn => "attacked a battle this turn",
                     ObjectHistoryClaim::Warped => "warped",
                     ObjectHistoryClaim::MoreColorsThanCostPaidObject { .. } => {
@@ -1603,7 +1626,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::AbilitySourceMatches { filter } => {
                 parts.push(format!("from a source that is {}", fmt_target(filter)));
             }
-            FilterProp::AttachmentMatches { filter } => {
+            FilterProp::AttachmentMatches { filter, .. } => {
                 parts.push(format!("with {} attached", fmt_target(filter)));
             }
             FilterProp::SharesColorWithMostCommonColor => {
@@ -3390,7 +3413,22 @@ fn fmt_choice_type(ct: &ChoiceType) -> String {
         ChoiceType::CardPredicateGuess { .. } => "card predicate guess",
         ChoiceType::Opponent { .. } => "opponent",
         ChoiceType::Player { .. } => "player",
-        ChoiceType::TwoColors => "two colors",
+        ChoiceType::Colors { count, among } => {
+            if *ct == ChoiceType::two_colors() {
+                return "two colors".to_string();
+            }
+            let count = match count {
+                crate::types::ability::ColorChoiceCount::Exactly(n) => n.to_string(),
+                crate::types::ability::ColorChoiceCount::UpTo(n) => format!("up to {n}"),
+            };
+            let pool = match among {
+                crate::types::ability::ColorChoicePool::AllColors => "",
+                crate::types::ability::ColorChoicePool::CardsInChoosersHand => {
+                    " from among cards in hand"
+                }
+            };
+            return format!("{count} colors{pool}");
+        }
         ChoiceType::Word => "word",
         ChoiceType::Artist => "artist",
         // CR 608.2d: "choose an ability" — Urborg / Walking Sponge prompt.
@@ -3427,6 +3465,9 @@ fn fmt_delayed_condition(cond: &DelayedTriggerCondition) -> String {
                 format!("at that player's next {}", fmt_phase(phase))
             }
         },
+        DelayedTriggerCondition::AtNextPhaseOf { phase, .. } => {
+            format!("at that player's next {}", fmt_phase(phase))
+        }
         DelayedTriggerCondition::AtBeginningOfAddedPhase { phase, .. } => {
             format!("at that added {}", fmt_phase(phase))
         }
@@ -4071,6 +4112,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 Some(SpellStackToGraveyardReplacement::Library {
                     position: LibraryPosition::RandomWithinTop { .. },
                 }) => d.push(("redirect".into(), "library random within top X".into())),
+                Some(SpellStackToGraveyardReplacement::LibraryTopOrBottom) => {
+                    d.push(("redirect".into(), "library top or bottom".into()))
+                }
                 Some(SpellStackToGraveyardReplacement::Hand) => {
                     d.push(("redirect".into(), "hand".into()))
                 }
@@ -5169,6 +5213,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 }
                 Some(ObjectSelectionEligibility::CouldHostSource) => {
                     d.push(("eligibility".into(), "could host the source".to_string()));
+                }
+                Some(ObjectSelectionEligibility::BlockableByTarget) => {
+                    d.push(("eligibility".into(), "the target could block it".to_string()));
                 }
                 None => {}
             }
@@ -6380,6 +6427,8 @@ fn fmt_trigger_condition(
         TC::SacrificedWhileCastingEmergeSpell => {
             "sacrificed while casting a spell with emerge".into()
         }
+        TC::TriggeringSpellAssisted => "another player spent mana to cast it".into(),
+        TC::EventObjectSacrificed => "that permanent was sacrificed".into(),
         TC::LostLifeLastTurn => "lost life last turn".into(),
         TC::OpponentDealtNoncombatDamageLastTurn => {
             "opponent dealt noncombat damage last turn".into()
@@ -6962,6 +7011,9 @@ fn fmt_modification(m: &crate::types::ability::ContinuousModification) -> String
             }
             crate::types::ability::TextSubstitutionSpec::ChosenCreatureTypes => {
                 "substitute one chosen creature type with another".into()
+            }
+            crate::types::ability::TextSubstitutionSpec::EveryColorWordToSourceChoice => {
+                "substitute every color word with the chosen one".into()
             }
         },
         ContinuousModification::SetRulesText { .. } => "set rules text".into(),
@@ -10665,6 +10717,7 @@ fn delayed_trigger_definitions(effect: &Effect) -> Vec<&TriggerDefinition> {
         DelayedTriggerCondition::AtNextPhase { .. }
         | DelayedTriggerCondition::AtNextPhaseForPlayer { .. }
         | DelayedTriggerCondition::AtBeginningOfAddedPhase { .. }
+        | DelayedTriggerCondition::AtNextPhaseOf { .. }
         | DelayedTriggerCondition::AtBeginningOfGrantedTurn { .. }
         | DelayedTriggerCondition::WhenLeavesPlay { .. }
         | DelayedTriggerCondition::WhenLeavesPlayFiltered { .. }
@@ -13585,6 +13638,8 @@ fn extract_trigger_condition_features(
         | TriggerCondition::SourceInZone { .. }
         | TriggerCondition::CounterAddedThisTurn
         | TriggerCondition::SacrificedWhileCastingEmergeSpell
+        | TriggerCondition::EventObjectSacrificed
+        | TriggerCondition::TriggeringSpellAssisted
         | TriggerCondition::LostLifeLastTurn
         | TriggerCondition::OpponentDealtNoncombatDamageLastTurn
         | TriggerCondition::ControllerLostLifeLastTurn
@@ -23833,11 +23888,10 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         assert!(obj.has_unimplemented_mechanics());
     }
 
-    /// CR 603.10a + CR 704.5n: Rhuk's deferred dies leg must surface as an
-    /// engine-visible gap, not as a silently supported ordinary Attach — the
-    /// coverage authority reads the trigger's effect, never the PR prose.
+    /// CR 603.10a + CR 704.5n: Rhuk's dies leg looks back at what was attached to the creature
+    /// that died, so it is supported and is not an ordinary Attach.
     #[test]
-    fn rhuk_dies_leg_reports_the_departure_attachment_gap() {
+    fn rhuk_dies_leg_reads_the_departure_attachments() {
         let parsed = crate::parser::oracle::parse_oracle_text(
             "Trample, haste\nWhenever an equipped creature you control other than Rhuk attacks or dies, you may attach all Equipment attached to that creature to Rhuk.",
             "Rhuk, Hexgold Nabber",
@@ -23850,10 +23904,14 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         face.abilities = parsed.abilities;
         face.triggers = parsed.triggers;
         let gaps = super::card_face_gaps(&face);
+        assert!(gaps.is_empty(), "both legs are supported: {gaps:?}");
+        let looks_back = face.triggers.iter().any(|trigger| {
+            trigger.mode == crate::types::triggers::TriggerMode::ChangesZone
+                && format!("{:?}", trigger.execute).contains("WasAttachedToEventObject")
+        });
         assert!(
-            gaps.iter()
-                .any(|gap| gap.contains("departure_attachment_relation")),
-            "the deferred dies leg must be an engine-visible gap: {gaps:?}"
+            looks_back,
+            "the dies leg reads the departed creature's attachments"
         );
     }
 
@@ -30527,10 +30585,25 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         ));
         let crew_gaps = card_face_gaps(&crew_face);
         assert!(
-            crew_gaps
+            crew_gaps.is_empty(),
+            "the counter-removal crew cost is paid at runtime: {crew_gaps:?}"
+        );
+
+        // A crew alternative the runtime has no payment for stays a gap.
+        let StaticMode::AlternativeKeywordCost { cost, .. } =
+            &mut crew_face.static_abilities[0].mode
+        else {
+            unreachable!("pushed above");
+        };
+        *cost = AbilityCost::Mana {
+            cost: ManaCost::generic(0),
+        };
+        let unpaid_gaps = card_face_gaps(&crew_face);
+        assert!(
+            unpaid_gaps
                 .iter()
                 .any(|gap| gap == "Static:AlternativeKeywordCost(Crew)"),
-            "Crew still routes through a separate special-action cost seam: {crew_gaps:?}"
+            "a mana crew alternative has no runtime payment: {unpaid_gaps:?}"
         );
     }
 

@@ -48,7 +48,7 @@ use nom::Parser;
 
 use super::parse_effect_chain;
 use crate::parser::oracle_keyword::parse_countering_restriction;
-use crate::parser::oracle_nom::error::{oracle_err, OracleResult};
+use crate::parser::oracle_nom::error::{oracle_err, OracleError, OracleResult};
 use crate::parser::oracle_nom::primitives as nom_primitives;
 use crate::parser::oracle_target::{parse_target, parse_type_phrase_folding};
 use crate::types::ability::{
@@ -58,21 +58,29 @@ use crate::types::ability::{
     ContinuousModification, ControllerRef, CountScope, DamageChannel, DamageKindFilter,
     DigRestOrder, DigRestRemainder, DigSource, Effect, EffectOutcomeSignal, EffectScope,
     FilterProp, LibraryPosition, LibraryShuffleMode, MultiTargetSpec, ObjectHistoryClaim,
-    ObjectScope, ObjectSelectionCardinality, PlayerFilter, PlayerScope, QuantityExpr, QuantityRef,
-    RepeatContinuation, RevealUntilDisposition, RoundingMode, RuntimeHandler, SacrificeSelection,
-    SharedQuality, SubAbilityLink, TargetChoiceTiming, TargetFilter, ThisWayCause, TypeFilter,
-    TypedFilter, UnlessPayModifier, ZoneChoiceCandidateSource, ZoneOwner, ZoneRef,
+    ObjectScope, ObjectSelectionCardinality, PlayerFilter, PlayerScope, PowerTargetSlot,
+    QuantityExpr, QuantityRef, RepeatContinuation, RevealUntilDisposition, RoundingMode,
+    RuntimeHandler, SacrificeSelection, SharedQuality, SubAbilityLink, TargetChoiceTiming,
+    TargetFilter, ThisWayCause, TypeFilter, TypedFilter, UnlessPayModifier,
+    ZoneChoiceCandidateSource, ZoneOwner, ZoneRef,
 };
 use crate::types::ability::{
-    CardTypeSetSource, ChoiceType, ChosenGroupId, CoinFlipRun, CreatureTypeSource,
-    DistributedZoneChoice, FaceDownProfile, ObjectProperty, PerPlayerScope, PropertyAggregate,
-    PtStat, PtValueScope, TopCardContest, TurnOrderAnchor, ZoneChoiceChooser,
+    AttachSelection, AttachmentReading, AttachmentReferent, BeforehandPayment, BlockInstruction,
+    BlockPairDirection, CardTypeSetSource, CastManaObjectScope, CastManaSpentMetric, ChoiceType,
+    ChosenGroupId, CoinFlipRun, CombatRelation, CombatRelationSubject, CreatureTypeSource,
+    DamageSource, DelayedTriggerCondition, DelayedTriggerLifetime, DistributedZoneChoice, Duration,
+    FaceDownProfile, ObjectProperty, ObjectSelectionEligibility, OpponentMayScope, PerPlayerScope,
+    PropertyAggregate, PtStat, PtValue, PtValueScope, StaticDefinition, TapStateChange,
+    TopCardContest, TriggerDefinition, TurnOrderAnchor, ZoneChoiceChooser,
 };
 use crate::types::game_state_kinds::{NextSpellModifier, RetargetScope};
 use crate::types::identifiers::TrackedSetId;
 use crate::types::keywords::Keyword;
-use crate::types::mana::ManaCost;
+use crate::types::mana::{ManaColor, ManaCost};
+use crate::types::phase::Phase;
+use crate::types::player::PlayerCounterKind;
 use crate::types::statics::StaticMode;
+use crate::types::triggers::{ControlChangeSide, TriggerMode};
 use crate::types::zones::{EtbTapState, Zone};
 
 /// The whole block, one clause per element, already joined with ". ".
@@ -140,6 +148,44 @@ pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefiniti
         .or_else(|| votes_chosen_for_everyone(text, &lower, kind))
         .or_else(|| announced_x_becomes(&lower, kind))
         .or_else(|| control_while_attached(&lower, kind))
+        .or_else(|| tapped_states_swapped(&lower, kind))
+        .or_else(|| its_only_target_changes(&lower, kind))
+        .or_else(|| enchanted_creature_strikes_outside_combat(&lower, kind))
+        .or_else(|| later_unless_paid_before(&lower, kind))
+        .or_else(|| each_arranges_the_others_library(&lower, kind))
+        .or_else(|| struck_through_its_equipment(text, &lower, kind))
+        .or_else(|| converts_with_a_strong_attack(text, &lower, kind))
+        .or_else(|| countered_for_its_name(&lower, kind))
+        .or_else(|| discarded_if_anyone_pays(&lower, kind))
+        .or_else(|| sacrifice_or_damage_ends_it(text, &lower, kind))
+        .or_else(|| grows_by_the_exiled_creature(&lower, kind))
+        .or_else(|| their_next_untap_step(text, &lower, kind))
+        .or_else(|| blocks_rearranged(&lower, kind))
+        .or_else(|| back_under_the_targets_control(&lower, kind))
+        .or_else(|| phased_both_ways(&lower, kind))
+        .or_else(|| twins_leave_together(&lower, kind))
+        .or_else(|| punished_for_the_revealed_name(&lower, kind))
+        .or_else(|| life_or_all_but_that_many(&lower, kind))
+        .or_else(|| players_set_on_each_other(&lower, kind))
+        .or_else(|| its_victims_return(&lower, kind))
+        .or_else(|| drawn_with_the_helper(&lower, kind))
+        .or_else(|| toughness_from_its_opponent(&lower, kind))
+        .or_else(|| both_libraries_send_a_fighter(&lower, kind))
+        .or_else(|| played_while_it_stays_on_top(&lower, kind))
+        .or_else(|| counters_for_the_blocked_creature(text, &lower, kind))
+        .or_else(|| countered_for_the_paid_name(&lower, kind))
+        .or_else(|| thrown_with_its_creatures(&lower, kind))
+        .or_else(|| auras_swept_by_owner(&lower, kind))
+        .or_else(|| hand_exiled_by_turns(&lower, kind))
+        .or_else(|| one_manifested_of_two(&lower, kind))
+        .or_else(|| copy_of_the_imprinted_card(text, &lower, kind))
+        .or_else(|| first_strike_unless_paid(&lower, kind))
+        .or_else(|| band_gains_trample(&lower, kind))
+        .or_else(|| only_walls_beside_it(&lower, kind))
+        .or_else(|| boost_past_the_tapped_creature(text, &lower, kind))
+        .or_else(|| aura_passed_to_another_land(&lower, kind))
+        .or_else(|| sized_by_its_opponent_in_combat(&lower, kind))
+        .or_else(|| kept_by_a_discard_that_destroys(text, &lower, kind))
     {
         return Some(block);
     }
@@ -175,6 +221,41 @@ fn step(kind: AbilityKind, effect: Effect, next: Option<AbilityDefinition>) -> A
 
 /// What stands between two clauses of one sentence: the splitter that hands them here joins
 /// every pair with ". ".
+/// The permanent itself, by its name or by what it is.
+fn itself(input: &str) -> OracleResult<'_, &str> {
+    alt((
+        tag("~"),
+        tag("this creature"),
+        tag("this artifact"),
+        tag("this enchantment"),
+    ))
+    .parse(input)
+}
+
+/// Whether `lower` is exactly `pieces`, however the clause splitter joined them.
+fn says_in_turn(lower: &str, pieces: &[&'static str]) -> bool {
+    let mut left = lower;
+    for (index, piece) in pieces.iter().enumerate() {
+        let joint: OracleResult<'_, _> = (
+            clause_joint,
+            opt(alt((tag("and then "), tag("and "), tag("then ")))),
+        )
+            .parse(left);
+        if index > 0 {
+            let Ok((after, _)) = joint else {
+                return false;
+            };
+            left = after;
+        }
+        let said: OracleResult<'_, &str> = tag(*piece).parse(left);
+        let Ok((after, _)) = said else {
+            return false;
+        };
+        left = after;
+    }
+    left.is_empty()
+}
+
 fn clause_joint(input: &str) -> OracleResult<'_, &str> {
     alt((tag(" and "), tag(". "), tag(", "))).parse(input)
 }
@@ -978,6 +1059,13 @@ enum BidStake {
 
 /// The whole text of a bidding spell. Its sentences name bids no clause parser knows, so it
 /// is read before the text is split.
+/// A body whose first instruction opens with an "if" that describes what it moves, read
+/// before the clause splitter takes that "if" for a condition.
+pub(super) fn try_parse_its_own_if(text: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let lower = text.trim().trim_end_matches('.').to_lowercase();
+    its_victims_return(&lower, kind)
+}
+
 pub(super) fn try_parse_bidding(text: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
     let text = text.trim().trim_end_matches('.');
     bidding(&text.to_lowercase(), kind)
@@ -2425,12 +2513,22 @@ fn uncounterable_by(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition>
 
 /// "… deals X damage to any target. You gain life equal to the damage dealt, but not more life
 /// than the player's life total before the damage was dealt, the planeswalker's loyalty before
-/// the damage was dealt, or the creature's toughness." (Drain Life) — CR 608.2h.
+/// the damage was dealt, or the creature's toughness." (Drain Life) — CR 608.2h. Soul Burn adds
+/// "the amount of {B} spent on X" to the limits; its own {B} was spent on the rest of the cost.
 fn life_for_what_it_had(text: &str, lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
     const GAIN: &str = ". you gain life equal to the damage dealt, but not more life than the player's life total before the damage was dealt, the planeswalker's loyalty before the damage was dealt, or the creature's toughness";
-    let parsed: OracleResult<'_, &str> =
-        all_consuming(terminated(take_until(GAIN), tag(GAIN))).parse(lower);
-    let (_, deals) = parsed.ok()?;
+    const GAIN_BY_MANA: &str = ". you gain life equal to the damage dealt, but not more than the amount of {b} spent on x, the player's life total before the damage was dealt, the planeswalker's loyalty before the damage was dealt, or the creature's toughness";
+    let parsed: OracleResult<'_, (&str, bool)> = all_consuming(alt((
+        map(terminated(take_until(GAIN), tag(GAIN)), |deals| {
+            (deals, false)
+        }),
+        map(
+            terminated(take_until(GAIN_BY_MANA), tag(GAIN_BY_MANA)),
+            |deals| (deals, true),
+        ),
+    )))
+    .parse(lower);
+    let (_, (deals, limited_by_mana)) = parsed.ok()?;
     let mut block = parse_effect_chain(&format!("{}. You gain 1 life", &text[..deals.len()]), kind);
     if !matches!(*block.effect, Effect::DealDamage { .. }) {
         return None;
@@ -2449,6 +2547,25 @@ fn life_for_what_it_had(text: &str, lower: &str, kind: AbilityKind) -> Option<Ab
             channel: DamageChannel::Absorbed,
         },
     };
+    if limited_by_mana {
+        let black_on_x = QuantityExpr::ClampMin {
+            inner: Box::new(QuantityExpr::Offset {
+                inner: Box::new(QuantityExpr::Ref {
+                    qty: QuantityRef::ManaSpentToCast {
+                        scope: CastManaObjectScope::SelfObject,
+                        metric: CastManaSpentMetric::OfColor {
+                            color: ManaColor::Black,
+                        },
+                    },
+                }),
+                offset: -1,
+            }),
+            minimum: 0,
+        };
+        *amount = QuantityExpr::Min {
+            exprs: vec![amount.clone(), black_on_x],
+        };
+    }
     Some(block)
 }
 
@@ -3997,4 +4114,2201 @@ fn control_while_attached(lower: &str, kind: AbilityKind) -> Option<AbilityDefin
         },
     });
     Some(control)
+}
+
+// ---------------------------------------------------------------------------
+// Every tapped permanent untapped and every untapped one tapped, at once
+// ---------------------------------------------------------------------------
+
+/// "Simultaneously untap all tapped creatures and tap all untapped creatures." (Breaking
+/// Wave); "that player simultaneously untaps each tapped artifact, creature, and land they
+/// control and taps each untapped artifact, creature, and land they control" (Sands of
+/// Time) — CR 608.2c: one instruction, so no permanent is moved twice. The splitter may have
+/// cut the joint between the two halves.
+fn tapped_states_swapped(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    fn halves(input: &str) -> OracleResult<'_, (Option<&str>, &str, &str, &str)> {
+        let (input, subject) = opt(tag("that player ")).parse(input)?;
+        let (input, _) = tag("simultaneously ").parse(input)?;
+        let (input, quantifier) = alt((
+            value("untap all ", tag("untap all tapped ")),
+            value("untaps each ", tag("untaps each tapped ")),
+        ))
+        .parse(input)?;
+        let (input, up) = alt((
+            terminated(
+                take_until(" and tap all untapped "),
+                tag(" and tap all untapped "),
+            ),
+            terminated(
+                take_until(". tap all untapped "),
+                tag(". tap all untapped "),
+            ),
+            terminated(
+                take_until(" and taps each untapped "),
+                tag(" and taps each untapped "),
+            ),
+            terminated(
+                take_until(". taps each untapped "),
+                tag(". taps each untapped "),
+            ),
+        ))
+        .parse(input)?;
+        let (input, down) = rest(input)?;
+        Ok((input, (subject, quantifier, up, down)))
+    }
+    let (_, (subject, quantifier, up, down)) = halves(lower).ok()?;
+    if up != down {
+        return None;
+    }
+    let mut swap = parse_effect_chain(
+        &format!("{}{quantifier}{up}", subject.unwrap_or_default()),
+        kind,
+    );
+    let Effect::SetTapState {
+        scope,
+        state,
+        target,
+    } = swap.effect.as_mut()
+    else {
+        return None;
+    };
+    // CR 608.2c: "they control" is the player the trigger names.
+    if subject.is_some() {
+        let TargetFilter::Or { filters } = target else {
+            return None;
+        };
+        for filter in filters {
+            let TargetFilter::Typed(permanents) = filter else {
+                return None;
+            };
+            permanents.controller = Some(ControllerRef::ScopedPlayer);
+        }
+    }
+    *scope = EffectScope::All;
+    *state = TapStateChange::Swap;
+    swap.sub_ability.is_none().then_some(swap)
+}
+
+// ---------------------------------------------------------------------------
+// A spell's one target changed
+// ---------------------------------------------------------------------------
+
+/// "If target spell has only one target and that target is a creature, change that spell's
+/// target to another creature." (Meddle, Quicksilver Dragon) — CR 608.2c: any spell may be
+/// targeted; what it targets is read as the ability resolves. "Change the target of target
+/// spell with a single target if that target is you. The new target must be a player. X is
+/// twice the mana value of that spell." (Reflecting Mirror) — CR 601.2b: X is announced
+/// before the target, so only a spell the announced X pays for may be chosen. "You may change
+/// the targets of target instant or sorcery spell" (Goblin Flectomancer) — CR 115.7a: each
+/// target goes to another legal one.
+fn its_only_target_changes(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    fn change(target: TargetFilter, scope: RetargetScope, new: Option<TargetFilter>) -> Effect {
+        Effect::ChangeTargets {
+            target,
+            subjects: EffectScope::Single,
+            scope,
+            forced_to: None,
+            new_target: new,
+            pick: Default::default(),
+        }
+    }
+    fn on_the_stack(properties: Vec<FilterProp>) -> TargetFilter {
+        TargetFilter::And {
+            filters: vec![
+                TargetFilter::StackSpell,
+                TargetFilter::Typed(TypedFilter::default().properties(properties)),
+            ],
+        }
+    }
+    let creature = || TargetFilter::Typed(TypedFilter::creature());
+    let single = || FilterProp::ChosenTargetCount {
+        comparator: Comparator::EQ,
+        count: 1,
+    };
+    let only_target: OracleResult<'_, TargetFilter> = all_consuming(delimited(
+        tag("if target spell has only one target and that target is "),
+        alt((
+            value(creature(), tag("a creature")),
+            value(TargetFilter::SelfRef, alt((tag("~"), tag("this creature")))),
+        )),
+        tag(", change that spell's target to another creature"),
+    ))
+    .parse(lower);
+    if let Ok((_, old)) = only_target {
+        let mut def = step(
+            kind,
+            change(
+                TargetFilter::StackSpell,
+                RetargetScope::Single,
+                Some(creature()),
+            ),
+            None,
+        );
+        def.condition = Some(AbilityCondition::TargetMatchesFilter {
+            filter: TargetFilter::Typed(TypedFilter::default().properties(vec![
+                FilterProp::TargetsOnly {
+                    filter: Box::new(old),
+                },
+                single(),
+            ])),
+            use_lki: false,
+            subject_slot: None,
+            subject: ObjectScope::Target,
+        });
+        return Some(def);
+    }
+    let mirrored: OracleResult<'_, _> = all_consuming((
+        tag("change the target of target spell with a single target if that target is you"),
+        clause_joint,
+        tag("the new target must be a player"),
+        clause_joint,
+        tag("x is twice the mana value of that spell"),
+    ))
+    .parse(lower);
+    if mirrored.is_ok() {
+        return Some(step(
+            kind,
+            change(
+                on_the_stack(vec![
+                    single(),
+                    FilterProp::TargetsOnly {
+                        filter: Box::new(TargetFilter::Controller),
+                    },
+                    FilterProp::Cmc {
+                        comparator: Comparator::EQ,
+                        value: QuantityExpr::DivideRounded {
+                            inner: Box::new(QuantityExpr::Ref {
+                                qty: QuantityRef::Variable {
+                                    name: "X".to_string(),
+                                },
+                            }),
+                            divisor: 2,
+                            rounding: RoundingMode::Up,
+                        },
+                    },
+                ]),
+                RetargetScope::Single,
+                Some(TargetFilter::Player),
+            ),
+            None,
+        ));
+    }
+    let (_, (may, _)) = all_consuming((
+        opt(tag("you may ")),
+        tag::<_, _, OracleError<'_>>("change the targets of target instant or sorcery spell"),
+    ))
+    .parse(lower)
+    .ok()?;
+    let (target, _) = parse_target("target instant or sorcery spell");
+    let mut def = step(kind, change(target, RetargetScope::All, None), None);
+    def.optional = may.is_some();
+    Some(def)
+}
+
+// ---------------------------------------------------------------------------
+// An enchanted creature that deals its damage outside combat
+// ---------------------------------------------------------------------------
+
+/// "You may have it deal damage equal to its power to target creature. If you do, the first
+/// creature assigns no combat damage this turn." (Laccolith Rig); "its controller may have it
+/// deal damage equal to its power plus 2 to another target creature. If that player does, the
+/// attacking creature assigns no combat damage this turn." (Farrel's Mantle) — the
+/// creature whose blocking or attack triggered the Aura is the source of the damage, and it
+/// is the one that assigns no combat damage (CR 510.1a).
+fn enchanted_creature_strikes_outside_combat(
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let (_, (its_controller, bonus, another)) = all_consuming((
+        alt((
+            value(false, tag("you may have it deal damage equal to its power")),
+            value(
+                true,
+                tag("its controller may have it deal damage equal to its power"),
+            ),
+        )),
+        opt(preceded(
+            tag::<_, _, OracleError<'_>>(" plus "),
+            nom_primitives::parse_number,
+        )),
+        delimited(
+            tag(" to "),
+            alt((
+                value(false, tag("target creature")),
+                value(true, tag("another target creature")),
+            )),
+            (
+                clause_joint,
+                alt((tag("if you do, "), tag("if that player does, "))),
+                alt((tag("the first creature"), tag("the attacking creature"))),
+                tag(" assigns no combat damage this turn"),
+            ),
+        ),
+    ))
+    .parse(lower)
+    .ok()?;
+    // CR 509.3c: a "becomes blocked" firing names the blocker as its source and the blocked
+    // creature as its object; an "isn't blocked" firing names the attacker alone.
+    let (scope, creature, source) = if its_controller {
+        (
+            ObjectScope::EventSource,
+            TargetFilter::TriggeringSource,
+            DamageSource::TriggeringSource,
+        )
+    } else {
+        (
+            ObjectScope::EventTarget,
+            TargetFilter::EventTarget,
+            DamageSource::BlockedAttacker,
+        )
+    };
+    let power = QuantityExpr::Ref {
+        qty: QuantityRef::Power {
+            scope,
+            target_slot: Default::default(),
+        },
+    };
+    let amount = match bonus {
+        Some(more) => QuantityExpr::Offset {
+            inner: Box::new(power),
+            offset: i32::try_from(more).ok()?,
+        },
+        None => power,
+    };
+    let mut recipient = TypedFilter::creature();
+    if another {
+        recipient.properties.push(FilterProp::DistinctFrom {
+            reference: Box::new(TargetFilter::AttachedTo),
+        });
+    }
+    let mut idle = step(
+        kind,
+        Effect::GenericEffect {
+            static_abilities: vec![StaticDefinition::new(StaticMode::AssignNoCombatDamage)
+                .affected(creature.clone())
+                .modifications(vec![ContinuousModification::AssignNoCombatDamage])],
+            duration: Some(Duration::UntilEndOfTurn),
+            // CR 608.2k: the attacker of the event, not the creature the damage targets.
+            target: its_controller.then_some(creature),
+            end_cost: None,
+        },
+        None,
+    );
+    idle.duration = Some(Duration::UntilEndOfTurn);
+    idle.condition = Some(AbilityCondition::EffectOutcome {
+        signal: EffectOutcomeSignal::OptionalEffectPerformed,
+    });
+    let mut strike = step(
+        kind,
+        Effect::DealDamage {
+            amount,
+            target: TargetFilter::Typed(recipient),
+            damage_source: Some(source),
+            excess: None,
+        },
+        Some(idle),
+    );
+    strike.optional = true;
+    if its_controller {
+        strike.optional_player = Some(TargetFilter::TriggeringSourceController);
+    }
+    Some(strike)
+}
+
+// ---------------------------------------------------------------------------
+// A penalty at a later step, unless it is paid off before that step
+// ---------------------------------------------------------------------------
+
+/// "That player loses 2 life at the beginning of their next draw step unless they pay {2}
+/// before that step." (Glass Asp, Nafs Asp); "The player gets another poison counter at the
+/// beginning of their next upkeep unless they pay {2} before that step." (Sabertooth Cobra);
+/// "It deals an additional 3 damage to that player or planeswalker at the beginning of your
+/// next upkeep step unless that player or that planeswalker's controller pays {U} before that
+/// step." (Quenchable Fire) — CR 116.2c: the payment is a special action open from now until
+/// the step begins, and it stops the delayed trigger from triggering.
+fn later_unless_paid_before(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    enum Penalty {
+        Life(u32),
+        Poison,
+        Damage(u32),
+    }
+    fn parts(input: &str) -> OracleResult<'_, (Penalty, Phase, ManaCost)> {
+        let (input, penalty) = alt((
+            map(
+                delimited(
+                    tag("that player loses "),
+                    nom_primitives::parse_number,
+                    tag(" life"),
+                ),
+                Penalty::Life,
+            ),
+            map(
+                (
+                    alt((tag("the player"), tag("that player"))),
+                    tag(" gets another poison counter"),
+                ),
+                |_| Penalty::Poison,
+            ),
+            map(
+                delimited(
+                    (alt((tag("it"), tag("~"))), tag(" deals an additional ")),
+                    nom_primitives::parse_number,
+                    tag(" damage to that player or planeswalker"),
+                ),
+                Penalty::Damage,
+            ),
+        ))
+        .parse(input)?;
+        let (input, _) = (
+            tag(" at the beginning of "),
+            alt((tag("their"), tag("your"))),
+            tag(" next "),
+        )
+            .parse(input)?;
+        let (input, phase) = alt((
+            value(Phase::Draw, tag("draw step")),
+            value(Phase::Upkeep, alt((tag("upkeep step"), tag("upkeep")))),
+        ))
+        .parse(input)?;
+        let (input, _) = tag(" unless ").parse(input)?;
+        let (input, _) = alt((
+            tag("they pay "),
+            tag("that player or that planeswalker's controller pays "),
+        ))
+        .parse(input)?;
+        let (input, cost) = nom_primitives::parse_mana_cost(input)?;
+        let (input, _) = (tag(" before that "), opt(tag("draw ")), tag("step")).parse(input)?;
+        Ok((input, (penalty, phase, cost)))
+    }
+    let (_, (penalty, phase, cost)) = all_consuming(parts).parse(lower).ok()?;
+    let fixed = |amount: u32| QuantityExpr::Fixed {
+        value: amount as i32,
+    };
+    let (effect, player, payer) = match penalty {
+        Penalty::Life(amount) => (
+            Effect::LoseLife {
+                amount: fixed(amount),
+                target: Some(TargetFilter::TriggeringPlayer),
+            },
+            TargetFilter::TriggeringPlayer,
+            TargetFilter::TriggeringPlayer,
+        ),
+        Penalty::Poison => (
+            Effect::GivePlayerCounter {
+                counter_kind: PlayerCounterKind::Poison,
+                count: fixed(1),
+                target: TargetFilter::TriggeringPlayer,
+            },
+            TargetFilter::TriggeringPlayer,
+            TargetFilter::TriggeringPlayer,
+        ),
+        Penalty::Damage(amount) => (
+            Effect::DealDamage {
+                amount: fixed(amount),
+                target: TargetFilter::ParentTarget,
+                damage_source: None,
+                excess: None,
+            },
+            TargetFilter::Controller,
+            TargetFilter::ParentTargetController,
+        ),
+    };
+    Some(step(
+        kind,
+        Effect::CreateDelayedTrigger {
+            condition: DelayedTriggerCondition::AtNextPhaseOf {
+                phase,
+                player,
+                unless_paid_before: Some(BeforehandPayment { cost, payer }),
+            },
+            effect: Box::new(AbilityDefinition::new(kind, effect)),
+            uses_tracked_set: false,
+        },
+        None,
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// Two players who arrange the top of each other's library
+// ---------------------------------------------------------------------------
+
+/// "Look at the top three cards of target opponent's library, then put them back in any
+/// order. That player looks at the top three cards of your library, then puts them back in
+/// any order." (Tahngarth's Glare)
+fn each_arranges_the_others_library(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let (_, (mine, theirs)) = all_consuming((
+        delimited(
+            tag::<_, _, OracleError<'_>>("look at the top "),
+            nom_primitives::parse_number,
+            (
+                tag(" cards of target opponent's library"),
+                alt((tag(", then "), tag(". then "), tag(". "))),
+                tag("put them back in any order"),
+                clause_joint,
+            ),
+        ),
+        delimited(
+            tag("that player looks at the top "),
+            nom_primitives::parse_number,
+            (
+                tag(" cards of your library"),
+                alt((tag(", then "), tag(". then "), tag(". "))),
+                alt((tag("puts them"), tag("put them"))),
+                tag(" back in any order"),
+            ),
+        ),
+    ))
+    .parse(lower)
+    .ok()?;
+    let arranged = |count: u32, whose: &str| {
+        parse_effect_chain(
+            &format!(
+                "look at the top {count} cards of {whose} library, then put them back in any order"
+            ),
+            kind,
+        )
+    };
+    let mut first = arranged(mine, "target opponent's");
+    let mut second = arranged(theirs, "your");
+    if first.sub_ability.is_some() || second.sub_ability.is_some() {
+        return None;
+    }
+    let Effect::Dig { player, .. } = second.effect.as_mut() else {
+        return None;
+    };
+    *player = TargetFilter::OriginalController;
+    second.player_scope = Some(PlayerFilter::TargetPlayer);
+    second.sub_link = SubAbilityLink::SequentialSibling;
+    first.sub_ability = Some(Box::new(second));
+    Some(first)
+}
+
+// ---------------------------------------------------------------------------
+// A creature struck for the Equipment it just lost
+// ---------------------------------------------------------------------------
+
+/// "Destroy target Equipment. If that Equipment was attached to a creature, ~ deals 2 damage
+/// to that creature." (Unforge) — CR 608.2h: the host is read from the Equipment as it last
+/// existed on the battlefield, or from where it still is if it wasn't destroyed.
+fn struck_through_its_equipment(
+    text: &str,
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let (damage, _) = terminated(
+        tag::<_, _, OracleError<'_>>("destroy target equipment"),
+        (
+            clause_joint,
+            tag("if that equipment was attached to a creature, "),
+        ),
+    )
+    .parse(lower)
+    .ok()?;
+    let (_, amount) = all_consuming(delimited(
+        (
+            alt((tag::<_, _, OracleError<'_>>("~"), tag("this spell"))),
+            tag(" deals "),
+        ),
+        nom_primitives::parse_number,
+        tag(" damage to that creature"),
+    ))
+    .parse(damage)
+    .ok()?;
+    let mut destroy = parse_effect_chain(&text[.."destroy target equipment".len()], kind);
+    if !matches!(*destroy.effect, Effect::Destroy { .. }) || destroy.sub_ability.is_some() {
+        return None;
+    }
+    let host = TypedFilter::creature().properties(vec![FilterProp::AttachmentMatches {
+        filter: Box::new(TargetFilter::ParentTarget),
+        reading: AttachmentReading::LastKnown,
+    }]);
+    destroy.sub_ability = Some(Box::new(step(
+        kind,
+        Effect::DamageAll {
+            amount: QuantityExpr::Fixed {
+                value: i32::try_from(amount).ok()?,
+            },
+            target: TargetFilter::Typed(host),
+            player_filter: None,
+            damage_source: None,
+        },
+        None,
+    )));
+    Some(destroy)
+}
+
+// ---------------------------------------------------------------------------
+// The attackers' power turns their leader
+// ---------------------------------------------------------------------------
+
+/// "Attacking creatures you control gain indestructible until end of turn. If those creatures
+/// have total power 8 or greater, convert ~." (Ultra Magnus, Armored Carrier) — CR 608.2c:
+/// "those creatures" are the ones the first instruction just affected.
+fn converts_with_a_strong_attack(
+    text: &str,
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let (then, (gain, least)) = (
+        recognize((
+            tag::<_, _, OracleError<'_>>("attacking creatures you control gain "),
+            take_until(" until end of turn"),
+            tag(" until end of turn"),
+        )),
+        delimited(
+            (clause_joint, tag("if those creatures have total power ")),
+            nom_primitives::parse_number,
+            tag(" or greater, "),
+        ),
+    )
+        .parse(lower)
+        .ok()?;
+    let mut first = parse_effect_chain(&text[..gain.len()], kind);
+    let mut turn = parse_effect_chain(then, kind);
+    if first.sub_ability.is_some() || !matches!(*turn.effect, Effect::Transform { .. }) {
+        return None;
+    }
+    turn.condition = Some(AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::PropertyAggregate(
+                PropertyAggregate::new(
+                    AggregateFunction::Sum,
+                    ObjectProperty::Power,
+                    CardTypeSetSource::Objects {
+                        filter: TargetFilter::Typed(
+                            TypedFilter::creature()
+                                .controller(ControllerRef::You)
+                                .properties(vec![FilterProp::Attacking {
+                                    defender: None,
+                                    scope: Default::default(),
+                                }]),
+                        ),
+                    },
+                )
+                .ok()?,
+            ),
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed {
+            value: i32::try_from(least).ok()?,
+        },
+    });
+    turn.sub_link = SubAbilityLink::SequentialSibling;
+    first.sub_ability = Some(Box::new(turn));
+    Some(first)
+}
+
+// ---------------------------------------------------------------------------
+// A spell countered for sharing a name
+// ---------------------------------------------------------------------------
+
+/// "Counter it if a card with the same name is in a graveyard or a nontoken permanent with
+/// the same name is on the battlefield." (Bazaar of Wonders)
+fn countered_for_its_name(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("counter it if a card with the same name is in a graveyard"),
+        tag(" or a nontoken permanent with the same name is on the battlefield"),
+    ))
+    .parse(lower);
+    parsed.ok()?;
+    let mut counter = parse_effect_chain("counter it", kind);
+    if !matches!(*counter.effect, Effect::Counter { .. }) || counter.sub_ability.is_some() {
+        return None;
+    }
+    let namesake = || FilterProp::SharesQuality {
+        quality: SharedQuality::Name,
+        reference: Some(Box::new(TargetFilter::TriggeringSource)),
+        relation: Default::default(),
+    };
+    counter.condition = Some(AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: TargetFilter::Or {
+                    filters: vec![
+                        TargetFilter::Typed(TypedFilter::card().properties(vec![
+                            FilterProp::InZone {
+                                zone: Zone::Graveyard,
+                            },
+                            namesake(),
+                        ])),
+                        TargetFilter::Typed(
+                            TypedFilter::permanent()
+                                .properties(vec![FilterProp::NonToken, namesake()]),
+                        ),
+                    ],
+                },
+            },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    });
+    Some(counter)
+}
+
+// ---------------------------------------------------------------------------
+// Something that happens if any player pays for it
+// ---------------------------------------------------------------------------
+
+/// "Draw three cards. Then if any player pays {2}, discard three cards." (Rhystic Scrying) —
+/// CR 118.12: the "any player may pay …. If a player does, …" instruction in other words.
+fn discarded_if_anyone_pays(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let (then, (first, cost)) = (
+        recognize((
+            tag::<_, _, OracleError<'_>>("draw "),
+            nom_primitives::parse_number,
+            tag(" cards"),
+        )),
+        delimited(
+            (
+                alt((tag(". then "), tag(", then "), tag(". "))),
+                tag("if any player pays "),
+            ),
+            recognize(nom_primitives::parse_mana_cost),
+            tag(", "),
+        ),
+    )
+        .parse(lower)
+        .ok()?;
+    let mut draw = parse_effect_chain(first, kind);
+    let paid = parse_effect_chain(
+        &format!("any player may pay {cost}. if a player does, {then}"),
+        kind,
+    );
+    let Effect::Discard { .. } = *paid.sub_ability.as_ref()?.effect else {
+        return None;
+    };
+    if draw.sub_ability.is_some() || !matches!(*paid.effect, Effect::PayCost { .. }) {
+        return None;
+    }
+    let mut paid = paid;
+    paid.sub_link = SubAbilityLink::SequentialSibling;
+    draw.sub_ability = Some(Box::new(paid));
+    Some(draw)
+}
+
+// ---------------------------------------------------------------------------
+// Any player may end it, one way or the other
+// ---------------------------------------------------------------------------
+
+/// "Any player may sacrifice two lands of their choice or have ~ deal 5 damage to that player.
+/// If a player does either, destroy ~." (Worms of the Earth) — CR 101.4: asked in turn order;
+/// the player who accepts chooses which, and the sacrifice is open only to one who can make it
+/// whole (CR 118.3).
+fn sacrifice_or_damage_ends_it(
+    text: &str,
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let (end, (count, damage)) = (
+        delimited(
+            tag::<_, _, OracleError<'_>>("any player may sacrifice "),
+            nom_primitives::parse_number,
+            (
+                tag(" lands of their choice or have "),
+                alt((tag("~"), tag("this enchantment"))),
+                tag(" deal "),
+            ),
+        ),
+        terminated(
+            nom_primitives::parse_number,
+            (
+                tag(" damage to that player"),
+                clause_joint,
+                tag("if a player does either, "),
+            ),
+        ),
+    )
+        .parse(lower)
+        .ok()?;
+    let mut finish = parse_effect_chain(&text[lower.len() - end.len()..], kind);
+    if !matches!(*finish.effect, Effect::Destroy { .. }) {
+        return None;
+    }
+    finish.condition = Some(AbilityCondition::EffectOutcome {
+        signal: EffectOutcomeSignal::OptionalEffectPerformed,
+    });
+    finish.sub_link = SubAbilityLink::SequentialSibling;
+    let mut sacrifice = parse_effect_chain(&format!("sacrifice {count} lands"), kind);
+    // CR 701.21a: the player who takes the offer sacrifices lands they control.
+    let Effect::Sacrifice {
+        target: TargetFilter::Typed(lands),
+        ..
+    } = sacrifice.effect.as_mut()
+    else {
+        return None;
+    };
+    lands.controller = Some(ControllerRef::ScopedPlayer);
+    sacrifice.condition = Some(AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: TargetFilter::Typed(
+                    TypedFilter::new(TypeFilter::Land).controller(ControllerRef::ScopedPlayer),
+                ),
+            },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed {
+            value: i32::try_from(count).ok()?,
+        },
+    });
+    let strike = AbilityDefinition::new(
+        kind,
+        Effect::DealDamage {
+            amount: QuantityExpr::Fixed {
+                value: i32::try_from(damage).ok()?,
+            },
+            target: TargetFilter::ScopedPlayer,
+            damage_source: None,
+            excess: None,
+        },
+    );
+    let mut offer = step(
+        kind,
+        Effect::ChooseOneOf {
+            chooser: PlayerFilter::ScopedPlayer,
+            branches: vec![sacrifice, strike],
+            kind: Default::default(),
+        },
+        Some(finish),
+    );
+    offer.optional = true;
+    offer.optional_for = Some(OpponentMayScope::AnyPlayer);
+    Some(offer)
+}
+
+// ---------------------------------------------------------------------------
+// A creature that grows by the card it exiled
+// ---------------------------------------------------------------------------
+
+/// "Exile the top card of your library. If it's a creature card, this creature gets +X/+Y
+/// until end of turn, where X is the exiled creature card's power and Y is its toughness."
+/// (Bioplasm)
+fn grows_by_the_exiled_creature(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let (_, exile) = terminated(
+        recognize(tag::<_, _, OracleError<'_>>(
+            "exile the top card of your library",
+        )),
+        (
+            clause_joint,
+            tag("if it's a creature card, "),
+            alt((tag("~"), tag("this creature"))),
+            tag(" gets +x/+y until end of turn, where x is the exiled creature card's power and y is its toughness"),
+        ),
+    )
+    .parse(lower)
+    .ok()?;
+    let mut exile = parse_effect_chain(exile, kind);
+    if !matches!(*exile.effect, Effect::ExileTop { .. }) || exile.sub_ability.is_some() {
+        return None;
+    }
+    // The condition as it reads before an instruction of fixed size, whose size is then the
+    // card's own (CR 608.2k).
+    let mut pump = *parse_effect_chain(
+        "exile the top card of your library. if it's a creature card, ~ gets +1/+1 until end of turn",
+        kind,
+    )
+    .sub_ability?;
+    pump.condition.as_ref()?;
+    let Effect::Pump {
+        power, toughness, ..
+    } = pump.effect.as_mut()
+    else {
+        return None;
+    };
+    let scope = ObjectScope::Demonstrative;
+    *power = PtValue::Quantity(QuantityExpr::Ref {
+        qty: QuantityRef::Power {
+            scope,
+            target_slot: Default::default(),
+        },
+    });
+    *toughness = PtValue::Quantity(QuantityExpr::Ref {
+        qty: QuantityRef::Toughness { scope },
+    });
+    pump.duration = Some(Duration::UntilEndOfTurn);
+    exile.sub_ability = Some(Box::new(pump));
+    Some(exile)
+}
+
+// ---------------------------------------------------------------------------
+// The next untap step of the player just named
+// ---------------------------------------------------------------------------
+
+/// "… target opponent controls …. During that player's next untap step, creatures they
+/// control don't untap." (Imaginary Threats) — the sentence Misstep prints as "creatures
+/// target player controls don't untap during that player's next untap step" (CR 502.3).
+fn their_next_untap_step(text: &str, lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let (_, first) = terminated(
+        take_until::<_, _, OracleError<'_>>("during that player's next untap step, "),
+        all_consuming(tag(
+            "during that player's next untap step, creatures they control don't untap",
+        )),
+    )
+    .parse(lower)
+    .ok()?;
+    let first = text[..first.len()].trim_end_matches([' ', '.', ',']);
+    let reworded = format!(
+        "{first}. creatures that player controls don't untap during that player's next untap step"
+    );
+    let mut def = parse_effect_chain(&reworded, kind);
+    // CR 608.2c: both sentences are about the one player the first one targets.
+    let group = ChosenGroupId::declared_player(0);
+    let held = def.sub_ability.as_mut()?;
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = held.effect.as_mut()
+    else {
+        return None;
+    };
+    for restriction in static_abilities {
+        let Some(TargetFilter::Typed(creatures)) = restriction.affected.as_mut() else {
+            return None;
+        };
+        creatures.controller = Some(ControllerRef::DeclaredPlayer { group });
+    }
+    def.declares_chosen_group = Some(group);
+    Some(def)
+}
+
+// ---------------------------------------------------------------------------
+// Blocks changed after they were declared
+// ---------------------------------------------------------------------------
+
+/// "Creatures it was blocking that had become blocked by only that creature this combat
+/// become unblocked." (False Orders, Ydwen Efreet); "… that hadn't become blocked by another
+/// creature this combat …" (Balduvian Warlord); "[you may have] it block an attacking
+/// creature of your choice"; "If each of those creatures could be blocked by all creatures
+/// that the other is blocked by, each creature that's blocking exactly one of those attacking
+/// creatures stops blocking it and is blocking the other attacking creature." (General
+/// Jarkeld) — CR 506.4 + CR 509.1h.
+fn blocks_rearranged(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    enum Change {
+        Release(TargetFilter),
+        Block { optional: bool },
+        Trade,
+    }
+    let handled = |instruction| Effect::RuntimeHandled {
+        handler: RuntimeHandler::Reblock(instruction),
+    };
+    let parsed: OracleResult<'_, Change> = all_consuming(alt((
+        map(
+            delimited(
+                tag("creatures it was blocking that "),
+                alt((
+                    value(
+                        TargetFilter::SelfRef,
+                        alt((
+                            tag("had become blocked by only ~"),
+                            tag("had become blocked by only this creature"),
+                        )),
+                    ),
+                    value(
+                        TargetFilter::ParentTarget,
+                        alt((
+                            tag("had become blocked by only that creature"),
+                            tag("hadn't become blocked by another creature"),
+                        )),
+                    ),
+                )),
+                tag(" this combat become unblocked"),
+            ),
+            Change::Release,
+        ),
+        map(
+            terminated(
+                alt((
+                    value(true, tag("you may have it block")),
+                    value(false, tag("it blocks")),
+                )),
+                tag(" an attacking creature of your choice"),
+            ),
+            |optional| Change::Block { optional },
+        ),
+        map(
+            (
+                tag("if each of those creatures could be blocked by all creatures that the other is blocked by"),
+                clause_joint,
+                tag("each creature that's blocking exactly one of those attacking creatures stops blocking it and is blocking the other attacking creature"),
+            ),
+            |_| Change::Trade,
+        ),
+    )))
+    .parse(lower);
+    let (_, change) = parsed.ok()?;
+    Some(match change {
+        Change::Release(blocker) => step(
+            kind,
+            handled(BlockInstruction::ReleaseBlocked { blocker }),
+            None,
+        ),
+        Change::Trade => step(kind, handled(BlockInstruction::TradeBlockers), None),
+        Change::Block { optional } => {
+            let block = step(
+                kind,
+                handled(BlockInstruction::Block {
+                    blocker: TargetFilter::ParentTarget,
+                    attacker: TargetFilter::TrackedSet {
+                        id: TrackedSetId(0),
+                    },
+                }),
+                None,
+            );
+            let mut choose = step(
+                kind,
+                Effect::ChooseObjectsIntoTrackedSet {
+                    chooser: TargetFilter::Controller,
+                    filter: TargetFilter::Typed(TypedFilter::creature().properties(vec![
+                        FilterProp::Attacking {
+                            defender: None,
+                            scope: Default::default(),
+                        },
+                    ])),
+                    min: 1,
+                    max: Some(1),
+                    cardinality: None,
+                    eligibility: Some(ObjectSelectionEligibility::BlockableByTarget),
+                    constraint: None,
+                },
+                Some(block),
+            );
+            choose.optional = optional;
+            choose
+        }
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Handed to an opponent at their upkeep
+// ---------------------------------------------------------------------------
+
+/// "Choose target opponent. Return this creature to the battlefield under that player's
+/// control at the beginning of their next upkeep." (Plague Reaver) — CR 603.7a + CR 110.2a.
+fn back_under_the_targets_control(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("choose target opponent"),
+        clause_joint,
+        tag("return "),
+        alt((tag("~"), tag("this creature"))),
+        tag(
+            " to the battlefield under that player's control at the beginning of their next upkeep",
+        ),
+    ))
+    .parse(lower);
+    parsed.ok()?;
+    let mut back = move_to(
+        Zone::Battlefield,
+        TargetFilter::SelfRef,
+        Some(Zone::Graveyard),
+    );
+    if let Effect::ChangeZone { enters_under, .. } = &mut back {
+        // The delayed trigger fires in that player's upkeep: they are its event's player.
+        *enters_under = Some(ControllerRef::TriggeringPlayer);
+    }
+    let mut choose = parse_effect_chain("choose target opponent", kind);
+    if choose.sub_ability.is_some() {
+        return None;
+    }
+    choose.sub_ability = Some(Box::new(step(
+        kind,
+        Effect::CreateDelayedTrigger {
+            condition: DelayedTriggerCondition::AtNextPhaseOf {
+                phase: Phase::Upkeep,
+                player: TargetFilter::Player,
+                unless_paid_before: None,
+            },
+            effect: Box::new(AbilityDefinition::new(kind, back)),
+            uses_tracked_set: false,
+        },
+        None,
+    )));
+    Some(choose)
+}
+
+// ---------------------------------------------------------------------------
+// A discard that keeps the source and strikes something
+// ---------------------------------------------------------------------------
+
+/// "Sacrifice this creature unless you discard a card. When you discard a card this way,
+/// destroy target nonland permanent an opponent controls with mana value less than or equal
+/// to the mana value of the discarded card." (Argentum Masticore) — CR 118.12a: "[A] unless
+/// [B]" is "you may [B]. If you don't, [A]"; CR 603.12: the destruction is its own ability.
+fn kept_by_a_discard_that_destroys(
+    text: &str,
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let (_, head) = recognize((
+        tag::<_, _, OracleError<'_>>("sacrifice "),
+        alt((tag("~"), tag("this creature"))),
+        tag(" unless you discard a card"),
+        clause_joint,
+        tag("when you discard a card this way, "),
+    ))
+    .parse(lower)
+    .ok()?;
+    let mut offer = parse_effect_chain("you may discard a card. if you don't, sacrifice ~", kind);
+    let mut destroy = parse_effect_chain(
+        &format!(
+            "discard a card. when you discard a card this way, {}",
+            &text[head.len()..]
+        ),
+        kind,
+    )
+    .sub_ability?;
+    // The reflexive ability hangs from the discard itself, before the other outcome.
+    let sacrifice = offer.sub_ability.take()?;
+    if sacrifice.sub_ability.is_some()
+        || destroy.sub_ability.is_some()
+        || !matches!(*destroy.effect, Effect::Destroy { .. })
+    {
+        return None;
+    }
+    destroy.sub_link = SubAbilityLink::SequentialSibling;
+    destroy.sub_ability = Some(sacrifice);
+    offer.sub_ability = Some(destroy);
+    Some(offer)
+}
+
+// ---------------------------------------------------------------------------
+// Phasing both ways at once
+// ---------------------------------------------------------------------------
+
+/// "Simultaneously, all phased-out creatures phase in and all creatures with phasing phase
+/// out." (Time and Tide) — CR 702.26a: a creature that phases in doesn't phase out again.
+fn phased_both_ways(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("simultaneously"),
+        clause_joint,
+        tag("all phased-out creatures phase in"),
+        clause_joint,
+        tag("all creatures with phasing phase out"),
+    ))
+    .parse(lower);
+    parsed.ok()?;
+    Some(step(
+        kind,
+        Effect::RuntimeHandled {
+            handler: RuntimeHandler::PhaseBothWays {
+                filter: TargetFilter::Typed(TypedFilter::creature()),
+            },
+        },
+        None,
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// An Aura its last host's controller moves on
+// ---------------------------------------------------------------------------
+
+/// "That player attaches this Aura to a land of their choice." (Steam Vines); "That land's
+/// controller may attach this Aura to a land of their choice." (Kudzu) — CR 303.4j: only a
+/// land the Aura could enchant; the player is the one who controlled the land that became
+/// tapped.
+fn aura_passed_to_another_land(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let (_, optional) = all_consuming(terminated(
+        alt((
+            value(false, tag::<_, _, OracleError<'_>>("that player attaches ")),
+            value(true, tag("that land's controller may attach ")),
+        )),
+        (
+            alt((tag("~"), tag("this aura"))),
+            tag(" to a land of their choice"),
+        ),
+    ))
+    .parse(lower)
+    .ok()?;
+    let attach = step(
+        kind,
+        Effect::Attach {
+            attachment: TargetFilter::SelfRef,
+            target: TargetFilter::TrackedSet {
+                id: TrackedSetId(0),
+            },
+            selection: AttachSelection::AtResolution {
+                count: Default::default(),
+            },
+        },
+        None,
+    );
+    let mut choose = step(
+        kind,
+        Effect::ChooseObjectsIntoTrackedSet {
+            chooser: TargetFilter::TriggeringSourceController,
+            filter: TargetFilter::Typed(TypedFilter::new(TypeFilter::Land)),
+            min: 1,
+            max: Some(1),
+            cardinality: None,
+            eligibility: Some(ObjectSelectionEligibility::CouldHostSource),
+            constraint: None,
+        },
+        Some(attach),
+    );
+    if optional {
+        choose.optional = true;
+        choose.optional_player = Some(TargetFilter::TriggeringSourceController);
+    }
+    Some(choose)
+}
+
+// ---------------------------------------------------------------------------
+// A creature sized by what it fights
+// ---------------------------------------------------------------------------
+
+/// "This creature's power becomes the toughness of target creature blocking or being blocked
+/// by this creature minus 1 until end of turn, and its toughness becomes 1 plus the power of
+/// that creature until end of turn." (Sworn Defender) — CR 608.2h: both values are read as
+/// the ability resolves.
+fn sized_by_its_opponent_in_combat(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        alt((tag("~"), tag("this creature"))),
+        tag("'s power becomes the toughness of target creature blocking or being blocked by "),
+        alt((tag("~"), tag("this creature"))),
+        tag(" minus 1"),
+        opt(tag(" until end of turn")),
+        clause_joint,
+        opt(tag("and ")),
+        tag("its toughness becomes 1 plus the power of that creature"),
+        opt(tag(" until end of turn")),
+    ))
+    .parse(lower);
+    parsed.ok()?;
+    let (opponent, rest) = parse_target("target creature blocking or blocked by ~");
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let stat = |qty, offset| QuantityExpr::Offset {
+        inner: Box::new(QuantityExpr::Ref { qty }),
+        offset,
+    };
+    // CR 601.2c: one target, announced by the value the toughness reads and read again by
+    // the power.
+    let mut def = step(
+        kind,
+        Effect::GenericEffect {
+            static_abilities: vec![StaticDefinition::continuous()
+                .affected(TargetFilter::SelfRef)
+                .modifications(vec![
+                    ContinuousModification::SetToughnessDynamic {
+                        value: stat(
+                            QuantityRef::Power {
+                                scope: ObjectScope::Target,
+                                target_slot: PowerTargetSlot::Announces(Box::new(opponent)),
+                            },
+                            1,
+                        ),
+                    },
+                    ContinuousModification::SetPowerDynamic {
+                        value: stat(
+                            QuantityRef::Toughness {
+                                scope: ObjectScope::Target,
+                            },
+                            -1,
+                        ),
+                    },
+                ])],
+            duration: Some(Duration::UntilEndOfTurn),
+            target: None,
+            end_cost: None,
+        },
+        None,
+    );
+    def.duration = Some(Duration::UntilEndOfTurn);
+    Some(def)
+}
+
+// ---------------------------------------------------------------------------
+// A token and its maker that leave together
+// ---------------------------------------------------------------------------
+
+/// "Exile that token when Stangg leaves the battlefield. Sacrifice Stangg when that token
+/// leaves the battlefield." — CR 603.7a: two delayed triggers, created with the token.
+fn twins_leave_together(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("exile that token when ~ leaves the battlefield"),
+        clause_joint,
+        tag("sacrifice ~ when that token leaves the battlefield"),
+    ))
+    .parse(lower);
+    parsed.ok()?;
+    Some(token_and_source_leave_together(kind))
+}
+
+/// The two delayed triggers that tie the token just created to the ability's source.
+pub(crate) fn token_and_source_leave_together(kind: AbilityKind) -> AbilityDefinition {
+    let when_leaves = |who: TargetFilter, then: Effect| Effect::CreateDelayedTrigger {
+        condition: DelayedTriggerCondition::WhenLeavesPlayFiltered {
+            filter: who,
+            // CR 603.7b: no stated duration.
+            lifetime: DelayedTriggerLifetime::Persistent,
+        },
+        effect: Box::new(AbilityDefinition::new(kind, then)),
+        uses_tracked_set: false,
+    };
+    let exile = move_to(
+        Zone::Exile,
+        TargetFilter::LastCreated,
+        Some(Zone::Battlefield),
+    );
+    let sacrifice = Effect::Sacrifice {
+        target: TargetFilter::SelfRef,
+        count: SacrificeSelection::Count(QuantityExpr::Fixed { value: 1 }),
+        min_count: 0,
+    };
+    step(
+        kind,
+        when_leaves(TargetFilter::SelfRef, exile),
+        Some(step(
+            kind,
+            when_leaves(TargetFilter::LastCreated, sacrifice),
+            None,
+        )),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// A name searched for and held against its casters
+// ---------------------------------------------------------------------------
+
+/// "Search your library for a nonland card and reveal it. Each opponent who cast a spell this
+/// turn with the same name as that card loses 6 life. Then shuffle." (Grim Reminder)
+fn punished_for_the_revealed_name(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let (_, (_, amount)) = all_consuming((
+        (
+            tag::<_, _, OracleError<'_>>("search your library for a nonland card"),
+            clause_joint,
+            tag("reveal it"),
+        ),
+        delimited(
+            (
+                clause_joint,
+                tag("each opponent who cast a spell this turn with the same name as that card loses "),
+            ),
+            nom_primitives::parse_number,
+            (
+                tag(" life"),
+                alt((tag(". then "), clause_joint)),
+                opt(tag("then ")),
+                tag("shuffle"),
+            ),
+        ),
+    ))
+    .parse(lower)
+    .ok()?;
+    let mut search =
+        parse_effect_chain("search your library for a nonland card and reveal it", kind);
+    if search.sub_ability.is_some() {
+        return None;
+    }
+    let namesakes =
+        TargetFilter::Typed(
+            TypedFilter::card().properties(vec![FilterProp::SharesQuality {
+                quality: SharedQuality::Name,
+                reference: Some(Box::new(TargetFilter::LastRevealed)),
+                relation: Default::default(),
+            }]),
+        );
+    let mut loss = step(
+        kind,
+        Effect::LoseLife {
+            amount: QuantityExpr::Fixed {
+                value: i32::try_from(amount).ok()?,
+            },
+            target: None,
+        },
+        None,
+    );
+    loss.player_scope = Some(PlayerFilter::Opponent);
+    loss.condition = Some(AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::SpellsCast {
+                scope: CountScope::ScopedPlayer,
+                filter: Some(namesakes),
+                window: Default::default(),
+            },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    });
+    // The shuffle is the next instruction, whether or not anyone lost life.
+    let mut shuffle = parse_effect_chain("shuffle", kind);
+    shuffle.sub_link = SubAbilityLink::SequentialSibling;
+    loss.sub_ability = Some(Box::new(shuffle));
+    search.sub_ability = Some(Box::new(loss));
+    Some(search)
+}
+
+// ---------------------------------------------------------------------------
+// A number that costs life or permanents
+// ---------------------------------------------------------------------------
+
+/// "Target opponent chooses a number. You may have that player lose that much life. If you
+/// don't, that player sacrifices all but that many permanents of their choice." (Choice of
+/// Damnations)
+fn life_or_all_but_that_many(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("target opponent chooses a number"),
+        clause_joint,
+        tag("you may have that player lose that much life"),
+        clause_joint,
+        tag("if you don't, that player sacrifices all but that many permanents of their choice"),
+    ))
+    .parse(lower);
+    parsed.ok()?;
+    let chosen = || QuantityExpr::Ref {
+        qty: QuantityRef::PlayerChosenNumber {
+            player: PlayerScope::Target,
+        },
+    };
+    let mut choose = parse_effect_chain("target opponent chooses a number", kind);
+    let Effect::Choose { persist, .. } = choose.effect.as_mut() else {
+        return None;
+    };
+    *persist = true;
+    let theirs = TypedFilter::permanent().controller(ControllerRef::TargetPlayer);
+    let mut sacrifice = step(
+        kind,
+        Effect::Sacrifice {
+            target: TargetFilter::Typed(theirs.clone()),
+            count: SacrificeSelection::Count(QuantityExpr::ClampMin {
+                inner: Box::new(QuantityExpr::Sum {
+                    exprs: vec![
+                        QuantityExpr::Ref {
+                            qty: QuantityRef::ObjectCount {
+                                filter: TargetFilter::Typed(theirs),
+                            },
+                        },
+                        QuantityExpr::Multiply {
+                            factor: -1,
+                            inner: Box::new(chosen()),
+                        },
+                    ],
+                }),
+                minimum: 0,
+            }),
+            min_count: 0,
+        },
+        None,
+    );
+    sacrifice.condition = Some(AbilityCondition::Not {
+        condition: Box::new(AbilityCondition::EffectOutcome {
+            signal: EffectOutcomeSignal::OptionalEffectPerformed,
+        }),
+    });
+    let mut lose = step(
+        kind,
+        Effect::LoseLife {
+            amount: chosen(),
+            target: Some(TargetFilter::ParentTarget),
+        },
+        Some(sacrifice),
+    );
+    lose.optional = true;
+    choose.sub_ability = Some(Box::new(lose));
+    Some(choose)
+}
+
+// ---------------------------------------------------------------------------
+// A boost for any creature but the one that paid for it
+// ---------------------------------------------------------------------------
+
+/// "Target creature other than the creature tapped this way gets +2/+1 until end of turn."
+/// (Veteran's Voice) — CR 608.2k: the creature tapped as the cost is the enchanted one.
+fn boost_past_the_tapped_creature(
+    text: &str,
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let (gets, _) = tag::<_, _, OracleError<'_>>(
+        "target creature other than the creature tapped this way gets ",
+    )
+    .parse(lower)
+    .ok()?;
+    let boost = &text[lower.len() - gets.len()..];
+    let mut def = parse_effect_chain(&format!("target creature gets {boost}"), kind);
+    let Effect::Pump {
+        target: TargetFilter::Typed(creature),
+        ..
+    } = def.effect.as_mut()
+    else {
+        return None;
+    };
+    creature.properties.push(FilterProp::Not {
+        prop: Box::new(FilterProp::EnchantedBy),
+    });
+    Some(def)
+}
+
+// ---------------------------------------------------------------------------
+// Two players set on each other
+// ---------------------------------------------------------------------------
+
+/// "Choose two target players. Until your next turn, each creature they control attacks the
+/// other chosen player each combat if able." (The Brothers' War)
+fn players_set_on_each_other(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("choose two target players"),
+        clause_joint,
+        tag("until your next turn, each creature they control attacks the other chosen player each combat if able"),
+    ))
+    .parse(lower);
+    parsed.ok()?;
+    let mut choose = parse_effect_chain("choose two target players", kind);
+    if choose.sub_ability.is_some() {
+        return None;
+    }
+    choose.declares_chosen_group = Some(ChosenGroupId::declared_player(0));
+    choose.sub_ability = Some(Box::new(step(
+        kind,
+        Effect::RuntimeHandled {
+            handler: RuntimeHandler::FeudUntilYourNextTurn,
+        },
+        None,
+    )));
+    Some(choose)
+}
+
+// ---------------------------------------------------------------------------
+// The dead a creature made, back on its side
+// ---------------------------------------------------------------------------
+
+/// Whether the whole of `text` is an instruction whose leading "if" describes what it moves.
+pub(super) fn reads_its_own_if(text: &str) -> bool {
+    let lower = text.trim().trim_end_matches('.').to_lowercase();
+    its_victims_return(&lower, AbilityKind::Spell).is_some()
+}
+
+/// "If a creature dealt damage by this creature this turn died, put that card onto the
+/// battlefield under your control. Sacrifice it when you lose control of this creature."
+/// (Krovikan Vampire) — every such card, each tied to the control of the source
+/// (CR 603.7a).
+fn its_victims_return(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("if a creature dealt damage by "),
+        itself,
+        tag(" this turn died"),
+        clause_joint,
+        tag("put that card onto the battlefield under your control"),
+        clause_joint,
+        tag("sacrifice it when you lose control of "),
+        itself,
+    ))
+    .parse(lower);
+    parsed.ok()?;
+    let victims = TypedFilter::creature().properties(vec![
+        FilterProp::InZone {
+            zone: Zone::Graveyard,
+        },
+        FilterProp::History {
+            claim: ObjectHistoryClaim::DiedDamagedBySource,
+        },
+    ]);
+    let mut back = move_all(
+        Zone::Battlefield,
+        TargetFilter::Typed(victims),
+        Some(Zone::Graveyard),
+    );
+    if let Effect::ChangeZoneAll { enters_under, .. } = &mut back {
+        *enters_under = Some(ControllerRef::You);
+    }
+    let sacrifice = Effect::Sacrifice {
+        target: TargetFilter::TrackedSet {
+            id: TrackedSetId(0),
+        },
+        count: SacrificeSelection::EntireReferent,
+        min_count: 0,
+    };
+    let mut lost = TriggerDefinition::new(TriggerMode::ChangesController {
+        side: ControlChangeSide::Loses,
+    });
+    lost.valid_card = Some(TargetFilter::SelfRef);
+    // CR 109.4: no one controls it once it has left the battlefield.
+    let mut left = TriggerDefinition::new(TriggerMode::LeavesBattlefield);
+    left.valid_card = Some(TargetFilter::SelfRef);
+    Some(step(
+        kind,
+        back,
+        Some(step(
+            kind,
+            Effect::CreateDelayedTrigger {
+                condition: DelayedTriggerCondition::WhenNextEvent {
+                    trigger: Box::new(lost),
+                    or_trigger: Some(Box::new(left)),
+                    lifetime: DelayedTriggerLifetime::Persistent,
+                },
+                effect: Box::new(AbilityDefinition::new(kind, sacrifice)),
+                uses_tracked_set: true,
+            },
+            None,
+        )),
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// Bands
+// ---------------------------------------------------------------------------
+
+/// "Attacking creatures banded with this creature gain trample until end of turn." (Urza's
+/// Engine) — CR 611.2c: the creatures in its band as the ability resolves.
+fn band_gains_trample(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let (_, gains) = preceded(
+        (
+            tag::<_, _, OracleError<'_>>("attacking creatures banded with "),
+            alt((tag("~"), tag("this creature"))),
+        ),
+        rest,
+    )
+    .parse(lower)
+    .ok()?;
+    let mut def = parse_effect_chain(&format!("attacking creatures{gains}"), kind);
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = def.effect.as_mut()
+    else {
+        return None;
+    };
+    for grant in static_abilities {
+        let Some(TargetFilter::Typed(band)) = grant.affected.as_mut() else {
+            return None;
+        };
+        band.properties.push(FilterProp::History {
+            claim: ObjectHistoryClaim::BandedWithSource,
+        });
+    }
+    Some(def)
+}
+
+/// "If at least one other Wall creature is blocking that creature and no non-Wall creatures
+/// are blocking that creature, this creature gains banding until end of turn." (Wall of
+/// Caltrops)
+fn only_walls_beside_it(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let (gains, _) = (
+        tag::<_, _, OracleError<'_>>(
+            "if at least one other wall creature is blocking that creature",
+        ),
+        tag(" and no non-wall creatures are blocking that creature"),
+        clause_joint,
+    )
+        .parse(lower)
+        .ok()?;
+    let mut def = parse_effect_chain(gains, kind);
+    if !matches!(*def.effect, Effect::GenericEffect { .. }) {
+        return None;
+    }
+    let blocking_it = || FilterProp::CombatRelation {
+        relation: CombatRelation::BlockPairing {
+            direction: BlockPairDirection::CandidateIsBlocker,
+            scope: None,
+        },
+        subject: CombatRelationSubject::EventParentTarget,
+    };
+    let count = |filter: TypedFilter, comparator, value| AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: TargetFilter::Typed(filter),
+            },
+        },
+        comparator,
+        rhs: QuantityExpr::Fixed { value },
+    };
+    let wall = || TypeFilter::Subtype("Wall".to_string());
+    def.condition = Some(AbilityCondition::And {
+        conditions: vec![
+            count(
+                TypedFilter::creature()
+                    .with_type(wall())
+                    .properties(vec![FilterProp::Another, blocking_it()]),
+                Comparator::GE,
+                1,
+            ),
+            count(
+                TypedFilter::creature()
+                    .with_type(TypeFilter::Non(Box::new(wall())))
+                    .properties(vec![blocking_it()]),
+                Comparator::EQ,
+                0,
+            ),
+        ],
+    });
+    Some(def)
+}
+
+// ---------------------------------------------------------------------------
+// A payment for each attacking creature
+// ---------------------------------------------------------------------------
+
+/// "For each attacking creature without flying, its controller may pay {1}. If that player
+/// doesn't, creatures you control blocking that creature gain first strike until end of
+/// turn." (Tidal Flats) — CR 118.12a: "may pay; if they don't" is "unless they pay", asked
+/// once for each of those creatures.
+fn first_strike_unless_paid(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let (_, cost) = all_consuming(delimited(
+        tag::<_, _, OracleError<'_>>(
+            "for each attacking creature without flying, its controller may pay ",
+        ),
+        recognize(nom_primitives::parse_mana_cost),
+        (
+            clause_joint,
+            tag("if that player doesn't, creatures you control blocking that creature gain first strike until end of turn"),
+        ),
+    ))
+    .parse(lower)
+    .ok()?;
+    let mut each = parse_effect_chain(
+        &format!("for each attacking creature without flying, destroy that creature unless its controller pays {cost}"),
+        kind,
+    );
+    if !matches!(*each.effect, Effect::Destroy { .. })
+        || each.repeat_for.is_none()
+        || each.unless_pay.is_none()
+    {
+        return None;
+    }
+    let blockers = TypedFilter::creature()
+        .controller(ControllerRef::You)
+        .properties(vec![FilterProp::CombatRelation {
+            relation: CombatRelation::BlockPairing {
+                direction: BlockPairDirection::CandidateIsBlocker,
+                scope: None,
+            },
+            subject: CombatRelationSubject::AnaphoricTarget,
+        }]);
+    *each.effect = Effect::GenericEffect {
+        static_abilities: vec![StaticDefinition::continuous()
+            .affected(TargetFilter::Typed(blockers))
+            .modifications(vec![ContinuousModification::AddKeyword {
+                keyword: Keyword::FirstStrike,
+            }])],
+        duration: Some(Duration::UntilEndOfTurn),
+        target: None,
+        end_cost: None,
+    };
+    each.duration = Some(Duration::UntilEndOfTurn);
+    Some(each)
+}
+
+/// "… if another player spent mana to cast it, you and that other player each draw a card."
+/// (Yume, Chronicler of Valor) — the condition names the only other player there is.
+fn drawn_with_the_helper(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> =
+        all_consuming(tag("you and that other player each draw a card")).parse(lower);
+    parsed.ok()?;
+    Some(step(
+        kind,
+        Effect::RuntimeHandled {
+            handler: RuntimeHandler::DrawWithSpellHelper,
+        },
+        None,
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// Enchantments sorted by who owns them
+// ---------------------------------------------------------------------------
+
+/// "Return to your hand all enchantments you both own and control, all Auras you own attached
+/// to permanents you control, and all Auras you own attached to attacking creatures your
+/// opponents control. Then destroy all other enchantments you control, all other Auras …"
+/// (Remove Enchantments) — CR 608.2c: what you own is gone once returned, so "all other" is
+/// whatever still answers the same three descriptions.
+fn auras_swept_by_owner(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    if !says_in_turn(
+        lower,
+        &[
+            "return to your hand all enchantments you both own and control",
+            "all auras you own attached to permanents you control",
+            "all auras you own attached to attacking creatures your opponents control",
+            "destroy all other enchantments you control",
+            "all other auras attached to permanents you control",
+            "all other auras attached to attacking creatures your opponents control",
+        ],
+    ) {
+        return None;
+    }
+    let described = |owned: Option<FilterProp>| {
+        let owned = || owned.clone().into_iter().collect::<Vec<_>>();
+        let aura_on = |host: TypedFilter| {
+            let mut properties = owned();
+            properties.push(FilterProp::AttachedTo {
+                to: AttachmentReferent::Host {
+                    filter: Box::new(TargetFilter::Typed(host)),
+                },
+            });
+            TargetFilter::Typed(
+                TypedFilter::new(TypeFilter::Enchantment)
+                    .with_type(TypeFilter::Subtype("Aura".to_string()))
+                    .properties(properties),
+            )
+        };
+        TargetFilter::Or {
+            filters: vec![
+                TargetFilter::Typed(
+                    TypedFilter::new(TypeFilter::Enchantment)
+                        .controller(ControllerRef::You)
+                        .properties(owned()),
+                ),
+                aura_on(TypedFilter::permanent().controller(ControllerRef::You)),
+                aura_on(
+                    TypedFilter::creature()
+                        .controller(ControllerRef::Opponent)
+                        .properties(vec![FilterProp::Attacking {
+                            defender: None,
+                            scope: Default::default(),
+                        }]),
+                ),
+            ],
+        }
+    };
+    Some(step(
+        kind,
+        Effect::BounceAll {
+            target: described(Some(FilterProp::Owned {
+                controller: ControllerRef::You,
+            })),
+            destination: None,
+            count: None,
+        },
+        Some(step(
+            kind,
+            Effect::DestroyAll {
+                target: described(None),
+                cant_regenerate: false,
+            },
+            None,
+        )),
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// One card manifested, the other put back
+// ---------------------------------------------------------------------------
+
+/// "Look at the top two cards of your library. Manifest one of those cards, then put the other
+/// on the top or bottom of your library." (Write into Being) — CR 701.40a + CR 701.20e: the
+/// chosen card is brought to the top and manifested from there, which leaves the other one on
+/// top, known to the player who decides where it stays.
+fn one_manifested_of_two(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    if !says_in_turn(
+        lower,
+        &[
+            "look at the top two cards of your library",
+            "manifest one of those cards",
+            "put the other on the top or bottom of your library",
+        ],
+    ) {
+        return None;
+    }
+    let look = |count, up_to, rest_destination, rest_remainder| Effect::Dig {
+        player: TargetFilter::Controller,
+        count: QuantityExpr::Fixed { value: count },
+        destination: Some(Zone::Library),
+        keep_count: Some(1),
+        keep_count_expr: None,
+        up_to,
+        filter: TargetFilter::Any,
+        rest_destination,
+        rest_remainder,
+        rest_split_top_count: None,
+        rest_order: DigRestOrder::Preserve,
+        reveal: false,
+        enter_tapped: false,
+        enters_attacking: false,
+        source: DigSource::Library,
+        enter_with_counters: Vec::new(),
+        conditional_enter_with_counters: Vec::new(),
+        second_keep: None,
+        constraint: None,
+        selection: Default::default(),
+    };
+    let manifest = Effect::Manifest {
+        target: TargetFilter::Controller,
+        count: QuantityExpr::Fixed { value: 1 },
+        object_source: None,
+        profile: None,
+        enters_under: None,
+    };
+    Some(step(
+        kind,
+        look(2, false, None, DigRestRemainder::StayInLibrary),
+        Some(step(
+            kind,
+            manifest,
+            Some(step(
+                kind,
+                look(1, true, Some(Zone::Library), DigRestRemainder::Route),
+                None,
+            )),
+        )),
+    ))
+}
+
+/// "Until end of turn, ~ becomes a copy of the exiled card, except it's a Vehicle artifact in
+/// addition to its other types." (Dermotaxi) — CR 607.2a: nothing in this ability exiles a
+/// card, so the exiled card is the one the permanent's linked ability exiled.
+fn copy_of_the_imprinted_card(
+    text: &str,
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let named: OracleResult<'_, _> = (
+        tag("until end of turn, "),
+        alt((tag("~"), tag("this vehicle"), tag("this creature"))),
+        tag(" becomes a copy of the exiled card"),
+    )
+        .parse(lower);
+    named.ok()?;
+    // The same instruction about a card named otherwise, then pointed at the linked exile.
+    let mut def = parse_effect_chain(&text.replacen("the exiled card", "that card", 1), kind);
+    let Effect::BecomeCopy { target, .. } = &mut *def.effect else {
+        return None;
+    };
+    *target = TargetFilter::ExiledBySource;
+    Some(def)
+}
+
+/// "~'s base toughness becomes equal to 1 plus the power of target creature blocking or
+/// blocked by ~. (This effect lasts indefinitely.)" (Sentinel)
+fn toughness_from_its_opponent(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let (_, (bonus, target)) = all_consuming((
+        delimited(
+            (
+                alt((tag::<_, _, OracleError<'_>>("~"), tag("this creature"))),
+                tag("'s base toughness becomes equal to "),
+            ),
+            nom_primitives::parse_number,
+            tag(" plus the power of "),
+        ),
+        rest,
+    ))
+    .parse(lower)
+    .ok()?;
+    let (opponent, after) = parse_target(target);
+    if !after.trim().is_empty() {
+        return None;
+    }
+    let mut def = step(
+        kind,
+        Effect::GenericEffect {
+            static_abilities: vec![StaticDefinition::continuous()
+                .affected(TargetFilter::SelfRef)
+                .modifications(vec![ContinuousModification::SetToughnessDynamic {
+                    value: QuantityExpr::Offset {
+                        inner: Box::new(QuantityExpr::Ref {
+                            qty: QuantityRef::Power {
+                                scope: ObjectScope::Target,
+                                target_slot: PowerTargetSlot::Announces(Box::new(opponent)),
+                            },
+                        }),
+                        offset: i32::try_from(bonus).ok()?,
+                    },
+                }])],
+            duration: Some(Duration::Permanent),
+            target: None,
+            end_cost: None,
+        },
+        None,
+    );
+    def.duration = Some(Duration::Permanent);
+    Some(def)
+}
+
+// ---------------------------------------------------------------------------
+// The card a cost put somewhere
+// ---------------------------------------------------------------------------
+
+/// "Counter target spell if it has the same name as that card." (Jester's Scepter) — CR
+/// 608.2k: that card is the one the ability's cost put into the graveyard.
+fn countered_for_the_paid_name(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let (_, counter) = all_consuming(terminated(
+        recognize(tag::<_, _, OracleError<'_>>("counter target spell")),
+        tag(" if it has the same name as that card"),
+    ))
+    .parse(lower)
+    .ok()?;
+    let mut counter = parse_effect_chain(counter, kind);
+    counter.condition = Some(AbilityCondition::ObjectsShareQuality {
+        subject: TargetFilter::ParentTarget,
+        reference: TargetFilter::CostPaidObject,
+        quality: SharedQuality::Name,
+    });
+    Some(counter)
+}
+
+/// "~ deals X damage to any target, where X is the total power of the creatures sacrificed this
+/// way, then exile ~ and those creature cards." (Sword of the Ages) — CR 608.2h: the power each
+/// creature had as it was sacrificed to pay for the ability.
+fn thrown_with_its_creatures(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let named = ["~", "this artifact"].into_iter().any(|name| {
+        let deals = format!("{name} deals x damage to any target");
+        let after: OracleResult<'_, &str> = tag(deals.as_str()).parse(lower);
+        after.is_ok_and(|(after, _)| {
+            let end: OracleResult<'_, _> = all_consuming((
+                clause_joint,
+                tag("where x is the total power of the creatures sacrificed this way"),
+                clause_joint,
+                opt(tag("then ")),
+                tag("exile "),
+                tag(name),
+                clause_joint,
+                tag("those creature cards"),
+            ))
+            .parse(after);
+            end.is_ok()
+        })
+    });
+    if !named {
+        return None;
+    }
+    let power = PropertyAggregate::new(
+        AggregateFunction::Sum,
+        ObjectProperty::Power,
+        CardTypeSetSource::CostPaidObjects,
+    )
+    .ok()?;
+    let cards = TargetFilter::Typed(TypedFilter::creature().properties(vec![
+        FilterProp::InZone {
+            zone: Zone::Graveyard,
+        },
+        FilterProp::History {
+            claim: ObjectHistoryClaim::PaidForThisAbility,
+        },
+    ]));
+    Some(step(
+        kind,
+        Effect::DealDamage {
+            amount: QuantityExpr::Ref {
+                qty: QuantityRef::PropertyAggregate(power),
+            },
+            target: TargetFilter::Any,
+            damage_source: None,
+            excess: None,
+        },
+        Some(step(
+            kind,
+            move_all(Zone::Exile, cards, Some(Zone::Graveyard)),
+            Some(step(
+                kind,
+                move_to(Zone::Exile, TargetFilter::SelfRef, Some(Zone::Graveyard)),
+                None,
+            )),
+        )),
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// A fighter from each library
+// ---------------------------------------------------------------------------
+
+/// "Target opponent reveals the top three cards of their library, may put a creature card from
+/// among them onto the battlefield, then puts the rest into their graveyard. You do the same
+/// with the top three cards of your library. If two creatures are put onto the battlefield
+/// this way, those creatures fight each other." (Guild Feud)
+fn both_libraries_send_a_fighter(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    if !says_in_turn(
+        lower,
+        &[
+            "target opponent reveals the top three cards of their library",
+            "may put a creature card from among them onto the battlefield",
+            "puts the rest into their graveyard",
+            "you do the same with the top three cards of your library",
+            "if two creatures are put onto the battlefield this way",
+            "those creatures fight each other",
+        ],
+    ) {
+        return None;
+    }
+    let reveal = || Effect::Dig {
+        player: TargetFilter::Controller,
+        count: QuantityExpr::Fixed { value: 3 },
+        destination: Some(Zone::Battlefield),
+        keep_count: Some(1),
+        keep_count_expr: None,
+        up_to: true,
+        filter: TargetFilter::Typed(TypedFilter::creature()),
+        rest_destination: Some(Zone::Graveyard),
+        rest_remainder: DigRestRemainder::Route,
+        rest_split_top_count: None,
+        rest_order: DigRestOrder::Preserve,
+        reveal: true,
+        enter_tapped: false,
+        enters_attacking: false,
+        source: DigSource::Library,
+        enter_with_counters: Vec::new(),
+        conditional_enter_with_counters: Vec::new(),
+        second_keep: None,
+        constraint: None,
+        selection: Default::default(),
+    };
+    let fight = step(
+        kind,
+        Effect::RuntimeHandled {
+            handler: RuntimeHandler::ThoseTwoFight,
+        },
+        None,
+    );
+    let group = ChosenGroupId::declared_player(0);
+    let mut theirs = step(kind, reveal(), Some(step(kind, reveal(), Some(fight))));
+    // CR 109.5: the opponent reveals, chooses and controls what comes from their library.
+    theirs.player_scope = Some(PlayerFilter::DeclaredPlayers { group });
+    let mut opponent = step(
+        kind,
+        Effect::TargetOnly {
+            target: TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent)),
+        },
+        Some(theirs),
+    );
+    opponent.declares_chosen_group = Some(group);
+    Some(opponent)
+}
+
+// ---------------------------------------------------------------------------
+// Counters as strong as what a Wall held back
+// ---------------------------------------------------------------------------
+
+/// "Put X glyph counters on target creature that target Wall blocked this turn, where X is the
+/// power of that blocked creature. The creature gains …" (Glyph of Delusion) — CR 601.2c: the
+/// Wall is announced first, so that the creature can be one it blocked.
+fn counters_for_the_blocked_creature(
+    text: &str,
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = (
+        tag("put x glyph counters on target creature that target wall blocked this turn"),
+        clause_joint,
+        tag("where x is the power of that blocked creature"),
+        clause_joint,
+        tag("the creature gains "),
+    )
+        .parse(lower);
+    let (granted, _) = parsed.ok()?;
+    let granted = &text[text.len() - granted.len()..];
+    let mut grant = parse_effect_chain(&format!("that creature gains {granted}"), kind);
+    let Effect::GenericEffect { duration, .. } = grant.effect.as_mut() else {
+        return None;
+    };
+    if grant.sub_ability.is_some() {
+        return None;
+    }
+    // CR 611.2a: no duration is stated.
+    *duration = Some(Duration::Permanent);
+    grant.duration = Some(Duration::Permanent);
+    grant.sub_link = SubAbilityLink::SequentialSibling;
+    let (wall, rest) = parse_target("target wall");
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let blocked =
+        TargetFilter::Typed(
+            TypedFilter::creature().properties(vec![FilterProp::CombatRelation {
+                relation: CombatRelation::BlockPairing {
+                    direction: BlockPairDirection::SubjectIsBlocker,
+                    scope: Some(crate::types::ability::CombatHistoryScope::ThisTurn),
+                },
+                subject: CombatRelationSubject::ParentTarget,
+            }]),
+        );
+    let counters = Effect::PutCounter {
+        counter_type: crate::types::counter::CounterType::Generic("glyph".to_string()),
+        count: QuantityExpr::Ref {
+            qty: QuantityRef::Power {
+                scope: ObjectScope::Recipient,
+                target_slot: Default::default(),
+            },
+        },
+        target: blocked,
+    };
+    Some(step(
+        kind,
+        Effect::TargetOnly { target: wall },
+        Some(step(kind, counters, Some(grant))),
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// A card that may be played while it stays on top
+// ---------------------------------------------------------------------------
+
+/// "Shuffle your library, then reveal the top card. Until end of turn, for as long as that card
+/// remains on top of your library, play with the top card of your library revealed and you may
+/// play that card without paying its mana cost." (Temporal Aperture)
+fn played_while_it_stays_on_top(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    if !says_in_turn(
+        lower,
+        &[
+            "shuffle your library",
+            "reveal the top card",
+            "until end of turn",
+            "for as long as that card remains on top of your library",
+            "play with the top card of your library revealed",
+            "you may play that card without paying its mana cost",
+        ],
+    ) {
+        return None;
+    }
+    let mut shuffle = parse_effect_chain("shuffle your library", kind);
+    let mut reveal = parse_effect_chain("reveal the top card of your library", kind);
+    if shuffle.sub_ability.is_some() || reveal.sub_ability.is_some() {
+        return None;
+    }
+    reveal.sub_link = SubAbilityLink::SequentialSibling;
+    reveal.sub_ability = Some(Box::new(step(
+        kind,
+        Effect::RuntimeHandled {
+            handler: RuntimeHandler::PlayRevealedTopCard,
+        },
+        None,
+    )));
+    shuffle.sub_ability = Some(Box::new(reveal));
+    Some(shuffle)
+}
+
+// ---------------------------------------------------------------------------
+// A hand two players take apart in turns
+// ---------------------------------------------------------------------------
+
+/// "Target opponent reveals their hand. That player exiles a card from it, then you exile a card
+/// from it. Repeat this process until all cards in that hand have been exiled. That player
+/// returns the cards they exiled this way to their hand and puts the rest into their graveyard."
+/// (Struggle for Sanity) — CR 608.2c.
+fn hand_exiled_by_turns(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let revealed = [
+        "target opponent reveals their hand",
+        "target player reveals their hand",
+    ]
+    .into_iter()
+    .find(|revealed| {
+        says_in_turn(
+            lower,
+            &[
+                revealed,
+                "that player exiles a card from it",
+                "you exile a card from it",
+                "repeat this process until all cards in that hand have been exiled",
+                "that player returns the cards they exiled this way to their hand",
+                "puts the rest into their graveyard",
+            ],
+        )
+    })?;
+    let mut reveal = parse_effect_chain(revealed, kind);
+    if reveal.sub_ability.is_some() {
+        return None;
+    }
+    // The whole hand is shown and nobody picks from it yet.
+    let Effect::RevealHand { card_filter, .. } = reveal.effect.as_mut() else {
+        return None;
+    };
+    *card_filter = TargetFilter::None;
+    reveal.sub_ability = Some(Box::new(step(
+        kind,
+        Effect::RuntimeHandled {
+            handler: RuntimeHandler::ExileHandByTurns {
+                hand_before: Vec::new(),
+                theirs: Vec::new(),
+                yours: Vec::new(),
+                you_pick: false,
+            },
+        },
+        None,
+    )));
+    Some(reveal)
 }

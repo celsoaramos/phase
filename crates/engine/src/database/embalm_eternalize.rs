@@ -36,8 +36,8 @@
 //! would be dead infrastructure for a single card — see "build for the class".
 
 use crate::types::ability::{
-    AbilityCost, AbilityDefinition, AbilityKind, ContinuousModification, Effect, QuantityExpr,
-    TargetFilter, TokenAttackDestination,
+    AbilityCost, AbilityDefinition, AbilityKind, AbilityTag, ContinuousModification, Effect,
+    QuantityExpr, TargetFilter, TokenAttackDestination,
 };
 use crate::types::card::CardFace;
 use crate::types::keywords::{EmbalmCost, EternalizeCost, Keyword};
@@ -53,10 +53,12 @@ pub fn synthesize_embalm_eternalize(face: &mut CardFace) {
         .iter()
         .filter_map(|keyword| match keyword {
             Keyword::Embalm(cost) => Some(token_copy_ability(
+                AbilityTag::Embalm,
                 embalm_cost_part(cost),
                 embalm_overrides(),
             )),
             Keyword::Eternalize(cost) => Some(token_copy_ability(
+                AbilityTag::Eternalize,
                 eternalize_cost_part(cost),
                 eternalize_overrides(),
             )),
@@ -82,10 +84,12 @@ pub fn synthesize_embalm_eternalize(face: &mut CardFace) {
 pub fn embalm_eternalize_ability_for_keyword(keyword: &Keyword) -> Option<AbilityDefinition> {
     match keyword {
         Keyword::Embalm(cost) => Some(token_copy_ability(
+            AbilityTag::Embalm,
             embalm_cost_part(cost),
             embalm_overrides(),
         )),
         Keyword::Eternalize(cost) => Some(token_copy_ability(
+            AbilityTag::Eternalize,
             eternalize_cost_part(cost),
             eternalize_overrides(),
         )),
@@ -147,6 +151,7 @@ fn eternalize_cost_part(cost: &EternalizeCost) -> AbilityCost {
 /// "[cost], Exile this card from your graveyard: Create a token that's a copy
 /// of this card, except <overrides>. Activate only as a sorcery."
 fn token_copy_ability(
+    keyword: AbilityTag,
     keyword_cost: AbilityCost,
     overrides: Vec<ContinuousModification>,
 ) -> AbilityDefinition {
@@ -201,5 +206,6 @@ fn token_copy_ability(
     // CR 702.128a / CR 702.129a: the ability "functions only while the card with
     // [the keyword] is in a graveyard."
     def.activation_zone = Some(Zone::Graveyard);
+    def.ability_tag = Some(keyword);
     def
 }
