@@ -19304,6 +19304,66 @@ fn parse_pay_mana_for_each(
     Some((AbilityCost::Mana { cost }, scale))
 }
 
+/// CR 107.3c + CR 118.1: "{X}, where X is <quantity>" after "pay" — a
+/// resolution-time payment whose X the ability's own text defines. Paying
+/// `{X}` with X = n is paying `{1}` n times, so the payment is the per-unit
+/// cost (one `{1}` per printed X shard) scaled by the defined quantity — the
+/// same shape [`parse_pay_mana_for_each`] emits for "pay {1} for each …".
+/// A payment with any non-X shard, no where-clause, or a where-clause that
+/// only bounds X, declines.
+fn parse_pay_x_defined_by_text(
+    rest_orig: &str,
+    ctx: &ParseContext,
+) -> Option<(AbilityCost, QuantityExpr)> {
+    let (cost, after_cost) = parse_mana_symbols(rest_orig.trim())?;
+    let crate::types::mana::ManaCost::Cost { shards, generic: 0 } = &cost else {
+        return None;
+    };
+    if shards.is_empty()
+        || !shards
+            .iter()
+            .all(|s| matches!(s, crate::types::mana::ManaCostShard::X))
+    {
+        return None;
+    }
+    let units = u32::try_from(shards.len()).ok()?;
+    let after_lower = after_cost.to_lowercase();
+    let (where_body, _) = tag::<_, _, OracleError<'_>>(", where x is ")
+        .parse(after_lower.as_str())
+        .ok()?;
+    let where_body = where_body.trim_end().trim_end_matches('.');
+    // CR 107.3f: "where X is less than or equal to <q>" bounds a value the
+    // payer still chooses; it defines nothing, so this reading declines.
+    if alt((
+        tag::<_, _, OracleError<'_>>("less than"),
+        tag("greater than"),
+        tag("at most"),
+        tag("at least"),
+    ))
+    .parse(where_body)
+    .is_ok()
+    {
+        return None;
+    }
+    let antecedents = ctx.player_antecedents();
+    let scale = WhereXBinding::new(Some(where_body), &antecedents).resolve_quantity(where_body)?;
+    // A definition that reads back the payment's own X defines nothing.
+    if matches!(
+        &scale,
+        QuantityExpr::Ref {
+            qty: QuantityRef::Variable { name }
+        } if name == "X"
+    ) {
+        return None;
+    }
+    Some((
+        AbilityCost::Mana {
+            cost: crate::types::mana::ManaCost::generic(units),
+        },
+        scale,
+    ))
+}
+
 /// CR 602.2b + CR 119.4 + CR 603.4: "pay that much life [again]" in the body of
 /// a trigger whose intervening-if is "if life was paid to activate it" (Verrak,
 /// Warped Sengir): "that much" is the life the triggering activation's own cost
@@ -19474,6 +19534,16 @@ pub(super) fn parse_cost_resource_ast(
         // grammar, so "they control" binds the paying player. Tried before the
         // plain-mana residue, which would otherwise read only "{1}".
         if let Some((cost, scale)) = parse_pay_mana_for_each(rest_orig, ctx) {
+            return Some(CostResourceImperativeAst::Pay {
+                cost,
+                scale: Some(scale),
+            });
+        }
+        // CR 107.3c + CR 118.1: "pay {X}, where X is that creature's mana
+        // value" (Arcum's Whistle) — the ability defines X, so the payment is
+        // `{1}` per X shard, paid that many times. Tried before the plain-mana
+        // residue, which would read only "{X}" and drop the definition.
+        if let Some((cost, scale)) = parse_pay_x_defined_by_text(rest_orig, ctx) {
             return Some(CostResourceImperativeAst::Pay {
                 cost,
                 scale: Some(scale),

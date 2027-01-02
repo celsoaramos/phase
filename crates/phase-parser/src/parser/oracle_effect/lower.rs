@@ -23964,8 +23964,8 @@ mod where_x_tests {
             ("Entrapment Maneuver", "Target player sacrifices an attacking creature of their choice. You create X 1/1 white Soldier creature tokens, where X is that creature's toughness.", Some(CostPaidObject)),
             // The creature its controller sacrifices.
             ("Mercy Killing", "Target creature's controller sacrifices it, then creates X 1/1 green and white Elf Warrior creature tokens, where X is that creature's power.", Some(CostPaidObject)),
-            // The chosen non-Wall creature. the payment quantity is an existing gap.
-            ("Arcum's Whistle", "{3}, {T}: Choose target non-Wall creature the active player has controlled continuously since the beginning of the turn. That player may pay {X}, where X is that creature's mana value. If they don't pay, the creature attacks this turn if able, and at the beginning of the next end step, destroy it if it didn't attack this turn. Activate only before attackers are declared.", None),
+            // The chosen non-Wall creature, whose mana value sizes the payment.
+            ("Arcum's Whistle", "{3}, {T}: Choose target non-Wall creature the active player has controlled continuously since the beginning of the turn. That player may pay {X}, where X is that creature's mana value. If they don't pay, the creature attacks this turn if able, and at the beginning of the next end step, destroy it if it didn't attack this turn. Activate only before attackers are declared.", Some(Target)),
         ] {
             let parsed = parse_oracle_text(text, name, &[], &[], &[]);
             let mut scopes = Vec::new();

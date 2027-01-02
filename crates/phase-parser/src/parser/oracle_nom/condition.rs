@@ -17396,17 +17396,20 @@ fn parse_negated_reflexive_connector(input: &str) -> OracleResult<'_, AbilityCon
             },
             (tag("if "), parse_negated_player_subject_verb, tag(", ")),
         ),
-        parse_discard_this_way_negated_connector,
+        parse_echoed_verb_negated_connector,
     ))
     .parse(input)
 }
 
 /// CR 608.2c + CR 701.9a: the echoed-verb negated form — "if [subject]
-/// doesn't/don't discard a card this way, " (Chains of Mephistopheles / Magus
-/// of the Chains: "If the player doesn't discard a card this way, they mill a
-/// card."). Untyped-object sibling of the affirmative echoed connector above;
-/// mirrors the same subject set already covered by the bare negated connector.
-fn parse_discard_this_way_negated_connector(input: &str) -> OracleResult<'_, AbilityCondition> {
+/// doesn't/don't <verb>, " repeating the verb of the optional instruction it
+/// answers: "discard a card this way" (Chains of Mephistopheles / Magus of the
+/// Chains: "If the player doesn't discard a card this way, they mill a card.")
+/// or "pay" (Arcum's Whistle: "That player may pay {X} … If they don't pay,
+/// the creature attacks this turn if able"). Untyped-object sibling of the
+/// affirmative echoed connector above; mirrors the same subject set already
+/// covered by the bare negated connector.
+fn parse_echoed_verb_negated_connector(input: &str) -> OracleResult<'_, AbilityCondition> {
     value(
         AbilityCondition::Not {
             condition: Box::new(AbilityCondition::effect_performed()),
@@ -17414,7 +17417,8 @@ fn parse_discard_this_way_negated_connector(input: &str) -> OracleResult<'_, Abi
         (
             tag("if "),
             parse_negated_player_subject_verb,
-            tag(" discard a card this way, "),
+            alt((tag(" discard a card this way"), tag(" pay"))),
+            tag(", "),
         ),
     )
     .parse(input)
@@ -18884,6 +18888,8 @@ mod tests {
                 &not_effect,
             ),
             ("if they don't discard a card this way, ", None, &not_effect),
+            ("if they don't pay, ", None, &not_effect),
+            ("if that player doesn't pay, ", None, &not_effect),
         ];
         let body = "draw a card";
         for (connector, form, expected) in cases {

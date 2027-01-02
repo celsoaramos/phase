@@ -6073,10 +6073,17 @@ fn parse_subject_application_for(
     // battlefield … The creature is a Vampire in addition to its other types"
     // (Drana, the Last Bloodchief) — the same parent-target binding
     // `parse_target` gives it, never the trigger's subject.
+    // The application also names `ParentTarget` as its target (a context ref,
+    // so no slot is announced), as the demonstrative "that creature" gets once
+    // its anaphor is rebound: a grant bound to the object the chain already
+    // holds ("Choose target non-Wall creature … That player may pay {X} … If
+    // they don't pay, the creature attacks this turn if able" — Arcum's
+    // Whistle) then inherits that object through an intervening instruction
+    // without a target of its own.
     if is_definite_creature && !definite_trigger_creature {
         return Some(SubjectApplication {
             affected: TargetFilter::ParentTarget,
-            target: None,
+            target: Some(TargetFilter::ParentTarget),
             multi_target: None,
             inherits_parent: true,
             is_optional: false,

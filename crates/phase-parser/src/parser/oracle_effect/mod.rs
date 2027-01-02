@@ -75848,6 +75848,19 @@ fn parse_effect_chain_ir_body(
             );
             continue;
         }
+        // CR 603.7a + CR 603.4: a guard written inside a delayed instruction
+        // ("at the beginning of the next end step, destroy it if it didn't
+        // attack this turn" — Arcum's Whistle, Nettling Imp) is checked when the
+        // delayed trigger resolves, not when it is created; the delayed-prefix
+        // branch below moves it onto the payload. A guard before the prefix
+        // ("if X, at the beginning of …") does not start with the prefix and
+        // stays on the creating instruction.
+        let (guard_condition, mut delayed_payload_guard) =
+            if guard_condition.is_some() && strip_temporal_prefix(normalized_text).1.is_some() {
+                (None, guard_condition)
+            } else {
+                (guard_condition, None)
+            };
         if if_you_do.is_none() && guard_condition.is_some() {
             let position =
                 if conditions::parse_leading_conditional_prefix(&normalized_text.to_lowercase())
@@ -77939,6 +77952,22 @@ fn parse_effect_chain_ir_body(
                 )
             })
             .cloned();
+        // No delayed instruction came of the prefix after all: the guard
+        // gates this instruction as written.
+        let mut condition = match (prefix_delayed.is_some(), delayed_payload_guard.take()) {
+            (false, Some(guard)) => {
+                Some(
+                    condition.map_or(guard.clone(), |outer| AbilityCondition::And {
+                        conditions: vec![outer, guard],
+                    }),
+                )
+            }
+            (true, guard) => {
+                delayed_payload_guard = guard;
+                condition
+            }
+            (false, None) => condition,
+        };
         if let Some(prefix_condition) = prefix_delayed {
             // CR 603.4 + CR 400.7: "…, if any of those cards remain exiled, <sweep
             // them>" — see `strip_remaining_exiled_set_gate`.
@@ -78049,6 +78078,16 @@ fn parse_effect_chain_ir_body(
             // `extract_unless_pay_modifier` declines to hoist the same clause.
             if let Some(up) = unless_pay.take() {
                 inner_def.unless_pay = Some(up);
+            }
+            // CR 603.7a + CR 603.4: the guard written inside the delayed
+            // instruction gates its payload at resolution (see above).
+            if let Some(guard) = delayed_payload_guard.take() {
+                inner_def.condition = Some(match inner_def.condition.take() {
+                    Some(inner) => AbilityCondition::And {
+                        conditions: vec![inner, guard],
+                    },
+                    None => guard,
+                });
             }
             // Through `ctx`, the live `&mut chunk_ctx` in this region, rather
             // than `chunk_ctx` directly: `player_antecedents` only needs `&self`.

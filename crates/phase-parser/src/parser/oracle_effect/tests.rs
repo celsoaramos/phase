@@ -132045,3 +132045,91 @@ fn and_joined_delayed_head_wraps_only_its_own_body() {
         effect.effect
     );
 }
+
+/// CR 107.3c + CR 118.1: "pay {X}, where X is <quantity>" in a resolution-time
+/// payment — the ability defines X, so the payment is `{1}` per X shard scaled
+/// by the defined quantity; here the declared target's mana value.
+#[test]
+fn pay_x_defined_by_the_text_scales_a_unit_payment() {
+    let text = "Choose target creature. That player may pay {X}, where X is that creature's mana value. If they don't, destroy that creature.";
+    let def = parse_effect_chain(text, AbilityKind::Activated);
+    let pay = def.sub_ability.as_deref().expect("payment");
+    let Effect::PayCost { cost, scale, .. } = &*pay.effect else {
+        panic!("expected PayCost, got {:?}", pay.effect);
+    };
+    assert_eq!(
+        cost,
+        &AbilityCost::Mana {
+            cost: crate::types::mana::ManaCost::generic(1)
+        }
+    );
+    assert_eq!(
+        scale,
+        &Some(QuantityExpr::Ref {
+            qty: QuantityRef::ObjectManaValue {
+                scope: ObjectScope::Target
+            }
+        })
+    );
+    // Control: a payment whose X the text leaves undefined keeps its X shard.
+    let undefined = parse_effect_chain(
+        "Choose target creature. That player may pay {X}. If they don't, destroy that creature.",
+        AbilityKind::Activated,
+    );
+    let pay = undefined.sub_ability.as_deref().expect("payment");
+    assert!(matches!(&*pay.effect, Effect::PayCost { scale: None, .. }));
+    // Control: "where X is less than or equal to …" only bounds X.
+    let bounded = parse_effect_chain(
+        "You may pay {X}, where X is less than or equal to the number of cards in your hand. If you do, draw X cards.",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(
+        &*bounded.effect,
+        Effect::PayCost { scale: None, .. }
+    ));
+}
+
+/// CR 603.7a + CR 603.4: a guard written inside a delayed instruction is
+/// checked when the delayed trigger resolves — it gates the payload, not the
+/// creation — while a guard written before the temporal prefix gates the
+/// creation.
+#[test]
+fn guard_inside_a_delayed_instruction_gates_its_payload() {
+    let inside = parse_effect_chain(
+        "Target creature attacks this turn if able, and at the beginning of the next end step, destroy it if it didn't attack this turn.",
+        AbilityKind::Spell,
+    );
+    let delayed = inside.sub_ability.as_deref().expect("delayed instruction");
+    let Effect::CreateDelayedTrigger { effect, .. } = &*delayed.effect else {
+        panic!("expected CreateDelayedTrigger, got {:?}", delayed.effect);
+    };
+    assert_eq!(
+        delayed.condition, None,
+        "the delayed trigger is always created"
+    );
+    assert!(matches!(&*effect.effect, Effect::Destroy { .. }));
+    assert!(
+        matches!(effect.condition, Some(AbilityCondition::Not { .. })),
+        "the payload carries the guard: {:?}",
+        effect.condition
+    );
+
+    let before = parse_effect_chain(
+        "Exile target creature you control. You may return that card to the battlefield under its owner's control. If you don't, at the beginning of the next end step, return that card to the battlefield under its owner's control.",
+        AbilityKind::Activated,
+    );
+    let mut node = Some(&before);
+    let mut found = false;
+    while let Some(def) = node {
+        if let Effect::CreateDelayedTrigger { effect, .. } = &*def.effect {
+            assert!(
+                def.condition.is_some(),
+                "the guard before the prefix stays outside"
+            );
+            assert_eq!(effect.condition, None);
+            found = true;
+        }
+        node = def.sub_ability.as_deref();
+    }
+    assert!(found, "the delayed return is present");
+}
