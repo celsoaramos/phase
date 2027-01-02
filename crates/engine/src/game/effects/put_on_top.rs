@@ -6,7 +6,7 @@ use crate::game::effects::change_zone::publish_finalized_owner_library_subjects;
 use crate::game::quantity::resolve_quantity_with_targets;
 use crate::game::zone_pipeline::{self, ZoneMoveRequest};
 use crate::types::ability::{
-    Effect, EffectError, EffectKind, LibraryPosition, QuantityExpr, ResolvedAbility,
+    Effect, EffectError, EffectKind, LibraryPosition, QuantityExpr, QuantityRef, ResolvedAbility,
     TargetChoiceTiming, TargetFilter,
 };
 use crate::types::events::GameEvent;
@@ -674,10 +674,20 @@ pub fn resolve(
     // library shuffle consumer exists (tracked_set_publication_mode).
     publish_finalized_owner_library_subjects(state, ability, &collected_targets);
 
+    // CR 608.2c + CR 701.20b: "put those cards on the bottom" places the whole
+    // revealed set (count = the set's size), so it leaves no "rest" to name; a
+    // later "revealed this way" (Stomping Slabs) still reads the revealed set.
+    let places_whole_set = matches!(
+        count_expr,
+        QuantityExpr::Ref {
+            qty: QuantityRef::TrackedSetSize
+        }
+    );
     let looked_at_bottom_selection =
         match crate::game::targeting::resolve_tracked_set_sentinel(state, target_filter) {
             TargetFilter::TrackedSet { id } | TargetFilter::TrackedSetFiltered { id, .. }
                 if matches!(position, LibraryPosition::Bottom)
+                    && !places_whole_set
                     && state.chain_tracked_set_id == Some(id) =>
             {
                 Some((id, to_place.to_vec()))
