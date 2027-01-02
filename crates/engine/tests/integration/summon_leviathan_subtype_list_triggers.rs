@@ -634,11 +634,12 @@ fn printed_trigger_json(oracle: &str, name: &str, types: &[&str], subtypes: &[&s
     serde_json::to_string(&parsed.triggers).expect("serialize")
 }
 
-/// D7 row: "it" as a damage source under a bare "becomes blocked" fails
-/// closed in "have it deal" (Laccolith Rig), whose amount reads an object.
-/// Reach guard: it parses a `BecomesBlocked` trigger.
+/// D7 row: "it" as a damage source under a bare "becomes blocked" in "have it deal"
+/// (Laccolith Rig) is the blocked attacker, and the damage comes from it
+/// (CR 120.7 + CR 509.1h). Reach guard: it parses a `BecomesBlocked` trigger. The
+/// runtime is played in the MagicFinder fork's coverage tests for the card.
 #[test]
-fn blocked_attacker_damage_source_fails_closed_in_have_it_deal() {
+fn blocked_attacker_damage_source_binds_in_have_it_deal() {
     let json = printed_trigger_json(
         "Enchant creature\nWhenever enchanted creature becomes blocked, you may have it deal damage equal to its power to target creature. If you do, the first creature assigns no combat damage this turn.",
         "Laccolith Rig",
@@ -646,8 +647,9 @@ fn blocked_attacker_damage_source_fails_closed_in_have_it_deal() {
         &["Aura"],
     );
     assert!(json.contains("\"BecomesBlocked\""), "{json}");
+    assert!(!json.contains("\"Unimplemented\""), "{json}");
     assert!(
-        json.contains("\"blocked_attacker_damage_source\""),
+        json.contains("\"damage_source\":\"BlockedAttacker\""),
         "{json}"
     );
 }
