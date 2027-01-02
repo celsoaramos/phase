@@ -307,9 +307,12 @@ fn parse_replacement_line_inner(
     }
 
     // --- "As ~ is turned face up, [effect]" → TurnFaceUp replacement (megamorph/
-    //     disguise). CR 614.1e + CR 708.11: the effect applies as the permanent is
-    //     turned face up, so it is a replacement, not a stack triggered ability. ---
-    if let Some(def) = parse_turned_face_up_replacement_with_provenance(&norm_lower, &text) {
+    //     disguise), and "As ~ transforms into ~, [effect]" → Transform replacement.
+    //     CR 614.1e + CR 708.11 + CR 712.20: the effect applies as the permanent
+    //     changes face, so it is a replacement, not a stack triggered ability. ---
+    if let Some(def) =
+        parse_self_face_change_replacement_with_provenance(&norm_lower, &normalized, &text)
+    {
         *history = def.history;
         let def = def.value;
         return Some(def);
@@ -5065,7 +5068,7 @@ pub(crate) fn lower_as_enters_or_face_up_choose_copy(text: &str) -> Option<Vec<R
 /// `Effect::Unimplemented` and any externally-targeted effect — this scopes
 /// `lower_as_enters_or_face_up_counters` to the CR 614.1c / CR 708.11
 /// event-modifier class (do NOT reuse the looser
-/// `turn_face_up_effect_is_self_resolving`, which also passes `Effect::Choose`).
+/// `face_change_effect_is_self_resolving`, which also passes `Effect::Choose`).
 ///
 /// `parse_effect_chain` represents "put … counters on it" as `SelfRef` for a
 /// fixed count but as `ParentTarget` for the dynamic "…, where X is …" form (the
@@ -16533,51 +16536,81 @@ fn parse_connive_replacement_with_provenance(
 /// other times are unaffected). The alternative effect appears BEFORE "instead"
 /// ("remove all wind counters from it instead", "put two +1/+1 counters on it
 /// instead").
-/// CR 614.1e + CR 708.11: "As ~ is turned face up, [effect]"
-/// is a replacement effect — the alternative action applies AS the permanent is
-/// turned face up (no stack-response window), and the subject is always the
-/// permanent itself. Scoped to effects that resolve against the permanent itself
-/// (`SelfRef`): the self-counter class — Hooded Hydra "put five +1/+1 counters on
-/// it", Bubble Smuggler "put four +1/+1 counters on it" — and the self-attach to a
-/// described host chosen at resolution (Gift of Doom "you may attach it to a
-/// creature", CR 303.4k). Forms that need an external TARGET during the turn-up
-/// are gapped by `turn_face_up_effect_is_self_resolving` rather than mis-resolved.
-/// `norm_lower` has self-references normalized to `~`.
-fn parse_turned_face_up_replacement_with_provenance(
+/// The permanent's own change of face that an "As ~ …" replacement applies during.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SelfFaceChange {
+    /// CR 614.1e + CR 708.11: "As ~ is turned face up, [effect]".
+    TurnedFaceUp,
+    /// CR 712.20: "As ~ transforms into ~, [effect]" — printed on the face the permanent
+    /// transforms into, and applied while the permanent transforms, not afterward.
+    TransformsInto,
+}
+
+impl SelfFaceChange {
+    fn event(self) -> ReplacementEvent {
+        match self {
+            Self::TurnedFaceUp => ReplacementEvent::TurnFaceUp,
+            Self::TransformsInto => ReplacementEvent::Transform,
+        }
+    }
+}
+
+/// CR 614.1e + CR 712.20: the self-referential lead of a face-change replacement, on
+/// self-reference-normalized lowercase text. The face transformed into is the face
+/// printing the ability, so its name is normalized to `~` as well.
+fn parse_self_face_change_lead(input: &str) -> OracleResult<'_, SelfFaceChange> {
+    preceded(
+        tag("as ~ "),
+        alt((
+            value(SelfFaceChange::TurnedFaceUp, tag("is turned face up, ")),
+            value(SelfFaceChange::TransformsInto, tag("transforms into ~, ")),
+        )),
+    )
+    .parse(input)
+}
+
+/// CR 614.1e + CR 708.11 + CR 712.20: "As ~ is turned face up, [effect]" and
+/// "As ~ transforms into ~, [effect]" are applied AS the permanent changes face (no
+/// stack-response window), and the subject is always the permanent itself. Scoped to
+/// effects that resolve against the permanent itself (`SelfRef`) or need no target:
+/// the self-counter class — Hooded Hydra "put five +1/+1 counters on it", Bubble
+/// Smuggler "put four +1/+1 counters on it" — the self-attach to a described host
+/// chosen at resolution (Gift of Doom "you may attach it to a creature", CR 303.4k),
+/// a choice (Shinryu "choose an opponent") and an emblem (Sephiroth). Forms that need
+/// an external TARGET during the face change are gapped by
+/// `face_change_effect_is_self_resolving` rather than mis-resolved. `norm_lower` and
+/// `normalized` have self-references normalized to `~`.
+fn parse_self_face_change_replacement_with_provenance(
     norm_lower: &str,
+    normalized: &str,
     text: &str,
 ) -> Option<Lowered<ReplacementDefinition>> {
-    // Anchored self-referential lead.
-    tag::<_, _, OracleError<'_>>("as ~ is turned face up, ")
-        .parse(norm_lower)
-        .ok()?;
-    // The effect is everything after the lead; pull it from the original line so
-    // `parse_effect_chain` sees the printed casing.
-    let lower = text.to_lowercase();
-    let (_head, effect_text) = split_once_on_lower(text, &lower, " is turned face up, ")?;
+    let (face_change, effect_text) =
+        nom_on_lower(normalized, norm_lower, parse_self_face_change_lead)?;
+    // Punctuation cleanup on the pre-tokenized body (drop the sentence terminator).
     let effect_text = effect_text.trim().trim_end_matches('.').trim();
     if effect_text.is_empty() {
         return None;
     }
 
-    // CR 708.11: the effect applies AS the permanent is turned face up — there is
-    // no point at which the controller can use the targeting system. Effects that
-    // resolve against the permanent itself (`SelfRef`, e.g. Hooded Hydra's "put
-    // five +1/+1 counters on it") and the self-attach whose host is a choice made
-    // while it resolves (Gift of Doom, CR 303.4k) are modeled at this seam; an
+    // CR 708.11 + CR 712.20: the effect applies AS the permanent changes face — there
+    // is no point at which the controller can use the targeting system. Effects that
+    // resolve against the permanent itself (`SelfRef`, e.g. Hooded Hydra's "put five
+    // +1/+1 counters on it") and the self-attach whose host is a choice made while it
+    // resolves (Gift of Doom, CR 303.4k; Curse of Leeches) are modeled at this seam; an
     // effect that needs an external target is gapped rather than mis-resolved.
     let lowered =
         super::oracle_effect::parse_effect_chain_with_provenance(effect_text, AbilityKind::Spell);
     let mut execute = lowered.value;
     bind_turned_up_attachment_anaphor(&mut execute);
-    if !turn_face_up_effect_is_self_resolving(&execute) {
+    if !face_change_effect_is_self_resolving(&execute) {
         return None;
     }
 
     // CR 614.1e: "you may attach it …" is a replacement its controller may apply
     // or not — the "you may" belongs to the replacement, so it is an optional
-    // replacement (accept runs the execute, decline leaves the turn-up alone)
-    // rather than an optional effect nested inside the turn-up.
+    // replacement (accept runs the execute, decline leaves the face change alone)
+    // rather than an optional effect nested inside it.
     let mode = if std::mem::take(&mut execute.optional) {
         ReplacementMode::Optional { decline: None }
     } else {
@@ -16585,7 +16618,7 @@ fn parse_turned_face_up_replacement_with_provenance(
     };
 
     Some(Lowered {
-        value: ReplacementDefinition::new(ReplacementEvent::TurnFaceUp)
+        value: ReplacementDefinition::new(face_change.event())
             .valid_card(TargetFilter::SelfRef)
             .execute(execute)
             .mode(mode)
@@ -16601,7 +16634,7 @@ fn parse_turned_face_up_replacement_with_provenance(
 /// [`turn_face_up_attaches_self_to_described_host`]). An effect that targets an
 /// external object needs a targeting window the turn-up does not have and must be
 /// gapped.
-fn turn_face_up_effect_is_self_resolving(ability: &AbilityDefinition) -> bool {
+fn face_change_effect_is_self_resolving(ability: &AbilityDefinition) -> bool {
     let mut current = Some(ability);
     while let Some(def) = current {
         match def.effect.target_filter() {

@@ -71,11 +71,9 @@ pub(crate) fn is_one_time_boon_grant_line(lower: &str) -> bool {
 }
 
 /// CR 603.1: `When`/`Whenever`/`At` are the printed templating for triggered
-/// abilities. CR 701.27e adds one more head that is a triggered ability without
-/// using those words — `As ⟨this permanent⟩ transforms into ⟨name⟩, …` — and
-/// `parse_as_transforms_into_keyword` is narrow enough (it peeks the whole
-/// event head) that no CR 614.1c `As … enters …` replacement, `As long as …`
-/// static, or `As an additional cost …` line can reach this arm.
+/// abilities. `As ⟨this permanent⟩ transforms into ⟨name⟩, …` is not one of them:
+/// CR 712.20 applies it while the permanent transforms, so it routes to the
+/// replacement parser (`is_as_self_transforms_into_head`).
 pub(crate) fn has_trigger_prefix(lower: &str) -> bool {
     alt((
         value((), tag::<_, _, OracleError<'_>>("when ")),
@@ -86,10 +84,28 @@ pub(crate) fn has_trigger_prefix(lower: &str) -> bool {
         // Command); the trigger parser lowers it onto `SetInMotion` beside
         // the "When ..." sibling.
         value((), tag("as you set this scheme in motion")),
-        super::oracle_trigger::parse_as_transforms_into_keyword,
     ))
     .parse(lower)
     .is_ok()
+}
+
+/// CR 712.20: the `As ⟨this permanent⟩ transforms into …` head. The `peek` is the
+/// disambiguation: the keyword is admitted only when the very next tokens are a
+/// self-reference followed by `" transforms into "`, so no CR 614.1c
+/// `As … enters …` line, `As long as …` static or `As an additional cost …` line
+/// reaches this arm. The self-reference reuses [`parse_self_reference_subject`],
+/// the single authority for source self-references (`~` plus every
+/// `SELF_REF_TYPE_PHRASES` phrase).
+pub(crate) fn is_as_self_transforms_into_head(lower: &str) -> bool {
+    (
+        tag::<_, _, OracleError<'_>>("as "),
+        peek((
+            super::oracle_nom::duration::parse_self_reference_subject,
+            tag(" transforms into "),
+        )),
+    )
+        .parse(lower)
+        .is_ok()
 }
 
 pub(crate) fn lower_starts_with(lower: &str, prefix: &str) -> bool {
@@ -1297,6 +1313,12 @@ fn is_replacement_pattern_head_scoped(lower: &str) -> bool {
     // is a replacement effect. The "When ~ is turned face up" form is a trigger
     // and stays out of this path, so the lead is required to be "As".
     if lower_starts_with(lower, "as ") && scan_contains(lower, "is turned face up") {
+        return true;
+    }
+
+    // CR 712.20: "As ~ transforms into ~, [effect]" is applied while the permanent
+    // transforms, not afterward, so it is parsed as a replacement of the transform.
+    if is_as_self_transforms_into_head(lower) {
         return true;
     }
 

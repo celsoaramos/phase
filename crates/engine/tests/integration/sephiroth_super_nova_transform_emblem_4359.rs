@@ -18,20 +18,21 @@
 //! permanent regression guard for that half, not a discriminator. The "nor
 //! give a player the emblem" half is the live defect this change fixes: the
 //! Super Nova line was parsed as a battlefield-scoped `StaticDefinition`
-//! (`GrantTrigger`) instead of a CR 701.27e `Transformed` trigger producing a
+//! (`GrantTrigger`) instead of a CR 712.20 "As … transforms" replacement producing a
 //! CR 114 emblem — so the command-zone emblem never existed, and any drain
 //! from a creature death after Sephiroth left the battlefield was silently
 //! lost.
 //!
 //! CR references (verified against `docs/MagicCompRules.txt`):
-//!   - CR 701.27e: an `As … transforms into …` line is a triggered ability.
+//!   - CR 712.20: an `As … transforms into …` ability is applied while the
+//!     permanent transforms, not afterward (a replacement, not a trigger).
 //!   - CR 114.1 + CR 114.2 + CR 114.4: emblems live in the command zone,
 //!     owned and controlled by the trigger's controller, and their abilities
 //!     function from the command zone.
 //!   - CR 114.5: an emblem is neither a card nor a permanent — it persists
 //!     for the rest of the game, independent of its source's zone.
-//!   - CR 603.3a: a triggered ability is controlled by whoever controlled its
-//!     source when it triggered.
+//!   - CR 114.2: the emblem goes to the player who controls Sephiroth as it
+//!     transforms.
 //!   - CR 603.3d: "target opponent" is a fresh choice each time the granted
 //!     trigger fires, not a value latched once at emblem creation.
 //!   - CR 701.27f: an ability of a permanent transforms it only once per
@@ -42,11 +43,12 @@
 //! fixture (`tests/fixtures/integration_cards/`) — not by re-running the
 //! parser over the Oracle text. So these tests guard the FIXTURE plus the
 //! runtime path (emblem creation, CR 114 command-zone function, CR 603.3d
-//! per-fire targeting); they cannot fail on a source-only revert of
-//! `parse_as_transforms_into_keyword`. The source-level regression guard for
-//! that parser change is the parser unit tests in
+//! per-fire targeting); they cannot fail on a source-only revert of the
+//! parser's "As ~ transforms into ~" replacement head. The source-level
+//! regression guard for that parser change is the parser unit tests in
 //! `parser/oracle_trigger_tests.rs`. To keep the fixture half honest, `setup`
-//! asserts the back face still carries a `TriggerMode::Transformed` trigger, so
+//! asserts the back face still carries a `ReplacementEvent::Transform`
+//! replacement, so
 //! a stale or re-generated-from-a-regressed-parser fixture fails loudly here
 //! instead of passing vacuously.
 
@@ -58,7 +60,7 @@ use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
-use engine::types::triggers::TriggerMode;
+use engine::types::replacements::ReplacementEvent;
 use engine::types::zones::Zone;
 
 use crate::support::shared_card_db;
@@ -102,15 +104,15 @@ fn setup(db: &'static CardDatabase) -> (GameRunner, ObjectId, Vec<ObjectId>, Vec
     // would silently take the back face's Super Nova line back to its BASE
     // shape — a battlefield-scoped `StaticDefinition` — and this suite would
     // then be testing a card that no longer has the ability under test.
-    // CR 701.27e: `As this creature transforms into …` is a TRIGGERED ability,
-    // so the back face must carry a `TriggerMode::Transformed` trigger.
+    // CR 712.20: `As this creature transforms into …` is applied while the
+    // permanent transforms, so the back face must carry a `Transform` replacement.
     assert!(
         back_face
-            .trigger_definitions
+            .replacement_definitions
             .iter_unchecked()
-            .any(|trigger| matches!(trigger.mode, TriggerMode::Transformed)),
-        "stale fixture: Sephiroth's back face must carry a CR 701.27e \
-         TriggerMode::Transformed trigger for the Super Nova line; \
+            .any(|replacement| replacement.event == ReplacementEvent::Transform),
+        "stale fixture: Sephiroth's back face must carry a CR 712.20 \
+         ReplacementEvent::Transform replacement for the Super Nova line; \
          regenerate crates/engine/tests/fixtures/integration_cards/"
     );
 
@@ -128,7 +130,7 @@ fn command_zone_emblems(runner: &GameRunner) -> Vec<ObjectId> {
         .collect()
 }
 
-/// CR 701.27e + CR 114.1/.2/.4/.5: the 4th resolution of Sephiroth's dies
+/// CR 712.20 + CR 114.1/.2/.4/.5: the 4th resolution of Sephiroth's dies
 /// trigger transforms him (already fixed — reach guard, not a discriminator)
 /// AND creates a functioning Super Nova emblem in the command zone. The
 /// PRIMARY discriminator is the emblem's existence after death 4; the
@@ -201,7 +203,7 @@ fn sephiroth_fourth_resolution_transform_grants_functioning_super_nova_emblem() 
     // PRIMARY DISCRIMINATOR (fails on revert): at base the command zone is
     // empty after the 4th resolution (measured in five shapes). CR 114.1 +
     // CR 114.2 + CR 114.4: exactly one emblem object, owned and controlled by
-    // P0 (Sephiroth's controller when the Transformed trigger fired), with
+    // P0 (Sephiroth's controller as he transformed), with
     // exactly one granted trigger definition.
     let emblems = command_zone_emblems(&runner);
     assert_eq!(
@@ -263,8 +265,8 @@ fn sephiroth_fourth_resolution_transform_grants_functioning_super_nova_emblem() 
     );
 }
 
-/// CR 114.2 + CR 603.3a: the emblem is owned and controlled by whoever
-/// controlled Sephiroth when the Transformed trigger fired — the
+/// CR 114.2 + CR 712.20: the emblem is owned and controlled by whoever
+/// controlled Sephiroth as he transformed — the
 /// CONTROLLER, not the owner. Multi-authority hostile fixture: P0 owns
 /// Sephiroth but P1 controls him at the moment of the transform.
 #[test]
@@ -323,11 +325,11 @@ fn sephiroth_super_nova_emblem_goes_to_the_controller_not_the_owner() {
     let emblem_obj = &runner.state().objects[&emblems[0]];
     assert_eq!(
         emblem_obj.owner, P1,
-        "CR 114.2 + CR 603.3a: emblem must be owned by the CONTROLLER (P1), not the owner (P0)"
+        "CR 114.2 + CR 712.20: emblem must be owned by the CONTROLLER (P1), not the owner (P0)"
     );
     assert_eq!(
         emblem_obj.controller, P1,
-        "CR 114.2 + CR 603.3a: emblem must be controlled by the CONTROLLER (P1)"
+        "CR 114.2 + CR 712.20: emblem must be controlled by the CONTROLLER (P1)"
     );
 }
 

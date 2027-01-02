@@ -12491,6 +12491,17 @@ fn parse_attach_recipient<'a>(text: &'a str, ctx: &mut ParseContext) -> (TargetF
             return (TargetFilter::ParentTarget, &trimmed[trimmed.len()..]);
         }
     }
+    // CR 303.4b + CR 608.2d: "attach it to a player" names a DESCRIBED player host,
+    // not a target: the controller chooses the player as the instruction resolves
+    // (Curse of Leeches, which can enchant a player with hexproof this way).
+    // `lower_described_player_attach_host_to_choice` turns it into that choice.
+    {
+        let trimmed = text.trim_start();
+        if parse_described_player_attach_recipient(trimmed.to_ascii_lowercase().trim()).is_ok() {
+            ctx.declared_target_choice_timing = Some(TargetChoiceTiming::Resolution);
+            return (TargetFilter::Player, &trimmed[trimmed.len()..]);
+        }
+    }
     let (target, rest) = parse_target_with_ctx(text, ctx);
     if matches!(target, TargetFilter::ParentTarget) {
         let trimmed = text.trim_start();
@@ -12565,6 +12576,18 @@ fn parse_gendered_attach_self_recipient(input: &str) -> OracleResult<'_, ()> {
 
 fn parse_neuter_attach_self_recipient(input: &str) -> OracleResult<'_, ()> {
     all_consuming(|i| parse_word_bounded(i, "it")).parse(input)
+}
+
+/// The whole-phrase described "a player" attach recipient (an optional
+/// sentence-final period is tolerated, as the recipient text may carry it).
+fn parse_described_player_attach_recipient(input: &str) -> OracleResult<'_, ()> {
+    all_consuming(terminated(
+        preceded(nom_primitives::parse_article, |i| {
+            parse_word_bounded(i, "player")
+        }),
+        opt(tag(".")),
+    ))
+    .parse(input)
 }
 
 /// The whole-phrase "that player" attach recipient (an optional sentence-final

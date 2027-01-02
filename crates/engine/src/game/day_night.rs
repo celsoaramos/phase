@@ -1,6 +1,6 @@
 use crate::game::game_object::GameObject;
 use crate::types::events::GameEvent;
-use crate::types::game_state::{DayNight, GameState};
+use crate::types::game_state::{DayNight, GameState, WaitingFor};
 use crate::types::keywords::Keyword;
 use crate::types::proposed_event::CopiedFaceUp;
 
@@ -26,11 +26,14 @@ pub(crate) fn face_disagrees_with(obj: &GameObject, designation: DayNight) -> bo
 /// isn't a double-faced token or card is left as it is (`transform_permanent` refuses it).
 /// CR 702.26b + CR 702.26d: phased-out permanents neither exist nor are controlled.
 /// CR 702.145b + CR 702.145e: its own designation ability causes the transform.
+/// CR 712.20: a transform whose "As [this permanent] transforms into …" ability asks a
+/// choice (Curse of Leeches' player) stops the pass at that prompt; the permanents still
+/// disagreeing transform when the pass runs again after the answer.
 fn transform_disagreeing_permanents(
     state: &mut GameState,
     designation: DayNight,
     events: &mut Vec<GameEvent>,
-) {
+) -> FaceReconciliation {
     let to_transform: Vec<_> = state
         .battlefield
         .iter()
@@ -42,13 +45,33 @@ fn transform_disagreeing_permanents(
         })
         .collect();
     for id in to_transform {
+        let waiting_before = state.waiting_for.clone();
         let _ = transform::transform_permanent_with_cause(
             state,
             id,
             transform::TransformCause::DayNightDesignation,
             events,
         );
+        if state.waiting_for != waiting_before
+            && !matches!(state.waiting_for, WaitingFor::Priority { .. })
+        {
+            return FaceReconciliation::Paused;
+        }
     }
+    FaceReconciliation::Complete
+}
+
+/// CR 702.145b + CR 702.145e + CR 712.20: whether a pass that transforms the permanents
+/// disagreeing with day or night ran to the end, or stopped at a choice one of the
+/// transforms asked.
+#[must_use]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FaceReconciliation {
+    /// Every disagreeing permanent transformed.
+    Complete,
+    /// A transform's "As [this permanent] transforms into …" ability asked a choice, which
+    /// now owns the waiting state; the rest of the pass waits for the answer.
+    Paused,
 }
 
 /// CR 702.145c + CR 702.145f: "Any time a player controls a permanent that is front face up with
@@ -65,15 +88,18 @@ fn transform_disagreeing_permanents(
 /// The untap step also calls it right after phasing (`turns::execute_untap_with_choices`), so a
 /// permanent that phases in agrees with the designation CR 502.1 found, before CR 502.2's check
 /// (`check_day_night_transition`) and CR 502.3's untap decision.
-pub(crate) fn keep_faces_in_agreement(state: &mut GameState, events: &mut Vec<GameEvent>) {
+pub(crate) fn keep_faces_in_agreement(
+    state: &mut GameState,
+    events: &mut Vec<GameEvent>,
+) -> FaceReconciliation {
     let Some(designation) = state.day_night else {
-        return;
+        return FaceReconciliation::Complete;
     };
     // CR 613.1: a copy effect's daybound/nightbound is a layer-applied keyword.
     if state.layers_dirty.is_dirty() {
         super::layers::flush_layers(state);
     }
-    transform_disagreeing_permanents(state, designation, events);
+    transform_disagreeing_permanents(state, designation, events)
 }
 
 /// CR 502.2 + CR 502.2a + CR 731.2: records, as a turn ends, the most spells any one of its
@@ -117,20 +143,23 @@ pub(crate) fn record_previous_turn(state: &mut GameState) {
 /// no active player of the previous turn cast a spell during that turn, it becomes night
 /// (CR 731.2a); if it's night and one of them cast two or more, it becomes day (CR 731.2b).
 /// `record_previous_turn` stores the most spells any one of them cast.
-pub fn check_day_night_transition(state: &mut GameState, events: &mut Vec<GameEvent>) {
+pub(crate) fn check_day_night_transition(
+    state: &mut GameState,
+    events: &mut Vec<GameEvent>,
+) -> FaceReconciliation {
     // CR 731.2c: if it's neither day nor night, this check doesn't happen.
     let Some(current) = state.day_night else {
-        return;
+        return FaceReconciliation::Complete;
     };
     // The game's first untap step has no previous turn to check.
     let Some(most_spells) = state.most_spells_cast_by_one_previous_active_player else {
-        return;
+        return FaceReconciliation::Complete;
     };
 
     let new_state = match current {
         DayNight::Day if most_spells == 0 => DayNight::Night,
         DayNight::Night if most_spells >= 2 => DayNight::Day,
-        _ => return, // No transition
+        _ => return FaceReconciliation::Complete, // No transition
     };
 
     set_designation(state, new_state, events);
@@ -144,7 +173,7 @@ pub fn check_day_night_transition(state: &mut GameState, events: &mut Vec<GameEv
     // transforms. A card entering at night enters transformed (zones::move_to_zone,
     // CR 702.145b); any other disagreement, a token's included, is corrected by
     // keep_faces_in_agreement.
-    transform_disagreeing_permanents(state, new_state, events);
+    transform_disagreeing_permanents(state, new_state, events)
 }
 
 /// CR 731.1: Set the game's day/night designation to a specific value.
@@ -156,8 +185,10 @@ pub fn resolve_set_day_night(state: &mut GameState, to: DayNight, events: &mut V
         return;
     }
 
-    // Transform all Daybound/Nightbound permanents
-    transform_disagreeing_permanents(state, to, events);
+    // Transform all Daybound/Nightbound permanents. CR 712.20: a pass that stops at a
+    // transform's choice leaves the rest disagreeing; `keep_faces_in_agreement` turns them
+    // over at the next checkpoint after the answer.
+    let _ = transform_disagreeing_permanents(state, to, events);
 }
 
 /// Initialize day/night to Day when a daybound/nightbound card first enters the game.
@@ -347,7 +378,10 @@ mod tests {
         set_active_spells(&mut state, 0);
 
         let mut events = Vec::new();
-        check_day_night_transition(&mut state, &mut events);
+        assert_eq!(
+            check_day_night_transition(&mut state, &mut events),
+            FaceReconciliation::Complete
+        );
 
         assert_eq!(state.day_night, Some(DayNight::Night));
         assert!(events.iter().any(|e| matches!(
@@ -363,7 +397,10 @@ mod tests {
         set_active_spells(&mut state, 2);
 
         let mut events = Vec::new();
-        check_day_night_transition(&mut state, &mut events);
+        assert_eq!(
+            check_day_night_transition(&mut state, &mut events),
+            FaceReconciliation::Complete
+        );
 
         assert_eq!(state.day_night, Some(DayNight::Day));
         assert!(events.iter().any(|e| matches!(
@@ -379,7 +416,10 @@ mod tests {
         set_active_spells(&mut state, 1);
 
         let mut events = Vec::new();
-        check_day_night_transition(&mut state, &mut events);
+        assert_eq!(
+            check_day_night_transition(&mut state, &mut events),
+            FaceReconciliation::Complete
+        );
 
         assert_eq!(state.day_night, Some(DayNight::Day));
         assert!(events.is_empty());
@@ -392,7 +432,10 @@ mod tests {
         set_active_spells(&mut state, 1);
 
         let mut events = Vec::new();
-        check_day_night_transition(&mut state, &mut events);
+        assert_eq!(
+            check_day_night_transition(&mut state, &mut events),
+            FaceReconciliation::Complete
+        );
 
         assert_eq!(state.day_night, Some(DayNight::Night));
         assert!(events.is_empty());
@@ -431,7 +474,10 @@ mod tests {
         );
 
         let mut events = Vec::new();
-        check_day_night_transition(&mut state, &mut events);
+        assert_eq!(
+            check_day_night_transition(&mut state, &mut events),
+            FaceReconciliation::Complete
+        );
 
         assert_eq!(
             state.day_night,
@@ -451,7 +497,10 @@ mod tests {
         );
 
         let mut events = Vec::new();
-        check_day_night_transition(&mut state, &mut events);
+        assert_eq!(
+            check_day_night_transition(&mut state, &mut events),
+            FaceReconciliation::Complete
+        );
 
         assert_eq!(state.day_night, None);
         assert!(events.is_empty());
@@ -465,7 +514,10 @@ mod tests {
         assert_eq!(state.most_spells_cast_by_one_previous_active_player, None);
 
         let mut events = Vec::new();
-        check_day_night_transition(&mut state, &mut events);
+        assert_eq!(
+            check_day_night_transition(&mut state, &mut events),
+            FaceReconciliation::Complete
+        );
 
         assert_eq!(state.day_night, Some(DayNight::Day));
         assert!(events.is_empty());
@@ -479,7 +531,10 @@ mod tests {
         set_active_spells(&mut state, 0);
 
         let mut events = Vec::new();
-        check_day_night_transition(&mut state, &mut events);
+        assert_eq!(
+            check_day_night_transition(&mut state, &mut events),
+            FaceReconciliation::Complete
+        );
 
         assert_eq!(state.day_night, Some(DayNight::Night));
         let obj = &state.objects[&id];
@@ -498,14 +553,20 @@ mod tests {
 
         // First transition to night (transforms daybound -> nightbound)
         let mut events = Vec::new();
-        check_day_night_transition(&mut state, &mut events);
+        assert_eq!(
+            check_day_night_transition(&mut state, &mut events),
+            FaceReconciliation::Complete
+        );
         assert_eq!(state.day_night, Some(DayNight::Night));
         assert!(state.objects[&id].transformed);
 
         // Now transition back to day
         set_active_spells(&mut state, 2);
         let mut events2 = Vec::new();
-        check_day_night_transition(&mut state, &mut events2);
+        assert_eq!(
+            check_day_night_transition(&mut state, &mut events2),
+            FaceReconciliation::Complete
+        );
 
         assert_eq!(state.day_night, Some(DayNight::Day));
         let obj = &state.objects[&id];
@@ -535,7 +596,10 @@ mod tests {
         state.day_night = Some(DayNight::Night);
 
         let mut events = Vec::new();
-        keep_faces_in_agreement(&mut state, &mut events);
+        assert_eq!(
+            keep_faces_in_agreement(&mut state, &mut events),
+            FaceReconciliation::Complete
+        );
 
         assert_eq!(transformed_events(&events, id), 1);
         let obj = &state.objects[&id];
@@ -543,7 +607,10 @@ mod tests {
         assert_eq!(obj.name, "Nightbound Werewolf");
 
         let mut again = Vec::new();
-        keep_faces_in_agreement(&mut state, &mut again);
+        assert_eq!(
+            keep_faces_in_agreement(&mut state, &mut again),
+            FaceReconciliation::Complete
+        );
         assert!(
             again.is_empty(),
             "an agreeing face is not transformed again"
@@ -572,7 +639,10 @@ mod tests {
         state.day_night = Some(DayNight::Day);
 
         let mut events = Vec::new();
-        keep_faces_in_agreement(&mut state, &mut events);
+        assert_eq!(
+            keep_faces_in_agreement(&mut state, &mut events),
+            FaceReconciliation::Complete
+        );
 
         assert_eq!(transformed_events(&events, id), 1);
         let obj = &state.objects[&id];
@@ -597,7 +667,10 @@ mod tests {
         );
 
         let mut events = Vec::new();
-        keep_faces_in_agreement(&mut state, &mut events);
+        assert_eq!(
+            keep_faces_in_agreement(&mut state, &mut events),
+            FaceReconciliation::Complete
+        );
 
         assert!(events.is_empty());
         let obj = &state.objects[&id];
@@ -645,7 +718,10 @@ mod tests {
         let name_before = state.objects[&id].name.clone();
 
         let mut events = Vec::new();
-        keep_faces_in_agreement(&mut state, &mut events);
+        assert_eq!(
+            keep_faces_in_agreement(&mut state, &mut events),
+            FaceReconciliation::Complete
+        );
 
         assert!(events.is_empty());
         let obj = &state.objects[&id];
@@ -670,7 +746,10 @@ mod tests {
         assert_eq!(state.day_night, None);
 
         let mut events = Vec::new();
-        keep_faces_in_agreement(&mut state, &mut events);
+        assert_eq!(
+            keep_faces_in_agreement(&mut state, &mut events),
+            FaceReconciliation::Complete
+        );
 
         assert_eq!(transformed_events(&events, id), 0);
         let obj = &state.objects[&id];
@@ -750,7 +829,10 @@ mod tests {
             );
             state.day_night = Some(start);
             let mut events = Vec::new();
-            check_day_night_transition(&mut state, &mut events);
+            assert_eq!(
+                check_day_night_transition(&mut state, &mut events),
+                FaceReconciliation::Complete
+            );
             assert_eq!(state.day_night, Some(after), "ledger {spells:?}");
         }
     }
@@ -813,7 +895,10 @@ mod tests {
         );
         state.day_night = Some(DayNight::Night);
         let mut events = Vec::new();
-        check_day_night_transition(&mut state, &mut events);
+        assert_eq!(
+            check_day_night_transition(&mut state, &mut events),
+            FaceReconciliation::Complete
+        );
         assert_eq!(state.day_night, Some(DayNight::Day));
     }
 }
