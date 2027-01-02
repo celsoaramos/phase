@@ -2700,6 +2700,11 @@ pub struct SpellContext {
     /// Distinct from `announcing_opponent` (CR 115.1 target-chooser).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gift_recipient: Option<PlayerId>,
+    /// CR 601.2b + CR 602.2b + CR 115.10a: the opponent chosen as the spell or ability was
+    /// announced, when its text defines X by "an opponent's" cards (Bargaining Table,
+    /// Spoils of War). A choice, not a target; distinct from `announcing_opponent`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub announced_opponent: Option<PlayerId>,
     /// Whether the spell's optional additional cost was paid during casting.
     #[serde(default)]
     pub additional_cost_paid: bool,

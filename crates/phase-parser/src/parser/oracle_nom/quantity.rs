@@ -4885,6 +4885,21 @@ enum ZoneCardPopulationContext<'a> {
     ContextFree,
     WhereX(&'a PlayerAntecedents),
     Clause(&'a PlayerAntecedents),
+    /// CR 601.2b + CR 602.2b: a text-defined X whose "an opponent's <zone>" names the
+    /// opponent chosen on announcement. Elsewhere that possessive means any opponent.
+    Announcement,
+}
+
+/// CR 601.2b + CR 602.2b + CR 115.10a: "<cards> in an opponent's <zone>" inside a definition
+/// of X ("X is the number of cards in an opponent's hand" — Bargaining Table; "artifact
+/// and/or creature cards in an opponent's graveyard as you cast this spell" — Spoils of
+/// War): the cards of the one opponent the controller names as the spell or ability is
+/// announced.
+pub(crate) fn parse_announcement_zone_card_count(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, bound) =
+        parse_zone_card_population(input, ZoneCardPopulationContext::Announcement)?;
+    let qty = bound.map_err(|_| oracle_err(input))?;
+    Ok((rest, qty))
 }
 
 pub(crate) fn parse_contextual_zone_card_count<'a>(
@@ -4963,7 +4978,9 @@ fn parse_zone_card_population<'a>(
             )
             .parse(input)?,
             ZoneCardPopulationContext::Clause(_) => parse_zone_card_anaphor(input)?,
-            ZoneCardPopulationContext::ContextFree => return Err(oracle_err(input)),
+            ZoneCardPopulationContext::ContextFree | ZoneCardPopulationContext::Announcement => {
+                return Err(oracle_err(input))
+            }
         };
         let (rest, zone) = verify(parse_zone_ref_singular, |zone: &ZoneRef| {
             zone.zone().is_per_player()
@@ -4981,6 +4998,24 @@ fn parse_zone_card_population<'a>(
             let owner =
                 bind_player_anaphor(anaphor, antecedents).ok_or_else(|| oracle_err(input))?;
             Some((rest, zone, Some(owner)))
+        }
+        ZoneCardPopulationContext::Announcement => {
+            let (rest, zone) = all_consuming(preceded(
+                tag("an opponent's "),
+                verify(parse_zone_ref_singular, |zone: &ZoneRef| {
+                    zone.zone().is_per_player()
+                }),
+            ))
+            .parse(rest)?;
+            return Ok((
+                rest,
+                Ok(QuantityRef::ZoneCardCount {
+                    zone,
+                    card_types,
+                    scope: CountScope::AnnouncedOpponent,
+                    filter: base_filter,
+                }),
+            ));
         }
         ZoneCardPopulationContext::ContextFree => None,
     };
@@ -5755,7 +5790,9 @@ fn scoped_zone_card_filter(zone: ZoneRef, scope: CountScope) -> TargetFilter {
         CountScope::Opponents => Some(ControllerRef::Opponent),
         CountScope::All => None,
         CountScope::ScopedPlayer => Some(ControllerRef::ScopedPlayer),
-        CountScope::SourceChosenPlayer | CountScope::RecipientController => None,
+        CountScope::SourceChosenPlayer
+        | CountScope::RecipientController
+        | CountScope::AnnouncedOpponent => None,
         CountScope::DefendingPlayer { reading } => Some(ControllerRef::DefendingPlayer { reading }),
     };
     TargetFilter::Typed(filter)
@@ -8828,6 +8865,7 @@ pub(crate) fn population_count_filter(qty: &QuantityRef) -> Option<TargetFilter>
                 | CountScope::SourceChosenPlayer
                 | CountScope::RecipientController
                 | CountScope::DefendingPlayer { .. }
+                | CountScope::AnnouncedOpponent
                 | CountScope::Opponents => {
                     return None;
                 }

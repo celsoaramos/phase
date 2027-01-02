@@ -572,7 +572,14 @@ fn bargaining_table_costs_an_opponents_hand() {
         let started = activate(&mut runner, table, 0);
         assert_eq!(started, works);
         if works {
-            settle(&mut runner, |_| None);
+            // CR 601.2b + CR 602.2b: o oponente cuja mão define X é escolhido no anúncio.
+            settle(&mut runner, |runner| {
+                matches!(
+                    runner.state().waiting_for,
+                    WaitingFor::ChooseGiftRecipient { .. }
+                )
+                .then_some(GameAction::ChooseGiftRecipient { opponent: P1 })
+            });
             assert_eq!(names(&runner, P0, Zone::Hand).len(), 1);
             assert!(runner.state().players[0].mana_pool.is_empty());
         }

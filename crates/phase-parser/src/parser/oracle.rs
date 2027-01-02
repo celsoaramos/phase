@@ -6785,6 +6785,7 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
     apply_linked_exile(&mut result, ir, &trigger_ids, &ability_ids);
     bind_defined_x_activation_costs(&mut result);
     bind_creature_paid_activation_costs(&mut result);
+    bind_leading_announced_x_definition(&mut result);
     bind_defined_x_spell_text(&mut result);
     bind_additional_sacrifice_this_way_counts(&mut result);
     apply_active_player_punisher(&mut result, &ir.relations, &ability_ids);
@@ -7455,6 +7456,78 @@ fn bind_defined_x_activation_costs(result: &mut ParsedAbilities) {
     }
 }
 
+/// CR 601.2b + CR 107.3c: a spell that opens by defining X at its announcement ("X is the
+/// number of artifact and/or creature cards in an opponent's graveyard as you cast this
+/// spell." — Spoils of War) measures X once, as it is cast, and the later instructions read
+/// that X. The effect parser leaves the opening sentence as an unrecognized head: it
+/// becomes `announced_x` on the instructions that follow, and the head is dropped. A head
+/// whose count has no typed reading, or a chain that never reads X, keeps its honest gap.
+fn bind_leading_announced_x_definition(result: &mut ParsedAbilities) {
+    fn is_x(leaf: &QuantityRef) -> bool {
+        matches!(leaf, QuantityRef::Variable { name } if name == "X")
+    }
+    for ability in result
+        .abilities
+        .iter_mut()
+        .filter(|ability| ability.kind == AbilityKind::Spell)
+    {
+        let Some(description) = ability.effect.unimplemented_description() else {
+            continue;
+        };
+        let Some(followers) = ability.sub_ability.as_deref() else {
+            continue;
+        };
+        let lower = description.trim().trim_end_matches('.').to_lowercase();
+        let Ok((_, definition)) =
+            preceded(tag::<_, _, OracleError<'_>>("x is "), nom::combinator::rest)
+                .parse(lower.as_str())
+        else {
+            continue;
+        };
+        let Some(count) = super::oracle_effect::lower::strip_announce_lock(definition) else {
+            continue;
+        };
+        let Ok((_, qty)) = all_consuming(alt((
+            preceded(
+                tag::<_, _, OracleError<'_>>("the number of "),
+                super::oracle_nom::quantity::parse_announcement_zone_card_count,
+            ),
+            super::oracle_nom::quantity::parse_quantity_ref_complete,
+        )))
+        .parse(count)
+        else {
+            continue;
+        };
+        let mut reads_x = false;
+        let mut already_announced = false;
+        let mut node = Some(followers);
+        while let Some(current) = node {
+            current.effect.for_each_quantity_expr(&mut |quantity| {
+                reads_x |= quantity.any_ref(&mut |leaf| is_x(leaf));
+            });
+            if let Some(multi) = current.multi_target.as_ref() {
+                reads_x |= multi.max.as_ref().is_some_and(|max| max.any_ref(&mut |l| is_x(l)));
+            }
+            already_announced |= current.announced_x.is_some();
+            node = current.sub_ability.as_deref();
+        }
+        if !reads_x || already_announced {
+            continue;
+        }
+        let Some(followers) = ability.sub_ability.take() else {
+            continue;
+        };
+        let description = ability.description.take();
+        let sub_link = ability.sub_link;
+        *ability = AbilityDefinition {
+            description,
+            sub_link,
+            announced_x: Some(QuantityExpr::Ref { qty }),
+            ..*followers
+        };
+    }
+}
+
 /// CR 107.3c: a spell whose own text defines X ("~ deals X damage to target
 /// creature and you gain X life. X is the number of creatures you control." —
 /// Lantern Flare's printed-cost reading) uses that value for every X in its
@@ -7617,15 +7690,11 @@ fn trailing_x_definition(node: Option<&AbilityDefinition>) -> Option<QuantityExp
     let (_, qty) = all_consuming(preceded(
         tag::<_, _, OracleError<'_>>("x is "),
         alt((
-            // CR 107.3c + CR 109.5: the activator names which opponent's hand sets the price of
-            // the same card (Bargaining Table), so the smallest is the one they name.
-            value(
-                QuantityRef::HandSize {
-                    player: crate::types::ability::PlayerScope::Opponent {
-                        aggregate: crate::types::ability::AggregateFunction::Min,
-                    },
-                },
-                tag("the number of cards in an opponent's hand"),
+            // CR 601.2b + CR 602.2b + CR 115.10a: "the number of cards in an opponent's hand"
+            // (Bargaining Table) counts the opponent the activator names on announcement.
+            preceded(
+                tag("the number of "),
+                super::oracle_nom::quantity::parse_announcement_zone_card_count,
             ),
             super::oracle_nom::quantity::parse_quantity_ref_complete,
         )),

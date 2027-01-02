@@ -2870,6 +2870,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 CountScope::SourceChosenPlayer => "the chosen player has",
                 CountScope::RecipientController => "its controller has",
                 CountScope::DefendingPlayer { .. } => "defending player has",
+                CountScope::AnnouncedOpponent => "the announced opponent has",
                 CountScope::Opponents => "each opponent has",
                 CountScope::All => "each player has",
             };
@@ -2882,6 +2883,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 CountScope::SourceChosenPlayer => "the chosen player has",
                 CountScope::RecipientController => "its controller has",
                 CountScope::DefendingPlayer { .. } => "defending player has",
+                CountScope::AnnouncedOpponent => "the announced opponent has",
                 CountScope::Opponents => "each opponent has",
                 CountScope::All => "each player has",
             };
@@ -3695,6 +3697,7 @@ fn fmt_count_scope(scope: &CountScope) -> &'static str {
         CountScope::SourceChosenPlayer => "the chosen player's",
         CountScope::RecipientController => "its controller's",
         CountScope::DefendingPlayer { .. } => "defending player's",
+        CountScope::AnnouncedOpponent => "an opponent's (chosen on announcement)",
         CountScope::All => "all",
         CountScope::Opponents => "opponents'",
     }

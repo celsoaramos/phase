@@ -27085,6 +27085,10 @@ pub enum CastOpponentChoicePurpose {
     /// cost being paid; the answer pays it for the chosen player and resumes the
     /// commit (`casting_costs::handle_choose_gift_recipient`).
     EffectCost { cost: Box<AbilityCost> },
+    /// CR 601.2b + CR 602.2b: the opponent whose cards define X ("X is the number of cards
+    /// in an opponent's hand" — Bargaining Table; Spoils of War), chosen on announcement,
+    /// before X is worked out (latched into `SpellContext::announced_opponent`).
+    DefinedX,
 }
 
 impl CastOpponentChoicePurpose {

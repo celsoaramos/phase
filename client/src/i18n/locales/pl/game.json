@@ -2240,6 +2240,9 @@
     "title": "Wybierz przeciwnika",
     "subtitle": "Wybierz przeciwnika dla tego kosztu: {{cost}}."
   },
+  "definedXRecipient": {
+    "subtitle": "X jest liczone z kart przeciwnika, którego wybierzesz."
+  },
   "entryController": {
     "title": "Wybierz kontrolującego przy wejściu",
     "subtitle": "Wybierz przeciwnika, który kontroluje ten permanent, gdy wchodzi na pole bitwy."

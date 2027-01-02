@@ -116,6 +116,9 @@ pub struct QuantityContext<'a> {
     /// `StaticCondition::DefendingPlayerControls` reads it. `None` everywhere
     /// else.
     pub declared_attack: Option<crate::game::combat::AttackTarget>,
+    /// CR 601.2b + CR 602.2b: the opponent chosen as the spell or ability was announced,
+    /// read by `CountScope::AnnouncedOpponent`. `None` before that choice.
+    pub announced_opponent: Option<PlayerId>,
 }
 
 impl<'a> QuantityContext<'a> {
@@ -135,6 +138,7 @@ impl<'a> QuantityContext<'a> {
             event_amount: None,
             granting_object: None,
             declared_attack: None,
+            announced_opponent: None,
         }
     }
 
@@ -5040,6 +5044,7 @@ fn ability_quantity_context(ability: &ResolvedAbility) -> QuantityContext<'_> {
         spell: None,
         granting_object: None,
         declared_attack: None,
+        announced_opponent: ability.context.announced_opponent,
     }
 }
 
@@ -5223,6 +5228,7 @@ pub fn resolve_quantity_with_parked_targets(
                 event_amount: None,
                 granting_object: None,
                 declared_attack: None,
+                announced_opponent: None,
             },
             &[],
             None,
@@ -9365,6 +9371,9 @@ fn scoped_players_matching<'a>(
             crate::game::players::is_opponent(state, controller, p.id)
                 && (include_departed || !p.is_eliminated)
         }
+        // CR 601.2b + CR 602.2b: the one opponent named at announcement; nobody before
+        // the choice (every announcement path makes it before reading the count).
+        CountScope::AnnouncedOpponent => ctx.announced_opponent == Some(p.id),
     })
 }
 
@@ -9472,6 +9481,8 @@ fn count_scope_owner_matches(
             crate::game::players::is_opponent(state, controller, owner)
                 && !player_has_left(state, owner)
         }
+        // CR 601.2b + CR 602.2b: the opponent named on announcement.
+        CountScope::AnnouncedOpponent => ctx.announced_opponent == Some(owner),
     }
 }
 
@@ -9511,6 +9522,8 @@ fn count_scope_actor_matches(
         }
         CountScope::All => true,
         CountScope::Opponents => actor != controller,
+        // CR 601.2b + CR 602.2b: the opponent named on announcement.
+        CountScope::AnnouncedOpponent => ctx.announced_opponent == Some(actor),
     }
 }
 
@@ -10050,6 +10063,7 @@ pub(crate) fn distinct_counter_kinds_among(
             // CR 201.5a: the definition's granter stamp, as every filter-derived read carries it.
             granting_object: filter_ctx.granting_object,
             declared_attack: None,
+            announced_opponent: None,
         };
         let targets = filter_ctx
             .ability

@@ -210,6 +210,35 @@ pub(crate) fn inherit_result_branch_source_identity(
 ///
 /// Idempotent via the `chosen_x.is_some()` gate, so a re-announced/resumed cast cannot
 /// re-measure the count against a board that has since changed.
+/// CR 601.2b + CR 602.2b + CR 115.10a: the announcement's choice of the opponent whose cards
+/// define its X ("in an opponent's graveyard as you cast this spell" — Spoils of War), made
+/// before X is measured. `None` when X reads no such opponent or the choice is made;
+/// `Some(candidates)` when the controller must choose among several. A single choosable
+/// opponent is chosen for them.
+pub(crate) fn announcement_opponent_choice(
+    state: &GameState,
+    resolved: &mut ResolvedAbility,
+    controller: PlayerId,
+) -> Option<Vec<PlayerId>> {
+    if resolved.chosen_x.is_some() || resolved.context.announced_opponent.is_some() {
+        return None;
+    }
+    let reads = std::iter::successors(Some(&*resolved), |node| node.sub_ability.as_deref())
+        .find_map(|node| node.announced_x.as_ref())
+        .is_some_and(QuantityExpr::reads_announced_opponent);
+    if !reads {
+        return None;
+    }
+    let candidates = super::players::choosable_opponents(state, controller);
+    match candidates.as_slice() {
+        [only] => {
+            resolved.context.announced_opponent = Some(*only);
+            None
+        }
+        _ => Some(candidates),
+    }
+}
+
 pub(crate) fn publish_announced_x(
     state: &GameState,
     resolved: &mut ResolvedAbility,
@@ -228,7 +257,27 @@ pub(crate) fn publish_announced_x(
     else {
         return;
     };
-    let value = super::quantity::resolve_quantity(state, &expr, controller, source_id);
+    // CR 601.2b + CR 602.2b: an X counting "an opponent's" cards reads the opponent named
+    // on announcement (`announcement_opponent_choice` asks first).
+    // Before that choice (a castability projection, CR 601.2f) the controller may still name
+    // any choosable opponent, so the smallest such X is the one they can reach.
+    let read = |opponent: Option<PlayerId>| {
+        let ctx = super::quantity::QuantityContext {
+            announced_opponent: opponent,
+            ..super::quantity::QuantityContext::new(source_id)
+        };
+        super::quantity::resolve_quantity_with_ctx(state, &expr, controller, ctx)
+    };
+    let value = match resolved.context.announced_opponent {
+        None if expr.reads_announced_opponent() => {
+            super::players::choosable_opponents(state, controller)
+                .into_iter()
+                .map(|opponent| read(Some(opponent)))
+                .min()
+                .unwrap_or(0)
+        }
+        opponent => read(opponent),
+    };
     // CR 107.3: X is never negative.
     resolved.set_chosen_x_recursive(u32::try_from(value.max(0)).unwrap_or(0));
 }

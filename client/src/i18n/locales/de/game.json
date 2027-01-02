@@ -2240,6 +2240,9 @@
     "title": "Gegner wählen",
     "subtitle": "Wähle den Gegner für diese Kosten: {{cost}}."
   },
+  "definedXRecipient": {
+    "subtitle": "X wird anhand der Karten des Gegners gezählt, den du wählst."
+  },
   "entryController": {
     "title": "Kontrolleur beim Eintreten wählen",
     "subtitle": "Wähle, welcher Gegner diese bleibende Karte beim Eintreten kontrolliert."

@@ -4171,6 +4171,11 @@ pub enum CountScope {
     },
     All,
     Opponents,
+    /// CR 601.2b + CR 602.2b + CR 115.10a: the opponent the controller chose as the spell or
+    /// ability was announced, because its text defines X by that opponent's cards ("X is the
+    /// number of cards in an opponent's hand" — Bargaining Table; "in an opponent's graveyard
+    /// as you cast this spell" — Spoils of War). A choice, not a target.
+    AnnouncedOpponent,
 }
 
 fn default_count_scope_controller() -> CountScope {
@@ -21574,6 +21579,20 @@ impl QuantityExpr {
     /// `game/effects/mod.rs::quantity_expr_any_ref` (verbatim move) so the
     /// parser layer can consult the same traversal without reaching into
     /// game internals (`game/effects/mod.rs` now delegates here).
+    /// CR 601.2b + CR 602.2b: whether this amount counts the cards of the opponent chosen on
+    /// announcement (`CountScope::AnnouncedOpponent`), so that choice precedes its value.
+    pub fn reads_announced_opponent(&self) -> bool {
+        self.any_ref(&mut |qty| {
+            matches!(
+                qty,
+                QuantityRef::ZoneCardCount {
+                    scope: CountScope::AnnouncedOpponent,
+                    ..
+                }
+            )
+        })
+    }
+
     pub fn any_ref(&self, pred: &mut dyn FnMut(&QuantityRef) -> bool) -> bool {
         match self {
             QuantityExpr::Ref { qty } => pred(qty),

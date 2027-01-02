@@ -2240,6 +2240,9 @@
     "title": "Choisir un adversaire",
     "subtitle": "Choisissez l'adversaire pour ce coût : {{cost}}."
   },
+  "definedXRecipient": {
+    "subtitle": "X est compté d'après les cartes de l'adversaire que vous choisissez."
+  },
   "entryController": {
     "title": "Choisir le contrôleur à l'arrivée",
     "subtitle": "Choisissez quel adversaire contrôle ce permanent à son arrivée."

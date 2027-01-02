@@ -2281,6 +2281,9 @@
     "title": "Choose an Opponent",
     "subtitle": "Choose the opponent for this cost: {{cost}}."
   },
+  "definedXRecipient": {
+    "subtitle": "X is counted from the cards of the opponent you choose."
+  },
   "entryController": {
     "title": "Choose Entry Controller",
     "subtitle": "Choose which opponent controls this permanent as it enters."

@@ -2160,6 +2160,26 @@ pub(crate) fn handle_choose_gift_recipient(
             });
             pay_deferred_life_gain_cost_at_commit(state, player, pending, *finalization, events)
         }
+        // CR 601.2b + CR 602.2b + CR 115.10a: the opponent whose cards define X; the
+        // announcement resumes with it, and X is worked out from that opponent's cards.
+        CastOpponentChoicePurpose::DefinedX => {
+            // CR 104.3a + CR 800.4a: an offered opponent may have left while asked.
+            if !super::players::choosable_opponents(state, player).contains(&opponent) {
+                return Err(EngineError::InvalidAction(
+                    "That opponent can no longer be chosen".to_string(),
+                ));
+            }
+            pending.ability.context.announced_opponent = Some(opponent);
+            stamp_pending_ability_context_recursive(&mut pending);
+            match pending.activation_ability_index {
+                Some(_) => super::casting::resume_activation_after_announced_opponent(
+                    state, player, pending, events,
+                ),
+                None => super::casting::resume_cast_after_announced_opponent(
+                    state, player, pending, events,
+                ),
+            }
+        }
     }
 }
 

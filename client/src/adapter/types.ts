@@ -2968,10 +2968,12 @@ export type TapOneDisplay =
  * CR 601.2 + CR 115.10a: why the caster is choosing an opponent in
  * `ChooseGiftRecipient` — engine-provided purpose; absent = Gift (serde default).
  * `EffectCost` carries the spell cost being paid for the chosen opponent.
+ * `DefinedX` is the opponent whose cards define X, chosen on announcement (CR 601.2b).
  */
 export type CastOpponentChoicePurpose =
   | { type: "Gift" }
-  | { type: "EffectCost"; cost: SerializedAbilityCost };
+  | { type: "EffectCost"; cost: SerializedAbilityCost }
+  | { type: "DefinedX" };
 
 /**
  * CR 508.4 + CR 508.7: why `EntryAttackTargetChoice` asks for a destination —

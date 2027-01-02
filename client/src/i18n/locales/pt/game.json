@@ -2240,6 +2240,9 @@
     "title": "Escolha um oponente",
     "subtitle": "Escolha o oponente para este custo: {{cost}}."
   },
+  "definedXRecipient": {
+    "subtitle": "X é contado pelas cartas do oponente que você escolher."
+  },
   "entryController": {
     "title": "Escolher controlador ao entrar",
     "subtitle": "Escolha qual oponente controla esta permanente ao entrar."

@@ -22144,6 +22144,9 @@ fn count_scope_binding_diverges(scope: &crate::types::ability::CountScope) -> bo
         // CR 508.5: read from live combat state, which can differ between fire
         // time and resolution; fail closed.
         CountScope::DefendingPlayer { .. } => true,
+        // CR 601.2b: the announcement's choice rides the resolving ability, not the
+        // fire-time context; fail closed.
+        CountScope::AnnouncedOpponent => true,
         // CR 109.5 + CR 108.3 + CR 613.1: controller-, owner- or
         // source-persisted keys the fire-time context carries.
         CountScope::Controller

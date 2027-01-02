@@ -29,7 +29,7 @@ use crate::types::game_state::{
 };
 use crate::types::game_state::{
     ActivationResidual, ActivationTargetSelection, AlternativeAdditionalCostDescription,
-    CastOfferKind, CastPaymentMode, CastTimingRoute, CastingPermissionIndex, CastingVariant,
+    CastOfferKind, CastOpponentChoicePurpose, CastPaymentMode, CastTimingRoute, CastingPermissionIndex, CastingVariant,
     CastingVariantChoiceOption, CastingVariantFace, ConvokeMode, CostResume, DistributionUnit,
     EmergeSacrificeQuality, GameState, ManaAbilityCostParent, ManaAbilityResume, ManaChoice,
     ManaChoiceContext, ManaChoicePrompt, NextSpellModifier, PayCostKind, PendingCast,
@@ -25732,6 +25732,25 @@ fn continue_with_prepared(
     // once, and published onto the object's single X channel — every target count, damage
     // division, and resolution-time amount below then reads the SAME locked number.
     stamp_prepared_cast_context(&prepared, &mut resolved);
+    // CR 601.2b + CR 115.10a: an X counting "an opponent's" cards (Spoils of War) is measured
+    // from the opponent the caster names now, before X; several choosable opponents ask.
+    if let Some(candidates) =
+        super::ability_utils::announcement_opponent_choice(state, &mut resolved, player)
+    {
+        let mut pending = pending_cast_from_prepared(&prepared, resolved);
+        pending.target_constraints = prepared
+            .ability_def
+            .as_ref()
+            .map(|ability| ability.target_constraints.clone())
+            .unwrap_or_default();
+        return Ok(WaitingFor::ChooseGiftRecipient {
+            player,
+            candidates,
+            gift_kind: None,
+            purpose: CastOpponentChoicePurpose::DefinedX,
+            pending_cast: Box::new(pending),
+        });
+    }
     super::ability_utils::publish_announced_x(state, &mut resolved, player, prepared.object_id);
 
     // 5. Handle targeting -- ensure layers evaluated before target legality
@@ -34500,7 +34519,8 @@ pub fn activation_cost_before_target_selection(
     let mut ability = activation_ability_definition(state, source_id, ability_index)?;
     let cost = ability.cost.take()?;
     let (prepared, _) =
-        prepare_activation_cost(state, &ability, player, source_id, ability_index, cost).ok()?;
+        prepare_activation_cost(state, &ability, player, source_id, ability_index, cost, None)
+            .ok()?;
     ability.cost = Some(prepared);
     apply_cost_reduction(state, &mut ability, player, source_id);
     ability.cost
@@ -34515,6 +34535,7 @@ fn prepare_activation_cost(
     source_id: ObjectId,
     ability_index: usize,
     mut base: AbilityCost,
+    announced_opponent: Option<PlayerId>,
 ) -> Result<(AbilityCost, Option<u32>), EngineError> {
     let mut defined_x = None;
     substitute_defined_activation_x(&mut base, &mut |quantity| {
@@ -34523,6 +34544,11 @@ fn prepare_activation_cost(
             Some(role) => {
                 let reader = activation_linked_exile_reader(source, ability_index, role)?;
                 super::quantity::linked_activation_x(state, reader, quantity)?
+            }
+            // CR 601.2b + CR 602.2b: "X is the number of cards in an opponent's hand"
+            // reads the opponent named on announcement, chosen before X.
+            None if quantity.reads_announced_opponent() => {
+                announced_opponent_defined_x(state, quantity, player, source_id, announced_opponent)?
             }
             // CR 107.3c: a text-defined X with no linked supplier ("X is the
             // number of pin counters on this artifact") is read from the
@@ -34541,6 +34567,49 @@ fn prepare_activation_cost(
         activation_cost_with_alternative_keyword_costs(state, ability, player, source_id, base),
         defined_x,
     ))
+}
+
+/// CR 601.2b + CR 602.2b + CR 115.10a: a defined X counting the cards of the opponent chosen
+/// on announcement. Before that choice (a legality or price projection, CR 601.2f), the
+/// activator may still name any choosable opponent, so the cheapest such X is the price
+/// they can reach. `None` when no opponent can be chosen.
+fn announced_opponent_defined_x(
+    state: &GameState,
+    quantity: &QuantityExpr,
+    player: PlayerId,
+    source_id: ObjectId,
+    announced_opponent: Option<PlayerId>,
+) -> Option<u32> {
+    let read = |opponent: PlayerId| {
+        let ctx = super::quantity::QuantityContext {
+            announced_opponent: Some(opponent),
+            ..super::quantity::QuantityContext::new(source_id)
+        };
+        super::quantity::resolve_quantity_with_ctx(state, quantity, player, ctx).max(0) as u32
+    };
+    match announced_opponent {
+        Some(opponent) => Some(read(opponent)),
+        None => super::players::choosable_opponents(state, player)
+            .into_iter()
+            .map(read)
+            .min(),
+    }
+}
+
+/// CR 601.2b + CR 602.2b: whether `cost` carries a text-defined X that counts the cards of
+/// an opponent chosen on announcement (Bargaining Table).
+fn activation_defined_x_reads_announced_opponent(cost: &AbilityCost) -> bool {
+    let mut reads = false;
+    cost.for_each_cost_node(&mut |leg| {
+        reads |= matches!(
+            leg,
+            AbilityCost::ManaDynamic {
+                quantity,
+                printed: Some(_),
+            } if quantity.reads_announced_opponent()
+        );
+    });
+    reads
 }
 
 /// CR 107.3c: substitute the defined number for each printed mana symbol
@@ -37026,6 +37095,7 @@ pub(crate) fn activation_verdict(
             source_id,
             ability_index,
             base_cost,
+            None,
         ) else {
             return ActivationVerdict::Illegal;
         };
@@ -37974,6 +38044,50 @@ pub fn handle_activate_ability(
     )
 }
 
+/// CR 601.2b + CR 115.10a: resume a cast whose announcement asked which opponent's cards
+/// define its X (Spoils of War). X is measured from that opponent now and published on the
+/// spell's X channel; the announcement then goes on as for any spell whose X precedes its
+/// targets (CR 601.2c): targets are chosen once X is known, before the cost is paid.
+pub(crate) fn resume_cast_after_announced_opponent(
+    state: &mut GameState,
+    player: PlayerId,
+    mut pending: PendingCast,
+    events: &mut Vec<GameEvent>,
+) -> Result<WaitingFor, EngineError> {
+    let source_id = pending.object_id;
+    super::ability_utils::publish_announced_x(state, &mut pending.ability, player, source_id);
+    pending.deferred_target_selection = true;
+    state.pending_cast = Some(Box::new(pending));
+    casting_costs::enter_payment_step(state, player, None, events)
+}
+
+/// CR 601.2b + CR 602.2b: resume an activation whose announcement asked which opponent's
+/// cards define its X (`CastOpponentChoicePurpose::DefinedX`); the pending root carries the
+/// answer in its context. Nothing was locked or paid before the question.
+pub(crate) fn resume_activation_after_announced_opponent(
+    state: &mut GameState,
+    player: PlayerId,
+    pending: PendingCast,
+    events: &mut Vec<GameEvent>,
+) -> Result<WaitingFor, EngineError> {
+    let Some(ability_index) = pending.activation_ability_index else {
+        return Err(EngineError::InvalidAction(
+            "An announced opponent resumed no activation".to_string(),
+        ));
+    };
+    activate_with_cost_carrier(
+        state,
+        player,
+        pending.object_id,
+        ability_index,
+        None,
+        pending.payment_mode,
+        None,
+        pending.ability.context.announced_opponent,
+        events,
+    )
+}
+
 /// CR 602.2b + CR 601.2g-h: activate with an explicit mana-payment mode.
 /// `Manual` keeps every mana leg of the activation in `ManaPayment`, after
 /// modes, X and targets are announced, so the player activates the mana
@@ -37993,6 +38107,7 @@ pub fn handle_activate_ability_with_payment_mode(
         ability_index,
         None,
         payment_mode,
+        None,
         None,
         events,
     )
@@ -38134,6 +38249,7 @@ pub(crate) fn resume_activation_after_native_announcement(
         root.activation_cost_snapshot.take(),
         root.payment_mode,
         root.activation_phyrexian_intent.take(),
+        root.ability.context.announced_opponent,
         events,
     )
 }
@@ -38222,6 +38338,7 @@ pub(crate) fn resume_activation_after_cost_election(
                     Some(snapshot),
                     pending.payment_mode,
                     pending.activation_phyrexian_intent.clone(),
+                    pending.ability.context.announced_opponent,
                     events,
                 )
             }
@@ -38639,6 +38756,7 @@ fn activate_with_cost_carrier(
     carrier: Option<Box<ActivationCostSnapshot>>,
     payment_mode: CastPaymentMode,
     phyrexian_intent: Option<ActivationPhyrexianIntent>,
+    announced_opponent: Option<PlayerId>,
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
     if !state.objects.contains_key(&source_id) {
@@ -38727,12 +38845,83 @@ fn activate_with_cost_carrier(
     // once (or, resuming the caster's election, take the snapshot its prompt
     // carried) and fold the PREVIEW the gates below read. The ability's cost
     // itself is written only by the lock, further down.
+    // CR 601.2b + CR 602.2b + CR 115.10a: "X is the number of cards in an opponent's hand"
+    // (Bargaining Table): the activator names that opponent on announcement, before X is
+    // worked out. One choosable opponent is the only choice; with several the activation
+    // asks, once it is known to be legal for some choice.
+    let mut announced_opponent = announced_opponent;
+    if carrier.is_none()
+        && announced_opponent.is_none()
+        && ability_def
+            .cost
+            .as_ref()
+            .is_some_and(activation_defined_x_reads_announced_opponent)
+    {
+        let candidates = super::players::choosable_opponents(state, player);
+        match candidates.as_slice() {
+            [] => {
+                return Err(EngineError::ActionNotAllowed(
+                    "No opponent can be chosen to define this activation's X".to_string(),
+                ));
+            }
+            [only] => announced_opponent = Some(*only),
+            _ => {
+                let gates = restrictions::ActivationRestrictionStaticGates::compute(state);
+                if !matches!(
+                    activation_verdict(
+                        state,
+                        player,
+                        source_id,
+                        ability_index,
+                        &gates,
+                        ActivationQuery::Legality,
+                        payment_mode,
+                    ),
+                    ActivationVerdict::Legal
+                ) {
+                    return Err(EngineError::ActionNotAllowed(
+                        "Cannot activate this ability".to_string(),
+                    ));
+                }
+                let ability = build_activation_with_defined_x(
+                    state,
+                    &ability_def,
+                    source_id,
+                    player,
+                    None,
+                );
+                let pending = PendingCast::for_activation(
+                    source_id,
+                    ability,
+                    ManaCost::NoCost,
+                    ability_index,
+                    None,
+                    payment_mode,
+                );
+                return Ok(WaitingFor::ChooseGiftRecipient {
+                    player,
+                    candidates,
+                    gift_kind: None,
+                    purpose: CastOpponentChoicePurpose::DefinedX,
+                    pending_cast: Box::new(pending),
+                });
+            }
+        }
+    }
     let prepared = if carrier.is_none() {
         ability_def
             .cost
             .clone()
             .map(|cost| {
-                prepare_activation_cost(state, &ability_def, player, source_id, ability_index, cost)
+                prepare_activation_cost(
+                    state,
+                    &ability_def,
+                    player,
+                    source_id,
+                    ability_index,
+                    cost,
+                    announced_opponent,
+                )
             })
             .transpose()?
     } else {
@@ -39039,6 +39228,7 @@ fn activate_with_cost_carrier(
             Some(Box::new(dry_run)),
             dry_run_mode,
             dry_run_intent,
+            None,
             &mut Vec::new(),
         )?;
         let reductions = snapshot.reductions.clone();
