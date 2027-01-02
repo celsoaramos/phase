@@ -232,10 +232,18 @@ pub(crate) fn announcement_opponent_choice(
     let candidates = super::players::choosable_opponents(state, controller);
     match candidates.as_slice() {
         [only] => {
-            resolved.context.announced_opponent = Some(*only);
+            stamp_announced_opponent(resolved, Some(*only));
             None
         }
         _ => Some(candidates),
+    }
+}
+
+/// CR 115.10a: record the opponent named on announcement on every node of the chain.
+pub(crate) fn stamp_announced_opponent(ability: &mut ResolvedAbility, opponent: Option<PlayerId>) {
+    ability.context.announced_opponent = opponent;
+    for (_, child) in ability.child_links_mut() {
+        stamp_announced_opponent(child, opponent);
     }
 }
 

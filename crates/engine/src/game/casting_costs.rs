@@ -25250,6 +25250,17 @@ pub fn enter_payment_step(
     // individually pinnable in manual mode — self-heals the `ManaPipId(0)`
     // sentinel left by debug tooling / pre-stamping saves / any bypassing path.
     state.restamp_pool_pip_ids(player);
+    // CR 107.3a + CR 107.3c: an X already fixed before payment — defined by the spell's own
+    // text ("X is the number of … as you cast this spell" — Spoils of War) rather than
+    // announced at the prompt below — is the value of every {X} in its mana cost, so that
+    // cost is paid at that X, as a chosen X is (`GameAction::ChooseX`).
+    if let Some(pending) = state.pending_cast.as_mut() {
+        if let Some(x) = pending.ability.chosen_x {
+            if cost_has_x(&pending.cost) {
+                pending.cost.concretize_x(x);
+            }
+        }
+    }
     if let Some(pending) = state.pending_cast.as_ref() {
         let activation_counter_x_max = pending.activation_cost.as_ref().and_then(|cost| {
             activation_counter_cost_x_max(state, player, pending.object_id, &pending.ability, cost)

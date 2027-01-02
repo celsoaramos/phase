@@ -29,12 +29,13 @@ use crate::types::game_state::{
 };
 use crate::types::game_state::{
     ActivationResidual, ActivationTargetSelection, AlternativeAdditionalCostDescription,
-    CastOfferKind, CastOpponentChoicePurpose, CastPaymentMode, CastTimingRoute, CastingPermissionIndex, CastingVariant,
-    CastingVariantChoiceOption, CastingVariantFace, ConvokeMode, CostResume, DistributionUnit,
-    EmergeSacrificeQuality, GameState, ManaAbilityCostParent, ManaAbilityResume, ManaChoice,
-    ManaChoiceContext, ManaChoicePrompt, NextSpellModifier, PayCostKind, PendingCast,
-    PendingCostMoveResume, PersistedRestoreError, SneakPlacement, SpellCostSource, StackEntry,
-    StackEntryKind, TargetEffectDetail, TargetSelectionSlot, WaitingFor,
+    CastOfferKind, CastOpponentChoicePurpose, CastPaymentMode, CastTimingRoute,
+    CastingPermissionIndex, CastingVariant, CastingVariantChoiceOption, CastingVariantFace,
+    ConvokeMode, CostResume, DistributionUnit, EmergeSacrificeQuality, GameState,
+    ManaAbilityCostParent, ManaAbilityResume, ManaChoice, ManaChoiceContext, ManaChoicePrompt,
+    NextSpellModifier, PayCostKind, PendingCast, PendingCostMoveResume, PersistedRestoreError,
+    SneakPlacement, SpellCostSource, StackEntry, StackEntryKind, TargetEffectDetail,
+    TargetSelectionSlot, WaitingFor,
 };
 use crate::types::identifiers::{CardId, ObjectId, ObjectIncarnationRef, TrackedSetId};
 use crate::types::keywords::{FlashbackCost, Keyword, KeywordKind};
@@ -34518,9 +34519,16 @@ pub fn activation_cost_before_target_selection(
 ) -> Option<AbilityCost> {
     let mut ability = activation_ability_definition(state, source_id, ability_index)?;
     let cost = ability.cost.take()?;
-    let (prepared, _) =
-        prepare_activation_cost(state, &ability, player, source_id, ability_index, cost, None)
-            .ok()?;
+    let (prepared, _) = prepare_activation_cost(
+        state,
+        &ability,
+        player,
+        source_id,
+        ability_index,
+        cost,
+        None,
+    )
+    .ok()?;
     ability.cost = Some(prepared);
     apply_cost_reduction(state, &mut ability, player, source_id);
     ability.cost
@@ -34547,9 +34555,13 @@ fn prepare_activation_cost(
             }
             // CR 601.2b + CR 602.2b: "X is the number of cards in an opponent's hand"
             // reads the opponent named on announcement, chosen before X.
-            None if quantity.reads_announced_opponent() => {
-                announced_opponent_defined_x(state, quantity, player, source_id, announced_opponent)?
-            }
+            None if quantity.reads_announced_opponent() => announced_opponent_defined_x(
+                state,
+                quantity,
+                player,
+                source_id,
+                announced_opponent,
+            )?,
             // CR 107.3c: a text-defined X with no linked supplier ("X is the
             // number of pin counters on this artifact") is read from the
             // current game state as the activation is announced.
@@ -38841,10 +38853,6 @@ fn activate_with_cost_carrier(
                 .to_string(),
         ));
     }
-    // CR 601.2f + CR 602.2b: collect this activation's cost modifiers exactly
-    // once (or, resuming the caster's election, take the snapshot its prompt
-    // carried) and fold the PREVIEW the gates below read. The ability's cost
-    // itself is written only by the lock, further down.
     // CR 601.2b + CR 602.2b + CR 115.10a: "X is the number of cards in an opponent's hand"
     // (Bargaining Table): the activator names that opponent on announcement, before X is
     // worked out. One choosable opponent is the only choice; with several the activation
@@ -38883,13 +38891,8 @@ fn activate_with_cost_carrier(
                         "Cannot activate this ability".to_string(),
                     ));
                 }
-                let ability = build_activation_with_defined_x(
-                    state,
-                    &ability_def,
-                    source_id,
-                    player,
-                    None,
-                );
+                let ability =
+                    build_activation_with_defined_x(state, &ability_def, source_id, player, None);
                 let pending = PendingCast::for_activation(
                     source_id,
                     ability,
@@ -38908,6 +38911,10 @@ fn activate_with_cost_carrier(
             }
         }
     }
+    // CR 601.2f + CR 602.2b: collect this activation's cost modifiers exactly
+    // once (or, resuming the caster's election, take the snapshot its prompt
+    // carried) and fold the PREVIEW the gates below read. The ability's cost
+    // itself is written only by the lock, further down.
     let prepared = if carrier.is_none() {
         ability_def
             .cost
@@ -39416,7 +39423,9 @@ fn activate_with_cost_carrier(
     // 601.2b-i identically, so a text-defined, announce-locked X ("where X is <count> as
     // you activate this ability") is measured HERE — at announcement, before targets are
     // chosen (CR 601.2c) — and published onto the object's single X channel. This is the
-    // SAME computation the cast path uses; a loyalty ability rides it too.
+    // SAME computation the cast path uses; a loyalty ability rides it too. The opponent named
+    // on announcement (CR 115.10a) rides the chain for any X counting their cards.
+    super::ability_utils::stamp_announced_opponent(&mut resolved, announced_opponent);
     super::ability_utils::publish_announced_x(state, &mut resolved, player, source_id);
     // CR 603.4: Stamp the printed-ability index for per-turn resolution tracking
     // before any branch path that pushes this ability onto the stack.

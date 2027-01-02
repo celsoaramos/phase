@@ -4896,8 +4896,7 @@ enum ZoneCardPopulationContext<'a> {
 /// War): the cards of the one opponent the controller names as the spell or ability is
 /// announced.
 pub(crate) fn parse_announcement_zone_card_count(input: &str) -> OracleResult<'_, QuantityRef> {
-    let (rest, bound) =
-        parse_zone_card_population(input, ZoneCardPopulationContext::Announcement)?;
+    let (rest, bound) = parse_zone_card_population(input, ZoneCardPopulationContext::Announcement)?;
     let qty = bound.map_err(|_| oracle_err(input))?;
     Ok((rest, qty))
 }

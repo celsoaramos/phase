@@ -7514,8 +7514,7 @@ fn bind_leading_announced_x_definition(result: &mut ParsedAbilities) {
             ),
             super::oracle_nom::quantity::parse_quantity_ref_complete,
         )))
-        .parse(count)
-        else {
+        .parse(count) else {
             continue;
         };
         let mut reads_x = false;
@@ -7526,7 +7525,10 @@ fn bind_leading_announced_x_definition(result: &mut ParsedAbilities) {
                 reads_x |= quantity.any_ref(&mut |leaf| is_x(leaf));
             });
             if let Some(multi) = current.multi_target.as_ref() {
-                reads_x |= multi.max.as_ref().is_some_and(|max| max.any_ref(&mut |l| is_x(l)));
+                reads_x |= multi
+                    .max
+                    .as_ref()
+                    .is_some_and(|max| max.any_ref(&mut |l| is_x(l)));
             }
             already_announced |= current.announced_x.is_some();
             node = current.sub_ability.as_deref();

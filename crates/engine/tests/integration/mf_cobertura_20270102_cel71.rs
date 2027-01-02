@@ -5,9 +5,7 @@ use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
-use engine::types::game_state::{
-    CastOpponentChoicePurpose, CastPaymentMode, WaitingFor,
-};
+use engine::types::game_state::{CastOpponentChoicePurpose, CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
@@ -43,7 +41,7 @@ fn hand_size(runner: &GameRunner, player: PlayerId) -> usize {
 }
 
 fn mana_left(runner: &GameRunner, player: PlayerId) -> usize {
-    runner.state().players[player.0 as usize].mana_pool.mana.len()
+    runner.state().players[player.0 as usize].mana_pool.total()
 }
 
 fn counters(runner: &GameRunner, id: ObjectId) -> u32 {
@@ -69,7 +67,10 @@ fn settle(runner: &mut GameRunner, opponent: PlayerId, creature: Option<ObjectId
                 ..
             } => {
                 let target = creature.map(TargetRef::Object).filter(|target| {
-                    !aimed && target_slots[selection.current_slot].legal_targets.contains(target)
+                    !aimed
+                        && target_slots[selection.current_slot]
+                            .legal_targets
+                            .contains(target)
                 });
                 aimed |= target.is_some();
                 GameAction::ChooseTarget { target }
@@ -77,6 +78,8 @@ fn settle(runner: &mut GameRunner, opponent: PlayerId, creature: Option<ObjectId
             WaitingFor::DistributeAmong { total, targets, .. } => GameAction::DistributeAmong {
                 distribution: vec![(targets[0].clone(), *total)],
             },
+            // CR 601.2g + CR 601.2h: X is already locked, so the pool pays {X}{B} as it stands.
+            WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
             other => panic!("unexpected prompt: {other:?}"),
         };
         runner.act(action).expect("legal");
@@ -122,7 +125,10 @@ fn bargaining_table_names_the_opponent_whose_hand_sets_x() {
             ..
         } = &runner.state().waiting_for
         else {
-            panic!("expected the opponent choice, got {:?}", runner.state().waiting_for);
+            panic!(
+                "expected the opponent choice, got {:?}",
+                runner.state().waiting_for
+            );
         };
         assert_eq!(candidates, &vec![P1, P2]);
         assert!(matches!(purpose, CastOpponentChoicePurpose::DefinedX));
@@ -210,7 +216,10 @@ fn spoils_of_war_counts_the_named_opponents_graveyard() {
             ..
         } = &runner.state().waiting_for
         else {
-            panic!("expected the opponent choice, got {:?}", runner.state().waiting_for);
+            panic!(
+                "expected the opponent choice, got {:?}",
+                runner.state().waiting_for
+            );
         };
         assert_eq!(candidates, &vec![P1, P2]);
         assert!(matches!(purpose, CastOpponentChoicePurpose::DefinedX));
@@ -265,7 +274,10 @@ fn settle_until_on_stack(runner: &mut GameRunner, bear: ObjectId) {
                 ..
             } => {
                 let target = Some(TargetRef::Object(bear)).filter(|target| {
-                    !aimed && target_slots[selection.current_slot].legal_targets.contains(target)
+                    !aimed
+                        && target_slots[selection.current_slot]
+                            .legal_targets
+                            .contains(target)
                 });
                 aimed |= target.is_some();
                 GameAction::ChooseTarget { target }
@@ -273,9 +285,47 @@ fn settle_until_on_stack(runner: &mut GameRunner, bear: ObjectId) {
             WaitingFor::DistributeAmong { total, targets, .. } => GameAction::DistributeAmong {
                 distribution: vec![(targets[0].clone(), *total)],
             },
+            // CR 601.2g + CR 601.2h: X is already locked, so the pool pays {X}{B} as it stands.
+            WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
             other => panic!("unexpected prompt: {other:?}"),
         };
         runner.act(action).expect("legal");
     }
     panic!("never reached the stack");
+}
+
+/// CR 601.2b + CR 107.3c: com um só oponente não há pergunta; X vem do cemitério dele e o
+/// {X} do custo é pago com esse valor.
+#[test]
+fn spoils_of_war_with_one_opponent_pays_x_from_its_graveyard() {
+    let mut scenario = GameScenario::new_n_player(2, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let spoils = scenario
+        .add_spell_to_hand_from_oracle(P0, "Spoils of War", false, SPOILS)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Black],
+            generic: 0,
+        })
+        .id();
+    let bear = scenario.add_creature(P0, "Quiet Bear", 2, 2).id();
+    scenario.add_creature_to_graveyard(P1, "Fallen One", 1, 1);
+    scenario.add_artifact_to_graveyard(P1, "Broken Relic");
+    scenario.with_mana_pool(P0, pool(ManaType::Black, 6));
+    let mut runner = scenario.build();
+    let card_id = runner.state().objects[&spoils].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spoils,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("casts");
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ));
+    settle(&mut runner, P1, Some(bear));
+    assert_eq!(counters(&runner, bear), 2);
+    assert_eq!(mana_left(&runner, P0), 3);
 }
