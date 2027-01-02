@@ -1021,6 +1021,7 @@ fn expected_manifest() -> BTreeMap<String, OwnerSpec> {
         "Tap",
         "Untap",
         "TurnFaceUp",
+        "Transform",
         "Destroy",
         "Sacrifice",
         "BeginTurn",

@@ -302,10 +302,18 @@ fn pure_intentions_does_not_capture_a_set_for_a_future_discard() {
     else {
         panic!("expected the future discard watcher")
     };
-    assert!(matches!(trigger.mode, TriggerMode::Unknown(_)));
-    assert!(matches!(effect.effect.as_ref(), Effect::ChangeZone {
-        origin: Some(Zone::Graveyard), destination: Zone::Hand, target: TargetFilter::And { filters }, ..
-    } if filters.iter().any(|filter| matches!(filter, TargetFilter::TrackedSet { id } if id.0 == 0))));
+    // CR 603.7c + CR 701.9a: each future discard returns the card that discard named, so
+    // the watcher reads the event and captures no set at creation.
+    assert_eq!(trigger.mode, TriggerMode::Discarded);
+    assert!(matches!(
+        effect.effect.as_ref(),
+        Effect::ChangeZone {
+            origin: Some(Zone::Graveyard),
+            destination: Zone::Hand,
+            target: TargetFilter::TriggeringSource,
+            ..
+        }
+    ));
     assert!(!uses_tracked_set);
     runner.advance_until_stack_empty();
     assert_eq!(runner.state().objects[&spell].zone, Zone::Graveyard);
