@@ -5754,6 +5754,7 @@ fn scoped_zone_card_filter(zone: ZoneRef, scope: CountScope) -> TargetFilter {
         CountScope::Opponents => Some(ControllerRef::Opponent),
         CountScope::All => None,
         CountScope::ScopedPlayer => Some(ControllerRef::ScopedPlayer),
+        CountScope::TriggeringPlayer => Some(ControllerRef::TriggeringPlayer),
         CountScope::SourceChosenPlayer | CountScope::RecipientController => None,
         CountScope::DefendingPlayer { reading } => Some(ControllerRef::DefendingPlayer { reading }),
     };
@@ -8799,6 +8800,7 @@ pub(crate) fn population_count_filter(qty: &QuantityRef) -> Option<TargetFilter>
                 CountScope::All => {}
                 CountScope::ScopedPlayer
                 | CountScope::SourceChosenPlayer
+                | CountScope::TriggeringPlayer
                 | CountScope::RecipientController
                 | CountScope::DefendingPlayer { .. }
                 | CountScope::Opponents => {

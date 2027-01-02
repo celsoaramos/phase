@@ -4165,6 +4165,12 @@ pub enum CountScope {
     /// the enchanted creature, not the Aura. Outside a layer evaluation the
     /// first object target stands in, as for `PlayerScope::RecipientController`.
     RecipientController,
+    /// CR 603.2 + CR 109.4: The player the triggering event names — "their
+    /// graveyard" where "they" is the subject of an each-player trigger (Oath
+    /// of Ghouls). The count-axis analogue of `PlayerScope::TriggeringPlayer`,
+    /// resolved through `quantity::triggering_event_player`; nobody when no
+    /// event names a player.
+    TriggeringPlayer,
     /// CR 508.5: the defending player of the source creature's attack — "as
     /// long as defending player has a rad counter" (Nightkin Ambusher). A
     /// proposed attack under validation (CR 508.1c) names its own defending
@@ -15298,6 +15304,12 @@ pub enum PlayerScope {
     /// `chosen_attributes` so a CDA P/T can track e.g. the chosen player's hand
     /// or graveyard size (Entropic Specter, Sewer Nemesis).
     SourceChosenPlayer,
+    /// CR 603.2 + CR 109.4: The player the triggering event names — "they" in a
+    /// trigger whose subject is each player ("… who has more life than they do",
+    /// the Exodus Oath cycle). The player-scalar-axis analogue of
+    /// `ControllerRef::TriggeringPlayer`, resolved through the same
+    /// `quantity::triggering_event_player` authority.
+    TriggeringPlayer,
     /// CR 513.1 + CR 611.2a + CR 603.7b: turn-AGNOSTIC deadline — the referenced
     /// step's NEXT occurrence regardless of whose turn ("the next end step", e.g.
     /// Niko, Light of Hope), as opposed to `Controller` ("your next end step",
@@ -16286,6 +16298,7 @@ fn player_scope_is_selected_dependent(scope: &PlayerScope) -> bool {
         | PlayerScope::AllPlayers { .. }
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::SourceChosenPlayer
+        | PlayerScope::TriggeringPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => false,
     }
@@ -22007,6 +22020,7 @@ impl StaticMode {
             | PlayerScope::TargetPlayers { .. }
             | PlayerScope::ParentObjectTarget { .. }
             | PlayerScope::SourceChosenPlayer
+            | PlayerScope::TriggeringPlayer
             | PlayerScope::AnyTurn
             | PlayerScope::SpecificPlayer { .. } => false,
         }
@@ -36039,6 +36053,7 @@ fn player_scope_recipient_read(scope: &PlayerScope) -> RecipientRead {
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
         | PlayerScope::SourceChosenPlayer
+        | PlayerScope::TriggeringPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => RecipientRead::Unread,
     }
@@ -36057,6 +36072,7 @@ fn single_player_scope_recipient_read(scope: &PlayerScope) -> RecipientRead {
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
         | PlayerScope::SourceChosenPlayer
+        | PlayerScope::TriggeringPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => RecipientRead::Unread,
     }

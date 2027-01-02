@@ -779,7 +779,8 @@ fn permission_scope_is_keyable(scope: &PlayerScope) -> bool {
         | PlayerScope::RecipientController
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
-        | PlayerScope::SourceChosenPlayer => false,
+        | PlayerScope::SourceChosenPlayer
+        | PlayerScope::TriggeringPlayer => false,
     }
 }
 
@@ -814,7 +815,8 @@ fn permission_scope_selects(
         | PlayerScope::RecipientController
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
-        | PlayerScope::SourceChosenPlayer => false,
+        | PlayerScope::SourceChosenPlayer
+        | PlayerScope::TriggeringPlayer => false,
     }
 }
 
@@ -1816,6 +1818,7 @@ impl ConditionContext {
             | PlayerScope::TargetPlayers { .. }
             | PlayerScope::ParentObjectTarget { .. }
             | PlayerScope::SourceChosenPlayer
+            | PlayerScope::TriggeringPlayer
             | PlayerScope::AnyTurn
             | PlayerScope::SpecificPlayer { .. } => false,
         }
@@ -1934,6 +1937,7 @@ fn designation_player(
         | PlayerScope::TargetPlayers { .. }
         | PlayerScope::ParentObjectTarget { .. }
         | PlayerScope::SourceChosenPlayer
+        | PlayerScope::TriggeringPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => None,
     }

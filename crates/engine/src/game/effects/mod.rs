@@ -11156,6 +11156,7 @@ fn declined_search_player_scope_dependency(
         | PlayerScope::TargetPlayers { .. }
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::SourceChosenPlayer
+        | PlayerScope::TriggeringPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => false,
     }
@@ -12588,6 +12589,7 @@ fn duration_outlives_declined_gate(duration: &Duration) -> bool {
             | PlayerScope::DefendingPlayer { .. }
             | PlayerScope::ParentObjectTarget { .. }
             | PlayerScope::SourceChosenPlayer
+            | PlayerScope::TriggeringPlayer
             | PlayerScope::AnyTurn
             | PlayerScope::SpecificPlayer { id: _ } => false,
         },
@@ -43265,7 +43267,8 @@ fn resolve_grant_next_spell_ability(
         // from a value/quantity/player-selection position.
         | PlayerScope::SpecificPlayer { .. }
         | PlayerScope::DefendingPlayer { .. }
-        | PlayerScope::SourceChosenPlayer => Some(ability.controller),
+        | PlayerScope::SourceChosenPlayer
+        | PlayerScope::TriggeringPlayer => Some(ability.controller),
         // CR 109.4 + CR 108.3: the controller/owner of the parent object target.
         PlayerScope::ParentObjectTarget { possession } => match possession {
             PossessionAxis::Controller => {

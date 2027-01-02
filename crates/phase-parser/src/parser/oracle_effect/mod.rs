@@ -18148,9 +18148,11 @@ enum ComparativeDirection {
 /// its own `who `, like [`parse_has_more_life_than_you`].
 ///
 /// "At least N more" is the candidate's value ≥ yours + N; "at least N fewer"
-/// is ≤ yours − N; without "at least" the comparison is strict. Only the "you"
-/// anchor is read: a "they" anchor (the Oath cycle's upkeep player) has no
-/// player scope for these values and declines.
+/// is ≤ yours − N; without "at least" the comparison is strict. A "they"
+/// anchor (the Exodus Oath cycle's upkeep player: "who has more cards in hand
+/// than they do", "who has more life than they do") measures against the
+/// triggering player (CR 603.2); the graveyard count has no triggering-player
+/// scope, so that pairing declines.
 fn parse_has_comparative_than_anchor(input: &str) -> OracleResult<'_, PlayerFilter> {
     let (input, _) = tag("who has ").parse(input)?;
     let (input, margin) = opt(delimited(
@@ -18172,53 +18174,78 @@ fn parse_has_comparative_than_anchor(input: &str) -> OracleResult<'_, PlayerFilt
             scope,
         }
     };
-    let (input, (theirs, yours)) = terminated(
+    /// The compared player value, read for the candidate and for the anchor.
+    #[derive(Clone)]
+    enum ComparedValue {
+        Life,
+        HandSize,
+        GraveyardCards(Vec<TypeFilter>),
+    }
+    let (input, compared) = terminated(
         alt((
-            value(
-                (
-                    QuantityRef::LifeTotal {
-                        player: PlayerScope::ScopedPlayer,
-                    },
-                    QuantityRef::LifeTotal {
-                        player: PlayerScope::Controller,
-                    },
-                ),
-                tag("life"),
-            ),
-            value(
-                (
-                    QuantityRef::HandSize {
-                        player: PlayerScope::ScopedPlayer,
-                    },
-                    QuantityRef::HandSize {
-                        player: PlayerScope::Controller,
-                    },
-                ),
-                tag("cards in hand"),
-            ),
+            value(ComparedValue::Life, tag("life")),
+            value(ComparedValue::HandSize, tag("cards in hand")),
             map(
                 terminated(
                     opt(terminated(nom_quantity::parse_type_filter_list, tag(" "))),
                     tag("cards in their graveyard"),
                 ),
-                move |card_types| {
-                    let card_types = card_types.unwrap_or_default();
-                    (
-                        graveyard_cards(crate::types::ability::CountScope::ScopedPlayer)(
-                            card_types.clone(),
-                        ),
-                        graveyard_cards(crate::types::ability::CountScope::Controller)(card_types),
-                    )
-                },
+                |card_types| ComparedValue::GraveyardCards(card_types.unwrap_or_default()),
             ),
         )),
         tag(" than "),
     )
     .parse(input)?;
     let (input, anchor) = parse_comparison_anchor(input)?;
-    if anchor != ControllerRef::You {
-        return Err(oracle_err(input));
-    }
+    // CR 109.5: "you" is the ability's controller. CR 603.2: "they" is the
+    // player the triggering event names.
+    let anchor_player = match anchor {
+        ControllerRef::You => PlayerScope::Controller,
+        ControllerRef::TriggeringPlayer => PlayerScope::TriggeringPlayer,
+        _ => return Err(oracle_err(input)),
+    };
+    let (theirs, yours) = match compared {
+        ComparedValue::Life => (
+            QuantityRef::LifeTotal {
+                player: PlayerScope::ScopedPlayer,
+            },
+            QuantityRef::LifeTotal {
+                player: anchor_player,
+            },
+        ),
+        ComparedValue::HandSize => (
+            QuantityRef::HandSize {
+                player: PlayerScope::ScopedPlayer,
+            },
+            QuantityRef::HandSize {
+                player: anchor_player,
+            },
+        ),
+        ComparedValue::GraveyardCards(card_types) => {
+            if anchor_player != PlayerScope::Controller {
+                return Err(oracle_err(input));
+            }
+            (
+                graveyard_cards(crate::types::ability::CountScope::ScopedPlayer)(
+                    card_types.clone(),
+                ),
+                graveyard_cards(crate::types::ability::CountScope::Controller)(card_types),
+            )
+        }
+    };
+    comparative_player_attribute(input, direction, margin, theirs, yours)
+}
+
+/// CR 109.5 + CR 603.2: the shared tail of a "[at least N] more|fewer … than
+/// <anchor>" player comparison: the candidate's `theirs` against the anchor's
+/// `yours`, strict without "at least", offset by N with it.
+fn comparative_player_attribute(
+    input: &str,
+    direction: ComparativeDirection,
+    margin: Option<u32>,
+    theirs: QuantityRef,
+    yours: QuantityRef,
+) -> OracleResult<'_, PlayerFilter> {
     let margin = i32::try_from(margin.unwrap_or(0)).map_err(|_| oracle_err(input))?;
     let yours = QuantityExpr::Ref { qty: yours };
     let (comparator, value) = match (direction, margin) {
@@ -18248,6 +18275,60 @@ fn parse_has_comparative_than_anchor(input: &str) -> OracleResult<'_, PlayerFilt
             value: Box::new(value),
         },
     ))
+}
+
+/// CR 404.1 + CR 603.2: "whose graveyard has [at least N] more|fewer [<type>]
+/// cards in it than their|your graveyard [does]" on a player target (Oath of
+/// Ghouls: "target player whose graveyard has fewer creature cards in it than
+/// their graveyard does"). The candidate's graveyard count is compared with
+/// the anchor's: "their graveyard" is the upkeep player the triggering event
+/// names, "your graveyard" the ability's controller (CR 109.5).
+fn parse_whose_graveyard_comparative_than_anchor(input: &str) -> OracleResult<'_, PlayerFilter> {
+    let (input, _) = tag("whose graveyard has ").parse(input)?;
+    let (input, margin) = opt(delimited(
+        tag("at least "),
+        nom_primitives::parse_number,
+        tag(" "),
+    ))
+    .parse(input)?;
+    let (input, direction) = alt((
+        value(ComparativeDirection::More, tag("more ")),
+        value(ComparativeDirection::Fewer, tag("fewer ")),
+    ))
+    .parse(input)?;
+    let (input, card_types) = terminated(
+        opt(terminated(nom_quantity::parse_type_filter_list, tag(" "))),
+        tag("cards in it than "),
+    )
+    .parse(input)?;
+    let (input, anchor) = terminated(
+        alt((
+            value(
+                crate::types::ability::CountScope::TriggeringPlayer,
+                tag("their graveyard"),
+            ),
+            value(
+                crate::types::ability::CountScope::Controller,
+                tag("your graveyard"),
+            ),
+        )),
+        opt(alt((tag(" does"), tag(" do")))),
+    )
+    .parse(input)?;
+    let card_types = card_types.unwrap_or_default();
+    let graveyard_cards = |scope| QuantityRef::ZoneCardCount {
+        zone: crate::types::ability::ZoneRef::Graveyard,
+        card_types: card_types.clone(),
+        filter: None,
+        scope,
+    };
+    comparative_player_attribute(
+        input,
+        direction,
+        margin,
+        graveyard_cards(crate::types::ability::CountScope::ScopedPlayer),
+        graveyard_cards(anchor),
+    )
 }
 
 /// CR 109.4 + CR 107.1: "who controls N or more <type>" — the numeric-threshold
@@ -18627,6 +18708,7 @@ pub(crate) fn parse_target_player_relative_clause<'a>(
             Ok(ok) => ok,
             Err(_) => alt((
                 parse_has_comparative_than_anchor,
+                parse_whose_graveyard_comparative_than_anchor,
                 |i| parse_lost_life_this_turn_player_predicate(i, head_relation),
                 |i| parse_other_than_event_object_controller_predicate(i, head_relation),
                 |i| parse_who_look_back_player_predicate(i, head_relation),

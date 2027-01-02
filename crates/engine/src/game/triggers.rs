@@ -21060,8 +21060,9 @@ fn player_scope_unbound(scope: &PlayerScope, reader: BindingReader) -> bool {
             .as_deref()
             .is_some_and(|scope| player_scope_unbound(scope, reader)),
         // CR 508.5: the defending player. CR 508.7a: the attacked player (as
-        // declared), read through the same bound attack event.
-        PlayerScope::DefendingPlayer { .. } => match reader {
+        // declared), read through the same bound attack event. CR 603.2: the
+        // triggering player, read through the same resolution-or-detection path.
+        PlayerScope::DefendingPlayer { .. } | PlayerScope::TriggeringPlayer => match reader {
             // The fire-time reader binds the attacker through the matched event
             // (`combat::attack_defender_cr508`),
             // as the resolution does.
@@ -22160,10 +22161,13 @@ fn count_scope_binding_diverges(scope: &crate::types::ability::CountScope) -> bo
         // time and resolution; fail closed.
         CountScope::DefendingPlayer { .. } => true,
         // CR 109.5 + CR 108.3 + CR 613.1: controller-, owner- or
-        // source-persisted keys the fire-time context carries.
+        // source-persisted keys the fire-time context carries. CR 603.2: the
+        // triggering player resolves through the resolution-or-detection path,
+        // like `ControllerRef::TriggeringPlayer`.
         CountScope::Controller
         | CountScope::Owner
         | CountScope::SourceChosenPlayer
+        | CountScope::TriggeringPlayer
         | CountScope::All
         | CountScope::Opponents => false,
     }

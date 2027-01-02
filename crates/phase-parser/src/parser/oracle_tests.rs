@@ -40250,20 +40250,11 @@ fn oath_cycle_binds_the_target_player_relative_clause() {
 /// CR 608.2c consume-on-success, target-position mirror. A player-target
 /// relative clause the grammar can model only in PART must decline entirely:
 /// binding the prefix leaves an UNDER-restricted target, which is the same
-/// silent-drop failure the hook exists to eliminate. The remaining Oath cycle
-/// members are the live corpus rows for this — their predicates are not
-/// modelled, so they must NOT come back with the comparative half bound.
+/// silent-drop failure the hook exists to eliminate. Every printed Oath cycle
+/// member is now modelled in full, so a synthetic clause is the pin.
 #[test]
 fn unmodelled_target_player_clause_does_not_bind_a_partial_restriction() {
     for (name, oracle) in [
-        (
-            "Oath of Mages",
-            "At the beginning of each player's upkeep, that player chooses target player who has more life than they do and is their opponent. The first player may have this enchantment deal 1 damage to the second player.",
-        ),
-        (
-            "Oath of Ghouls",
-            "At the beginning of each player's upkeep, that player chooses target player whose graveyard has fewer creature cards in it than their graveyard does and is their opponent. The first player may return a creature card from their graveyard to their hand.",
-        ),
         (
             // The comparative half alone ("more creatures than they do") is
             // modelled, but the printed clause continues past it. Binding the
@@ -40286,6 +40277,88 @@ fn unmodelled_target_player_clause_does_not_bind_a_partial_restriction() {
                 );
             }
         }
+    }
+}
+
+/// CR 603.2 + CR 119.1 + CR 402.1 + CR 404.1 + CR 102.3: Oath of Scholars,
+/// Oath of Mages and Oath of Ghouls compare a per-player value — cards in hand,
+/// life, creature cards in the graveyard — of each candidate with the same
+/// value of "they", the upkeep player the triggering event names
+/// (`TriggeringPlayer`), not of the enchantment's controller, and keep the "is
+/// their opponent" conjunct.
+#[test]
+fn oath_cycle_has_more_than_they_do_reads_the_triggering_player() {
+    use crate::types::ability::{
+        Comparator, CountScope, PlayerFilter, PlayerRelation, PlayerScope, QuantityExpr,
+        QuantityRef, TypeFilter, ZoneRef,
+    };
+
+    let expected =
+        |comparator: Comparator, theirs: QuantityRef, anchor: QuantityRef| TargetFilter::And {
+            filters: vec![
+                TargetFilter::PlayerMatching {
+                    player: Box::new(PlayerFilter::PlayerAttribute {
+                        relation: PlayerRelation::All,
+                        attr: Box::new(theirs),
+                        comparator,
+                        value: Box::new(QuantityExpr::Ref { qty: anchor }),
+                    }),
+                },
+                TargetFilter::PlayerMatching {
+                    player: Box::new(PlayerFilter::OpponentOfTriggeringPlayer),
+                },
+            ],
+        };
+    let graveyard_creatures = |scope| QuantityRef::ZoneCardCount {
+        zone: ZoneRef::Graveyard,
+        card_types: vec![TypeFilter::Creature],
+        filter: None,
+        scope,
+    };
+    for (name, oracle, target) in [
+        (
+            "Oath of Scholars",
+            "At the beginning of each player's upkeep, that player chooses target player who has more cards in hand than they do and is their opponent. The first player may discard their hand and draw three cards.",
+            expected(
+                Comparator::GT,
+                QuantityRef::HandSize {
+                    player: PlayerScope::ScopedPlayer,
+                },
+                QuantityRef::HandSize {
+                    player: PlayerScope::TriggeringPlayer,
+                },
+            ),
+        ),
+        (
+            "Oath of Mages",
+            "At the beginning of each player's upkeep, that player chooses target player who has more life than they do and is their opponent. The first player may have this enchantment deal 1 damage to the second player.",
+            expected(
+                Comparator::GT,
+                QuantityRef::LifeTotal {
+                    player: PlayerScope::ScopedPlayer,
+                },
+                QuantityRef::LifeTotal {
+                    player: PlayerScope::TriggeringPlayer,
+                },
+            ),
+        ),
+        (
+            "Oath of Ghouls",
+            "At the beginning of each player's upkeep, that player chooses target player whose graveyard has fewer creature cards in it than their graveyard does and is their opponent. The first player may return a creature card from their graveyard to their hand.",
+            expected(
+                Comparator::LT,
+                graveyard_creatures(CountScope::ScopedPlayer),
+                graveyard_creatures(CountScope::TriggeringPlayer),
+            ),
+        ),
+    ] {
+        let parsed = parse(oracle, name, &[], &["Enchantment"], &[]);
+        assert!(parsed.parse_warnings.is_empty(), "{name}: {:?}", parsed.parse_warnings);
+        let execute = parsed.triggers[0].execute.as_ref().expect("execute");
+        let Effect::TargetOnly { target: parsed_target } = &*execute.effect else {
+            panic!("{name} sentence 1 must announce a target slot: {parsed:#?}");
+        };
+        assert_eq!(parsed_target, &target, "{name}");
     }
 }
 

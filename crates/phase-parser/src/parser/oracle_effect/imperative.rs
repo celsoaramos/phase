@@ -35288,8 +35288,8 @@ mod tests {
     /// remainder continues the target noun phrase keeps its `TargetOnly`
     /// declaration, so later "that player" / "it" readers keep it as their
     /// antecedent, and the remainder is reported as a `TargetFallback` coverage
-    /// gap instead of being dropped silently. One verbatim printed clause per
-    /// recognizer arm that a printed card still reaches: a triggered "who".
+    /// gap instead of being dropped silently. No printed card reaches the
+    /// triggered "who" arm any longer, so a synthetic clause pins it.
     ///
     /// Reach guards: Daretti's −6 reaches the same fallback with an empty
     /// remainder, keeps its cross-zone `TargetOnly` and reports nothing;
@@ -35319,13 +35319,17 @@ mod tests {
             // player predicate read at activation, so it leaves no remainder.
             // Fork: Trial of Agony's "controlled by the same opponent" is a constraint
             // on the two targets, so it leaves no remainder.
+            // Fork: the Exodus Oath cycle's comparisons ("more life than they
+            // do", "whose graveyard has fewer creature cards in it than their
+            // graveyard does") are now player predicates, so no printed card
+            // reaches the triggered arm; this synthetic clause keeps it pinned.
             (
-                "Oath of Mages",
-                "At the beginning of each player's upkeep, that player chooses target player who has more life than they do and is their opponent. The first player may have this enchantment deal 1 damage to the second player.",
+                "Partial Oath Clause",
+                "At the beginning of each player's upkeep, that player chooses target player who controls more creatures than they do and controls a Forest. The first player may draw a card.",
                 strings(&[]),
                 strings(&["Enchantment"]),
                 strings(&[]),
-                "who has more life than they do and is their opponent",
+                "who controls more creatures than they do and controls a Forest",
             ),
         ] {
             let parsed = parse_oracle_text(text, name, &keywords, &types, &subtypes);

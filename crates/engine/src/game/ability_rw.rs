@@ -8974,6 +8974,8 @@ fn rw_player_scope(x: &PlayerScope) -> RwProfile {
         },
         // CR 603.10a: per-source look-back referent ⇒ member-bound.
         PlayerScope::SourceChosenPlayer => member_bound_read(),
+        // Same event-context carrier class as `ControllerRef::TriggeringPlayer`.
+        PlayerScope::TriggeringPlayer => legacy_ref(),
         // CR 513.1: `AnyTurn` is a turn-agnostic duration deadline reached via
         // `rw_duration`'s `UntilNextStepOf` walk — a pure timing referent that
         // reads no game state, exactly like the controller/scoped scopes.

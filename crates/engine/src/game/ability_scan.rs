@@ -7775,6 +7775,15 @@ fn scan_player_scope(x: &PlayerScope) -> Axes<'_> {
             that_player: false,
         },
         PlayerScope::SourceChosenPlayer => Axes::NONE,
+        // CR 603.2: reads the triggering event, like `ControllerRef::TriggeringPlayer`.
+        PlayerScope::TriggeringPlayer => Axes {
+            event: true,
+            sibling: SiblingReads::None,
+            projected: false,
+            source_counters: false,
+            history: HistoryReads::NONE,
+            that_player: true,
+        },
         // CR 513.1: turn-agnostic end-step deadline reached via the
         // `UntilNextStepOf` duration walk — a pure timing referent, no axes.
         PlayerScope::AnyTurn => Axes::NONE,
@@ -7879,6 +7888,15 @@ fn scan_count_scope(x: &CountScope) -> Axes<'_> {
         CountScope::Owner => Axes::NONE,
         CountScope::ScopedPlayer => Axes::THAT_PLAYER,
         CountScope::SourceChosenPlayer => Axes::NONE,
+        // CR 603.2: reads the triggering event, like `ControllerRef::TriggeringPlayer`.
+        CountScope::TriggeringPlayer => Axes {
+            event: true,
+            sibling: SiblingReads::None,
+            projected: false,
+            source_counters: false,
+            history: HistoryReads::NONE,
+            that_player: true,
+        },
         CountScope::RecipientController => Axes::NONE,
         CountScope::DefendingPlayer { .. } => Axes::NONE,
         CountScope::All => Axes::NONE,

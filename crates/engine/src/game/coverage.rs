@@ -1942,6 +1942,7 @@ fn fmt_player_scope(scope: &PlayerScope) -> String {
             reading: AttackRelationReading::AsDeclared,
         } => "the attacked player".to_string(),
         PlayerScope::SourceChosenPlayer => "the chosen player".to_string(),
+        PlayerScope::TriggeringPlayer => "the triggering player".to_string(),
         PlayerScope::AnyTurn => "any turn".to_string(),
         // CR 109.4 + CR 611.2: display label for a snapshotted duration scope.
         PlayerScope::SpecificPlayer { .. } => "that player".to_string(),
@@ -1982,6 +1983,7 @@ fn fmt_player_is_poisoned(player: &PlayerScope) -> String {
         | PlayerScope::TargetPlayers { .. }
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::SourceChosenPlayer
+        | PlayerScope::TriggeringPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
@@ -2873,6 +2875,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 CountScope::Controller | CountScope::Owner => "you have",
                 CountScope::ScopedPlayer => "the scoped player has",
                 CountScope::SourceChosenPlayer => "the chosen player has",
+                CountScope::TriggeringPlayer => "the triggering player has",
                 CountScope::RecipientController => "its controller has",
                 CountScope::DefendingPlayer { .. } => "defending player has",
                 CountScope::Opponents => "each opponent has",
@@ -2885,6 +2888,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 CountScope::Controller | CountScope::Owner => "you have",
                 CountScope::ScopedPlayer => "the scoped player has",
                 CountScope::SourceChosenPlayer => "the chosen player has",
+                CountScope::TriggeringPlayer => "the triggering player has",
                 CountScope::RecipientController => "its controller has",
                 CountScope::DefendingPlayer { .. } => "defending player has",
                 CountScope::Opponents => "each opponent has",
@@ -3698,6 +3702,7 @@ fn fmt_count_scope(scope: &CountScope) -> &'static str {
         CountScope::Controller | CountScope::Owner => "your",
         CountScope::ScopedPlayer => "their",
         CountScope::SourceChosenPlayer => "the chosen player's",
+        CountScope::TriggeringPlayer => "the triggering player's",
         CountScope::RecipientController => "its controller's",
         CountScope::DefendingPlayer { .. } => "defending player's",
         CountScope::All => "all",
