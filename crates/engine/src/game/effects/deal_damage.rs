@@ -33,8 +33,8 @@ use crate::types::events::{DamageResultSource, GameEvent};
 use crate::types::game_state::{
     CombatPreventionTally, DamageBatchLedger, DamageRecord, DistributionScope, EventLosses,
     GameState, HeldBatchRider, PendingContinuation, PendingDamagePostCounter, PendingLifelinkGain,
-    PreventedDamageEntry, ResidentDrainPolicy, RiderTiming, StackEntryKind, TriggerSourceRead,
-    WaitingFor,
+    PreventedDamageEntry, RandomDraw, ResidentDrainPolicy, RiderTiming, StackEntryKind,
+    TriggerSourceRead, WaitingFor,
 };
 use crate::types::identifiers::{DamageDeliveryOwnerId, ObjectId, ObjectIncarnationRef};
 use crate::types::keywords::{Keyword, KeywordKind, MatchedProtectionQuality};
@@ -8150,7 +8150,8 @@ fn resolve_each_source_deals_damage_portions(
         EachDamageRecipient::Shared(_)
         | EachDamageRecipient::EachController
         | EachDamageRecipient::EachSelf
-        | EachDamageRecipient::Players(_) => {
+        | EachDamageRecipient::Players(_)
+        | EachDamageRecipient::RandomOther { .. } => {
             let resolved_sources =
                 crate::game::effects::resolved_object_filter(state, ability, sources);
             let filter_ctx = filter::FilterContext::from_ability(ability);
@@ -8187,7 +8188,28 @@ fn resolve_each_source_deals_damage_portions(
         }
         EachDamageRecipient::EachController
         | EachDamageRecipient::EachSelf
-        | EachDamageRecipient::OtherBatchSource { .. } => Vec::new(),
+        | EachDamageRecipient::OtherBatchSource { .. }
+        | EachDamageRecipient::RandomOther { .. } => Vec::new(),
+    };
+    // CR 120.1 + CR 608.2c: the population a random recipient is picked from, read once for
+    // the whole batch (before any of its damage is dealt), so every source picks among the same
+    // objects.
+    let random_population: Vec<ObjectId> = match recipient {
+        EachDamageRecipient::RandomOther { among } => {
+            let resolved = crate::game::effects::resolved_object_filter(state, ability, among);
+            let filter_ctx = filter::FilterContext::from_ability(ability);
+            state
+                .battlefield
+                .iter()
+                .filter(|id| filter::matches_target_filter(state, **id, &resolved, &filter_ctx))
+                .copied()
+                .collect()
+        }
+        EachDamageRecipient::Shared(_)
+        | EachDamageRecipient::EachController
+        | EachDamageRecipient::EachSelf
+        | EachDamageRecipient::OtherBatchSource { .. }
+        | EachDamageRecipient::Players(_) => Vec::new(),
     };
 
     // Build every (source, context, recipient, amount) entry up front, before any
@@ -8252,6 +8274,20 @@ fn resolve_each_source_deals_damage_portions(
                 }
             }
             EachDamageRecipient::OtherBatchSource { .. } => {}
+            // CR 120.1 + CR 608.2c: "another random <object>" — one object other than the
+            // source, picked uniformly from the seeded RNG for this source alone. No player
+            // chooses it; with no other object in the population the source deals nothing.
+            EachDamageRecipient::RandomOther { .. } => {
+                use rand::seq::IndexedRandom; // rand 0.9: `choose` on `[T]`
+                let others: Vec<ObjectId> = random_population
+                    .iter()
+                    .copied()
+                    .filter(|candidate| *candidate != source_id)
+                    .collect();
+                if let Some(picked) = others.choose(state.rng.draw(RandomDraw::Outcome)) {
+                    entries.push((source_id, ctx, TargetRef::Object(*picked), amt));
+                }
+            }
         }
     }
 

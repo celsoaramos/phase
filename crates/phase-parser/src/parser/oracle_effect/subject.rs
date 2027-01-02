@@ -11457,13 +11457,10 @@ pub(super) fn try_parse_each_source_deals_damage(
     // introduced by "to " after the amount, so no clean recipient slice exists); the
     // own-power each-source grammar is the only predicate kind that reaches here, and
     // "random" never appears in a supported damage amount, so a word-boundary match is
-    // always a random RECIPIENT.
-    if nom_primitives::scan_contains(&predicate_lower, "random") {
-        return Some(super::parsed_clause(Effect::unimplemented(
-            "each_source_unrepresentable_rider",
-            text,
-        )));
-    }
+    // always a random RECIPIENT. "another random <type phrase>" is typed below, once the
+    // subject has put its player in scope ("that player controls");
+    // `parse_random_other_damage` fails closed on any other random shape.
+    let random_recipient = nom_primitives::scan_contains(&predicate_lower, "random");
 
     // CR 303.4 (DEFERRED §9): "...to the creature/permanent it's attached to" — a
     // per-attachment host recipient not yet modeled. Fail CLOSED to an honest
@@ -11538,12 +11535,29 @@ pub(super) fn try_parse_each_source_deals_damage(
     // CR 120.1 + CR 120.3e: "deals damage to itself equal to <quantity>" /
     // "deals N damage to itself" — each source is its own recipient.
     let self_recipient_amount = parse_damage_to_itself_amount(&predicate_lower, ctx);
+    // CR 120.1 + CR 608.2c: "another random <type phrase>" — each source picks its own
+    // recipient at random among the other objects the phrase names.
+    let random_other = if random_recipient {
+        match parse_random_other_damage(&predicate_lower, &sources, ctx) {
+            Some(parsed) => Some(parsed),
+            None => {
+                return Some(super::parsed_clause(Effect::unimplemented(
+                    "each_source_unrepresentable_rider",
+                    text,
+                )))
+            }
+        }
+    } else {
+        None
+    };
     // Delegate the predicate to the shared damage parser so the amount and the
     // recipient anaphora (`ParentTarget`, `TriggeringSource`, `Any`) resolve
     // identically to the `DealDamage` the misparse produced — no re-implementation.
-    let (mut amount, shared_recipient, damage_source) = match self_recipient_amount {
-        Some(amount) => (amount, EachDamageRecipient::EachSelf, None),
-        None => match super::lower::try_parse_damage(&predicate_lower, predicate, ctx)? {
+    let (mut amount, shared_recipient, damage_source) = match (random_other, self_recipient_amount)
+    {
+        (Some((amount, among)), _) => (amount, EachDamageRecipient::RandomOther { among }, None),
+        (None, Some(amount)) => (amount, EachDamageRecipient::EachSelf, None),
+        (None, None) => match super::lower::try_parse_damage(&predicate_lower, predicate, ctx)? {
             Effect::DealDamage {
                 amount,
                 target,
@@ -11599,6 +11613,51 @@ pub(super) fn try_parse_each_source_deals_damage(
         amount,
         recipient,
     }))
+}
+
+/// CR 120.1 + CR 608.2c: "deals damage equal to <quantity> to another random <type phrase>"
+/// (Season's Beatings) — the amount and the population each source's random recipient is
+/// picked from. CR 608.2c + CR 115.1a: "that player controls" names the player the subject's
+/// own controller phrase named ("each creature target player controls"). `None` for any other
+/// random shape, which the caller fails closed.
+fn parse_random_other_damage(
+    predicate_lower: &str,
+    sources: &TargetFilter,
+    ctx: &mut ParseContext,
+) -> Option<(QuantityExpr, TargetFilter)> {
+    let (_, (quantity, phrase)) = preceded(
+        (
+            alt((tag::<_, _, OracleError<'_>>("deals "), tag("deal "))),
+            tag("damage equal to "),
+        ),
+        (
+            take_until(" to another random "),
+            preceded(tag(" to another random "), rest),
+        ),
+    )
+    .parse(predicate_lower)
+    .ok()?;
+    let amount = crate::parser::oracle_util::parse_equal_to_count(quantity, ctx)?;
+    let outer_player_scope = ctx.declared_player_scope.clone();
+    if let TargetFilter::Typed(TypedFilter {
+        controller: Some(controller),
+        ..
+    }) = sources
+    {
+        ctx.declared_player_scope = Some(controller.clone());
+    }
+    let population = parse_block_filter_phrase_in(phrase, ctx);
+    ctx.declared_player_scope = outer_player_scope;
+    match population {
+        BlockFilterPhrase::Filter { filter, tail }
+            if tail.trim().trim_end_matches('.').is_empty() =>
+        {
+            Some((amount, filter))
+        }
+        BlockFilterPhrase::Filter { .. }
+        | BlockFilterPhrase::Unconstrained
+        | BlockFilterPhrase::DroppedDisjunct => None,
+    }
 }
 
 /// CR 120.1 + CR 120.3e: the amount of a damage predicate whose recipient is the
@@ -14053,23 +14112,45 @@ mod tests {
         );
     }
 
-    // CR 120.1 + CR 608.2c (DEFERRED §9): Season's Beatings' "random" recipient
-    // ("another random creature that player controls") is an unmodeled random
-    // selection — fail CLOSED to `Unimplemented` rather than degrade the recipient
-    // to `Typed{Another}` (which drops both "random" and the controller scope).
+    // CR 120.1 + CR 608.2c: Season's Beatings' "another random creature that player controls"
+    // — each source picks its own recipient at random among the other creatures the targeted
+    // player controls; the amount is each source's own power.
     #[test]
-    fn each_seasons_beatings_random_recipient_fails_closed() {
+    fn each_seasons_beatings_random_recipient_is_typed() {
         let effect = super::super::parse_effect(
             "Each creature target player controls deals damage equal to its power to another random creature that player controls",
         );
-        const RIDER_KEY: &str = "each_source_unrepresentable_rider";
+        let Effect::EachSourceDealsDamage {
+            sources,
+            amount,
+            recipient: EachDamageRecipient::RandomOther { among },
+        } = &effect
+        else {
+            panic!("Season's Beatings reads a random per-source recipient, got {effect:?}");
+        };
+        let target_players_creatures =
+            TargetFilter::Typed(TypedFilter::creature().controller(ControllerRef::TargetPlayer));
+        assert_eq!(sources, &target_players_creatures);
+        assert_eq!(
+            among, &target_players_creatures,
+            "\"that player\" is the target player"
+        );
+        assert!(
+            crate::types::ability::quantity_expr_contains_scope(amount, ObjectScope::BatchSource),
+            "each source deals its own power, got {amount:?}"
+        );
+    }
+
+    // A random recipient the grammar cannot type still fails closed.
+    #[test]
+    fn each_source_other_random_shape_fails_closed() {
+        let effect = super::super::parse_effect(
+            "Each creature you control deals damage equal to its power to a random opponent",
+        );
         match &effect {
-            Effect::Unimplemented { name, .. } if name.as_str() == RIDER_KEY => {}
-            other => panic!(
-                "Season's Beatings random-recipient rider must fail closed to \
-                 each_source_unrepresentable_rider (random recipient is an unmodeled \
-                 per-source rider, not a degradation to Typed{{Another}}), got {other:?}"
-            ),
+            Effect::Unimplemented { name, .. }
+                if name.as_str() == "each_source_unrepresentable_rider" => {}
+            other => panic!("an untyped random recipient fails closed, got {other:?}"),
         }
     }
 

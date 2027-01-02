@@ -3807,6 +3807,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                     EachDamageRecipient::Shared(filter) => fmt_target(filter),
                     EachDamageRecipient::EachController => "its controller".into(),
                     EachDamageRecipient::EachSelf => "itself".into(),
+                    EachDamageRecipient::RandomOther { among } => {
+                        format!("another random one of ({})", fmt_target(among))
+                    }
                     EachDamageRecipient::Players(players) => fmt_player_filter(players),
                     EachDamageRecipient::OtherBatchSource { source_filters } => format!(
                         "the other batch source of ({}, {})",

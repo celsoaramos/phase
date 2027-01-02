@@ -3750,6 +3750,9 @@ fn legacy_effect(x: &Effect) -> bool {
                     crate::types::ability::EachDamageRecipient::Players(players) => {
                         legacy_player_filter(players)
                     }
+                    crate::types::ability::EachDamageRecipient::RandomOther { among } => {
+                        legacy_target_filter(among)
+                    }
                     crate::types::ability::EachDamageRecipient::OtherBatchSource {
                         source_filters,
                     } => source_filters.iter().any(|filter| legacy_target_filter(filter)),
@@ -5693,6 +5696,12 @@ fn rw_effect(
                 | crate::types::ability::EachDamageRecipient::Players(_) => life_writes(),
                 // CR 120.3e: each source marks damage on itself.
                 crate::types::ability::EachDamageRecipient::EachSelf => damage_writes(sources),
+                // CR 120.1: the random recipient is read from the board and marked.
+                crate::types::ability::EachDamageRecipient::RandomOther { among } => {
+                    let mut random = damage_writes(among);
+                    random.merge(board_membership_read(among));
+                    random
+                }
                 crate::types::ability::EachDamageRecipient::OtherBatchSource {
                     source_filters,
                 } => {

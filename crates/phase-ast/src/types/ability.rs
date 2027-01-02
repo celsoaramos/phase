@@ -27627,6 +27627,12 @@ pub enum EachDamageRecipient {
     /// opponent" — Lukka, Coppercoat Outcast). The players are read as the batch
     /// is dealt; none of them is a target, so no slot is surfaced.
     Players(PlayerFilter),
+    /// CR 120.1 + CR 608.2c: each source deals to one object picked at random, for that
+    /// source, among the battlefield objects `among` names other than the source itself
+    /// ("another random creature that player controls" — Season's Beatings). No player
+    /// chooses it and it is not a target, so no slot is surfaced; a source with no other such
+    /// object deals no damage.
+    RandomOther { among: TargetFilter },
     // NOT YET SUPPORTED: AttachedPermanent — each Aura source deals
     // to the permanent it's attached to (CR 303.4). Needs a new attachment
     // `FilterProp` (`AttachedToObjectOfType`) for the source filter; until then
@@ -34086,6 +34092,19 @@ pub fn effect_bound_filter_matches(effect: &Effect, pred: fn(&TargetFilter) -> b
     } = effect
     {
         if pred(filter) {
+            return true;
+        }
+    }
+    // CR 115.1 + CR 120.1: the each-source damage population ("each creature target player
+    // controls" — Season's Beatings) and a random recipient's population are read at
+    // resolution, not targeted, so the player they name rides on the companion player slot.
+    if let Effect::EachSourceDealsDamage {
+        sources, recipient, ..
+    } = effect
+    {
+        if pred(sources)
+            || matches!(recipient, EachDamageRecipient::RandomOther { among } if pred(among))
+        {
             return true;
         }
     }
@@ -41228,8 +41247,8 @@ impl Effect {
             // "up to two" sources slot is driven by the ability's `multi_target`
             // spec, the recipient is one mandatory slot), not by `target_filter()`.
             | Effect::EachDealsDamageEqualToPower { .. }
-            // CR 109.4 + CR 120.3a: `EachController` and `EachSelf` resolve
-            // per-source at the resolver; `OtherBatchSource` reuses the preceding
+            // CR 109.4 + CR 120.3a: `EachController`, `EachSelf` and `RandomOther`
+            // resolve per-source at the resolver; `OtherBatchSource` reuses the preceding
             // declared object slots. None surfaces another selectable slot.
             // Exhaustive match ensures future recipient variants are explicitly
             // decided here.
@@ -41238,7 +41257,8 @@ impl Effect {
                     EachDamageRecipient::EachController
                         | EachDamageRecipient::EachSelf
                         | EachDamageRecipient::OtherBatchSource { .. }
-                        | EachDamageRecipient::Players(_),
+                        | EachDamageRecipient::Players(_)
+                        | EachDamageRecipient::RandomOther { .. },
                 ..
             }
             // CR 701.12a: player targets (player_a/player_b) are surfaced as
@@ -41845,7 +41865,8 @@ impl Effect {
                     EachDamageRecipient::EachController
                         | EachDamageRecipient::EachSelf
                         | EachDamageRecipient::OtherBatchSource { .. }
-                        | EachDamageRecipient::Players(_),
+                        | EachDamageRecipient::Players(_)
+                        | EachDamageRecipient::RandomOther { .. },
                 ..
             }
             | Effect::ExchangeLifeTotals { .. }

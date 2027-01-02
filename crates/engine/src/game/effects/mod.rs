@@ -13734,6 +13734,7 @@ fn effect_fields_read_filter_population(
                         source_filters.iter().any(|filter| has_filter(filter))
                     }
                     EachDamageRecipient::Players(players) => has_player(players),
+                    EachDamageRecipient::RandomOther { among } => has_filter(among),
                     EachDamageRecipient::EachController | EachDamageRecipient::EachSelf => false,
                 }
         }
@@ -70394,6 +70395,14 @@ mod tests {
                     sources,
                     amount: QuantityExpr::Fixed { value: 1 },
                     recipient: EachDamageRecipient::EachController,
+                }),
+            ),
+            (
+                "EachSourceDealsDamage.recipient RandomOther",
+                effect_row(|among| Effect::EachSourceDealsDamage {
+                    sources: TargetFilter::Any,
+                    amount: QuantityExpr::Fixed { value: 1 },
+                    recipient: EachDamageRecipient::RandomOther { among },
                 }),
             ),
             (
