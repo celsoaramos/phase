@@ -169,6 +169,20 @@ fn resolve_guesser(
             ability.chosen_players.get(index as usize).copied()
         }
         ControllerRef::SourceChosenPlayer => ability.chosen_players.first().copied(),
+        // CR 115.1: "Target opponent guesses" (Liar's Pendulum) — the opponent
+        // the ability targets.
+        ControllerRef::TargetPlayer | ControllerRef::TargetOpponent => {
+            crate::game::filter::controller_ref_player(
+                state,
+                ability.source_id,
+                Some(ability.controller),
+                Some(ability),
+                &guesser,
+            )
+            .filter(|player| {
+                *player != ability.controller && crate::game::players::is_alive(state, *player)
+            })
+        }
         ControllerRef::Opponent => {
             let mut opponents = crate::game::players::opponents(state, ability.controller);
             (opponents.len() == 1).then(|| opponents.remove(0))

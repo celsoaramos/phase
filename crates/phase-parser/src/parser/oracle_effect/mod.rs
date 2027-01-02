@@ -58474,6 +58474,12 @@ fn try_parse_guess_clause(text: &str, ctx: &ParseContext) -> Option<ParsedEffect
         // Fork (MagicFinder) — CR 603.2: "That player guesses" after a
         // combat-damage-to-a-player trigger (Master of Predicaments).
         value(ControllerRef::TriggeringPlayer, tag("that player guesses ")),
+        // CR 115.1: "Target opponent guesses" (Liar's Pendulum) — the guesser
+        // is the opponent the ability targets.
+        value(
+            ControllerRef::TargetOpponent,
+            tag("target opponent guesses "),
+        ),
     ))
     .parse(lower.as_str())
     .ok()?;
@@ -58529,6 +58535,21 @@ fn try_parse_guess_clause(text: &str, ctx: &ParseContext) -> Option<ParsedEffect
 }
 
 fn opponent_guess_clause(guesser: ControllerRef, subject: GuessSubject) -> ParsedEffectClause {
+    if guesser == ControllerRef::TargetOpponent {
+        // CR 115.1 + CR 601.2c: the targeted guesser is chosen as the ability
+        // is put on the stack; the guess reads that declared target.
+        let mut clause = parsed_clause(Effect::TargetOnly {
+            target: crate::parser::oracle_target::parse_target("target opponent").0,
+        });
+        clause.sub_ability = Some(Box::new(AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::OpponentGuess {
+                guesser,
+                subject: Box::new(subject),
+            },
+        )));
+        return clause;
+    }
     if guesser != ControllerRef::Opponent {
         return parsed_clause(Effect::OpponentGuess {
             guesser,
@@ -58578,6 +58599,35 @@ fn parse_guess_proposition(body: &str) -> Option<GuessSubject> {
             lhs,
             comparator,
             rhs,
+        });
+    }
+
+    // CR 201.2 + CR 608.2c: "a card with that name is in your hand" (Liar's
+    // Pendulum) — whether the controller's hand holds a card with the name
+    // chosen just before.
+    if let Ok((_, owner)) = preceded(
+        tag::<_, _, OracleError<'_>>("a card with that name is in "),
+        all_consuming(value(ControllerRef::You, tag("your hand"))),
+    )
+    .parse(body)
+    {
+        return Some(GuessSubject::Proposition {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::And {
+                        filters: vec![
+                            TargetFilter::Typed(
+                                TypedFilter::card()
+                                    .controller(owner)
+                                    .properties(vec![FilterProp::InZone { zone: Zone::Hand }]),
+                            ),
+                            TargetFilter::HasChosenName,
+                        ],
+                    },
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
         });
     }
 

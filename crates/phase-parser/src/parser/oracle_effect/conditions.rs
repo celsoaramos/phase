@@ -1595,44 +1595,45 @@ fn strip_reflexive_conditional_body_separator(input: &str) -> &str {
 /// typed `EffectOutcomeSignal::Guessed { outcome }` outcome condition for an
 /// `Effect::OpponentGuess` branch. Both polarities are positive tests: "wrong"
 /// → `outcome: GuessOutcome::Incorrect`, "right" → `outcome: GuessOutcome::Correct`.
+///
+/// CR 608.2c: "if you do and your opponent guessed wrong, " (Liar's Pendulum)
+/// also requires the optional instruction just before it to have been
+/// performed.
 pub(super) fn strip_guess_outcome_conditional(text: &str) -> (Option<AbilityCondition>, String) {
     let lower = text.to_ascii_lowercase();
-    let parsed: Result<(&str, GuessOutcome), nom::Err<()>> = alt((
-        value(
-            GuessOutcome::Incorrect,
-            tag::<_, _, ()>("if they guessed wrong, "),
-        ),
-        value(
-            GuessOutcome::Incorrect,
-            tag::<_, _, ()>("if they guess wrong, "),
-        ),
-        value(
-            GuessOutcome::Incorrect,
-            tag::<_, _, ()>("if the player guessed wrong, "),
-        ),
-        value(
-            GuessOutcome::Correct,
-            tag::<_, _, ()>("if the player guessed right, "),
-        ),
-        value(
-            GuessOutcome::Correct,
-            tag::<_, _, ()>("if they guessed right, "),
-        ),
-        value(
-            GuessOutcome::Correct,
-            tag::<_, _, ()>("if they guess right, "),
-        ),
-    ))
-    .parse(lower.as_str());
-    if let Ok((rest, outcome)) = parsed {
+    let parsed: Result<(&str, (Option<()>, GuessOutcome)), nom::Err<()>> = (
+        tag::<_, _, ()>("if "),
+        opt(value((), tag("you do and "))),
+        alt((tag("they"), tag("the player"), tag("your opponent"))),
+        tag(" guess"),
+        opt(tag("ed")),
+        tag(" "),
+        alt((
+            value(GuessOutcome::Incorrect, tag("wrong")),
+            value(GuessOutcome::Correct, tag("right")),
+        )),
+        tag(", "),
+    )
+        .parse(lower.as_str())
+        .map(|(rest, (_, you_did, _, _, _, _, outcome, _))| (rest, (you_did, outcome)));
+    if let Ok((rest, (you_did, outcome))) = parsed {
         let consumed = lower.len() - rest.len();
         let body = text[consumed..].trim_start().to_string();
-        return (
-            Some(AbilityCondition::EffectOutcome {
-                signal: EffectOutcomeSignal::Guessed { outcome },
-            }),
-            body,
-        );
+        let guessed = AbilityCondition::EffectOutcome {
+            signal: EffectOutcomeSignal::Guessed { outcome },
+        };
+        let condition = match you_did {
+            Some(()) => AbilityCondition::And {
+                conditions: vec![
+                    AbilityCondition::EffectOutcome {
+                        signal: EffectOutcomeSignal::OptionalEffectPerformed,
+                    },
+                    guessed,
+                ],
+            },
+            None => guessed,
+        };
+        return (Some(condition), body);
     }
     (None, text.to_string())
 }
