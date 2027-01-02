@@ -790,6 +790,9 @@ fn bind_transient_effect(
     // CR 608.2b + CR 611.2c: bind the library owner while the announced
     // target is available. The grantee and duration live on the player-scoped
     // effect, whose permission follows the top card even after the source leaves.
+    // CR 305.1 + CR 601.2a: a hand-play permission names another player's hand
+    // the same way ("from that player's hand" — Sen Triplets), and its hand is
+    // re-read at every play, so cards entering it later are covered (CR 611.2c).
     let mut modifications = modifications;
     let original_modification_count = modifications.len();
     let mut has_library_permission = false;
@@ -808,7 +811,8 @@ fn bind_transient_effect(
         let ContinuousModification::AddStaticMode {
             mode:
                 StaticMode::MayLookAtTopOfLibrary { library }
-                | StaticMode::TopOfLibraryCastPermission { library, .. },
+                | StaticMode::TopOfLibraryCastPermission { library, .. }
+                | StaticMode::HandPlayPermission { hand: library, .. },
         } = modification
         else {
             return true;

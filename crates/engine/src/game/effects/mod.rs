@@ -15453,6 +15453,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::TopOfLibraryHasPlot
         | StaticMode::TopOfLibraryPlotPermission
+        | StaticMode::HandPlayPermission { .. }
         | StaticMode::CastFromHandFree { .. }
         | StaticMode::LinkedCollectionCounterPlayPermission
         | StaticMode::CountersPersistAcrossZones { .. }

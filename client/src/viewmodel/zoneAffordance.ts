@@ -36,7 +36,7 @@ export interface ZoneTheme {
   ring: string;
 }
 
-export const ZONE_THEME: Record<"exile" | "graveyard" | "companion", ZoneTheme> = {
+export const ZONE_THEME: Record<"exile" | "graveyard" | "otherHand" | "companion", ZoneTheme> = {
   exile: {
     stackLayer: "border-purple-500/30 bg-purple-950/40",
     cardBorder: "border-purple-400/60",
@@ -47,6 +47,18 @@ export const ZONE_THEME: Record<"exile" | "graveyard" | "companion", ZoneTheme> 
     expandedBorder: "border-purple-500/40",
     label: "bg-purple-700 text-purple-100",
     ring: "ring-2 ring-purple-400/70 shadow-[0_0_12px_3px_rgba(147,51,234,0.5)]",
+  },
+  // CR 305.1 + CR 601.2a: a card played from another player's hand.
+  otherHand: {
+    stackLayer: "border-sky-500/30 bg-sky-950/40",
+    cardBorder: "border-sky-400/60",
+    overlayStack: "bg-sky-500/30 group-hover:bg-sky-500/15",
+    overlayCard: "bg-sky-500/30 group-hover:bg-sky-500/10",
+    badge: "bg-sky-900 text-sky-200 ring-sky-500/60",
+    expandPill: "bg-sky-800/80 text-sky-100",
+    expandedBorder: "border-sky-500/40",
+    label: "bg-sky-700 text-sky-100",
+    ring: "ring-2 ring-sky-400/70 shadow-[0_0_12px_3px_rgba(14,165,233,0.5)]",
   },
   graveyard: {
     stackLayer: "border-emerald-500/30 bg-emerald-950/40",

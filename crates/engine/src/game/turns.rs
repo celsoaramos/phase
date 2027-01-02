@@ -5022,6 +5022,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::TopOfLibraryCastPermission { .. }
         | StaticMode::TopOfLibraryHasPlot
         | StaticMode::TopOfLibraryPlotPermission
+        | StaticMode::HandPlayPermission { .. }
         | StaticMode::CastFromHandFree { .. }
         | StaticMode::ExileCastPermission { .. }
         | StaticMode::LinkedCollectionCounterPlayPermission

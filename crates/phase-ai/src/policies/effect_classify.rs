@@ -2914,6 +2914,7 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::TopOfLibraryCastPermission { .. }
         | StaticMode::TopOfLibraryHasPlot
         | StaticMode::TopOfLibraryPlotPermission
+        | StaticMode::HandPlayPermission { .. }
         | StaticMode::CastFromHandFree { .. }
         | StaticMode::ExileCastPermission { .. }
         | StaticMode::LinkedCollectionCounterPlayPermission

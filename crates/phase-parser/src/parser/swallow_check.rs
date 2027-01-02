@@ -2101,6 +2101,8 @@ fn static_mode_is_optional_permission(mode: &StaticMode) -> bool {
             // CR 608.2g: the searching player is offered the cast (Panglacial Wurm).
             | StaticMode::CastFromLibraryWhileSearching
             | StaticMode::TopOfLibraryCastPermission { .. }
+            // CR 305.1 + CR 601.2a: playing from another player's hand is opt-in.
+            | StaticMode::HandPlayPermission { .. }
             // CR 702.170a grant + CR 702.170f permission: "The top card of your
             // library has plot" / "You may plot [filter] cards from the top of
             // your library" — opt-in plot-from-library (Fblthp). The plot special

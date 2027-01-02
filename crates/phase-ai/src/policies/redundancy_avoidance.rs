@@ -1497,6 +1497,7 @@ fn quoted_static_mode_supports_redundancy(mode: &StaticMode) -> bool {
         | StaticMode::TopOfLibraryCastPermission { .. }
         | StaticMode::TopOfLibraryHasPlot
         | StaticMode::TopOfLibraryPlotPermission
+        | StaticMode::HandPlayPermission { .. }
         | StaticMode::CastFromHandFree { .. }
         | StaticMode::ExileCastPermission { .. }
         | StaticMode::LinkedCollectionCounterPlayPermission

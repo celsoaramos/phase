@@ -130201,6 +130201,12 @@ fn cant_cast_spells_or_activate_chains_an_activation_prohibition() {
             ActivationExemption::ManaAbilities,
             None,
         ),
+        // CR 605.1a: bare "abilities" includes mana abilities.
+        (
+            "Target player can't cast spells or activate abilities this turn.",
+            ActivationExemption::None,
+            None,
+        ),
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
         let Effect::AddRestriction {
@@ -130233,6 +130239,145 @@ fn cant_cast_spells_or_activate_chains_an_activation_prohibition() {
             "{text}: {sub:#?}"
         );
         assert!(sub.sub_ability.is_none(), "{text}: {sub:#?}");
+    }
+}
+
+/// CR 400.2 + CR 305.1 + CR 601.2a + CR 611.2a: Sen Triplets' resolution — the
+/// chosen player can't cast or activate and plays with their hand revealed for
+/// the turn, and the controller may play lands and cast spells from that hand
+/// for the turn (one `Play` permission, not a split land fragment).
+#[test]
+fn prohibition_with_hand_revealed_and_play_from_that_players_hand() {
+    let parsed = parse_oracle_text(
+        "At the beginning of your upkeep, choose target opponent. This turn, that player can't cast spells or activate abilities and plays with their hand revealed. You may play lands and cast spells from that player's hand this turn.",
+        "Sen Triplets",
+        &[],
+        &["Artifact".into(), "Creature".into()],
+        &["Human".into(), "Wizard".into()],
+    );
+    let [trigger] = parsed.triggers.as_slice() else {
+        panic!("one upkeep trigger: {parsed:#?}");
+    };
+    let mut effects = Vec::new();
+    let mut node = trigger.execute.as_deref();
+    while let Some(current) = node {
+        effects.push(current.effect.as_ref().clone());
+        node = current.sub_ability.as_deref();
+    }
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Unimplemented { .. })),
+        "{effects:#?}"
+    );
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::AddRestriction {
+            restriction: GameRestriction::ProhibitActivity {
+                activity: ProhibitedActivity::ActivateAbilities {
+                    exemption: ActivationExemption::None,
+                    only_tag: None,
+                    kind: None,
+                },
+                ..
+            },
+        }
+    )));
+    let reveal = effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::GenericEffect {
+                static_abilities,
+                duration,
+                ..
+            } if matches!(
+                static_abilities.as_slice(),
+                [StaticDefinition {
+                    mode: StaticMode::RevealHand {
+                        who: crate::types::statics::ProhibitionScope::Controller
+                    },
+                    ..
+                }]
+            ) =>
+            {
+                Some((static_abilities[0].affected.clone(), duration.clone()))
+            }
+            _ => None,
+        })
+        .expect("a hand-revealed grant");
+    assert_eq!(
+        reveal,
+        (
+            Some(TargetFilter::ParentTarget),
+            Some(Duration::UntilEndOfTurn)
+        )
+    );
+    let permission = effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::GenericEffect {
+                static_abilities,
+                duration,
+                ..
+            } => static_abilities.iter().find_map(|def| match &def.mode {
+                StaticMode::HandPlayPermission { hand, play_mode } => {
+                    Some((hand.clone(), *play_mode, duration.clone()))
+                }
+                _ => None,
+            }),
+            _ => None,
+        })
+        .expect("a hand-play permission");
+    assert_eq!(
+        permission,
+        (
+            ControllerRef::TargetPlayer,
+            CardPlayMode::Play,
+            Some(Duration::UntilEndOfTurn)
+        )
+    );
+}
+
+/// CR 305.1 + CR 601.2a + CR 611.2a: "cast spells from that player's hand"
+/// with a window is a `Cast`-only hand permission; without a window it is not
+/// a lingering grant and declines, and the caster's own hand is never a
+/// permission.
+#[test]
+fn other_hand_play_grant_needs_a_window_and_another_players_hand() {
+    let def = parse_effect_chain(
+        "You may cast spells from that player's hand this turn.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(
+            def.effect.as_ref(),
+            Effect::GenericEffect { static_abilities, duration: Some(Duration::UntilEndOfTurn), .. }
+                if matches!(
+                    static_abilities.as_slice(),
+                    [StaticDefinition {
+                        mode: StaticMode::HandPlayPermission {
+                            hand: ControllerRef::TargetPlayer,
+                            play_mode: CardPlayMode::Cast,
+                        },
+                        ..
+                    }]
+                )
+        ),
+        "{def:#?}"
+    );
+    for text in [
+        "You may cast spells from that player's hand.",
+        "You may cast spells from your hand this turn.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        assert!(
+            !matches!(
+                def.effect.as_ref(),
+                Effect::GenericEffect { static_abilities, .. }
+                    if static_abilities.iter().any(|def| matches!(def.mode, StaticMode::HandPlayPermission { .. }))
+            ),
+            "{text}: {def:#?}"
+        );
     }
 }
 

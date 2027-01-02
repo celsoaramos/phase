@@ -3852,6 +3852,7 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::AlternativeKeywordCost { .. }
         | StaticMode::CastWithAlternativeCost { .. }
         | StaticMode::TopOfLibraryCastPermission { .. }
+        | StaticMode::HandPlayPermission { .. }
         | StaticMode::GraveyardCastPermission { .. }
         | StaticMode::ExileCastPermission { .. }
         | StaticMode::CastWithKeyword { .. }
@@ -8128,6 +8129,7 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::TopOfLibraryHasPlot
         | StaticMode::TopOfLibraryPlotPermission
+        | StaticMode::HandPlayPermission { .. }
         | StaticMode::CastFromHandFree { .. }
         | StaticMode::LinkedCollectionCounterPlayPermission
         | StaticMode::CountersPersistAcrossZones { .. }

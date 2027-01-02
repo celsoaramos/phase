@@ -1892,6 +1892,13 @@ pub fn spell_objects_available_to_cast(state: &GameState, player: PlayerId) -> V
         .expect("player exists");
 
     let mut objects: Vec<ObjectId> = player_data.hand.iter().copied().collect();
+    // CR 601.2a + CR 611.2c: cards in another player's hand a hand-play
+    // permission opens to this player (Sen Triplets).
+    objects.extend(hand_play_permission_objects(
+        state,
+        player,
+        CardPlayMode::Cast,
+    ));
     if state.format_config.command_zone {
         let ob_in_play = oathbreaker_on_battlefield(state, player);
         objects.extend(
@@ -2528,6 +2535,22 @@ pub(in crate::game) fn priority_cast_spell_announcements(
         .collect()
 }
 
+/// CR 305.1 + CR 712.12: a card whose front face is a land, or a modal
+/// double-faced card whose back face is, may be played as a land.
+pub(crate) fn object_is_playable_as_land(object: &GameObject) -> bool {
+    object
+        .card_types
+        .core_types
+        .contains(&crate::types::card_type::CoreType::Land)
+        || object.back_face.as_ref().is_some_and(|back_face| {
+            back_face.layout_kind == Some(LayoutKind::Modal)
+                && back_face
+                    .card_types
+                    .core_types
+                    .contains(&crate::types::card_type::CoreType::Land)
+        })
+}
+
 /// Enumerates land plays from the current holder's hand and every existing
 /// permission-granted zone, retaining the normal play-land eligibility gates.
 pub(in crate::game) fn priority_play_land_announcements(
@@ -2580,18 +2603,18 @@ pub(in crate::game) fn priority_play_land_announcements(
             let Some(object) = state.objects.get(&object_id) else {
                 continue;
             };
-            let is_playable_land = object
-                .card_types
-                .core_types
-                .contains(&crate::types::card_type::CoreType::Land)
-                || object.back_face.as_ref().is_some_and(|back_face| {
-                    back_face.layout_kind == Some(LayoutKind::Modal)
-                        && back_face
-                            .card_types
-                            .core_types
-                            .contains(&crate::types::card_type::CoreType::Land)
-                });
-            if is_playable_land
+            if object_is_playable_as_land(object)
+                && land_play_is_permitted_by_restrictions(state, land_resource_owner, object)
+            {
+                announcements.push(PriorityPlayLandAnnouncement::new(object_id, object.card_id));
+            }
+        }
+    }
+    // CR 305.1 + CR 116.2a: a land in another player's hand a hand-play
+    // permission opens (Sen Triplets).
+    for object_id in hand_play_permission_objects(state, land_resource_owner, CardPlayMode::Play) {
+        if let Some(object) = state.objects.get(&object_id) {
+            if object_is_playable_as_land(object)
                 && land_play_is_permitted_by_restrictions(state, land_resource_owner, object)
             {
                 announcements.push(PriorityPlayLandAnnouncement::new(object_id, object.card_id));
@@ -5069,6 +5092,10 @@ pub(crate) fn castable_from_current_zone(
         // pool is `AnyGraveyard`.
         || (obj.zone == Zone::Graveyard
             && graveyard_permission_source(state, player, obj.id).is_some())
+        // CR 305.1 + CR 601.2a: a hand-play permission names another player's
+        // hand as a zone this player casts from (Sen Triplets). It pays the
+        // spell's normal costs, so it admits every casting variant.
+        || hand_play_permission_admits(state, player, obj, CardPlayMode::Cast)
         || (obj.owner == player
             && (obj.zone == Zone::Hand
                 || (state.format_config.command_zone
@@ -8901,6 +8928,70 @@ impl<'a> TopOfLibraryGrant<'a> {
         self.alt_cost().is_none()
             || !variant.is_some_and(CastingVariant::is_independent_alternative_cost_rider)
     }
+}
+
+/// CR 305.1 + CR 601.2a + CR 611.2c: the other players' hands `player` may play
+/// from under a `HandPlayPermission` ("You may play lands and cast spells from
+/// that player's hand this turn" — Sen Triplets), each as (hand owner, play
+/// mode). The resolving effect pinned the hand to `SpecificPlayer`, so the grant
+/// names one hand whatever its source does afterwards.
+fn hand_play_permission_grants(
+    state: &GameState,
+    player: PlayerId,
+) -> impl Iterator<Item = (PlayerId, CardPlayMode)> + '_ {
+    super::static_abilities::player_transient_static_modes(state, player).filter_map(
+        move |(_, mode)| match mode {
+            StaticMode::HandPlayPermission {
+                hand: ControllerRef::SpecificPlayer { id },
+                play_mode,
+            } if *id != player => Some((*id, *play_mode)),
+            _ => None,
+        },
+    )
+}
+
+/// CR 305.1 + CR 601.2a: `obj` is a card in another player's hand that a
+/// `HandPlayPermission` lets `player` cast (`CardPlayMode::Cast`) or play as a
+/// land (`CardPlayMode::Play`). A `Play` grant covers both; a `Cast` grant
+/// covers spells only (CR 305.9: a land is never cast).
+pub(crate) fn hand_play_permission_admits(
+    state: &GameState,
+    player: PlayerId,
+    obj: &GameObject,
+    action: CardPlayMode,
+) -> bool {
+    obj.zone == Zone::Hand
+        && hand_play_permission_grants(state, player).any(|(hand_owner, play_mode)| {
+            (play_mode == CardPlayMode::Play || action == CardPlayMode::Cast)
+                && state
+                    .players
+                    .iter()
+                    .any(|seat| seat.id == hand_owner && seat.hand.contains(&obj.id))
+        })
+}
+
+/// CR 305.1 + CR 601.2a + CR 611.2c: every card in a hand a `HandPlayPermission`
+/// opens to `player` for `action`, read live so a card that entered that hand
+/// after the permission began is included.
+pub(crate) fn hand_play_permission_objects(
+    state: &GameState,
+    player: PlayerId,
+    action: CardPlayMode,
+) -> Vec<ObjectId> {
+    let mut objects = Vec::new();
+    for (hand_owner, play_mode) in hand_play_permission_grants(state, player) {
+        if play_mode != CardPlayMode::Play && action == CardPlayMode::Play {
+            continue;
+        }
+        if let Some(seat) = state.players.iter().find(|seat| seat.id == hand_owner) {
+            for &id in &seat.hand {
+                if !objects.contains(&id) {
+                    objects.push(id);
+                }
+            }
+        }
+    }
+    objects
 }
 
 fn top_of_library_grants(

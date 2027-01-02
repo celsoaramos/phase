@@ -4141,6 +4141,14 @@ fn head_adds_nothing_to_cast_node(head: &AbilityDefinition, cast: &AbilityDefini
     normalize(head) == normalize(cast)
 }
 
+/// CR 305.1: a hand-play permission's `Cast` mode widened to `Play` (lands and
+/// spells).
+fn widen_hand_play_permission(mode: &mut StaticMode) {
+    if let StaticMode::HandPlayPermission { play_mode, .. } = mode {
+        *play_mode = CardPlayMode::Play;
+    }
+}
+
 /// CR 701.18b + CR 305.1: the `Play`-mode form of a cast grant over an exiled
 /// batch, or `None` for any shape whose `Play` reading would not be exactly the
 /// printed "play lands and cast spells":
@@ -4154,6 +4162,41 @@ fn head_adds_nothing_to_cast_node(head: &AbilityDefinition, cast: &AbilityDefini
 ///   transformed cast.
 fn coordinated_exile_play_effect(effect: &Effect) -> Option<Effect> {
     match effect {
+        // CR 305.1 + CR 601.2a: "play lands and cast spells from that player's
+        // hand" (Sen Triplets) — the cast half's hand permission widened to
+        // `Play`, which covers the land half.
+        Effect::GenericEffect {
+            static_abilities,
+            duration: Some(_),
+            target: None,
+            end_cost: None,
+        } if matches!(
+            static_abilities.as_slice(),
+            [StaticDefinition {
+                mode: StaticMode::HandPlayPermission {
+                    play_mode: CardPlayMode::Cast,
+                    ..
+                },
+                ..
+            }]
+        ) =>
+        {
+            let mut effect = effect.clone();
+            if let Effect::GenericEffect {
+                static_abilities, ..
+            } = &mut effect
+            {
+                for def in static_abilities.iter_mut() {
+                    widen_hand_play_permission(&mut def.mode);
+                    for modification in def.modifications.iter_mut() {
+                        if let ContinuousModification::AddStaticMode { mode } = modification {
+                            widen_hand_play_permission(mode);
+                        }
+                    }
+                }
+            }
+            Some(effect)
+        }
         Effect::CastFromZone {
             target: TargetFilter::ExiledBySource,
             caster: TargetFilter::Controller,

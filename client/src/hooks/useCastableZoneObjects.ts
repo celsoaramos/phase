@@ -25,10 +25,15 @@ import { resolvePileSeat } from "../viewmodel/gameStateView.ts";
  * from the graveyard delve modal (`ZoneViewer`, `canDelveFromGraveyard`), which
  * keeps exactly the actions this hook drops.
  *
+ * CR 305.1 + CR 601.2a: `otherHands` is every other player's hand, for the
+ * cards a hand-play permission (Sen Triplets: "You may play lands and cast
+ * spells from that player's hand this turn") opens to `playerId`. As for the
+ * other zones, only cards the engine offers an action for are returned.
+ *
  * Consumed by `PlayerHand` to render the in-fan castable graveyard/exile wings.
  */
 export function useCastableZoneObjects(
-  zone: "exile" | "graveyard",
+  zone: "exile" | "graveyard" | "otherHands",
   playerId: PlayerId,
 ): GameObject[] {
   const objects = useGameStore((s) => s.gameState?.objects);
@@ -37,12 +42,16 @@ export function useCastableZoneObjects(
     (s) => s.gameState?.players[resolvePileSeat(s.gameState, "graveyard", playerId)]?.graveyard,
   );
   const exile = useGameStore((s) => s.gameState?.exile);
+  const players = useGameStore((s) => s.gameState?.players);
 
   const zoneObjectIds = useMemo(() => {
     if (zone === "graveyard") return graveyard ?? [];
+    if (zone === "otherHands") {
+      return (players ?? []).filter((seat) => seat.id !== playerId).flatMap((seat) => seat.hand);
+    }
     if (!exile || !objects) return [];
     return exile.filter((id) => objects[id]?.owner === playerId);
-  }, [zone, graveyard, exile, objects, playerId]);
+  }, [zone, graveyard, exile, players, objects, playerId]);
 
   return useMemo(() => {
     if (!objects) return [];

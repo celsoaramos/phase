@@ -205,6 +205,13 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
   // that attribute means "inspectable", not "reorderable" (see ZoneFanCard).
   const exileCards = useCastableZoneObjects("exile", playerId);
   const graveyardCards = useCastableZoneObjects("graveyard", playerId);
+  // CR 305.1 + CR 601.2a: cards in another player's hand a hand-play permission
+  // opens (Sen Triplets) trail the graveyard wing in their own color.
+  const otherHandCards = useCastableZoneObjects("otherHands", playerId);
+  const rightWingCards = useMemo(
+    () => [...graveyardCards, ...otherHandCards],
+    [graveyardCards, otherHandCards],
+  );
 
   // The perspective player's companion trails the fan as its far-right card
   // (see CompanionFanCard). Like the wings it carries no `data-hand-card`, so it
@@ -393,7 +400,7 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
       if (slot != null) {
         const { left, right } = flankingHandIndices(slot, fromIdx, rects.length);
         const fan = handFanGeometry(
-          exileCards.length + rects.length + graveyardCards.length + companionCount,
+          exileCards.length + rects.length + rightWingCards.length + companionCount,
         );
         const rotations = [left, right]
           .filter((idx): idx is number => idx != null)
@@ -449,7 +456,7 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
         draggingIndexMV.set(-1);
       }
     },
-    [isMobile, pendingObjectId, organizeActive, arrowXRaw, arrowYRaw, arrowRotateRaw, arrowOpacity, insertionSlotMV, draggingIndexMV, cardHeightMV, exileCards.length, graveyardCards.length, companionCount],
+    [isMobile, pendingObjectId, organizeActive, arrowXRaw, arrowYRaw, arrowRotateRaw, arrowOpacity, insertionSlotMV, draggingIndexMV, cardHeightMV, exileCards.length, rightWingCards.length, companionCount],
   );
 
   // The hand's release rule. The pointer decides (never the trailing card):
@@ -635,9 +642,9 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
   // visually groups the colored wings apart from the white hand cards.
   const handSize = handObjects.length;
   const exileCount = exileCards.length;
-  const totalFanCards = exileCount + handSize + graveyardCards.length + companionCount;
+  const totalFanCards = exileCount + handSize + rightWingCards.length + companionCount;
   const verticalMetrics = handFanVerticalMetrics(isCompactHeight);
-  const fanSections = [exileCount, handSize, graveyardCards.length, companionCount]
+  const fanSections = [exileCount, handSize, rightWingCards.length, companionCount]
     .filter((count) => count > 0).length;
   const fan = handFanGeometry(totalFanCards, "--hand-card-w", verticalMetrics.arcScale, fanSections);
 
@@ -814,13 +821,13 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
         })}
           {/* Graveyard wing (right): absolute fan positions E+H .. N-1. Cast-only
               — never reorder targets. zIndex stays above the hand cards. */}
-          {graveyardCards.map((obj, j) => {
+          {rightWingCards.map((obj, j) => {
             const k = exileCount + handSize + j;
             return (
               <ZoneFanCard
                 key={obj.id}
                 objectId={obj.id}
-                zone="Graveyard"
+                zone={obj.zone === "Hand" ? "Hand" : "Graveyard"}
                 cardName={obj.name}
                 ownerPrinting={obj.printing}
                 ownerPrintedRef={obj.printed_ref}
@@ -833,7 +840,7 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
                 hoverY={verticalMetrics.hoverY}
                 marginLeft={j === 0 ? 0 : fan.overlap}
                 zIndex={handSize + j}
-                theme={ZONE_THEME.graveyard}
+                theme={obj.zone === "Hand" ? ZONE_THEME.otherHand : ZONE_THEME.graveyard}
                 hasPriority={hasPriority}
                 isSelected={selectedCardId === obj.id}
                 slimBar={slimBar}
@@ -859,12 +866,12 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
               companion={companion}
               canActivate={canActivateCompanion}
               theme={ZONE_THEME.companion}
-              rotation={fan.rotation(exileCount + handSize + graveyardCards.length)}
-              arcOffset={fan.arc(exileCount + handSize + graveyardCards.length)}
+              rotation={fan.rotation(exileCount + handSize + rightWingCards.length)}
+              arcOffset={fan.arc(exileCount + handSize + rightWingCards.length)}
               restingY={verticalMetrics.restingY}
               hoverY={verticalMetrics.hoverY}
               marginLeft={0}
-              zIndex={handSize + graveyardCards.length}
+              zIndex={handSize + rightWingCards.length}
             />
           )}
         </AnimatePresence>

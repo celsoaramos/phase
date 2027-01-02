@@ -5067,6 +5067,28 @@ pub(crate) fn priority_actions_with_probe(
                 }
             }
         }
+        // CR 305.1 + CR 116.2a: lands in another player's hand a hand-play
+        // permission opens (Sen Triplets).
+        for obj_id in casting::hand_play_permission_objects(
+            state,
+            player,
+            crate::types::ability::CardPlayMode::Play,
+        ) {
+            if let Some(obj) = state.objects.get(&obj_id) {
+                if casting::object_is_playable_as_land(obj)
+                    && !casting::is_blocked_by_cant_play_lands(state, player, obj)
+                {
+                    actions.push(candidate(
+                        GameAction::PlayLand {
+                            object_id: obj_id,
+                            card_id: obj.card_id,
+                        },
+                        TacticalClass::Land,
+                        Some(player),
+                    ));
+                }
+            }
+        }
         // CR 604.2 + CR 305.1: Lands playable from graveyard via static permission
         for (obj_id, _source) in casting::graveyard_lands_playable_by_permission(state, player) {
             if let Some(obj) = state.objects.get(&obj_id) {

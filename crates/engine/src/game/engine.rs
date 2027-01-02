@@ -22880,7 +22880,18 @@ fn handle_play_land(
         .iter()
         .find(|p| p.id == player)
         .expect("priority player exists");
-    let in_hand = player_data.hand.contains(&object_id);
+    // CR 305.1 + CR 116.2a: a land in the player's own hand, or in another
+    // player's hand a hand-play permission opens (Sen Triplets) — either way
+    // it is put onto the battlefield from a hand.
+    let in_hand = player_data.hand.contains(&object_id)
+        || state.objects.get(&object_id).is_some_and(|obj| {
+            super::casting::hand_play_permission_admits(
+                state,
+                player,
+                obj,
+                crate::types::ability::CardPlayMode::Play,
+            )
+        });
     // CR 305.1 + CR 604.2: Check graveyard for play-from-graveyard permission
     // CR 604.2: Find graveyard play permission source (if any) for once-per-turn tracking.
     //

@@ -11487,10 +11487,12 @@ fn try_parse_cant_cast_spells_effect(
 /// CR 101.2 + CR 602.5 + CR 606.1: the "or activate <abilities>" disjunct of a
 /// "can't cast spells or activate …" prohibition (Revel in Silence:
 /// "…can't cast spells or activate planeswalkers' loyalty abilities this
-/// turn"). Returns the activation prohibition the disjunct names, or `None`
-/// when the tail is anything else.
+/// turn"; Sen Triplets: "…can't cast spells or activate abilities and plays
+/// with their hand revealed"). Returns the activation prohibition the disjunct
+/// names and the lowercase text after it, or `None` when the tail is anything
+/// else.
 #[inline(never)]
-fn parse_or_activate_prohibition_conjunct(tail: &str) -> Option<ProhibitedActivity> {
+fn parse_or_activate_prohibition_conjunct(tail: &str) -> Option<(ProhibitedActivity, String)> {
     let lower = tail.to_lowercase();
     let (rest, activity) = preceded(
         (
@@ -11520,11 +11522,78 @@ fn parse_or_activate_prohibition_conjunct(tail: &str) -> Option<ProhibitedActivi
                     tag(" mana abilities"),
                 ),
             ),
+            // CR 602.5 + CR 605.1a: bare "abilities" names every activated
+            // ability, mana abilities included. Ordered after the qualified
+            // arm above, which shares its head.
+            value(
+                ProhibitedActivity::ActivateAbilities {
+                    exemption: ActivationExemption::None,
+                    only_tag: None,
+                    kind: None,
+                },
+                tag("abilities"),
+            ),
         )),
     )
     .parse(lower.as_str())
     .ok()?;
-    rest.trim_matches(['.', ' ']).is_empty().then_some(activity)
+    Some((activity, rest.trim_matches(['.', ' ']).to_string()))
+}
+
+/// CR 400.2 + CR 611.2a: the "and plays with their hand revealed" conjunct of a
+/// temporary player prohibition (Sen Triplets: "This turn, that player can't
+/// cast spells or activate abilities and plays with their hand revealed"). The
+/// same player plays with their hand revealed for the prohibition's window.
+/// Only an anaphoric player ("that player") is bound; any other scope declines.
+fn parse_and_hand_revealed_conjunct(
+    rest: &str,
+    affected_players: &RestrictionPlayerScope,
+    expiry: &RestrictionExpiry,
+    duration: Option<&Duration>,
+) -> Option<AbilityDefinition> {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("and "),
+        alt((tag("plays"), tag("play"))),
+        tag(" with "),
+        alt((
+            tag("their hands"),
+            tag("their hand"),
+            tag("his or her hand"),
+        )),
+        tag(" revealed"),
+    ))
+    .parse(rest)
+    .ok()?;
+    let affected = match affected_players {
+        RestrictionPlayerScope::ParentTargetedPlayer => TargetFilter::ParentTarget,
+        _ => return None,
+    };
+    let window = match (duration, expiry) {
+        (Some(duration), _) => duration.clone(),
+        (None, RestrictionExpiry::EndOfTurn) => Duration::UntilEndOfTurn,
+        _ => return None,
+    };
+    Some(AbilityDefinition::new(
+        AbilityKind::Spell,
+        hand_revealed_grant(affected, window),
+    ))
+}
+
+/// CR 400.2 + CR 611.2c: "<player> plays with their hand revealed <window>" as
+/// a transient effect on that player granting `RevealHand { who: Controller }`;
+/// `derived::continuously_revealed_cards` reads it off the player.
+fn hand_revealed_grant(affected: TargetFilter, window: Duration) -> Effect {
+    let mode = StaticMode::RevealHand {
+        who: crate::types::statics::ProhibitionScope::Controller,
+    };
+    Effect::GenericEffect {
+        static_abilities: vec![StaticDefinition::new(mode.clone())
+            .affected(affected)
+            .modifications(vec![ContinuousModification::AddStaticMode { mode }])],
+        duration: Some(window),
+        target: None,
+        end_cost: None,
+    }
 }
 
 /// CR 601.3: both a printed player prefix and an already-bound subject use
@@ -11692,11 +11761,20 @@ fn parse_cant_cast_predicate(
     let mut history = Vec::new();
     let sub_ability = if tail.is_empty() {
         None
-    } else if let Some(activity) = parse_or_activate_prohibition_conjunct(tail) {
+    } else if let Some((activity, continuation)) = parse_or_activate_prohibition_conjunct(tail)
+        .and_then(|(activity, rest)| {
+            if rest.is_empty() {
+                return Some((activity, None));
+            }
+            parse_and_hand_revealed_conjunct(&rest, &affected_players, &expiry, duration.as_ref())
+                .map(|continuation| (activity, Some(Box::new(continuation))))
+        })
+    {
         // CR 101.2 + CR 602.5: "can't cast spells or activate <abilities>" — the
         // second disjunct is a sibling prohibition on the same players for the
-        // same window.
-        Some(Box::new(AbilityDefinition::new(
+        // same window; a trailing "and plays with their hand revealed" chains
+        // after it.
+        let mut activation = AbilityDefinition::new(
             AbilityKind::Spell,
             Effect::AddRestriction {
                 restriction: GameRestriction::ProhibitActivity {
@@ -11706,7 +11784,9 @@ fn parse_cant_cast_predicate(
                     activity,
                 },
             },
-        )))
+        );
+        activation.sub_ability = continuation;
+        Some(Box::new(activation))
     } else {
         let mut tail_ctx = ParseContext {
             stated_clause_duration: duration.clone(),
@@ -41252,6 +41332,62 @@ fn try_parse_class_wide_graveyard_cast_grant(lower: &str, ctx: &ParseContext) ->
     Some(graveyard_permission_grant(permission, duration))
 }
 
+/// CR 305.1 + CR 601.2a + CR 611.2c: "[play lands and ]cast spells from that
+/// player's hand <window>" (Sen Triplets) — a lingering permission to play from
+/// another player's hand. The hand is the anaphoric player the chain announced
+/// (`ControllerRef::TargetPlayer`, pinned to that player as the effect begins);
+/// the grant belongs to the resolving ability's controller. The hand is re-read
+/// at every play, so a card that enters it later in the window is covered. A
+/// split "play lands" head is folded into this grant by
+/// `oracle::deliver_coordinated_exile_play_permission`. Without a stated window
+/// this is not a lingering permission and the recognizer declines.
+fn try_parse_other_hand_play_grant(lower: &str, ctx: &ParseContext) -> Option<Effect> {
+    type E<'a> = OracleError<'a>;
+    let (rest, play_mode) = alt((
+        value(
+            CardPlayMode::Play,
+            alt((
+                tag::<_, _, E>("play lands and cast spells"),
+                tag("play cards"),
+            )),
+        ),
+        value(CardPlayMode::Cast, tag("cast spells")),
+    ))
+    .parse(lower)
+    .ok()?;
+    let (rest, hand) = delimited(
+        tag::<_, _, E>(" from "),
+        value(
+            ControllerRef::TargetPlayer,
+            alt((tag("that player's"), tag("their"))),
+        ),
+        tag(" hand"),
+    )
+    .parse(rest)
+    .ok()?;
+    let (_, duration) = terminated(
+        opt(preceded(
+            tag::<_, _, E>(" "),
+            super::oracle_nom::duration::parse_duration,
+        )),
+        (opt(tag(".")), multispace0, eof),
+    )
+    .parse(rest)
+    .ok()?;
+    if duration.is_none() && ctx.stated_clause_duration.is_none() {
+        return None;
+    }
+    let mode = StaticMode::HandPlayPermission { hand, play_mode };
+    Some(Effect::GenericEffect {
+        static_abilities: vec![StaticDefinition::new(mode.clone())
+            .affected(TargetFilter::Any)
+            .modifications(vec![ContinuousModification::AddStaticMode { mode }])],
+        duration,
+        target: None,
+        end_cost: None,
+    })
+}
+
 /// CR 611.2c: a resolution-created graveyard cast permission, bound to the
 /// resolving ability's controller for `window`. `casting::graveyard_permission_sources`
 /// reads it off the resulting transient effect (`SpecificPlayer`) and evaluates
@@ -55494,6 +55630,10 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
     }
 
     if let Some(effect) = try_parse_class_wide_graveyard_cast_grant(lower, ctx) {
+        return Some(effect);
+    }
+
+    if let Some(effect) = try_parse_other_hand_play_grant(lower, ctx) {
         return Some(effect);
     }
 

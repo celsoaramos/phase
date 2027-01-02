@@ -182,6 +182,9 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             | StaticMode::PerTurnVentureLimit { .. }
             | StaticMode::GraveyardCastPermission { .. }
             | StaticMode::TopOfLibraryCastPermission { .. }
+            // CR 305.1 + CR 601.2a: another player's hand; casting.rs
+            // `hand_play_permission_admits` is the runtime authority.
+            | StaticMode::HandPlayPermission { .. }
             // CR 701.20e + CR 401.5: Owner-parameterized look in the shared
             // identity projection (visibility.rs).
             | StaticMode::MayLookAtTopOfLibrary { .. }
@@ -16123,7 +16126,8 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
             // grants. The discriminator ("from the top of your library") is
             // already enforced by the parser; coverage just needs a phrase
             // that the static description will contain.
-            StaticMode::TopOfLibraryCastPermission { .. } => {
+            StaticMode::TopOfLibraryCastPermission { .. }
+            | StaticMode::HandPlayPermission { .. } => {
                 effective_lower.contains("you may cast") || effective_lower.contains("you may play")
             }
             // CR 702.170a grant + CR 702.170f permission: plot-from-library

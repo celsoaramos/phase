@@ -368,6 +368,21 @@ pub fn continuously_revealed_cards(state: &GameState) -> HashSet<ObjectId> {
         }
     }
 
+    // CR 400.2 + CR 611.2c: a resolution-created "that player plays with their
+    // hand revealed this turn" (Sen Triplets) is a transient effect on that
+    // player granting `RevealHand { who: Controller }`, so the player it
+    // affects is the one whose hand is public for its duration.
+    reveal_hand_controllers.extend(state.players.iter().map(|player| player.id).filter(|&id| {
+        crate::game::static_abilities::player_transient_static_modes(state, id).any(|(_, mode)| {
+            matches!(
+                mode,
+                StaticMode::RevealHand {
+                    who: ProhibitionScope::Controller
+                }
+            )
+        })
+    }));
+
     let mut revealed = HashSet::new();
 
     // Library-top reveals.

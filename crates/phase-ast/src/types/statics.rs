@@ -2269,6 +2269,21 @@ pub enum StaticMode {
     /// text — CR 702.170f itself has no land/nonland clause), exactly as
     /// `TopOfLibraryHasPlot` carries its grant scope.
     TopOfLibraryPlotPermission,
+    /// CR 305.1 + CR 601.2a + CR 611.2c: permission to play (or only cast) cards
+    /// from ANOTHER player's hand — "You may play lands and cast spells from that
+    /// player's hand this turn" (Sen Triplets). The rules default is that a player
+    /// plays and casts only from their own hand (CR 305.1, CR 601.2a); this
+    /// permission names the hand it opens. `hand` is pinned to
+    /// `ControllerRef::SpecificPlayer` when the resolving effect installs it
+    /// (the same binding as `TopOfLibraryCastPermission::library`), and the
+    /// grant belongs to the player the transient effect affects. Because the
+    /// hand is re-read at every cast or land play, a card that enters that hand
+    /// later in the window is covered too (CR 611.2c). `Play` covers lands and
+    /// spells; `Cast` covers spells only.
+    HandPlayPermission {
+        hand: ControllerRef,
+        play_mode: CardPlayMode,
+    },
     /// CR 601.2b + CR 118.9a: Static ability granting permission to cast matching
     /// spells without paying their mana costs. `Unlimited` = Omniscience,
     /// Tamiyo emblem, Dracogenesis. `OncePerTurn` = Zaffai and the Tempests.
@@ -3385,6 +3400,7 @@ pub enum StaticModeKind {
     TopOfLibraryCastPermission,
     TopOfLibraryHasPlot,
     TopOfLibraryPlotPermission,
+    HandPlayPermission,
     CastFromHandFree,
     ExileCastPermission,
     LinkedCollectionCounterPlayPermission,
@@ -3621,6 +3637,7 @@ impl StaticMode {
             }
             StaticMode::TopOfLibraryHasPlot => StaticModeKind::TopOfLibraryHasPlot,
             StaticMode::TopOfLibraryPlotPermission => StaticModeKind::TopOfLibraryPlotPermission,
+            StaticMode::HandPlayPermission { .. } => StaticModeKind::HandPlayPermission,
             StaticMode::CastFromHandFree { .. } => StaticModeKind::CastFromHandFree,
             StaticMode::ExileCastPermission { .. } => StaticModeKind::ExileCastPermission,
             StaticMode::LinkedCollectionCounterPlayPermission => {
@@ -3845,6 +3862,7 @@ impl StaticMode {
             | StaticMode::TopOfLibraryCastPermission { .. }
             | StaticMode::TopOfLibraryHasPlot
             | StaticMode::TopOfLibraryPlotPermission
+            | StaticMode::HandPlayPermission { .. }
             | StaticMode::CastFromHandFree { .. }
             | StaticMode::ExileCastPermission { .. }
             | StaticMode::CountersPersistAcrossZones { .. }
@@ -4117,6 +4135,9 @@ impl Hash for StaticMode {
                 frequency.hash(state);
                 extra_cost.as_ref().map(|e| e.mode).hash(state);
             }
+            // `ControllerRef` lacks `Hash`; hashing the mode alone stays
+            // consistent with `Eq`, as for the top-of-library `library`.
+            StaticMode::HandPlayPermission { play_mode, .. } => play_mode.hash(state),
             StaticMode::CastFromHandFree {
                 frequency,
                 origin,
@@ -4313,6 +4334,7 @@ impl StaticMode {
             | StaticMode::TopOfLibraryCastPermission { .. }
             | StaticMode::TopOfLibraryHasPlot
             | StaticMode::TopOfLibraryPlotPermission
+            | StaticMode::HandPlayPermission { .. }
             | StaticMode::CastFromHandFree { .. }
             | StaticMode::ExileCastPermission { .. }
             | StaticMode::CountersPersistAcrossZones { .. }
@@ -4691,6 +4713,10 @@ impl fmt::Display for StaticMode {
             // the Display payload.
             StaticMode::TopOfLibraryHasPlot => write!(f, "TopOfLibraryHasPlot"),
             StaticMode::TopOfLibraryPlotPermission => write!(f, "TopOfLibraryPlotPermission"),
+            StaticMode::HandPlayPermission { hand, play_mode } => {
+                let payload = serde_json::to_string(&(hand, play_mode)).map_err(|_| fmt::Error)?;
+                write!(f, "HandPlayPermission(data={payload})")
+            }
             StaticMode::CastFromHandFree {
                 frequency,
                 origin,
@@ -5455,6 +5481,14 @@ impl FromStr for StaticMode {
             // payload to parse.
             "TopOfLibraryHasPlot" => StaticMode::TopOfLibraryHasPlot,
             "TopOfLibraryPlotPermission" => StaticMode::TopOfLibraryPlotPermission,
+            s if s.starts_with("HandPlayPermission(data=") => s
+                .strip_prefix("HandPlayPermission(data=")
+                .and_then(|s| s.strip_suffix(')'))
+                .and_then(|payload| serde_json::from_str(payload).ok())
+                .map_or_else(
+                    || StaticMode::Other(s.to_owned()),
+                    |(hand, play_mode)| StaticMode::HandPlayPermission { hand, play_mode },
+                ),
             "CastFromHandFree" => StaticMode::CastFromHandFree {
                 frequency: CastFrequency::Unlimited,
                 origin: CastFreeOrigin::Hand,
@@ -6616,6 +6650,10 @@ mod tests {
             // not the Display payload, so the bare markers round-trip cleanly.
             StaticMode::TopOfLibraryHasPlot,
             StaticMode::TopOfLibraryPlotPermission,
+            StaticMode::HandPlayPermission {
+                hand: ControllerRef::TargetPlayer,
+                play_mode: CardPlayMode::Play,
+            },
             StaticMode::MayLookAtFaceDown,
             StaticMode::CantBeTurnedFaceUp,
             // Tier 3: parser-produced statics
