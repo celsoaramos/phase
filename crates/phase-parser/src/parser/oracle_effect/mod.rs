@@ -43043,6 +43043,17 @@ fn replace_player_anaphor(effect: &mut Effect, mut reference: impl FnMut() -> Ta
         }
         return;
     }
+    // CR 701.20a + CR 608.2c: "that player reveals their hand" names the
+    // announced player. A whole-hand reveal's player slot is not one of the
+    // generic target slots, and the parent instruction may hand on an object
+    // instead ("Discard that card. Then that player reveals their hand" —
+    // Rakdos Augermage), so the reveal reads the declaration directly.
+    if let Effect::RevealHand { target, .. } = effect {
+        if *target == TargetFilter::ParentTargetController {
+            *target = reference();
+        }
+        return;
+    }
     each_target_filter_mut(effect, &mut |filter| {
         if matches!(
             filter,
@@ -47778,6 +47789,22 @@ fn clause_names_no_other_player(effect: &Effect) -> bool {
     )
 }
 
+/// CR 608.2c + CR 608.2d: "target opponent chooses a card from your hand"
+/// (Rakdos Augermage) — the opponent chooser is the opponent the chain
+/// announced as its target, and the pool is the controller's own zone, so the
+/// clause names no player besides that announcement; a later "that player"
+/// reads past it to the announcement.
+fn announced_opponent_chooses_from_your_zone(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::ChooseFromZone {
+            chooser: crate::types::ability::ZoneChoiceChooser::Opponent,
+            zone_owner: crate::types::ability::ZoneOwner::Controller,
+            ..
+        }
+    )
+}
+
 /// CR 608.2c + CR 611.2a: a continuous grant whose every static applies to the
 /// player an earlier clause announced ("they gain protection from everything and
 /// their life total can't change", Teferi's Reproach) names no other player, so a
@@ -47835,6 +47862,7 @@ fn chain_prior_player_antecedent(clauses: &[ClauseIr]) -> Option<PriorPlayerAnte
             || matches!(prev.parsed.effect, Effect::Unimplemented { .. })
             || clause_names_no_other_player(&prev.parsed.effect)
             || grants_only_to_prior_player(&prev.parsed.effect)
+            || announced_opponent_chooses_from_your_zone(&prev.parsed.effect)
         {
             continue;
         }

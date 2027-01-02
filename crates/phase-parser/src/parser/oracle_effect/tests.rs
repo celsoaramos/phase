@@ -118257,16 +118257,9 @@ fn reveal_hand_conjunct_without_grammar_is_an_explicit_gap() {
         ),
         // Fork: Infernal Kirin left this list — inside its cast trigger "that
         // spell's mana value" reads the event spell (`ObjectManaValue { EventSource }`).
-        (
-            "Rakdos Augermage",
-            "Creature",
-            "First strike\n{T}: Reveal your hand and discard a card of target opponent's choice. Then that player reveals their hand and discards a card of your choice. Activate only as a sorcery.",
-            &["First strike"],
-            &[
-                "discard a card of target opponent's choice",
-                "discard a card of your choice",
-            ],
-        ),
+        // Fork: Rakdos Augermage left this list — "discard a card of <player>'s
+        // choice" reads as that player choosing a card from the revealed hand
+        // (`restate_discard_of_players_choice`, `mf_cobertura_20270102_jog44m`).
     ];
     for (name, card_type, text, keywords, expected) in cases {
         let keywords: Vec<String> = keywords.iter().map(|k| k.to_string()).collect();

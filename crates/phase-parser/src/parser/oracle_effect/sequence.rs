@@ -3041,6 +3041,9 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
     if let Some(restated) = restate_chosen_cards_and_rest(text) {
         return split_clause_sequence(&restated);
     }
+    if let Some(restated) = restate_discard_of_players_choice(text) {
+        return split_clause_sequence(&restated);
+    }
     let mut chunks = Vec::new();
     let mut current = String::new();
     let mut chars = text.chars().peekable();
@@ -3893,6 +3896,69 @@ fn moves_chosen_cards(effect: &Effect) -> bool {
 /// more, instead put the chosen cards onto the battlefield or into your hand
 /// and the rest …") is restated the same way, so the override moves only the
 /// chosen cards and the rest keep the look's placement.
+/// CR 701.9a + CR 608.2d: "… and discard a card of <player>'s choice" names
+/// who chooses the discarded card: the discarding player discards the card the
+/// named player chooses from that hand ("Reveal your hand and discard a card of
+/// target opponent's choice. Then that player reveals their hand and discards a
+/// card of your choice." — Rakdos Augermage). Restated as the choice followed
+/// by the discard of that card, the chain the parser already reads:
+///
+/// - imperative: "discard a card of X's choice" → "X chooses a card from your
+///   hand. Discard that card.";
+/// - after "<subject> reveals their hand": "discards a card of X's choice" →
+///   "X chooses a card from it. <Subject> discards that card." (the choice is
+///   made among the cards just revealed).
+fn restate_discard_of_players_choice(text: &str) -> Option<String> {
+    type E<'a> = OracleError<'a>;
+    let lower = text.to_ascii_lowercase();
+    let (start, (third_person, chooser), rest) =
+        nom_primitives::scan_at_word_boundaries_with_offset(&lower, |input| {
+            let (input, _) = tag::<_, _, E>("and ").parse(input)?;
+            let (input, third_person) =
+                alt((value(true, tag("discards ")), value(false, tag("discard ")))).parse(input)?;
+            let (input, _) = tag("a card of ").parse(input)?;
+            let (input, chooser) = alt((
+                value("Target opponent chooses", tag("target opponent's ")),
+                value("An opponent chooses", tag("an opponent's ")),
+                value("That player chooses", tag("that player's ")),
+                value("You choose", tag("your ")),
+            ))
+            .parse(input)?;
+            let (input, _) = terminated(tag("choice"), peek(alt((tag("."), eof)))).parse(input)?;
+            Ok((input, (third_person, chooser)))
+        })?;
+    // The lowering is ASCII-only, so offsets into `lower` hold in `text`.
+    let head = text[..start].trim_end();
+    let tail = &text[text.len() - rest.len()..];
+    if !third_person {
+        return Some(format!(
+            "{head}. {chooser} a card from your hand. Discard that card{tail}"
+        ));
+    }
+    // CR 608.2d: the third-person form chooses among the cards the subject just
+    // revealed; its subject is the discarding player.
+    let sentence_start = head.rfind(". ").map_or(0, |i| i + 2);
+    let sentence = &lower[sentence_start..start];
+    let (after_then, _) = opt(tag::<_, _, E>("then ")).parse(sentence).ok()?;
+    let (_, subject) = terminated(
+        take_until::<_, _, E>(" reveals their hand"),
+        (tag(" reveals their hand"), multispace0, eof),
+    )
+    .parse(after_then)
+    .ok()?;
+    if subject.is_empty() {
+        return None;
+    }
+    let subject_start = sentence_start + (sentence.len() - after_then.len());
+    let mut subject_cap = text[subject_start..subject_start + subject.len()].to_string();
+    if let Some(first) = subject_cap.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    Some(format!(
+        "{head}. {chooser} a card from it. {subject_cap} discards that card{tail}"
+    ))
+}
+
 fn restate_chosen_cards_and_rest(text: &str) -> Option<String> {
     type E<'a> = OracleError<'a>;
     fn within_sentence(s: &str) -> bool {
