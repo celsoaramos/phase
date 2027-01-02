@@ -2,7 +2,8 @@ use crate::game::ability_utils;
 use crate::game::ability_utils::{RetargetSlotBinding, SlotEnforcement};
 use crate::game::targeting;
 use crate::types::ability::{
-    Effect, EffectError, EffectKind, EffectScope, ResolvedAbility, TargetFilter, TargetRef,
+    Effect, EffectError, EffectKind, EffectScope, ResolvedAbility, RetargetPick, TargetFilter,
+    TargetRef,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{GameState, RetargetScope, StackEntry, StackEntryKind, WaitingFor};
@@ -26,6 +27,7 @@ pub fn resolve(
         scope,
         forced_to,
         new_target,
+        pick,
     } = &ability.effect
     else {
         return Err(EffectError::MissingParam(
@@ -76,6 +78,23 @@ pub fn resolve(
         .ok_or_else(|| {
             EffectError::MissingParam("ChangeTargets: targeted entry not on stack".to_string())
         })?;
+
+    // CR 115.7: "reselect its target at random" (Grip of Chaos) — the game
+    // picks each new target uniformly among its legal targets; no prompt.
+    if *pick == RetargetPick::AtRandom {
+        reselect_targets_at_random(
+            state,
+            stack_entry_index,
+            ability.controller,
+            new_target.as_ref(),
+        );
+        events.push(GameEvent::EffectResolved {
+            kind: EffectKind::from(&ability.effect),
+            source_id: ability.source_id,
+            subject: None,
+        });
+        return Ok(());
+    }
 
     if forced_to.is_none() {
         // CR 115.7d + CR 608.2d: the player the effect names chooses the new
@@ -1180,6 +1199,7 @@ mod tests {
                 scope: RetargetScope::Single,
                 forced_to: None,
                 new_target: None,
+                pick: crate::types::ability::RetargetPick::Chosen,
             },
             vec![TargetRef::Object(aura_id)],
             ObjectId(900),
@@ -1326,6 +1346,7 @@ mod tests {
                 scope: RetargetScope::Single,
                 forced_to: None,
                 new_target: None,
+                pick: crate::types::ability::RetargetPick::Chosen,
             },
             vec![TargetRef::Object(aura_id)],
             bolt_bend,
@@ -1453,6 +1474,7 @@ mod tests {
                 scope: RetargetScope::All,
                 forced_to: None,
                 new_target: None,
+                pick: crate::types::ability::RetargetPick::Chosen,
             },
             vec![TargetRef::Object(spell_id)],
             ObjectId(900),
@@ -1534,6 +1556,7 @@ mod tests {
                 scope: RetargetScope::All,
                 forced_to: None,
                 new_target: None,
+                pick: crate::types::ability::RetargetPick::Chosen,
             },
             vec![TargetRef::Object(targetless_spell)],
             ObjectId(900),
@@ -1630,6 +1653,7 @@ mod tests {
                 scope: RetargetScope::Single,
                 forced_to: Some(TargetFilter::SelfRef),
                 new_target: None,
+                pick: crate::types::ability::RetargetPick::Chosen,
             },
             vec![TargetRef::Object(spell_id)],
             spellskite,

@@ -198,6 +198,12 @@ pub fn resolve(
             let count = distinct_quality_value_count(state, &eligible, quality);
             (count, Some(count))
         }
+        // CR 608.2c + CR 608.2d: every eligible object, in the order the
+        // chooser chooses them.
+        Some(ObjectSelectionCardinality::EachInOrder) => {
+            let count = u32::try_from(eligible.len()).unwrap_or(u32::MAX);
+            (count, Some(count))
+        }
         None => {
             let available = u32::try_from(eligible.len()).unwrap_or(u32::MAX);
             let max = max.map(|maximum| maximum.min(available));
@@ -228,7 +234,8 @@ pub fn resolve(
             ObjectSelectionCardinality::Exactly { .. }
             | ObjectSelectionCardinality::AnyNumber
             | ObjectSelectionCardinality::UpTo { .. }
-            | ObjectSelectionCardinality::AtRandom { .. },
+            | ObjectSelectionCardinality::AtRandom { .. }
+            | ObjectSelectionCardinality::EachInOrder,
         )
         | None => constraint,
     };

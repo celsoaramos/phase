@@ -1363,6 +1363,7 @@ fn trigger_axis(trig: &TriggerDefinition) -> Option<AxisKey> {
         | TriggerMode::AbilityResolves
         | TriggerMode::AbilityTriggered { .. }
         | TriggerMode::Countered
+        | TriggerMode::PutOntoStack
         | TriggerMode::YouAttackUnblocked
         | TriggerMode::AttackerBlocked
         | TriggerMode::AttackerBlockedOnce

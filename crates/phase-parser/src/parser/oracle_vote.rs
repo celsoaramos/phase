@@ -52,7 +52,7 @@ use super::oracle_ir::context::ParseContext;
 use super::oracle_ir::history_provenance::{InstructionStep, Lowered, PendingHistory};
 use super::oracle_ir::trigger::VoteIr;
 use super::oracle_keyword::parse_granted_keyword_fragment;
-use super::oracle_target::parse_target;
+use super::oracle_target::{parse_target, parse_target_with_ctx};
 use super::oracle_util::SELF_REF_TYPE_PHRASES;
 
 /// Detect and parse the entire Council's-dilemma vote block into typed trigger
@@ -255,6 +255,22 @@ fn parse_vote_block_body_ir(text: &str, kind: AbilityKind, ctx: &ParseContext) -
     let mut pre_vote_choose: Option<ChoiceType> = None;
     let mut walk = i.trim_start();
     while !walk.is_empty() {
+        // CR 121.1 + CR 608.2c: "For each card drawn this way, discard a card"
+        // after a choice's draw (Messenger Jays) follows that draw, reading
+        // the number of cards it actually drew; a choice with no votes drew
+        // nothing, so its rider never runs.
+        if let Some((rest, rider)) = parse_drawn_this_way_rider(walk, kind) {
+            let draw = slots
+                .iter_mut()
+                .flatten()
+                .map(|slot| &mut slot.value)
+                .find(|body| {
+                    matches!(&*body.effect, Effect::Draw { .. }) && body.sub_ability.is_none()
+                })?;
+            draw.sub_ability = Some(Box::new(rider));
+            walk = rest.trim_start();
+            continue;
+        }
         // CR 701.38 (Council's dilemma) + CR 608.2c: conjoined dual-suffix
         // clause — "Each [subject] [verb-A] for each <a> vote and [verb-B] for
         // each <b> vote" (Capital Punishment). Tried before the single-suffix
@@ -937,7 +953,19 @@ fn parse_object_vote_block(
         };
     // Strip a leading article so `parse_target` sees the bare descriptor.
     let candidate_phrase = strip_leading_article(choice_text.trim());
-    let (candidate_filter, rest) = parse_target(candidate_phrase);
+    // CR 115.1 + CR 608.2c: "you and target opponent each secretly choose a
+    // creature that player controls" (Malik, Grim Manipulator) — "that
+    // player" is the targeted chooser, read from the declared player target.
+    let (candidate_filter, rest) = match voter_scope {
+        VoterScope::ControllerAndTargetPlayer => parse_target_with_ctx(
+            candidate_phrase,
+            &mut ParseContext {
+                relative_player_scope: Some(ControllerRef::TargetPlayer),
+                ..ParseContext::default()
+            },
+        ),
+        _ => parse_target(candidate_phrase),
+    };
     if !rest.trim().is_empty() {
         // The candidate phrase was not fully classified — do not mis-parse.
         return None;
@@ -965,6 +993,23 @@ fn parse_object_vote_block(
         }
         None => (input, None),
     };
+
+    // CR 701.38b + CR 608.2c: "Then those choices are revealed, and that
+    // player sacrifices those creatures" (Malik, Grim Manipulator) — every
+    // object that was chosen undergoes the instruction once, however many
+    // choosers chose it.
+    if let Some(outcome) = parse_chosen_objects_outcome(input, kind) {
+        return Some(object_vote_ir(
+            outcome,
+            VoteTally::PerVote,
+            candidate_filter,
+            ballot,
+            starting_with,
+            voter_scope,
+            visibility,
+            no_votes,
+        ));
+    }
 
     // CR 701.38b + CR 608.2c: "For each <noun> with one or more votes,
     // <body>" (Trap the Trespassers) — every candidate that got a vote
@@ -1119,6 +1164,42 @@ fn bind_object_outcome_to_voted_object(outcome: &mut AbilityDefinition) -> Optio
         link = node.sub_ability.as_deref_mut();
     }
     Some(())
+}
+
+/// CR 701.38b + CR 608.2c: the instruction joined to the reveal of a secret
+/// object choice ("…, and that player sacrifices those creatures."), as the
+/// whole remaining text. "Those <objects>" names the chosen objects; each is
+/// injected in turn as the template's target, which the instruction reads as
+/// its parent's target, so a chosen permanent is sacrificed by its own
+/// controller (CR 701.21a).
+fn parse_chosen_objects_outcome(input: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let (body, _) = (
+        opt(tag::<_, _, OracleError<'_>>(",")),
+        opt(tag(" ")),
+        tag_no_case("and "),
+    )
+        .parse(input.trim_start())
+        .ok()?;
+    let (sentence, rest) = read_sentence(body);
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let mut outcome = parse_effect_chain_with_context_and_provenance(
+        sentence,
+        kind,
+        &mut ParseContext::default(),
+    )
+    .value;
+    if outcome.sub_ability.is_some()
+        || !matches!(
+            outcome.effect.target_filter(),
+            Some(TargetFilter::TrackedSet { .. })
+        )
+    {
+        return None;
+    }
+    *outcome.effect.target_filter_mut()? = TargetFilter::ParentTarget;
+    Some(outcome)
 }
 
 /// CR 701.38b: an object vote whose winners each undergo `outcome_template`,
@@ -1420,6 +1501,37 @@ fn parse_conjoined_suffix_clauses<'a>(
         return None;
     }
     Some((rest, pairs))
+}
+
+/// CR 121.1 + CR 608.2c: a "For each card drawn this way, <effect>." sentence.
+/// The parsed repetition reads the count of the event around it; following a
+/// vote's draw, it reads that draw's own count instead.
+fn parse_drawn_this_way_rider(input: &str, kind: AbilityKind) -> Option<(&str, AbilityDefinition)> {
+    tag_no_case::<_, _, OracleError<'_>>("for each card drawn this way, ")
+        .parse(input)
+        .ok()?;
+    let (sentence, rest) = read_sentence(input);
+    let mut rider = parse_effect_chain_with_context_and_provenance(
+        sentence,
+        kind,
+        &mut ParseContext::default(),
+    )
+    .value;
+    let repeat = rider.repeat_for.as_mut()?;
+    if !matches!(
+        repeat,
+        QuantityExpr::Ref {
+            qty: QuantityRef::EventContextAmount
+        }
+    ) || matches!(&*rider.effect, Effect::Unimplemented { .. })
+    {
+        return None;
+    }
+    *repeat = QuantityExpr::Ref {
+        qty: QuantityRef::PreviousEffectCount,
+    };
+    rider.sub_link = crate::types::ability::SubAbilityLink::SequentialSibling;
+    Some((rest, rider))
 }
 
 /// CR 120.1 + CR 701.38: Match a trailing "for each <choice> vote[s]" suffix,

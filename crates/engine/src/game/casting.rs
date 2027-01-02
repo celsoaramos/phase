@@ -41856,6 +41856,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::DeployedBossCount
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::NameStickerLetterCount {
             stickers: NameStickerSet::ThatSticker,

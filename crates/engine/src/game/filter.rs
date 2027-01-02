@@ -4247,6 +4247,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::BasicLandTypeCount { .. }
         | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
@@ -5878,6 +5879,18 @@ fn matches_stack_entry_filter(
                 FilterProp::AbilitySourceMatches { filter } => {
                     stack_entry_source_matches(state, entry, filter, ctx)
                 }
+                // CR 115.9a: "with a single target" counts the targets the
+                // stack object was put on the stack with — a spell's or an
+                // ability's alike.
+                FilterProp::ChosenTargetCount { .. } => chosen_target_requirement(filter)
+                    .is_none_or(|count| {
+                        count.admits(
+                            &entry
+                                .ability()
+                                .map(crate::game::ability_utils::declared_targets_in_chain)
+                                .unwrap_or_default(),
+                        )
+                    }),
                 _ => {
                     state.objects.contains_key(&stack_obj_id)
                         && matches_target_filter(state, stack_obj_id, filter, ctx)

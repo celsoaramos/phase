@@ -2762,6 +2762,15 @@ pub fn classify_quoted_inner(ability_text: &str) -> Vec<ContinuousModification> 
             return classify_quoted_inner(&body);
         }
     }
+    // CR 207.2d: a flavor word before a granted triggered ability ("Crash Land
+    // — Whenever this Vehicle deals damage, ...") has no rules meaning either.
+    // Flavor words are tailored to one card, so no list names them: a label of
+    // up to six words whose body opens a trigger is read as one.
+    if let Some((_, body)) = super::oracle_modal::strip_flavor_word_with_name(&ability_text) {
+        if crate::parser::oracle_classifier::has_trigger_prefix(&body.to_lowercase()) {
+            return classify_quoted_inner(&body);
+        }
+    }
 
     let lower = ability_text.to_lowercase();
 

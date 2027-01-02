@@ -202,7 +202,7 @@ fn copy_and_resolve_copy(board: &mut AngelBoard) {
         .events
         .iter()
         .find_map(|event| match event {
-            GameEvent::StackPushed { object_id } => Some(*object_id),
+            GameEvent::StackPushed { object_id, .. } => Some(*object_id),
             _ => None,
         })
         .expect("reach-guard: the copy is put onto the stack");
