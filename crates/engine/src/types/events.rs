@@ -859,6 +859,7 @@ impl EventObjectSnapshot {
             | FilterProp::Suspected
             | FilterProp::Renowned
             | FilterProp::IsRingBearer
+            | FilterProp::InSector { .. }
             | FilterProp::IsSaddled => Supported,
 
             // ---- embedded characteristics ----
@@ -977,6 +978,7 @@ impl EventObjectSnapshot {
             FilterProp::ChosenTargetCount { .. }
             | FilterProp::Targets { .. }
             | FilterProp::AbilitySourceMatches { .. }
+            | FilterProp::AttachmentMatches { .. }
             | FilterProp::TargetsOnly { .. }
             | FilterProp::Modal
             // CR 722.3d: a prepare spell is a Stack-zone object by definition, so a
@@ -1007,7 +1009,7 @@ impl EventObjectSnapshot {
             | FilterProp::WasPlayed
             | FilterProp::CastFromZone { .. }
             | FilterProp::CastThisTurn { .. }
-            | FilterProp::NthSpellCastThisTurn { .. }
+            | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
             // CR 108.2 + CR 108.2b: event snapshots retain token status but not whether
             // a nontoken object is a copy, so card representation cannot be reconstructed.
             | FilterProp::RepresentedByCard
@@ -1292,28 +1294,35 @@ impl PartialEq for DamageResultSource {
 
 impl Eq for DamageResultSource {}
 
-/// The controller of the spell or ability whose effect caused a life loss (CR 119.3),
-/// read by "a spell or ability you control causes you to lose life".
+/// The spell or ability whose effect caused a life change (CR 119.3), read by "a spell or
+/// ability you control causes you to lose life" and "a white instant or sorcery spell
+/// causes you to gain life".
 ///
 /// Equality-transparent like [`DamageResultSource`], for the same reason.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct LifeLossEffect(pub Option<PlayerId>);
+pub struct LifeChangeEffect {
+    /// Who controlled it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub controller: Option<PlayerId>,
+    /// The spell, when it was one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spell: Option<ObjectId>,
+}
 
-impl LifeLossEffect {
+impl LifeChangeEffect {
     /// Whether no effect is named, so serialization can leave the key out entirely.
     pub fn is_unreported(&self) -> bool {
-        self.0.is_none()
+        self.controller.is_none() && self.spell.is_none()
     }
 }
 
-impl PartialEq for LifeLossEffect {
+impl PartialEq for LifeChangeEffect {
     fn eq(&self, _other: &Self) -> bool {
         true
     }
 }
 
-impl Eq for LifeLossEffect {}
+impl Eq for LifeChangeEffect {}
 
 /// CR 701.43: the way a permanent came to be exerted. CR 701.43d links an attack
 /// exert to its own "when you do" trigger (CR 607.2h), so that trigger must not
@@ -1607,8 +1616,8 @@ pub enum GameEvent {
         damage_source: DamageResultSource,
         /// CR 119.3: the controller of the spell or ability whose resolution made the
         /// player lose the life. Unset on gains, on damage's result and on costs.
-        #[serde(default, skip_serializing_if = "LifeLossEffect::is_unreported")]
-        effect_source: LifeLossEffect,
+        #[serde(default, skip_serializing_if = "LifeChangeEffect::is_unreported")]
+        effect_source: LifeChangeEffect,
     },
     ManaAdded {
         player_id: PlayerId,

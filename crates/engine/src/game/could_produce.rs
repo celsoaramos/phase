@@ -2124,6 +2124,7 @@ mod tests {
     fn mana_inside_a_cost_is_not_read() {
         let red_cost = AbilityCost::EffectCost {
             effect: Box::new(mana(fixed(ManaColor::Red))),
+            constraint: None,
         };
         let mut state = main_phase_state();
         let land = land_with(
@@ -2143,6 +2144,7 @@ mod tests {
             AbilityDefinition::new(AbilityKind::Spell, mana(fixed(ManaColor::Green))).cost(
                 AbilityCost::EffectCost {
                     effect: Box::new(mana(fixed(ManaColor::Red))),
+                    constraint: None,
                 },
             );
         let choose = AbilityDefinition::new(

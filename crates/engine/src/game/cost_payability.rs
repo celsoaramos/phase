@@ -702,6 +702,7 @@ fn object_cost_node(cost: &AbilityCost) -> ObjectCostNode<'_> {
         | AbilityCost::Reveal { .. }
         | AbilityCost::Behold { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::EffectCost { .. }
         | AbilityCost::PerCounter { .. }
         | AbilityCost::KeywordCostOfCastSpell { .. }
@@ -1936,12 +1937,15 @@ impl AbilityCostLegPayability for AbilityCost {
             // CR 601.2a vs CR 602.2a: a spell being priced is one of them only
             // until announced, an ability's source stays one.
             AbilityCost::CollectEvidence { amount } => {
-                super::effects::collect_evidence::can_collect_evidence(
-                    state,
-                    player,
-                    role.spell_being_cast(source),
-                    *amount,
-                )
+                // An amount still to be known is judged when it is paid.
+                amount.fixed().is_none_or(|amount| {
+                    super::effects::collect_evidence::can_collect_evidence(
+                        state,
+                        player,
+                        role.spell_being_cast(source),
+                        amount,
+                    )
+                })
             }
             // CR 118.3 + CR 601.2b: An "exile any number of [filter] with
             // [aggregate] [cmp] N" cost is payable iff the aggregate over EVERY
@@ -2263,6 +2267,16 @@ impl AbilityCostLegPayability for AbilityCost {
                     ability_index,
                 )
             }
+            AbilityCost::ConvokeMana { cost } => {
+                super::casting::can_feasibly_pay_activation_mana_cost_with_tap_payment_mode(
+                    state,
+                    player,
+                    source,
+                    cost,
+                    crate::types::game_state::ConvokeMode::Convoke,
+                    ability_index,
+                )
+            }
             // CR 702.49: Ninjutsu requires at least one returnable creature for
             // the variant. Mana affordability is deferred to payment (per CR 601.2g).
             AbilityCost::NinjutsuFamily { variant, .. } => {
@@ -2280,12 +2294,19 @@ impl AbilityCostLegPayability for AbilityCost {
             // CR 118.3 + CR 601.2h: an effect cost on an object the payer chooses
             // ("untap a tapped creature you control") is payable only while some
             // object admits it.
-            AbilityCost::EffectCost { effect } if self.chosen_object_effect_filter().is_some() => {
+            AbilityCost::EffectCost { effect, constraint }
+                if self.chosen_object_effect_filter().is_some() =>
+            {
                 super::engine_payment_choices::chosen_object_legs_payable(
-                    state, player, source, effect, 1,
+                    state,
+                    player,
+                    source,
+                    effect,
+                    super::engine_payment_choices::chosen_objects_per_leg(effect),
+                    constraint.as_deref(),
                 )
             }
-            AbilityCost::EffectCost { effect } => match self.player_recipient_cost() {
+            AbilityCost::EffectCost { effect, .. } => match self.player_recipient_cost() {
                 Some(PlayerRecipientCost::GainLife {
                     recipient,
                     selection,
@@ -2782,6 +2803,7 @@ pub(crate) fn exile_cost_candidates_within_constraint(
                 .collect()
         }
         ChooseFromZoneConstraint::DistinctCardTypes { .. }
+        | ChooseFromZoneConstraint::DistinctCardTypesOfSpellsCast { .. }
         | ChooseFromZoneConstraint::MatchEachFilter { .. }
         | ChooseFromZoneConstraint::TotalManaValue { .. }
         | ChooseFromZoneConstraint::SharesQualities { .. }
@@ -4150,7 +4172,9 @@ mod tests {
         let elsewhere = scenario.add_creature(P0, "Battlefield Source", 2, 2).id();
         let state = &scenario.state;
 
-        let alone = AbilityCost::CollectEvidence { amount: 6 };
+        let alone = AbilityCost::CollectEvidence {
+            amount: crate::types::ability::EvidenceAmount::Fixed(6),
+        };
         let composite = AbilityCost::Composite {
             costs: vec![
                 AbilityCost::Mana {
@@ -4189,7 +4213,10 @@ mod tests {
             alone.is_payable_for_replacement(state, P0, source),
             "a replacement's graveyard source is evidence"
         );
-        assert!(AbilityCost::CollectEvidence { amount: 3 }.is_payable_for_spell(state, P0, source));
+        assert!(AbilityCost::CollectEvidence {
+            amount: crate::types::ability::EvidenceAmount::Fixed(3)
+        }
+        .is_payable_for_spell(state, P0, source));
     }
 
     /// CR 118.3: #542 Loch Mare — `RemoveCounter` with `CounterMatch::Any`

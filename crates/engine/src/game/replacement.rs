@@ -2403,6 +2403,7 @@ fn replacement_cost_description(cost: &AbilityCost) -> String {
         | AbilityCost::Composite { .. }
         | AbilityCost::OneOf { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::EffectCost { .. }
         // CR 118.9: borrowed keyword cost — generic mana-payment label.
@@ -7513,6 +7514,7 @@ fn produce_mana_gates_hold(repl_def: &ReplacementDefinition, event: &ProposedEve
     use crate::types::ability::{ManaModification, ManaReplacementScope};
     let ProposedEvent::ProduceMana {
         mana_type,
+        count,
         tapped_for_mana,
         ..
     } = event
@@ -7527,8 +7529,38 @@ fn produce_mana_gates_hold(repl_def: &ReplacementDefinition, event: &ProposedEve
         | Some(ManaModification::ReplaceWithChosenColor { replaces }) => {
             replaces.covers(*mana_type)
         }
+        // CR 614.1a: "for two or more mana" reads the whole production.
+        Some(ManaModification::CollapseTo { at_least, .. }) => count >= at_least,
         Some(ManaModification::Multiply { .. }) | None => true,
     }
+}
+
+/// CR 106.12b + CR 614.1a: one tap's whole production after a replacement that reads its
+/// amount ("If a land is tapped for two or more mana, it produces {C} instead of any other type
+/// and amount" — Damping Sphere). Each mana is otherwise proposed on its own, where no amount
+/// can be read. CR 616.1: with more than one such replacement, the first found applies.
+pub(crate) fn collapse_tapped_production(
+    state: &GameState,
+    source: ObjectId,
+    player: PlayerId,
+    tapped_for_mana: bool,
+    produced: Vec<ManaType>,
+) -> Vec<ManaType> {
+    use crate::types::ability::ManaModification;
+    let (true, [first, _, ..]) = (tapped_for_mana, &produced[..]) else {
+        return produced;
+    };
+    let mut event = ProposedEvent::produce_mana_with_context(source, player, *first, true);
+    if let ProposedEvent::ProduceMana { count, .. } = &mut event {
+        *count = u32::try_from(produced.len()).unwrap_or(u32::MAX);
+    }
+    find_applicable_replacements(state, &event, replacement_registry())
+        .into_iter()
+        .find_map(|rid| match produce_mana_modification(state, rid) {
+            Some(ManaModification::CollapseTo { mana_type, .. }) => Some(mana_type),
+            _ => None,
+        })
+        .map_or(produced, |mana_type| vec![mana_type])
 }
 
 /// CR 614.1a: the `ManaModification` the replacement `rid` makes, if any. A
@@ -7562,6 +7594,11 @@ fn apply_mana_modification(
         }) if replaces.covers(mana_type) => (*replacement, count),
         Some(ManaModification::ReplaceWith { .. }) => (mana_type, count),
         Some(ManaModification::Multiply { factor }) => (mana_type, count.saturating_mul(*factor)),
+        Some(ManaModification::CollapseTo {
+            mana_type: one,
+            at_least,
+        }) if count >= *at_least => (*one, count.min(1)),
+        Some(ManaModification::CollapseTo { .. }) => (mana_type, count),
         // CR 608.2d: the installing resolution freezes the chosen color into
         // `ReplaceWith`; an unfrozen form changes nothing.
         Some(ManaModification::ReplaceWithChosenColor { .. }) | None => (mana_type, count),
@@ -7655,7 +7692,7 @@ fn any_production_watching_replacement(
 /// applies the same replacements, and the union has a closed form read in one
 /// candidate lookup ([`produced_mana_types_applying_all`]); every
 /// `ProduceMana` replacement the parser produces today is condition-free
-/// (Damping Sphere's, which reads the amount, does not parse yet). With one,
+/// but one that reads the amount (Damping Sphere's). With either,
 /// the orders are searched ([`produced_mana_types_in_every_order`]). Both
 /// answers are exact:
 /// there is no work cap and no single-order fallback.
@@ -7679,7 +7716,14 @@ pub(crate) fn hypothetical_produced_mana_types(
     {
         *event_count = count;
     }
-    if !any_production_watching_replacement(state, |repl_def| repl_def.condition.is_some()) {
+    if !any_production_watching_replacement(state, |repl_def| {
+        repl_def.condition.is_some()
+            || matches!(
+                repl_def.mana_modification,
+                Some(crate::types::ability::ManaModification::CollapseTo { at_least, .. })
+                    if at_least > 1
+            )
+    }) {
         return produced_mana_types_applying_all(state, &event, mana_type, count);
     }
     produced_mana_types_in_every_order(state, &event, &[], &mut HashMap::new())
@@ -7726,8 +7770,17 @@ fn produced_mana_types_applying_all(
             Some(ManaModification::Multiply { factor }) => {
                 amount = amount.saturating_mul(factor);
             }
+            // "Instead of any other type and amount" (Contamination) applies to any production
+            // there is, whenever it is applied, so it is a rewrite of every type.
+            Some(ManaModification::CollapseTo {
+                mana_type: rewritten,
+                at_least: 0 | 1,
+            }) => every_type_rewrites = every_type_rewrites.with(rewritten),
+            // Read by the order search alone: whether it applies depends on the amount.
+            Some(ManaModification::CollapseTo { .. })
             // A parse-only or unfrozen definition passes production through.
-            Some(ManaModification::ReplaceWithChosenColor { .. }) | None => {}
+            | Some(ManaModification::ReplaceWithChosenColor { .. })
+            | None => {}
         }
     }
     // CR 106.7: a production of no mana gives no type the source could produce.
@@ -10024,6 +10077,28 @@ pub(crate) fn has_ambiguous_legacy_escape_entry(state: &GameState) -> bool {
         })
 }
 
+/// CR 614.16: whether a counter placement was made by an effect, or by a replacement or
+/// prevention effect.
+fn evaluate_effect_caused_placement(event: &ProposedEvent) -> bool {
+    let cause = match event {
+        ProposedEvent::AddCounter { placement, .. } => match placement {
+            CounterPlacement::Object { cause, .. }
+            | CounterPlacement::Player { cause, .. }
+            | CounterPlacement::Energy { cause, .. } => Some(*cause),
+        },
+        ProposedEvent::MoveCounter {
+            stage: CounterMoveStage::Add,
+            cause,
+            ..
+        } => Some(*cause),
+        _ => None,
+    };
+    matches!(
+        cause,
+        Some(CounterCause::ResolvingEffect | CounterCause::ReplacementOrPrevention)
+    )
+}
+
 fn evaluate_replacement_condition(
     condition: &ReplacementCondition,
     controller: PlayerId,
@@ -10502,25 +10577,26 @@ fn evaluate_replacement_condition(
             event,
             ProposedEvent::LifeLoss { cause: Some(event_cause), .. } if event_cause == cause
         ),
-        ReplacementCondition::EffectCausedPlacement => {
-            let cause = match event {
-                ProposedEvent::AddCounter { placement, .. } => match placement {
-                    CounterPlacement::Object { cause, .. }
-                    | CounterPlacement::Player { cause, .. }
-                    | CounterPlacement::Energy { cause, .. } => Some(*cause),
-                },
-                ProposedEvent::MoveCounter {
-                    stage: CounterMoveStage::Add,
-                    cause,
-                    ..
-                } => Some(*cause),
-                _ => None,
-            };
-            matches!(
-                cause,
-                Some(CounterCause::ResolvingEffect | CounterCause::ReplacementOrPrevention)
-            )
+        ReplacementCondition::LifeWouldFallTo { at_most } => match event {
+            ProposedEvent::LifeLoss {
+                player_id, amount, ..
+            } => {
+                let life = i64::from(super::players::team_life_total(state, *player_id));
+                *amount > 0 && life - i64::from(*amount) <= i64::from(*at_most)
+            }
+            _ => false,
+        },
+        // CR 614.1a: the effect putting the counters is the resolving ability's, and that
+        // ability is one of the named keyword's.
+        ReplacementCondition::PlacedByTaggedAbility { tag } => {
+            evaluate_effect_caused_placement(event)
+                && state
+                    .resolving_stack_entry
+                    .as_ref()
+                    .and_then(|entry| entry.ability())
+                    .is_some_and(|ability| ability.context.ability_tag == Some(*tag))
         }
+        ReplacementCondition::EffectCausedPlacement => evaluate_effect_caused_placement(event),
         // CR 500.7 + CR 614.10: Replacement applies only for extra turns.
         // Checks the event's `is_extra_turn` flag directly; returns `false` for
         // any non-`BeginTurn` event so a misattached `OnlyExtraTurn` doesn't
@@ -10577,6 +10653,13 @@ fn evaluate_replacement_condition(
                 // draw step.
                 !(in_draw_step && drawer_is_active && already_drawn == 0)
             }
+            _ => false,
+        },
+        ReplacementCondition::FirstDrawEachTurn => match event {
+            ProposedEvent::Draw { player_id, .. } => state
+                .players
+                .iter()
+                .any(|p| p.id == *player_id && p.cards_drawn_this_turn == 0),
             _ => false,
         },
         // CR 502.3 + CR 502.4 + CR 614.1a + CR 805.4a: untap-step gate with
@@ -14550,6 +14633,7 @@ pub(super) fn current_self_enter_replacement_modifiers(
                     ChosenAttribute::Color(_)
                     | ChosenAttribute::CreatureType(_)
                     | ChosenAttribute::BasicLandType(_)
+                    | ChosenAttribute::PlaneswalkerType(_)
                     | ChosenAttribute::CardType(_)
                     | ChosenAttribute::OddOrEven(_)
                     | ChosenAttribute::CardName(_)
@@ -17855,9 +17939,9 @@ fn mana_commute_class(modification: &crate::types::ability::ManaModification) ->
     use crate::types::ability::ManaModification;
     match modification {
         ManaModification::Multiply { .. } => CommuteClass::Multiplicative,
-        ManaModification::ReplaceWith { .. } | ManaModification::ReplaceWithChosenColor { .. } => {
-            CommuteClass::NonCommuting
-        }
+        ManaModification::ReplaceWith { .. }
+        | ManaModification::CollapseTo { .. }
+        | ManaModification::ReplaceWithChosenColor { .. } => CommuteClass::NonCommuting,
     }
 }
 
@@ -28298,7 +28382,9 @@ mod tests {
         let (searched, searched_states) = search_tapped_green(state, forest, 1);
         assert_eq!(searched, black_or_colorless);
         assert!(
-            searched_states <= (10 + 1) * 5,
+            // Contamination and Ritual of Subdual also set the amount, so the search tells apart
+            // how many of the Reflections applied since.
+            searched_states <= (10 + 1) * (10 + 1) * 5,
             "explored {searched_states} states for 12! orders"
         );
     }
@@ -40270,6 +40356,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: count },
                 target: TargetFilter::Controller,
             }),
+            constraint: None,
         }
     }
 

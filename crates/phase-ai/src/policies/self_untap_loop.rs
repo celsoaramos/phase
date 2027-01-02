@@ -453,6 +453,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 target: TargetFilter::SelfRef,
             }),
+            constraint: None,
         });
         abilities.push(untap);
         id

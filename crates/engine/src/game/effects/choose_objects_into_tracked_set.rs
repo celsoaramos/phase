@@ -117,15 +117,24 @@ pub fn resolve(
         return Ok(());
     }
 
-    // CR 608.2c + CR 608.2d: "for each <object> in excess of …, choose a <object>"
-    // (Equipoise) — a count known only as the instruction resolves. None to choose is
-    // no choice.
+    // CR 608.2c + CR 608.2d: a count known only as the instruction resolves — "for each
+    // <object> in excess of …, choose a <object>" (Equipoise), "choose up to that many"
+    // (Suppression Ray). None to choose is no choice.
     let cardinality = match (cardinality, &ability.multi_target) {
-        (None, Some(spec)) if spec.max.as_ref() == Some(&spec.min) => {
-            let count =
-                crate::game::quantity::resolve_quantity_with_targets(state, &spec.min, ability);
-            let count = u32::try_from(count).unwrap_or(0);
-            if count == 0 {
+        (
+            None,
+            Some(crate::types::ability::MultiTargetSpec {
+                min,
+                max: Some(most),
+            }),
+        ) => {
+            let amount = |expr| {
+                let amount =
+                    crate::game::quantity::resolve_quantity_with_targets(state, expr, ability);
+                u32::try_from(amount).unwrap_or(0)
+            };
+            let count = amount(most);
+            if count == 0 || eligible.is_empty() {
                 super::publish_fresh_tracked_set(state, Vec::new());
                 events.push(GameEvent::EffectResolved {
                     kind: EffectKind::from(&ability.effect),
@@ -134,7 +143,11 @@ pub fn resolve(
                 });
                 return Ok(());
             }
-            Some(ObjectSelectionCardinality::Exactly { count })
+            Some(if amount(min) == count {
+                ObjectSelectionCardinality::Exactly { count }
+            } else {
+                ObjectSelectionCardinality::UpTo { count }
+            })
         }
         _ => cardinality,
     };

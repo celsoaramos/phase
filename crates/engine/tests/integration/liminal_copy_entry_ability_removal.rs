@@ -2015,6 +2015,7 @@ fn chosen_number(runner: &GameRunner, id: ObjectId) -> Option<u32> {
             ChosenAttribute::Color(_)
             | ChosenAttribute::CreatureType(_)
             | ChosenAttribute::BasicLandType(_)
+            | ChosenAttribute::PlaneswalkerType(_)
             | ChosenAttribute::CardType(_)
             | ChosenAttribute::OddOrEven(_)
             | ChosenAttribute::CardName(_)

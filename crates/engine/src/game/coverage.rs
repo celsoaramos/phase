@@ -142,6 +142,8 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // plot activation and Room-door unlock payment sites. Not
             // registry-keyed (SpecialAction is open value space).
             | StaticMode::ReduceActionCost { .. }
+            | StaticMode::SpecialActionAnyTurn { .. }
+            | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor | StaticMode::AttackAsThoughHaste | StaticMode::ExilesInsteadOfCountering
             // CR 700.5a: runtime enforcement is `devotion::count_devotion`, which
             // adds every functioning increase applying to the counted player.
             // Not registry-keyed.
@@ -168,6 +170,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // can name). Runtime enforcement is
             // targeting.rs::is_restricted_from_source.
             | StaticMode::CantBeTargetedBy { .. }
+            | StaticMode::CantBeCounteredBy { .. }
             | StaticMode::CantBeCast { .. }
             // CR 601.3 + CR 109.5: CantCastFrom carries `who`; the prohibited-zone
             // list rides `affected`. Runtime enforcement is in
@@ -1066,6 +1069,10 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::NthSpellCastThisTurn { n } => {
                 parts.push(format!("spell #{n} cast this turn"))
             }
+            FilterProp::InTopOfLibrary { count } => parts.push(format!(
+                "among the top {} of its library",
+                fmt_quantity(count)
+            )),
             FilterProp::CastThisTurn { caster } => {
                 parts.push(format!("cast this turn ({})", fmt_controller(caster)))
             }
@@ -1113,6 +1120,10 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::AttackingAlone => parts.push("attacking alone".into()),
             FilterProp::BlockingAlone => parts.push("blocking alone".into()),
             FilterProp::Tapped => parts.push("tapped".into()),
+            FilterProp::InSector { sector } => parts.push(match sector {
+                Some(sector) => format!("in the {}", sector.name().to_lowercase()),
+                None => "in the same sector".into(),
+            }),
             FilterProp::IsSaddled => parts.push("saddled".into()),
             FilterProp::SaddledSource => parts.push("saddled the source".into()),
             FilterProp::CrewedThisTurn { relation } => parts.push(
@@ -1530,6 +1541,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                     }
                     ObjectHistoryClaim::MarkedBySource { .. } => "marked by this source",
                     ObjectHistoryClaim::AttackedBattleThisTurn => "attacked a battle this turn",
+                    ObjectHistoryClaim::Warped => "warped",
                     ObjectHistoryClaim::MoreColorsThanCostPaidObject { .. } => {
                         "more colors than the sacrificed object"
                     }
@@ -1590,6 +1602,9 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             }
             FilterProp::AbilitySourceMatches { filter } => {
                 parts.push(format!("from a source that is {}", fmt_target(filter)));
+            }
+            FilterProp::AttachmentMatches { filter } => {
+                parts.push(format!("with {} attached", fmt_target(filter)));
             }
             FilterProp::SharesColorWithMostCommonColor => {
                 parts.push("shares a color with the most common color among all permanents".into());
@@ -1903,6 +1918,7 @@ fn fmt_aggregate_function(f: AggregateFunction) -> &'static str {
         AggregateFunction::Min => "min",
         AggregateFunction::Sum => "sum",
         AggregateFunction::DistinctCardTypes => "distinct card types",
+        AggregateFunction::Count => "count",
     }
 }
 
@@ -1967,7 +1983,10 @@ fn fmt_player_is_poisoned(player: &PlayerScope) -> String {
         | PlayerScope::ParentObjectTarget { .. }
         | PlayerScope::Opponent {
             aggregate:
-                AggregateFunction::Min | AggregateFunction::Sum | AggregateFunction::DistinctCardTypes,
+                AggregateFunction::Min
+                | AggregateFunction::Sum
+                | AggregateFunction::DistinctCardTypes
+                | AggregateFunction::Count,
         }
         | PlayerScope::AllPlayers { .. } => {
             format!("{} is poisoned", fmt_player_scope(player))
@@ -2064,6 +2083,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 AggregateFunction::Max | AggregateFunction::DistinctCardTypes => "greatest",
                 AggregateFunction::Min => "fewest",
                 AggregateFunction::Sum => "total",
+                AggregateFunction::Count => "number of",
             };
             format!(
                 "{func} shared {:?} count among {}",
@@ -2341,6 +2361,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 AggregateFunction::Min => "min",
                 AggregateFunction::Sum => "total",
                 AggregateFunction::DistinctCardTypes => "distinct card types among",
+                AggregateFunction::Count => "number of",
             };
             let prop = match aggregate.property() {
                 ObjectProperty::Power => "power",
@@ -2523,8 +2544,14 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             (crate::types::ability::DamageChannel::Total, AggregateFunction::Min) => {
                 "least single player's amount from preceding effect".into()
             }
+            (crate::types::ability::DamageChannel::Total, AggregateFunction::Count) => {
+                "number of players with an amount from preceding effect".into()
+            }
             (crate::types::ability::DamageChannel::Excess, _) => {
                 "excess amount from preceding effect".into()
+            }
+            (crate::types::ability::DamageChannel::Absorbed, _) => {
+                "absorbed amount from preceding effect".into()
             }
         },
         QuantityRef::PreviousEffectCount => "count from preceding effect".into(),
@@ -2536,7 +2563,8 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         },
         QuantityRef::TrackedSetSize => "cards moved".into(),
         QuantityRef::TrackedSetMembersBeforeRecipient => "chosen before it".into(),
-        QuantityRef::FilteredTrackedSetSize { filter, .. } => {
+        QuantityRef::FilteredTrackedSetSize { filter, .. }
+        | QuantityRef::RepeatedProcessSetSize { filter } => {
             format!("filtered tracked set ({})", fmt_target(filter))
         }
         QuantityRef::ExiledFromHandThisResolution => "cards exiled from hand this way".into(),
@@ -2683,6 +2711,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             };
             let excess_tag = match channel {
                 crate::types::ability::DamageChannel::Excess => " excess",
+                crate::types::ability::DamageChannel::Absorbed => " absorbed",
                 crate::types::ability::DamageChannel::Total => "",
             };
             format!(
@@ -2697,6 +2726,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::TurnsTaken => "turns taken".into(),
         QuantityRef::ChosenNumber => "chosen number".into(),
         QuantityRef::NotedNumber => "noted number".into(),
+        QuantityRef::NotedCreatureTypes => "creature types noted for the target".into(),
         QuantityRef::PlayerChosenNumber { player } => {
             format!("secretly chosen number ({})", fmt_player_scope(player))
         }
@@ -2876,6 +2906,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 AggregateFunction::Max | AggregateFunction::DistinctCardTypes => "most",
                 AggregateFunction::Min => "fewest",
                 AggregateFunction::Sum => "total",
+                AggregateFunction::Count => "number of players with",
             };
             let population = match relation {
                 PlayerRelation::Controller => "you",
@@ -3046,6 +3077,7 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
                 AggregateFunction::Min => "lowest",
                 AggregateFunction::Sum => "summed",
                 AggregateFunction::DistinctCardTypes => "distinct-card-type",
+                AggregateFunction::Count => "counted",
             };
             return format!("{who} with the {rank} die result this way");
         }
@@ -3341,6 +3373,8 @@ fn fmt_choice_type(ct: &ChoiceType) -> String {
         ChoiceType::LandType => "land type",
         ChoiceType::NonbasicLandType => "nonbasic land type",
         ChoiceType::PlaneswalkerType => "planeswalker type",
+        ChoiceType::RevealedNonlandCardName => "name of a nonland card revealed this way",
+        ChoiceType::UnnotedCreatureType { .. } => "creature type not yet noted",
         ChoiceType::DieResult => "result",
         ChoiceType::CardPredicate { .. } => "card predicate",
         ChoiceType::CardPredicateGuess { .. } => "card predicate guess",
@@ -3606,6 +3640,9 @@ fn fmt_characteristic_population(source: &CardTypeSetSource) -> String {
                 crate::types::ability::TurnJournalKind::SpellsCast => {
                     format!("spells {} cast this turn", fmt_count_scope(scope))
                 }
+                crate::types::ability::TurnJournalKind::PermanentsSacrificed => {
+                    format!("permanents {} sacrificed this turn", fmt_count_scope(scope))
+                }
             };
             match filter {
                 Some(filter) => format!("{base} matching {}", fmt_target(filter)),
@@ -3854,6 +3891,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         | Effect::Suspect { target, .. }
         | Effect::Unsuspect { target, .. }
         | Effect::Ungoad { target, .. }
+        | Effect::EnterWithNotedCounters { target, .. }
         | Effect::Connive { target, .. }
         | Effect::PhaseOut { target }
         | Effect::PhaseIn { target }
@@ -5353,7 +5391,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         Effect::Goad { target } | Effect::GoadAll { target } => {
             d.push(("target".into(), fmt_target(target)));
         }
-        Effect::Detain { target, .. } => {
+        Effect::Detain { target, .. } | Effect::AdaptIgnoringCounters { target } => {
             d.push(("target".into(), fmt_target(target)));
         }
         Effect::SetRoomDoorLock { op, target } => {
@@ -5641,6 +5679,11 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::Learn
         | Effect::NoteManaSpent
         | Effect::SwitchPT { .. }
@@ -5660,7 +5703,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. }
+        | Effect::ExchangeZones { .. } | Effect::AuraSwap
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
         | Effect::ProcessRadCounters
@@ -5669,6 +5712,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::Incubate { .. }
         | Effect::TimeTravel
         | Effect::Conjure { .. }
@@ -6019,6 +6063,7 @@ fn fmt_ability_condition(cond: &AbilityCondition) -> String {
             "previous {}amount {} {}",
             match channel {
                 crate::types::ability::DamageChannel::Excess => "excess ",
+                crate::types::ability::DamageChannel::Absorbed => "absorbed ",
                 crate::types::ability::DamageChannel::Total => "",
             },
             fmt_comparator(comparator),
@@ -6612,6 +6657,9 @@ fn fmt_static_condition(cond: &StaticCondition) -> String {
         SC::ClassLevelGE { level } => format!("class level ≥ {level}"),
         SC::DefendingPlayerControls { filter } => {
             format!("defending player controls {}", fmt_target(filter))
+        }
+        SC::DefendingPlayerActedLastTurn => {
+            "defending player cast a spell or put a nontoken permanent onto the battlefield during their last turn".into()
         }
         SC::SourceAttackingAlone => "source is attacking alone".into(),
         SC::SourceIsAttacking => "source is attacking".into(),
@@ -7832,7 +7880,7 @@ fn build_cost_item(cost: &AbilityCost, items: &mut Vec<ParsedItem>) {
                 gap: None,
             });
         }
-        AbilityCost::EffectCost { effect } => {
+        AbilityCost::EffectCost { effect, .. } => {
             if let Effect::Unimplemented { name, description } = effect.as_ref() {
                 items.push(ParsedItem {
                     pawprint_block: None,
@@ -7973,7 +8021,7 @@ fn additional_cost_has_unpaid_tap_effect(additional_cost: &AdditionalCost) -> bo
     let unpaid = |cost: &AbilityCost| {
         let mut found = false;
         cost.for_each_cost_node(&mut |node| {
-            if let AbilityCost::EffectCost { effect } = node {
+            if let AbilityCost::EffectCost { effect, .. } = node {
                 if let Effect::SetTapState { target, .. } = effect.as_ref() {
                     if !matches!(target, TargetFilter::GrantingObject { .. })
                         && !target.contains_source_attachment_host()
@@ -11954,7 +12002,7 @@ fn collect_ability_cost_missing_parts(cost: &AbilityCost, missing: &mut Vec<Stri
                 missing.push(label);
             }
         }
-        AbilityCost::EffectCost { effect } => {
+        AbilityCost::EffectCost { effect, .. } => {
             if let Effect::Unimplemented { name, .. } = effect.as_ref() {
                 let label = format!("Cost:{name}");
                 if !missing.contains(&label) {
@@ -13633,7 +13681,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
         | QuantityRef::TrackedSetMembersBeforeRecipient
-        | QuantityRef::FilteredTrackedSetSize { .. }
+        | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
@@ -13671,6 +13719,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::ZoneChangeAggregateThisTurn { .. }
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::NotedNumber
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::ChosenNumber
         | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::ManaLostThisWay { .. }
@@ -14306,6 +14355,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ("TrackedSetMembersBeforeRecipient", Handled)
         }
         QuantityRef::FilteredTrackedSetSize { .. } => ("FilteredTrackedSetSize", Handled),
+        QuantityRef::RepeatedProcessSetSize { .. } => ("RepeatedProcessSetSize", Handled),
         QuantityRef::ExiledFromHandThisResolution => ("ExiledFromHandThisResolution", Handled),
         QuantityRef::LifeLost {
             player: _,
@@ -14398,6 +14448,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         // Digital-only Alchemy (no CR entry): resolved live in
         // `quantity::resolve_ref` over `Player::noted_number`.
         QuantityRef::NotedNumber => ("NotedNumber", Handled),
+        QuantityRef::NotedCreatureTypes => ("NotedCreatureTypes", Handled),
         // CR 101.4 + CR 608.2d: resolved live in `quantity::resolve_quantity`
         // over `Player::chosen_attributes` (per-candidate and aggregate scopes).
         QuantityRef::PlayerChosenNumber { .. } => ("PlayerChosenNumber", Handled),
@@ -14627,6 +14678,7 @@ fn static_condition_feature(cond: &StaticCondition) -> (&'static str, FeatureSup
         // `combat::attacker_can_attack_target` rather than guess. The board census is
         // `filter::player_controls_matching` (CR 109.2 + CR 108.4).
         StaticCondition::DefendingPlayerControls { .. } => ("DefendingPlayerControls", Handled),
+        StaticCondition::DefendingPlayerActedLastTurn => ("DefendingPlayerActedLastTurn", Handled),
         // CR 506.5: resolved by `layers::evaluate_condition_inner` against the live
         // `combat.attackers` set. Every static-condition consumer (layers, combat's
         // `evaluate_condition_with_recipient` callers, `functioning_abilities`)
@@ -16196,6 +16248,9 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                         || effective_lower.contains("exile or sacrifice"))
             }
             StaticMode::NoMaximumHandSize => effective_lower.contains("no maximum hand size"),
+            StaticMode::CastFromLibraryWhileSearching => {
+                effective_lower.contains("while you're searching your library")
+            }
             StaticMode::MaximumHandSize { .. } => effective_lower.contains("maximum hand size is"),
             // CR 700.5a: "your devotion to … is increased by N".
             StaticMode::IncreaseDevotion { .. } => {
@@ -32326,6 +32381,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                     name: "static_structure".to_string(),
                     description: None,
                 }),
+                constraint: None,
             }),
         ));
     }
@@ -32360,6 +32416,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 name: "unparsed_verb_arguments".to_string(),
                 description: None,
             }),
+            constraint: None,
         };
         let modeled = || AbilityCost::OneOf {
             costs: vec![
@@ -33078,15 +33135,15 @@ mod typed_protection_fence_tests {
         );
         // Reach guard: a quality that stays raw text is still flagged.
         let features = features_of(&parsed_face(
-            "Fenced Cast-This-Turn Grant",
-            "{W}, {T}: Target permanent you control gains protection from permanents that were cast this turn until end of turn.",
+            "Fenced Dealt-Damage Grant",
+            "{W}, {T}: Target permanent you control gains protection from permanents that dealt damage this turn until end of turn.",
             &[],
             &["Creature"],
             &["Human", "Cleric"],
         ));
         assert!(
             features.contains_key(TAG),
-            "a cast-this-turn quality is not read by the matcher and must stay flagged"
+            "a dealt-damage quality is not read by the matcher and must stay flagged"
         );
     }
 

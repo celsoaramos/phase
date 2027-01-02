@@ -3149,7 +3149,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         }
         QuantityRef::Power { target_slot: crate::types::ability::PowerTargetSlot::Announces(filter), .. }
         | QuantityRef::TargetObjectManaValue { filter }
-        | QuantityRef::FilteredTrackedSetSize { filter, .. } => {
+        | QuantityRef::FilteredTrackedSetSize { filter, .. } | QuantityRef::RepeatedProcessSetSize { filter } => {
             target_filter_uses_filter_prop(filter, pred)
         }
         QuantityRef::ZoneCardCount { filter, .. }
@@ -3264,6 +3264,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
         | QuantityRef::LifePaidThisWay { .. }
+        | QuantityRef::NotedCreatureTypes
         | QuantityRef::ManaLostThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::DescendedThisTurn
@@ -4835,6 +4836,7 @@ fn detect_linked_choice_remember_chosen_object(
             s.affected
                 .as_ref()
                 .is_some_and(filter_references_chosen_card)
+                || static_reads_abilities_of_chosen_card(s)
         })
     });
     let linked_abilities: Vec<OracleItemId> = items
@@ -4846,14 +4848,7 @@ fn detect_linked_choice_remember_chosen_object(
         .map(|item| item.id)
         .or_else(|| linked_abilities.first().copied());
     if let (Some(reader), (chooser, filter, description)) = (reader, chooser) {
-        // CR 608.2d: "you may choose" (Scheming Fence) is an optional choice; the
-        // synthesized selection is mandatory, so the optional form stays an
-        // honest gap rather than forcing a pick.
-        let optional = scan_at_word_boundaries(&description.to_lowercase(), |i| {
-            tag::<_, _, OracleError<'_>>("may choose").parse(i)
-        })
-        .is_some();
-        if chooser != reader && !optional {
+        if chooser != reader {
             relations.push(DocumentRelationIr::LinkedChoice(
                 LinkedChoiceKind::RememberChosenObjectHost {
                     chooser,
@@ -4865,6 +4860,32 @@ fn detect_linked_choice_remember_chosen_object(
             ));
         }
     }
+}
+
+/// CR 607.2d: a static about the remembered object's activated abilities: nobody may activate
+/// them, or this permanent has them (Scheming Fence).
+fn static_reads_abilities_of_chosen_card(def: &StaticDefinition) -> bool {
+    let locks = matches!(
+        &def.mode,
+        StaticMode::CantBeActivated { source_filter, .. }
+            if filter_references_chosen_card(source_filter)
+    );
+    locks
+        || def.modifications.iter().any(|modification| {
+            matches!(
+                modification,
+                ContinuousModification::GrantAllActivatedAbilitiesOf { source, .. }
+                    if filter_references_chosen_card(source)
+            )
+        })
+}
+
+/// CR 608.2d: "you may choose" (Scheming Fence) lets the chooser pick nothing.
+fn as_enters_choice_is_optional(description: &str) -> bool {
+    scan_at_word_boundaries(&description.to_lowercase(), |i| {
+        tag::<_, _, OracleError<'_>>("may choose").parse(i)
+    })
+    .is_some()
 }
 
 /// CR 607.2d: an activated or triggered ability whose printed text names "the
@@ -6490,13 +6511,14 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
                         Effect::ChooseObjectsIntoTrackedSet {
                             chooser: TargetFilter::Controller,
                             filter: synthesis.filter.clone(),
-                            min: 1,
+                            min: u32::from(!as_enters_choice_is_optional(&synthesis.description)),
                             max: Some(1),
-                            cardinality: Some(
-                                crate::types::ability::ObjectSelectionCardinality::Exactly {
-                                    count: 1,
-                                },
-                            ),
+                            cardinality: (!as_enters_choice_is_optional(&synthesis.description))
+                                .then_some(
+                                    crate::types::ability::ObjectSelectionCardinality::Exactly {
+                                        count: 1,
+                                    },
+                                ),
                             eligibility: None,
                             constraint: None,
                         },
@@ -6763,6 +6785,7 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
     // former `synthesize`/`bind` passes ran (the audit reads `result` first).
     apply_linked_exile(&mut result, ir, &trigger_ids, &ability_ids);
     bind_defined_x_activation_costs(&mut result);
+    bind_creature_paid_activation_costs(&mut result);
     bind_defined_x_spell_text(&mut result);
     bind_additional_sacrifice_this_way_counts(&mut result);
     apply_active_player_punisher(&mut result, &ir.relations, &ability_ids);
@@ -6779,6 +6802,8 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
         &trigger_ids,
     );
     demote_refused_granter_names(&mut result, ir, &tracks);
+    // Last: it folds a trigger into the spell, which ends the id tracks' pairing.
+    bind_delayed_spell_text(&mut result);
 
     // The doc IR's diagnostics channel is the single source of parse warnings.
     // Assigned once, here, so it carries BOTH the parse-time diagnostics sealed by
@@ -7590,11 +7615,180 @@ fn trailing_x_definition(node: Option<&AbilityDefinition>) -> Option<QuantityExp
     let lower = description.trim().trim_end_matches('.').to_lowercase();
     let (_, qty) = all_consuming(preceded(
         tag::<_, _, OracleError<'_>>("x is "),
-        super::oracle_nom::quantity::parse_quantity_ref_complete,
+        alt((
+            // CR 107.3c + CR 109.5: the activator names which opponent's hand sets the price of
+            // the same card (Bargaining Table), so the smallest is the one they name.
+            value(
+                QuantityRef::HandSize {
+                    player: crate::types::ability::PlayerScope::Opponent {
+                        aggregate: crate::types::ability::AggregateFunction::Min,
+                    },
+                },
+                tag("the number of cards in an opponent's hand"),
+            ),
+            super::oracle_nom::quantity::parse_quantity_ref_complete,
+        )),
     ))
     .parse(lower.as_str())
     .ok()?;
     Some(QuantityExpr::Ref { qty })
+}
+
+/// "{4}, {T}: Draw a card. For each mana in this ability's activation cost, you may tap an
+/// untapped creature you control rather than pay that mana." (Heirloom Epic) — CR 601.2h +
+/// CR 602.2b: the sentence says how the cost may be paid, so it moves into the cost.
+fn bind_creature_paid_activation_costs(result: &mut ParsedAbilities) {
+    fn last(node: &AbilityDefinition) -> &AbilityDefinition {
+        node.sub_ability.as_deref().map_or(node, last)
+    }
+    fn mana_leg(cost: &mut AbilityCost) -> Option<&mut AbilityCost> {
+        match cost {
+            AbilityCost::Mana { .. } => Some(cost),
+            AbilityCost::Composite { costs } => costs.iter_mut().find_map(mana_leg),
+            _ => None,
+        }
+    }
+    for ability in result
+        .abilities
+        .iter_mut()
+        .filter(|ability| ability.kind == AbilityKind::Activated)
+    {
+        let Some(closing) = ability.sub_ability.as_deref().map(last) else {
+            continue;
+        };
+        let Some(text) = closing.effect.unimplemented_description() else {
+            continue;
+        };
+        let lower = text.trim().trim_end_matches('.').to_lowercase();
+        let offered: OracleResult<'_, _> = all_consuming(tag(
+            "for each mana in this ability's activation cost, you may tap an untapped creature you control rather than pay that mana",
+        ))
+        .parse(lower.as_str());
+        if offered.is_err() {
+            continue;
+        }
+        let Some(leg) = ability.cost.as_mut().and_then(mana_leg) else {
+            continue;
+        };
+        if let AbilityCost::Mana { cost } = leg {
+            *leg = AbilityCost::ConvokeMana { cost: cost.clone() };
+            drop_trailing_sub_ability(&mut ability.sub_ability);
+        }
+    }
+}
+
+/// "X can't be 0. / Target spell's controller exiles it with X delay counters on it. / At the
+/// beginning of each of that player's upkeeps, if that card is exiled, remove a delay counter
+/// from it. If the card has no delay counters on it, the player puts it onto the stack as a copy
+/// of the original spell." (Ertai's Meddling) — CR 603.7a: the last paragraph speaks of the card
+/// the spell exiled, so it is that card's while it stays exiled.
+fn bind_delayed_spell_text(result: &mut ParsedAbilities) {
+    use crate::types::ability::{ObjectScope, OriginalSpellAct};
+    use crate::types::CounterType;
+    let Some(tick) = result.triggers.iter().position(|trigger| {
+        trigger.mode == TriggerMode::Phase
+            && trigger
+                .execute
+                .as_deref()
+                .and_then(|execute| execute.effect.unimplemented_description())
+                .is_some_and(|text| {
+                    let lower = text.trim().trim_end_matches('.').to_lowercase();
+                    let read: OracleResult<'_, _> = all_consuming(tag(
+                        "if that card is exiled, remove a delay counter from it. if the card has no delay counters on it, the player puts it onto the stack as a copy of the original spell",
+                    ))
+                    .parse(lower.as_str());
+                    read.is_ok()
+                })
+    }) else {
+        return;
+    };
+    let Some(spell) = result.abilities.iter_mut().find(|ability| {
+        ability.kind == AbilityKind::Spell
+            && matches!(
+                ability.effect.as_ref(),
+                Effect::TargetOnly {
+                    target: TargetFilter::StackSpell
+                }
+            )
+    }) else {
+        return;
+    };
+    let delay = || CounterType::Generic("delay".to_string());
+    let step = |effect: Effect, next: Option<AbilityDefinition>| {
+        let mut def = AbilityDefinition::new(AbilityKind::Spell, effect);
+        def.sub_ability = next.map(Box::new);
+        def.sub_link = SubAbilityLink::SequentialSibling;
+        def
+    };
+    let mut back = step(
+        Effect::OriginalSpell {
+            act: OriginalSpellAct::PutOnStack,
+        },
+        None,
+    );
+    back.condition = Some(AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::CountersOn {
+                scope: ObjectScope::Source,
+                counter_type: Some(delay()),
+            },
+        },
+        comparator: Comparator::EQ,
+        rhs: QuantityExpr::Fixed { value: 0 },
+    });
+    let remove = step(
+        Effect::RemoveCounter {
+            counter_type: Some(delay()),
+            count: QuantityExpr::Fixed { value: 1 },
+            target: TargetFilter::SelfRef,
+            scope: EffectScope::Single,
+        },
+        Some(back),
+    );
+    let mut upkeep = result.triggers.remove(tick);
+    upkeep.valid_card = Some(TargetFilter::SelfRef);
+    upkeep.trigger_zones = vec![Zone::Exile];
+    upkeep.constraint = Some(crate::types::ability::TriggerConstraint::OnlyDuringYourTurn);
+    upkeep.execute = Some(Box::new(remove));
+    let watched = StaticDefinition::continuous()
+        .affected(TargetFilter::ParentTarget)
+        .modifications(vec![ContinuousModification::GrantTrigger {
+            trigger: Box::new(upkeep),
+        }]);
+    let mut grant = step(
+        Effect::GenericEffect {
+            static_abilities: vec![watched],
+            duration: Some(Duration::Permanent),
+            target: Some(TargetFilter::ParentTarget),
+            end_cost: None,
+        },
+        None,
+    );
+    grant.duration = Some(Duration::Permanent);
+    let keep = step(
+        Effect::OriginalSpell {
+            act: OriginalSpellAct::Keep,
+        },
+        Some(grant),
+    );
+    if let Some(exile) = spell.sub_ability.as_deref_mut() {
+        if let Effect::ChangeZone {
+            enter_with_counters,
+            ..
+        } = exile.effect.as_mut()
+        {
+            *enter_with_counters = vec![(
+                delay(),
+                QuantityExpr::Ref {
+                    qty: QuantityRef::Variable {
+                        name: "X".to_string(),
+                    },
+                },
+            )];
+            exile.sub_ability = Some(Box::new(keep));
+        }
+    }
+    spell.min_x_value = spell.min_x_value.max(1);
 }
 
 /// Remove the last node of a sub-ability chain.
@@ -7657,6 +7851,7 @@ fn bind_printed_x_cost(cost: &mut AbilityCost, quantity: &QuantityExpr) -> bool 
         | AbilityCost::Reveal { .. }
         | AbilityCost::Behold { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::EffectCost { .. }
         | AbilityCost::KeywordCostOfCastSpell { .. }
@@ -9469,6 +9664,13 @@ fn parse_normalized_oracle_ir(
                 i += 1;
                 continue;
             }
+        }
+
+        // CR 702.65a: "Aura swap {cost}" (Arcanum Wings) is an activated ability, like equip.
+        if let Some(ability) = try_parse_aura_swap(&line, &lower) {
+            emitter.ability_ir_at_route(item_line, ability, OuterRoute::Activated);
+            i += 1;
+            continue;
         }
 
         // CR 702.122 + CR 602.5b: Crew with a trailing "Activate only once each
@@ -12353,6 +12555,7 @@ fn find_mandatory_cost<'a, T>(
         | AbilityCost::Reveal { .. }
         | AbilityCost::Behold { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::EffectCost { .. }
         | AbilityCost::KeywordCostOfCastSpell { .. }
@@ -13540,7 +13743,8 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
                 resolve_guards_in_ability(outcome_template, None);
             }
         }
-        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
+        Effect::ExileTopCardContest { winner_effect, .. }
+        | Effect::BidLife { winner_effect, .. } => {
             resolve_guards_in_ability(winner_effect, None);
         }
         Effect::SeparateIntoPiles {
@@ -13813,6 +14017,7 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
         | Effect::Ungoad { .. }
+        | Effect::EnterWithNotedCounters { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -13848,6 +14053,9 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
         | Effect::ExchangeZones { .. }
+        | Effect::AuraSwap
+        | Effect::SplitBlockers { .. }
+        | Effect::OfferFromOutside { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -13888,6 +14096,7 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
         | Effect::Goad { .. }
         | Effect::GoadAll { .. }
         | Effect::Detain { .. }
+        | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
@@ -13916,6 +14125,11 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -14743,7 +14957,7 @@ fn demote_lifetimes_in_ability(def: &mut AbilityDefinition) {
 /// chain. Wildcard-free for the same reason as the walks above.
 fn demote_lifetimes_in_cost(cost: &mut AbilityCost) {
     match cost {
-        AbilityCost::EffectCost { effect } => demote_lifetimes_in_effect(effect),
+        AbilityCost::EffectCost { effect, .. } => demote_lifetimes_in_effect(effect),
         AbilityCost::Mana { .. }
         | AbilityCost::ManaDynamic { .. }
         | AbilityCost::Tap
@@ -14772,6 +14986,7 @@ fn demote_lifetimes_in_cost(cost: &mut AbilityCost) {
         | AbilityCost::Composite { .. }
         | AbilityCost::OneOf { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::PerCounter { .. }
         | AbilityCost::KeywordCostOfCastSpell { .. }
@@ -14849,7 +15064,7 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
                 demote_lifetimes_in_ability(outcome_template);
             }
         }
-        Effect::ExileTopCardContest { winner_effect }
+        Effect::ExileTopCardContest { winner_effect, .. }
 | Effect::BidLife { winner_effect, .. } => demote_lifetimes_in_ability(winner_effect),
         Effect::SeparateIntoPiles {
             chosen_pile_effect,
@@ -15087,6 +15302,7 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
         | Effect::Ungoad { .. }
+        | Effect::EnterWithNotedCounters { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -15120,7 +15336,7 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
         | Effect::SetSchemeInMotion { .. }
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. }
+        | Effect::ExchangeZones { .. } | Effect::AuraSwap | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::RedistributeLifeTotals
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
@@ -15161,7 +15377,7 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
         | Effect::GiftDelivery { .. }
         | Effect::Goad { .. }
         | Effect::GoadAll { .. }
-        | Effect::Detain { .. }
+        | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
@@ -15190,6 +15406,11 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -15909,7 +16130,8 @@ fn render_effect_descriptions(effect: &mut Effect, card_name: &str) {
                 render_ability_descriptions(&mut branch.effect, card_name);
             }
         }
-        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
+        Effect::ExileTopCardContest { winner_effect, .. }
+        | Effect::BidLife { winner_effect, .. } => {
             render_ability_descriptions(winner_effect, card_name);
         }
         Effect::SeparateIntoPiles {
@@ -16124,6 +16346,50 @@ pub(crate) fn try_parse_equip(line: &str) -> Option<AbilityIr> {
             cost_reduction,
             activation_restrictions,
             ability_tag: Some(AbilityTag::Equip),
+            description: Some(line.to_string()),
+            ..AbilityShellIr::default()
+        },
+        die_results: vec![],
+        modal: None,
+        root_transforms: vec![],
+    })
+}
+
+/// CR 702.65a: "Aura swap [cost]" means "[Cost]: You may exchange this permanent with an Aura
+/// card in your hand."
+fn try_parse_aura_swap(line: &str, lower: &str) -> Option<AbilityIr> {
+    let (cost, _) = tag::<_, _, OracleError<'_>>("aura swap ")
+        .parse(lower)
+        .ok()?;
+    let cost = super::oracle_cost::parse_oracle_cost(line[line.len() - cost.len()..].trim());
+    if matches!(cost, AbilityCost::Unimplemented { .. }) {
+        return None;
+    }
+    let mut pick = parsed_clause(Effect::ChooseFromZone {
+        count: 1,
+        zone: Zone::Hand,
+        additional_zones: Vec::new(),
+        zone_owner: crate::types::ability::ZoneOwner::Controller,
+        filter: Some(TargetFilter::Typed(TypedFilter::new(TypeFilter::Subtype(
+            "Aura".to_string(),
+        )))),
+        chooser: crate::types::ability::Chooser::Controller.into(),
+        candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Direct,
+        reciprocal_role: None,
+        gather_role: None,
+        up_to: true,
+        selection: crate::types::ability::CardSelectionMode::Chosen,
+        constraint: None,
+    });
+    pick.sub_ability = Some(Box::new(AbilityDefinition::new(
+        AbilityKind::Activated,
+        Effect::AuraSwap,
+    )));
+    Some(AbilityIr {
+        source_text: line.to_string(),
+        body: EffectChainIr::single_clause(line, AbilityKind::Activated, pick, None, None, false),
+        shell: AbilityShellIr {
+            cost: Some(cost),
             description: Some(line.to_string()),
             ..AbilityShellIr::default()
         },
@@ -16688,6 +16954,8 @@ fn cost_prefix_is_activated(prefix: &str) -> bool {
                 tag("tap"),
                 tag("untap"),
                 tag("put"),
+                // "Reveal your hand: If …, flip ~" (Sasaya, Orochi Ascendant).
+                tag("reveal your hand"),
             )),
         )
         .parse(i)

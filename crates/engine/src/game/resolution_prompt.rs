@@ -218,6 +218,11 @@ pub(crate) fn effect_offers_choice(e: &Effect) -> bool {
         Effect::NoteManaSpent | Effect::CompletePlayerAction { .. } => false,
         // "note <number>" evaluates its operand silently — no player prompt.
         Effect::NoteNumber { .. } => false,
+        // CR 607.2e: the noted counters come from last known information, never a prompt.
+        Effect::EnterWithNotedCounters {
+            target: _,
+            noted: _,
+        } => false,
         // ---- SCOPE FILTER. DESTRUCTURED WITHOUT `..` on every arm, exactly as
         //      HEAD's three allow arms are, so a new field on any of them forces
         //      a re-audit of whether the class is still in scope.
@@ -350,6 +355,7 @@ pub(crate) fn effect_offers_choice(e: &Effect) -> bool {
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::SwitchPT { .. }
         | Effect::CopySpell { .. }
         | Effect::EpicCopy { .. }
@@ -492,7 +498,7 @@ pub(crate) fn effect_offers_choice(e: &Effect) -> bool {
         | Effect::GiftDelivery { .. }
         | Effect::Goad { .. }
         | Effect::GoadAll { .. }
-        | Effect::Detain { .. }
+        | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
@@ -526,6 +532,11 @@ pub(crate) fn effect_offers_choice(e: &Effect) -> bool {
         | Effect::Learn
         | Effect::Forage
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -549,7 +560,7 @@ pub(crate) fn effect_offers_choice(e: &Effect) -> bool {
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. }
+        | Effect::ExchangeZones { .. } | Effect::AuraSwap
         | Effect::ChooseOneOf { .. }
         | Effect::Unimplemented { .. } => true,
     }

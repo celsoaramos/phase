@@ -250,6 +250,8 @@ pub(crate) fn parse_spells_have_keyword_for_test(text: &str) -> Option<StaticDef
 /// keywords the casting flow already surfaces from `effective_spell_keywords`
 /// belong here, so the grant actually functions:
 ///   - `blitz` (Henzie "Toolbox" Torre) → granted `CastingVariant::Blitz`.
+///   - `emerge` (Herigast, Erupting Nullkite) → granted `CastingVariant::Emerge`,
+///     its `SelfManaCost` concretized by `effective_emerge_cost`.
 ///   - `replicate` (Hatchery Sliver: "Each Sliver spell you cast has replicate.
 ///     The replicate cost is equal to its mana cost.") — CR 702.56a: the granted
 ///     `CastWithKeyword { Replicate(SelfManaCost) }` is read as a repeatable
@@ -275,6 +277,13 @@ fn parse_granted_self_cost_keyword(keyword_str: &str) -> Option<Keyword> {
         // off-zone keyword view, not as a spell keyword (see Pattern 2).
         ("madness", |cost| {
             Keyword::Madness(crate::types::ability::AbilityCost::Mana { cost })
+        }),
+        // CR 702.119a: Herigast, Erupting Nullkite — "Each creature spell you
+        // cast has emerge. The emerge cost is equal to its mana cost." Plain
+        // emerge sacrifices a creature; the casting flow reads the granted
+        // keyword through `effective_spell_keywords`.
+        ("emerge", |cost| {
+            Keyword::Emerge(crate::types::keywords::EmergeCost::creature(cost))
         }),
     ]
     .into_iter()
@@ -850,14 +859,19 @@ pub(crate) fn apply_spell_keyword_subject_constraints(
 pub(crate) fn parse_chosen_qualifier_subject(tp: &TextPair<'_>) -> Option<TargetFilter> {
     type VE<'a> = OracleError<'a>;
 
-    // Must start with "creature" or "creatures"
-    let rest = if let Ok((r, _)) = tag::<_, _, VE<'_>>("creatures ")(tp.lower) {
-        r
-    } else if let Ok((r, _)) = tag::<_, _, VE<'_>>("creature ")(tp.lower) {
-        r
-    } else {
-        return None;
-    };
+    // Must start with "creature(s)", or "planeswalker(s)" (Deification).
+    let (rest, base) = alt((
+        value(
+            TypeFilter::Creature,
+            alt((tag::<_, _, VE<'_>>("creatures "), tag("creature "))),
+        ),
+        value(
+            TypeFilter::Planeswalker,
+            alt((tag("planeswalkers "), tag("planeswalker "))),
+        ),
+    ))
+    .parse(tp.lower)
+    .ok()?;
 
     // Try to find "of the chosen color" / "of that color" / "of the chosen
     // type" / "of that type" somewhere in the rest. Same typed reference for
@@ -876,7 +890,12 @@ pub(crate) fn parse_chosen_qualifier_subject(tp: &TextPair<'_>) -> Option<Target
         before_chosen = before.trim();
         after_chosen = after.trim();
     } else if let Ok((_, (before, after))) = type_split {
-        chosen_prop = FilterProp::IsChosenCreatureType;
+        // CR 205.3j: a planeswalker's "chosen type" is a planeswalker type.
+        chosen_prop = if base == TypeFilter::Planeswalker {
+            FilterProp::IsChosenPlaneswalkerType
+        } else {
+            FilterProp::IsChosenCreatureType
+        };
         before_chosen = before.trim();
         after_chosen = after.trim();
     } else {
@@ -907,7 +926,7 @@ pub(crate) fn parse_chosen_qualifier_subject(tp: &TextPair<'_>) -> Option<Target
         extra_props.push(FilterProp::Another);
     }
 
-    let mut typed = TypedFilter::creature().properties(extra_props);
+    let mut typed = TypedFilter::new(base).properties(extra_props);
     if let Some(ctrl) = controller {
         typed = typed.controller(ctrl);
     }
@@ -929,6 +948,8 @@ enum GrantedAbilityKinds {
     Activated,
     Triggered,
     Loyalty,
+    /// "all activated abilities of <source> except for loyalty abilities" (Scheming Fence).
+    ActivatedExceptLoyalty,
     ActivatedAndTriggered,
 }
 
@@ -988,14 +1009,21 @@ fn parse_grant_all_abilities_clause(
     lower: &str,
 ) -> Option<(GrantedAbilityKinds, crate::types::ability::TargetFilter)> {
     let p = lower.trim().trim_end_matches('.').trim();
-    all_consuming((
+    let (_, (_, kinds, source, except_loyalty)) = all_consuming((
         opt(alt((tag::<_, _, OracleError<'_>>("has "), tag("have ")))),
         parse_granted_ability_kinds,
         grant_source_noun_phrase,
+        opt(tag(" except for loyalty abilities")),
     ))
     .parse(p)
-    .ok()
-    .map(|(_, (_, kinds, source))| (kinds, source))
+    .ok()?;
+    match (kinds, except_loyalty) {
+        (kinds, None) => Some((kinds, source)),
+        (GrantedAbilityKinds::Activated, Some(_)) => {
+            Some((GrantedAbilityKinds::ActivatedExceptLoyalty, source))
+        }
+        _ => None,
+    }
 }
 
 /// Splits "<ability grant by reference> and gets <P/T change>" at its "and". `None`
@@ -1138,7 +1166,7 @@ pub(super) fn fold_grant_mana_concession_rider(
         .flat_map(|def| def.modifications.iter().rev())
         .find_map(|modification| match modification {
             ContinuousModification::GrantAllActivatedAbilitiesOf { kind, .. } => {
-                Some(kind.is_none())
+                Some(*kind != Some(ActivatedAbilityKind::Loyalty))
             }
             _ => None,
         });
@@ -1305,6 +1333,21 @@ fn grant_source_noun_phrase(input: &str) -> OracleResult<'_, crate::types::abili
                 ],
             },
             tag("the last chosen card"),
+        ),
+        // CR 607.2d: the permanent chosen as the host entered (Scheming Fence), while it
+        // is one.
+        value(
+            TargetFilter::And {
+                filters: vec![
+                    TargetFilter::ChosenCard,
+                    TargetFilter::Typed(TypedFilter::default().properties(vec![
+                        FilterProp::InZone {
+                            zone: Zone::Battlefield,
+                        },
+                    ])),
+                ],
+            },
+            tag("the chosen permanent"),
         ),
         // CR 401.2 + CR 613.1f: "the top card of your library" (Conspicuous
         // Snoop, after `bind_condition_top_card_anaphor` restates "that card")
@@ -1781,6 +1824,17 @@ pub(super) fn parse_continuous_modifications_for(
                 cap: None,
                 kind: None,
             });
+        }
+        // CR 605.1a + CR 606.2: the three kinds partition activated abilities, so all but
+        // the loyalty ones are the other two.
+        if matches!(kinds, GrantedAbilityKinds::ActivatedExceptLoyalty) {
+            for kind in [ActivatedAbilityKind::Normal, ActivatedAbilityKind::Mana] {
+                mods.push(ContinuousModification::GrantAllActivatedAbilitiesOf {
+                    source: source.clone(),
+                    cap: None,
+                    kind: Some(kind),
+                });
+            }
         }
         // CR 606.1 + CR 606.2: a loyalty grant donates the loyalty abilities
         // (activated abilities with a loyalty symbol in the cost) of the source
@@ -2321,17 +2375,34 @@ fn rebind_source_scope_to_recipient(
 
 /// CR 702.21a + CR 702.21b: "ward {X}, where X is <quantity>" (Minthara,
 /// Merciless Soul) — the X rides as a quantity read when the ward ability
-/// resolves, not locked in as it triggers.
+/// resolves, not locked in as it triggers. CR 702.30a: "echo {X}, where X is <quantity>"
+/// (Volcano Hellion) is likewise read as its cost is paid.
 #[inline(never)]
-fn dynamic_ward_grant(part_lower: &str, where_expr: &str) -> Option<ContinuousModification> {
-    (tag::<_, _, OracleError<'_>>("ward {x}"), eof)
-        .parse(part_lower)
-        .ok()?;
+fn dynamic_cost_grant(part_lower: &str, where_expr: &str) -> Option<ContinuousModification> {
+    let (_, is_ward) = terminated(
+        alt((
+            value(true, tag::<_, _, OracleError<'_>>("ward {x}")),
+            value(false, tag("echo {x}")),
+        )),
+        eof,
+    )
+    .parse(part_lower)
+    .ok()?;
     let (_, qty) = super::oracle_nom::quantity::parse_quantity_ref_complete(where_expr).ok()?;
+    let quantity = QuantityExpr::Ref { qty };
     Some(ContinuousModification::AddKeyword {
-        keyword: Keyword::Ward(crate::types::keywords::WardCost::ManaDynamic {
-            quantity: Box::new(QuantityExpr::Ref { qty }),
-        }),
+        keyword: if is_ward {
+            Keyword::Ward(crate::types::keywords::WardCost::ManaDynamic {
+                quantity: Box::new(quantity),
+            })
+        } else {
+            Keyword::Echo(crate::types::keywords::EchoCost::NonMana(
+                crate::types::ability::AbilityCost::ManaDynamic {
+                    quantity,
+                    printed: None,
+                },
+            ))
+        },
     })
 }
 
@@ -2376,7 +2447,7 @@ pub(crate) fn push_grant_clause_modifications(
     let part_lower = part_trimmed.to_lowercase();
 
     if let Some(modification) =
-        where_x_expression.and_then(|expr| dynamic_ward_grant(&part_lower, expr))
+        where_x_expression.and_then(|expr| dynamic_cost_grant(&part_lower, expr))
     {
         modifications.push(modification);
         return;
@@ -2776,6 +2847,21 @@ pub fn classify_quoted_inner(ability_text: &str) -> Vec<ContinuousModification> 
         if let Some(replacement) =
             crate::parser::oracle_replacement::parse_replacement_line(&ability_text, "~")
                 .filter(|def| def.valid_card == Some(TargetFilter::SelfRef))
+        {
+            return vec![ContinuousModification::GrantReplacement {
+                replacement: Box::new(replacement),
+            }];
+        }
+    }
+
+    // CR 614.1a + CR 121.6b: "The first time you would draw a card each turn, instead …"
+    // granted to another object (Scion of Halaster) — "you" is who controls the gainer.
+    if tag::<_, _, OracleError<'_>>("the first time you would draw a card each turn, ")
+        .parse(lower.trim())
+        .is_ok()
+    {
+        if let Some(replacement) =
+            crate::parser::oracle_replacement::parse_replacement_line(&ability_text, "~")
         {
             return vec![ContinuousModification::GrantReplacement {
                 replacement: Box::new(replacement),

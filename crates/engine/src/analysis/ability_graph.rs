@@ -1066,6 +1066,7 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::SeparateIntoPiles { .. }
         | Effect::ExileTopCardContest { .. }
         | Effect::BidLife { .. }
+        | Effect::SplitBlockers { .. } | Effect::OfferFromOutside { .. }
         | Effect::SwitchPT { .. }
         | Effect::CombineHost { .. }
         | Effect::ChooseAugmentAndCombineWithHost { .. }
@@ -1114,6 +1115,7 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
         | Effect::Ungoad { .. }
+        | Effect::EnterWithNotedCounters { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -1160,7 +1162,7 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::ChaosEnsues
         | Effect::RedistributeLifeTotals
         | Effect::ReverseTurnOrder
-        | Effect::ExchangeZones { .. }
+        | Effect::ExchangeZones { .. } | Effect::AuraSwap
         | Effect::OpenAttractions { .. }
         | Effect::RollToVisitAttractions
         | Effect::AssembleContraptions { .. }
@@ -1195,7 +1197,7 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::GiftDelivery { .. }
         | Effect::Goad { .. }
         | Effect::GoadAll { .. }
-        | Effect::Detain { .. }
+        | Effect::Detain { .. } | Effect::AdaptIgnoringCounters { .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
@@ -1222,6 +1224,11 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::Forage
         | Effect::CompletePlayerAction { .. }
         | Effect::Harness
+        | Effect::OriginalSpell { .. }
+        | Effect::RollPlanarDie { .. }
+        | Effect::AssignSector { .. }
+        | Effect::CommandPlayer
+        | Effect::MaskedCast { .. }
         | Effect::CollectEvidence { .. }
         | Effect::Endure { .. }
         | Effect::BlightEffect { .. }
@@ -1567,9 +1574,8 @@ fn collect_effects_in_effect<'a>(
                 collect_effects(outcome_template, out);
             }
         }
-        Effect::ExileTopCardContest { winner_effect } | Effect::BidLife { winner_effect, .. } => {
-            collect_effects(winner_effect, out)
-        }
+        Effect::ExileTopCardContest { winner_effect, .. }
+        | Effect::BidLife { winner_effect, .. } => collect_effects(winner_effect, out),
         Effect::SeparateIntoPiles {
             chosen_pile_effect,
             unchosen_pile_effect,
@@ -1805,7 +1811,8 @@ fn fold_cost(acc: &mut NodeAcc, cost: &AbilityCost) {
         // CR 106.1: mana costs ⇒ requires Mana (R3-MANA-COLLAPSE).
         AbilityCost::Mana { cost }
         | AbilityCost::ManaDynamic { printed: Some(cost), .. }
-        | AbilityCost::Waterbend { cost } => sink_mana_cost(acc, cost),
+        | AbilityCost::Waterbend { cost }
+        | AbilityCost::ConvokeMana { cost } => sink_mana_cost(acc, cost),
         // Un-card: saying a phrase consumes and produces nothing on any axis.
         AbilityCost::SayPhrase { .. } => {}
         AbilityCost::ManaDynamic { printed: None, .. } => acc.net.mana[COLORLESS_INDEX] -= 1,
@@ -1869,7 +1876,7 @@ fn fold_cost(acc: &mut NodeAcc, cost: &AbilityCost) {
             }
         },
         // CR 118.12: an effect performed as a cost is projected the same way.
-        AbilityCost::EffectCost { effect } => fold_projection(acc, effect_projection(effect)),
+        AbilityCost::EffectCost { effect, .. } => fold_projection(acc, effect_projection(effect)),
         // CR 601.2h: a Composite cost is conjunctive — every sub-cost is part of
         // the total cost and all are paid (partial payments are not allowed), so
         // the branches AND-fold (sum) into the node.

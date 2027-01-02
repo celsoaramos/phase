@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "Attack and block costs paid with life or by tapping, and the objects that hold control of a player"
+}

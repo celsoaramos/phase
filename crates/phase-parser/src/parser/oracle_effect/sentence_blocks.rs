@@ -47,18 +47,32 @@ use nom::sequence::{delimited, preceded, terminated};
 use nom::Parser;
 
 use super::parse_effect_chain;
+use crate::parser::oracle_keyword::parse_countering_restriction;
 use crate::parser::oracle_nom::error::{oracle_err, OracleResult};
 use crate::parser::oracle_nom::primitives as nom_primitives;
-use crate::parser::oracle_target::parse_type_phrase_folding;
+use crate::parser::oracle_target::{parse_target, parse_type_phrase_folding};
 use crate::types::ability::{
-    AbilityCondition, AbilityDefinition, AbilityKind, AdditionalCostOrigin, BidPrize, BidRivals,
-    CastFromZoneDriver, Chooser, ControllerRef, DigRestOrder, Effect, FilterProp,
-    LibraryShuffleMode, MultiTargetSpec, ObjectHistoryClaim, ObjectScope, PlayerFilter,
-    PlayerScope, QuantityExpr, QuantityRef, RevealUntilDisposition, SacrificeSelection,
+    AbilityCondition, AbilityCost, AbilityDefinition, AbilityKind, AdditionalCostOrigin,
+    AggregateFunction, BidPrize, BidRivals, CardCopyTemplate, CardSelectionMode,
+    CastFromZoneDriver, CastPermissionConstraint, CastingPermission, Chooser, Comparator,
+    ContinuousModification, ControllerRef, CountScope, DamageChannel, DamageKindFilter,
+    DigRestOrder, DigRestRemainder, DigSource, Effect, EffectOutcomeSignal, EffectScope,
+    FilterProp, LibraryPosition, LibraryShuffleMode, MultiTargetSpec, ObjectHistoryClaim,
+    ObjectScope, ObjectSelectionCardinality, PlayerFilter, PlayerScope, QuantityExpr, QuantityRef,
+    RepeatContinuation, RevealUntilDisposition, RoundingMode, RuntimeHandler, SacrificeSelection,
     SharedQuality, SubAbilityLink, TargetChoiceTiming, TargetFilter, ThisWayCause, TypeFilter,
-    TypedFilter, ZoneChoiceCandidateSource, ZoneOwner,
+    TypedFilter, UnlessPayModifier, ZoneChoiceCandidateSource, ZoneOwner, ZoneRef,
 };
+use crate::types::ability::{
+    CardTypeSetSource, ChoiceType, ChosenGroupId, CoinFlipRun, CreatureTypeSource,
+    DistributedZoneChoice, FaceDownProfile, ObjectProperty, PerPlayerScope, PropertyAggregate,
+    PtStat, PtValueScope, TopCardContest, TurnOrderAnchor, ZoneChoiceChooser,
+};
+use crate::types::game_state_kinds::{NextSpellModifier, RetargetScope};
 use crate::types::identifiers::TrackedSetId;
+use crate::types::keywords::Keyword;
+use crate::types::mana::ManaCost;
+use crate::types::statics::StaticMode;
 use crate::types::zones::{EtbTapState, Zone};
 
 /// The whole block, one clause per element, already joined with ". ".
@@ -70,6 +84,55 @@ pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefiniti
         .or_else(|| one_more_color(&lower, kind))
         .or_else(|| matching_discards(&lower, kind))
         .or_else(|| storm_of_copies(&lower, kind))
+        .or_else(|| sacrificed_by_its_controller(&lower, kind))
+        .or_else(|| marked_among_the_tapped(text, &lower, kind))
+        .or_else(|| sought_by_name(&lower, kind))
+        .or_else(|| spoils_shared_out(&lower, kind))
+        .or_else(|| back_to_hand_as_you_untap(text, &lower, kind))
+        .or_else(|| graveyard_card_gains_encore(&lower, kind))
+        .or_else(|| excess_spills_over(text, &lower, kind))
+        .or_else(|| cast_from_among_with_keyword(text, &lower, kind))
+        .or_else(|| one_exiled_one_kept(&lower, kind))
+        .or_else(|| blockers_split_in_two(&lower, kind))
+        .or_else(|| two_cards_offered(&lower, kind))
+        .or_else(|| echoed_per_namesake(&lower, kind))
+        .or_else(|| suspicion_passed_on(&lower, kind))
+        .or_else(|| milled_until(&lower, kind))
+        .or_else(|| back_with_a_milled_card(&lower, kind))
+        .or_else(|| copies_cast_one_by_one(&lower, kind))
+        .or_else(|| one_buried_one_back(&lower, kind))
+        .or_else(|| kept_by_condition(&lower, kind))
+        .or_else(|| a_card_per_opponent(&lower, kind))
+        .or_else(|| library_out_chosen_in(&lower, kind))
+        .or_else(|| random_craft_material(&lower, kind))
+        .or_else(|| next_adaptation(&lower, kind))
+        .or_else(|| token_sized_by_its_maker(&lower, kind))
+        .or_else(|| top_portion_search(&lower, kind))
+        .or_else(|| revealed_below_the_result(&lower, kind))
+        .or_else(|| uncounterable_by(&lower, kind))
+        .or_else(|| life_for_what_it_had(text, &lower, kind))
+        .or_else(|| back_to_hand_as_it_resolves(&lower, kind))
+        .or_else(|| play_several_of_those(text, &lower, kind))
+        .or_else(|| milled_card_by_waterbending(text, &lower, kind))
+        .or_else(|| hands_exiled_for_energy(&lower, kind))
+        .or_else(|| unless_you_waterbend(text, &lower, kind))
+        .or_else(|| target_players_may_each_search(&lower, kind))
+        .or_else(|| one_spared_by_each(&lower, kind))
+        .or_else(|| doubling_coin_stakes(&lower, kind))
+        .or_else(|| note_a_creature_type(&lower, kind))
+        .or_else(|| creature_hidden_in_a_cloaked_pile(text, &lower, kind))
+        .or_else(|| noted_spell_card_as_a_creature(text, &lower, kind))
+        .or_else(|| cast_a_copy_of_the_noted_card(&lower, kind))
+        .or_else(|| greatest_revealed_card_changes_targets(&lower, kind))
+        .or_else(|| found_lands_shared_with_an_opponent(text, &lower, kind))
+        .or_else(|| something_and_chaos_ensues(text, &lower, kind))
+        .or_else(|| commanded_to_play(&lower, kind))
+        .or_else(|| cast_behind_a_mask(&lower, kind))
+        .or_else(|| sought_inside_and_outside(text, &lower, kind))
+        .or_else(|| four_names_an_opponent_halves(text, &lower, kind))
+        .or_else(|| blocked_only_in_their_sector(&lower, kind))
+        .or_else(|| to_the_sector_of_your_choice(text, &lower, kind))
+        .or_else(|| draw_for_each_noted_type(text, &lower, kind))
     {
         return Some(block);
     }
@@ -90,11 +153,23 @@ pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefiniti
     Some(block)
 }
 
+/// A block whose head repeats: the clause built from a block has no place for a repetition,
+/// so the head goes one step down.
+fn under_a_head(kind: AbilityKind, def: AbilityDefinition) -> AbilityDefinition {
+    step(kind, Effect::NoOp, Some(def))
+}
+
 fn step(kind: AbilityKind, effect: Effect, next: Option<AbilityDefinition>) -> AbilityDefinition {
     let mut def = AbilityDefinition::new(kind, effect);
     def.sub_ability = next.map(Box::new);
     def.sub_link = SubAbilityLink::SequentialSibling;
     def
+}
+
+/// What stands between two clauses of one sentence: the splitter that hands them here joins
+/// every pair with ". ".
+fn clause_joint(input: &str) -> OracleResult<'_, &str> {
+    alt((tag(" and "), tag(". "), tag(", "))).parse(input)
 }
 
 fn move_to(destination: Zone, target: TargetFilter, origin: Option<Zone>) -> Effect {
@@ -114,6 +189,25 @@ fn move_to(destination: Zone, target: TargetFilter, origin: Option<Zone>) -> Eff
         conditional_enter_with_counters: Vec::new(),
         face_down_profile: None,
         enters_modified_if: None,
+    }
+}
+
+fn move_all(destination: Zone, target: TargetFilter, origin: Option<Zone>) -> Effect {
+    Effect::ChangeZoneAll {
+        actor: Default::default(),
+        origin,
+        destination,
+        target,
+        enters_under: None,
+        enter_tapped: EtbTapState::Unspecified,
+        enters_attacking: false,
+        enter_with_counters: Vec::new(),
+        conditional_enter_with_counters: Vec::new(),
+        face_down_profile: None,
+        library_position: None,
+        library_shuffle: LibraryShuffleMode::PerObject,
+        random_order: false,
+        host_restriction: None,
     }
 }
 
@@ -195,17 +289,19 @@ fn shuffle_the_rest_of_hand(kept: Kept, kind: AbilityKind) -> AbilityDefinition 
 // A reveal that also stops after X cards
 // ---------------------------------------------------------------------------
 
+fn sought_type(input: &str) -> OracleResult<'_, TypeFilter> {
+    alt((
+        value(TypeFilter::Artifact, tag("artifact")),
+        value(TypeFilter::Creature, tag("creature")),
+        value(TypeFilter::Land, tag("land")),
+    ))
+    .parse(input)
+}
+
 fn parse_card_type(input: &str) -> OracleResult<'_, TypeFilter> {
     preceded(
         alt((tag("an "), tag("a "))),
-        terminated(
-            alt((
-                value(TypeFilter::Artifact, tag("artifact")),
-                value(TypeFilter::Creature, tag("creature")),
-                value(TypeFilter::Land, tag("land")),
-            )),
-            tag(" card"),
-        ),
+        terminated(sought_type, tag(" card")),
     )
     .parse(input)
 }
@@ -971,4 +1067,2609 @@ fn bidding(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
         BidStake::Spell => TargetFilter::StackSpell,
     };
     Some(step(kind, Effect::TargetOnly { target }, Some(bid)))
+}
+
+// ---------------------------------------------------------------------------
+// A population sacrificed by whoever controls each member
+// ---------------------------------------------------------------------------
+
+/// "Each nontoken permanent with a name originally printed in the Antiquities expansion is
+/// sacrificed by its controller" (Golgothian Sylex).
+fn sacrificed_by_its_controller(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, &str> = all_consuming(delimited(
+        tag("each "),
+        take_until(" is sacrificed by its controller"),
+        tag(" is sacrificed by its controller"),
+    ))
+    .parse(lower);
+    let (_, noun) = parsed.ok()?;
+    let (filter, unread) = parse_type_phrase_folding(noun);
+    if !unread.trim().is_empty() {
+        return None;
+    }
+    // The instruction before a block carries no player of its own.
+    let sacrifice = each_controller_sacrifices(&filter, kind)?;
+    Some(step(kind, Effect::NoOp, Some(sacrifice)))
+}
+
+/// CR 701.21a: only its controller can sacrifice a permanent, so each player sacrifices all
+/// of `population` they control, everyone at once.
+pub(crate) fn each_controller_sacrifices(
+    population: &TargetFilter,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let TargetFilter::Typed(population) = population else {
+        return None;
+    };
+    let theirs = TargetFilter::Typed(population.clone().controller(ControllerRef::ScopedPlayer));
+    let mut block = parse_effect_chain("each player sacrifices all permanents they control", kind);
+    let Effect::Sacrifice {
+        target,
+        count:
+            SacrificeSelection::Count(QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount { filter },
+            }),
+        ..
+    } = &mut *block.effect
+    else {
+        return None;
+    };
+    *target = theirs.clone();
+    *filter = theirs;
+    Some(block)
+}
+
+// ---------------------------------------------------------------------------
+// Counters on as many of the tapped creatures as you paid for
+// ---------------------------------------------------------------------------
+
+/// "Tap all creatures target player controls. You may pay any amount of {E}. If you do,
+/// choose up to that many creatures tapped this way. Put a stun counter on each of them."
+/// (Suppression Ray) — CR 608.2c: the creatures are among those this spell tapped, not any
+/// creature tapped already.
+fn marked_among_the_tapped(
+    text: &str,
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    const PAY: &str = ". you may pay any amount of {e}. if you do, choose up to that many ";
+    let parsed: OracleResult<'_, (&str, &str, &str)> = all_consuming((
+        recognize((tag("tap all "), take_until(PAY))),
+        preceded(tag(PAY), take_until(" tapped this way. put a ")),
+        delimited(
+            tag(" tapped this way. put a "),
+            take_until(" counter on each of them"),
+            tag(" counter on each of them"),
+        ),
+    ))
+    .parse(lower);
+    let (_, (tap, noun, counter)) = parsed.ok()?;
+    let (chosen, unread) = parse_type_phrase_folding(noun);
+    if !unread.trim().is_empty() {
+        return None;
+    }
+    let mut block = parse_effect_chain(&text[..tap.len()], kind);
+    let mut pay = parse_effect_chain("you may pay any amount of {E}", kind);
+    let marks = parse_effect_chain(&format!("put a {counter} counter on target creature"), kind);
+    let Effect::PutCounter { counter_type, .. } = &*marks.effect else {
+        return None;
+    };
+    if block.sub_ability.is_some() || !matches!(*pay.effect, Effect::PayCost { .. }) {
+        return None;
+    }
+    let mark = step(
+        kind,
+        Effect::PutCounterAll {
+            counter_type: counter_type.clone(),
+            count: QuantityExpr::Fixed { value: 1 },
+            target: TargetFilter::TrackedSet {
+                id: TrackedSetId(0),
+            },
+        },
+        None,
+    );
+    let mut choose = step(
+        kind,
+        Effect::ChooseObjectsIntoTrackedSet {
+            chooser: TargetFilter::Controller,
+            filter: TargetFilter::TrackedSetFiltered {
+                id: TrackedSetId(0),
+                filter: Box::new(chosen),
+                caused_by: Some(ThisWayCause::Tapped),
+            },
+            min: 0,
+            max: None,
+            cardinality: None,
+            eligibility: None,
+            constraint: None,
+        },
+        Some(mark),
+    )
+    .multi_target(MultiTargetSpec::up_to(QuantityExpr::Ref {
+        qty: QuantityRef::EventContextAmount,
+    }));
+    choose.condition = Some(AbilityCondition::EffectOutcome {
+        signal: EffectOutcomeSignal::OptionalEffectPerformed,
+    });
+    pay.sub_ability = Some(Box::new(choose));
+    pay.sub_link = SubAbilityLink::SequentialSibling;
+    block.sub_ability = Some(Box::new(pay));
+    Some(block)
+}
+
+// ---------------------------------------------------------------------------
+// Digging for the named card
+// ---------------------------------------------------------------------------
+
+/// "Choose a card name. Target player reveals cards from the top of their library until a
+/// card with that name is revealed. If it is, that player puts the rest of the revealed
+/// cards into their graveyard and puts the card with the chosen name on top of their
+/// library. Otherwise, the player shuffles." (Tunnel Vision)
+fn sought_by_name(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("choose a card name"),
+        alt((tag(". "), tag(". then "), tag(", then "))),
+        tag("target player reveals cards from the top of their library until a card with that name is revealed. if it is, that player puts the rest of the revealed cards into their graveyard"),
+        clause_joint,
+        tag("puts the card with the chosen name on top of their library. otherwise, the player shuffles"),
+    ))
+    .parse(lower);
+    parsed.ok()?;
+    let mut block = parse_effect_chain("choose a card name", kind);
+    let library = TargetFilter::And {
+        filters: vec![
+            TargetFilter::HasChosenName,
+            TargetFilter::Typed(TypedFilter::card().properties(vec![
+                FilterProp::InZone {
+                    zone: Zone::Library,
+                },
+                FilterProp::Owned {
+                    controller: ControllerRef::TargetPlayer,
+                },
+            ])),
+        ],
+    };
+    // CR 701.20a: a card that isn't there is known to be missing only once the whole
+    // library is revealed.
+    let mut miss = step(
+        kind,
+        Effect::RevealTop {
+            player: TargetFilter::ParentTarget,
+            count: Effect::REVEAL_TOP_WHOLE_LIBRARY,
+        },
+        Some(step(
+            kind,
+            Effect::Shuffle {
+                target: TargetFilter::ParentTarget,
+            },
+            None,
+        )),
+    );
+    miss.sub_link = SubAbilityLink::SequentialSibling;
+    let mut hit = step(
+        kind,
+        Effect::RevealUntil {
+            player: TargetFilter::ParentTarget,
+            filter: TargetFilter::HasChosenName,
+            count: QuantityExpr::Fixed { value: 1 },
+            matched_disposition: RevealUntilDisposition::KeepEachOnTop,
+            kept_destination: Zone::Library,
+            rest_destination: Zone::Graveyard,
+            rest_order: DigRestOrder::Preserve,
+            enter_tapped: EtbTapState::Unspecified,
+            enters_attacking: false,
+            kept_optional_to: None,
+            enters_under: None,
+            kept_destination_if: None,
+        },
+        None,
+    );
+    hit.condition = Some(AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount { filter: library },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    });
+    hit.else_ability = Some(Box::new(miss));
+    block.sub_ability = Some(Box::new(step(
+        kind,
+        Effect::TargetOnly {
+            target: TargetFilter::Player,
+        },
+        Some(hit),
+    )));
+    Some(block)
+}
+
+// ---------------------------------------------------------------------------
+// Taking turns to pick from what was exiled
+// ---------------------------------------------------------------------------
+
+/// "Exile all nontoken permanents. Starting with you, each player chooses one of the exiled
+/// cards and puts it onto the battlefield tapped under their control. Repeat this process
+/// until all cards exiled this way have been chosen." (Thieves' Auction)
+///
+/// CR 101.4 + CR 608.2c: each pick is made and put onto the battlefield before the next
+/// player's, and the rounds go on until one puts nothing onto the battlefield: the pile is
+/// empty, or only Auras with nothing to enchant are left in it (CR 303.4g).
+fn spoils_shared_out(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, &str> = all_consuming(terminated(
+        recognize((tag("exile all "), take_until(". starting with you"))),
+        (
+            tag(". starting with you"),
+            clause_joint,
+            tag("each player chooses one of the exiled cards"),
+            clause_joint,
+            tag("puts it onto the battlefield tapped under their control. repeat this process until all cards exiled this way have been chosen"),
+        ),
+    ))
+    .parse(lower);
+    let (_, exile) = parsed.ok()?;
+    let mut block = parse_effect_chain(exile, kind);
+    if !matches!(*block.effect, Effect::ChangeZoneAll { .. }) || block.sub_ability.is_some() {
+        return None;
+    }
+    let mut pick = step(
+        kind,
+        move_to(Zone::Battlefield, TargetFilter::ExiledBySource, None),
+        None,
+    );
+    if let Effect::ChangeZone {
+        origin,
+        enter_tapped,
+        enters_under,
+        ..
+    } = &mut *pick.effect
+    {
+        *origin = Some(Zone::Exile);
+        *enter_tapped = EtbTapState::Tapped;
+        *enters_under = Some(ControllerRef::ScopedPlayer);
+    }
+    pick.target_choice_timing = TargetChoiceTiming::Resolution;
+    pick.player_scope = Some(PlayerFilter::All);
+    pick.starting_with = Some(ControllerRef::You.into());
+    pick.repeat_until = Some(RepeatContinuation::WhileCondition {
+        condition: Box::new(AbilityCondition::ZoneChangedThisWay {
+            filter: TargetFilter::Any,
+            destination: Some(Zone::Battlefield),
+            arrival_controller: None,
+        }),
+        max_iterations: None,
+    });
+    pick.sub_link = SubAbilityLink::SequentialSibling;
+    block.sub_ability = Some(Box::new(pick));
+    Some(block)
+}
+
+// ---------------------------------------------------------------------------
+// Going back to hand with the next untap
+// ---------------------------------------------------------------------------
+
+/// "{T}: Add one mana of any color. During your next untap step, as you untap your
+/// permanents, return this land to its owner's hand." (Undiscovered Paradise) — CR 502.3:
+/// part of the untapping, so nothing uses the stack. The window is the one a permanent that
+/// "doesn't untap during your next untap step" has.
+fn back_to_hand_as_you_untap(
+    text: &str,
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    const THEN: &str = ". during your next untap step, as you untap your permanents";
+    let parsed: OracleResult<'_, &str> = all_consuming(terminated(
+        take_until(THEN),
+        (
+            tag(THEN),
+            clause_joint,
+            tag("return "),
+            alt((
+                tag("~"),
+                tag("it"),
+                tag("this land"),
+                tag("this artifact"),
+                tag("this creature"),
+            )),
+            tag(" to its owner's hand"),
+        ),
+    ))
+    .parse(lower);
+    let (_, first) = parsed.ok()?;
+    let mut block = parse_effect_chain(&text[..first.len()], kind);
+    let mut back = parse_effect_chain("~ doesn't untap during your next untap step", kind);
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = &mut *back.effect
+    else {
+        return None;
+    };
+    let [window] = static_abilities.as_mut_slice() else {
+        return None;
+    };
+    let mode = StaticMode::Other(crate::types::statics::RETURNS_AS_YOU_UNTAP.to_string());
+    window.mode = StaticMode::Continuous;
+    window.modifications = vec![ContinuousModification::AddStaticMode { mode }];
+    if block.sub_ability.is_some() {
+        return None;
+    }
+    back.sub_link = SubAbilityLink::SequentialSibling;
+    block.sub_ability = Some(Box::new(back));
+    Some(block)
+}
+
+// ---------------------------------------------------------------------------
+// Encore for a card in your graveyard
+// ---------------------------------------------------------------------------
+
+/// "Target creature card in your graveyard gains encore until end of turn. The encore cost
+/// is equal to its mana cost." (Araumi of the Dead Tide) — CR 702.141a, granted the way
+/// flashback is to an instant or sorcery card there.
+fn graveyard_card_gains_encore(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, &str> = all_consuming(delimited(
+        tag("target "),
+        take_until(" gains encore until end of turn"),
+        (
+            tag(" gains encore until end of turn. "),
+            alt((tag("the"), tag("its"))),
+            tag(" encore cost is equal to its mana cost"),
+        ),
+    ))
+    .parse(lower);
+    let (_, noun) = parsed.ok()?;
+    let (card, unread) = parse_type_phrase_folding(noun);
+    if !unread.trim().is_empty() {
+        return None;
+    }
+    let mut block = parse_effect_chain(
+        "target instant card in your graveyard gains flashback until end of turn",
+        kind,
+    );
+    let Effect::GenericEffect {
+        static_abilities,
+        target,
+        ..
+    } = &mut *block.effect
+    else {
+        return None;
+    };
+    let [grant] = static_abilities.as_mut_slice() else {
+        return None;
+    };
+    grant.modifications = vec![ContinuousModification::AddKeyword {
+        keyword: Keyword::Encore(ManaCost::SelfManaCost),
+    }];
+    *target = Some(card);
+    Some(block)
+}
+
+// ---------------------------------------------------------------------------
+// Excess damage for the controller, and something for you
+// ---------------------------------------------------------------------------
+
+/// "… deals damage … to target creature. If excess damage would be dealt to that creature
+/// this way, instead that damage is dealt to that creature's controller and you convert
+/// Megatron." (Megatron, Destructive Force) — CR 120.4a: the excess is dealt to the
+/// controller in the same event, and the last instruction follows only if there was any.
+fn excess_spills_over(text: &str, lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    const SPILL: &str = ". if excess damage would be dealt to that creature this way, instead that damage is dealt to that creature's controller and you ";
+    let parsed: OracleResult<'_, (&str, &str)> =
+        all_consuming((take_until(SPILL), preceded(tag(SPILL), rest))).parse(lower);
+    let (_, (deals, then)) = parsed.ok()?;
+    let then = &text[text.len() - then.len()..];
+    Some(parse_effect_chain(
+        &format!(
+            "{}. Excess damage is dealt to that creature's controller instead. If excess damage was dealt to that creature this way, {then}",
+            &text[..deals.len()]
+        ),
+        kind,
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// A spell from among the exiled cards that has a keyword of its own
+// ---------------------------------------------------------------------------
+
+/// "Exile the top five cards of your library. You may cast an artifact spell from among them
+/// this turn. If you do, it has affinity for artifacts." (Chiss-Goria, Forge Tyrant)
+///
+/// CR 601.2f: affinity changes what the spell costs, so the cards have it before the cast,
+/// while the permission lasts. The same holds only for the other keywords that pay for a spell.
+fn cast_from_among_with_keyword(
+    text: &str,
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    const AMONG: &str = " from among them this turn. if you do, it has ";
+    let parsed: OracleResult<'_, (&str, &str)> = all_consuming((
+        recognize((take_until(". you may cast "), take_until(AMONG))),
+        preceded(tag(AMONG), rest),
+    ))
+    .parse(lower);
+    let (_, (casts, keyword)) = parsed.ok()?;
+    let mut block = parse_effect_chain(
+        &format!("{} from among them this turn", &text[..casts.len()]),
+        kind,
+    );
+    let mut gains = parse_effect_chain(
+        &format!("target creature gains {keyword} until end of turn"),
+        kind,
+    );
+    let Effect::GenericEffect {
+        static_abilities,
+        target,
+        ..
+    } = &mut *gains.effect
+    else {
+        return None;
+    };
+    let [grant] = static_abilities.as_mut_slice() else {
+        return None;
+    };
+    if !matches!(
+        grant.modifications.as_slice(),
+        [ContinuousModification::AddKeyword {
+            keyword: Keyword::Affinity(_) | Keyword::Convoke | Keyword::Improvise | Keyword::Delve
+        }]
+    ) {
+        return None;
+    }
+    *target = None;
+    grant.affected = Some(TargetFilter::TrackedSetFiltered {
+        id: TrackedSetId(0),
+        filter: Box::new(TargetFilter::Typed(TypedFilter::card())),
+        caused_by: Some(ThisWayCause::Exiled),
+    });
+    gains.sub_link = SubAbilityLink::SequentialSibling;
+    let mut last = &mut block;
+    while last.sub_ability.is_some() {
+        last = last.sub_ability.as_deref_mut()?;
+    }
+    last.sub_ability = Some(Box::new(gains));
+    Some(block)
+}
+
+// ---------------------------------------------------------------------------
+// One card for exile, the other for your hand
+// ---------------------------------------------------------------------------
+
+/// "Look at the top two cards of your library. Exile one of them and put the other into your
+/// hand." (Ashiok, Wicked Manipulator) — the pick goes to exile, the rest to hand.
+fn one_exiled_one_kept(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, &str> = all_consuming(terminated(
+        recognize((
+            tag("look at the top two cards of "),
+            alt((tag("your library"), tag("their library"))),
+        )),
+        (
+            tag(". exile one of them"),
+            clause_joint,
+            tag("put the other into your hand"),
+        ),
+    ))
+    .parse(lower);
+    let (_, look) = parsed.ok()?;
+    let mut block = parse_effect_chain(
+        &format!("{look}. put one of them into your hand and the other into your graveyard"),
+        kind,
+    );
+    let Effect::Dig {
+        destination,
+        rest_destination,
+        ..
+    } = &mut *block.effect
+    else {
+        return None;
+    };
+    *destination = Some(Zone::Exile);
+    *rest_destination = Some(Zone::Hand);
+    block.sub_ability.is_none().then_some(block)
+}
+
+// ---------------------------------------------------------------------------
+// Blockers on one side or the other
+// ---------------------------------------------------------------------------
+
+/// "Each defending player divides all creatures without flying they control into a "left" pile
+/// and a "right" pile. Then, for each attacking creature you control, choose "left" or
+/// "right." That creature can't be blocked this combat except by creatures with flying and
+/// creatures in a pile with the chosen label." (Raging River)
+fn blockers_split_in_two(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    // The labels are quoted, and the sentence's period stands inside the last quotation.
+    let unquoted: String = lower
+        .chars()
+        .filter(|c| !matches!(c, '"' | '“' | '”'))
+        .collect();
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("each defending player divides all creatures without flying they control into a left pile and a right pile"),
+        alt((tag(". then, "), clause_joint)),
+        tag("for each attacking creature you control, choose left or right. "),
+        tag("that creature can't be blocked this combat except by creatures with flying and creatures in a pile with the chosen label"),
+    ))
+    .parse(unquoted.trim());
+    parsed.ok()?;
+    Some(step(kind, Effect::SplitBlockers { standing: None }, None))
+}
+
+// ---------------------------------------------------------------------------
+// Two cards from outside the game, one of them for you
+// ---------------------------------------------------------------------------
+
+/// "You may reveal exactly two cards you own with different names from outside the game. An
+/// opponent chooses one of them. You put that card into your hand." (Extrapolate the
+/// Impossible)
+fn two_cards_offered(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag(
+            "you may reveal exactly two cards you own with different names from outside the game. ",
+        ),
+        tag("an opponent chooses one of them. you put that card into your hand"),
+    ))
+    .parse(lower);
+    parsed.ok()?;
+    let mut block = step(kind, Effect::OfferFromOutside { standing: None }, None);
+    block.optional = true;
+    Some(block)
+}
+
+// ---------------------------------------------------------------------------
+// The land's mana again for each of its namesakes
+// ---------------------------------------------------------------------------
+
+/// "… add an additional one mana of any type that land produced for each other land you
+/// control with the same name as it" (Sasaya's Essence) — CR 106.12a: one mana, of a type
+/// picked anew, for each of them.
+fn echoed_per_namesake(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("add an additional one mana of any type that land produced"),
+        tag(" for each other land you control with the same name as it"),
+    ))
+    .parse(lower);
+    parsed.ok()?;
+    let mut echo = parse_effect_chain("add one mana of any type that land produced", kind);
+    if !matches!(*echo.effect, Effect::Mana { .. }) {
+        return None;
+    }
+    let tapped = || Box::new(TargetFilter::TriggeringSource);
+    let mut namesakes = TypedFilter::new(TypeFilter::Land).controller(ControllerRef::You);
+    namesakes.properties = vec![
+        FilterProp::DistinctFrom {
+            reference: tapped(),
+        },
+        FilterProp::SharesQuality {
+            quality: SharedQuality::Name,
+            reference: Some(tapped()),
+            relation: Default::default(),
+        },
+    ];
+    echo.repeat_for = Some(QuantityExpr::Ref {
+        qty: QuantityRef::ObjectCount {
+            filter: TargetFilter::Typed(namesakes),
+        },
+    });
+    Some(under_a_head(kind, echo))
+}
+
+// ---------------------------------------------------------------------------
+// Another creature takes the blame
+// ---------------------------------------------------------------------------
+
+/// "You may suspect one of the other creatures. If you do, this creature is no longer
+/// suspected." (Frantic Scapegoat) — CR 608.2d: one of the creatures that entered, chosen as
+/// this resolves.
+fn suspicion_passed_on(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        opt(alt((
+            tag("if ~ is suspected, "),
+            tag("if this creature is suspected, "),
+        ))),
+        opt(tag("you may ")),
+        tag("suspect one of the other creatures. if you do, "),
+        alt((tag("~"), tag("this creature"))),
+        tag(" is no longer suspected"),
+    ))
+    .parse(lower);
+    let (_, (while_suspected, offered, ..)) = parsed.ok()?;
+    let performed = || {
+        Some(AbilityCondition::EffectOutcome {
+            signal: EffectOutcomeSignal::OptionalEffectPerformed,
+        })
+    };
+    let mut cleared = step(
+        kind,
+        Effect::Unsuspect {
+            target: TargetFilter::SelfRef,
+            scope: EffectScope::Single,
+        },
+        None,
+    );
+    cleared.condition = performed();
+    let mut blamed = step(
+        kind,
+        Effect::Suspect {
+            target: TargetFilter::TrackedSet {
+                id: TrackedSetId(0),
+            },
+            scope: EffectScope::All,
+        },
+        Some(cleared),
+    );
+    blamed.condition = performed();
+    let mut pick = step(
+        kind,
+        Effect::ChooseObjectsIntoTrackedSet {
+            chooser: TargetFilter::Controller,
+            filter: TargetFilter::Typed(
+                TypedFilter::creature().properties(vec![FilterProp::TriggerBatchMember]),
+            ),
+            min: 1,
+            max: Some(1),
+            cardinality: Some(ObjectSelectionCardinality::Exactly { count: 1 }),
+            eligibility: None,
+            constraint: None,
+        },
+        Some(blamed),
+    );
+    pick.condition = while_suspected.map(|_| AbilityCondition::SourceMatchesFilter {
+        filter: TargetFilter::Typed(TypedFilter::default().properties(vec![FilterProp::Suspected])),
+    });
+    // The trigger itself is offered when its own "you may" was read there.
+    pick.optional = offered.is_some();
+    Some(pick)
+}
+
+// ---------------------------------------------------------------------------
+// Milling one card at a time
+// ---------------------------------------------------------------------------
+
+/// "Target opponent mills a card, then repeats this process until a creature card or X cards
+/// have been put into their graveyard this way, whichever comes first. If one or more
+/// creature cards were put into that graveyard this way, sacrifice this artifact and put one
+/// of them onto the battlefield under your control." (Helm of Obedience)
+///
+/// CR 608.2c + CR 614.6: each pass is a mill of its own, and a card a replacement sent
+/// elsewhere was not put into the graveyard, so the process goes on past it. CR 609.3: it
+/// ends with the library, when a pass can't mill.
+fn milled_until(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    fn sentence(input: &str) -> OracleResult<'_, TypeFilter> {
+        let (input, _) = (
+            tag("target opponent mills a card"),
+            alt((tag(", then "), tag(". then "), tag(". "))),
+            tag("repeats this process until "),
+        )
+            .parse(input)?;
+        let (input, sought) = parse_card_type(input)?;
+        let (input, _) = tag(" or x cards have been put into their graveyard this way, whichever comes first. if one or more ").parse(input)?;
+        let (rest, found) = sought_type(input)?;
+        if sought != found {
+            return Err(oracle_err(input));
+        }
+        let (input, _) = (
+            tag(" cards were put into that graveyard this way, sacrifice "),
+            alt((tag("~"), tag("this artifact"))),
+            clause_joint,
+            opt(tag("and ")),
+            tag("put one of them onto the battlefield under your control"),
+        )
+            .parse(rest)?;
+        Ok((input, sought))
+    }
+    let (_, sought) = all_consuming(sentence).parse(lower).ok()?;
+    let in_graveyard = |sought: TypeFilter| {
+        TargetFilter::Typed(
+            TypedFilter::new(sought).properties(vec![FilterProp::InZone {
+                zone: Zone::Graveyard,
+            }]),
+        )
+    };
+    let found = AbilityCondition::ZoneChangedThisWay {
+        filter: TargetFilter::Typed(TypedFilter::new(sought.clone())),
+        destination: Some(Zone::Graveyard),
+        arrival_controller: None,
+    };
+    let mut put = move_to(
+        Zone::Battlefield,
+        TargetFilter::TrackedSetFiltered {
+            id: TrackedSetId(0),
+            filter: Box::new(in_graveyard(sought)),
+            caused_by: Some(ThisWayCause::Milled),
+        },
+        None,
+    );
+    if let Effect::ChangeZone { enters_under, .. } = &mut put {
+        *enters_under = Some(ControllerRef::You);
+    }
+    let mut put = step(kind, put, None);
+    put.sub_link = SubAbilityLink::ContinuationStep;
+    let mut sacrifice = step(
+        kind,
+        Effect::Sacrifice {
+            target: TargetFilter::SelfRef,
+            count: SacrificeSelection::Count(QuantityExpr::Fixed { value: 1 }),
+            min_count: 0,
+        },
+        Some(put),
+    );
+    sacrifice.condition = Some(found.clone());
+    // The predicate decides whether the process repeats; this marks where it ends.
+    let again = step(
+        kind,
+        Effect::RuntimeHandled {
+            handler: RuntimeHandler::RepeatProcess,
+        },
+        Some(sacrifice),
+    );
+    let goes_on = AbilityCondition::And {
+        conditions: vec![
+            AbilityCondition::QuantityCheck {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::PreviousEffectCount,
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 1 },
+            },
+            AbilityCondition::Not {
+                condition: Box::new(found),
+            },
+            AbilityCondition::QuantityCheck {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::RepeatedProcessSetSize {
+                        filter: Box::new(in_graveyard(TypeFilter::Card)),
+                    },
+                },
+                comparator: Comparator::LT,
+                rhs: QuantityExpr::Ref {
+                    qty: QuantityRef::Variable {
+                        name: "X".to_string(),
+                    },
+                },
+            },
+        ],
+    };
+    let mut mill = parse_effect_chain("target opponent mills a card", kind);
+    if !matches!(*mill.effect, Effect::Mill { .. }) || mill.sub_ability.is_some() {
+        return None;
+    }
+    mill.sub_ability = Some(Box::new(again));
+    mill.repeat_until = Some(RepeatContinuation::WhileCondition {
+        condition: Box::new(goes_on),
+        max_iterations: None,
+    });
+    Some(mill)
+}
+
+// ---------------------------------------------------------------------------
+// The card and one it milled, returned together
+// ---------------------------------------------------------------------------
+
+/// "Return this card to its owner's hand and up to one creature card milled this way to the
+/// battlefield under your control." (Avatar Destiny) — CR 608.2c: one verb, two returns.
+fn back_with_a_milled_card(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        recognize((
+            tag("return "),
+            alt((tag("~"), tag("this card"))),
+            tag(" to its owner's hand"),
+        )),
+        clause_joint,
+        opt(tag("return ")),
+        tag("up to one "),
+        sought_type,
+        tag(" card milled this way to the battlefield under your control"),
+    ))
+    .parse(lower);
+    let (_, (own, _, _, _, sought, _)) = parsed.ok()?;
+    let mut own = parse_effect_chain(own, kind);
+    if own.sub_ability.is_some() {
+        return None;
+    }
+    let mut milled = move_to(
+        Zone::Battlefield,
+        TargetFilter::TrackedSetFiltered {
+            id: TrackedSetId(0),
+            filter: Box::new(TargetFilter::Typed(TypedFilter::new(sought))),
+            caused_by: Some(ThisWayCause::Milled),
+        },
+        None,
+    );
+    if let Effect::ChangeZone {
+        enters_under,
+        up_to,
+        ..
+    } = &mut milled
+    {
+        *enters_under = Some(ControllerRef::You);
+        *up_to = true;
+    }
+    own.sub_ability = Some(Box::new(step(kind, milled, None)));
+    Some(own)
+}
+
+// ---------------------------------------------------------------------------
+// Copies of several exiled cards, cast for their costs
+// ---------------------------------------------------------------------------
+
+/// "Exile any number of target … cards from your graveyard. Copy them. You may cast any
+/// number of the copies." (The Tale of Tamiyo) — CR 707.12: each card's copy is created in
+/// exile and cast there, its costs paid, or left to cease to exist (CR 707.12a).
+fn copies_cast_one_by_one(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming(terminated(
+        recognize((
+            tag("exile any number of target "),
+            take_until(". copy them"),
+        )),
+        tag(". copy them. you may cast any number of the copies"),
+    ))
+    .parse(lower);
+    let (_, exiled) = parsed.ok()?;
+    let mut exile = parse_effect_chain(exiled, kind);
+    if !matches!(
+        *exile.effect,
+        Effect::ChangeZone {
+            destination: Zone::Exile,
+            ..
+        }
+    ) || exile.sub_ability.is_some()
+    {
+        return None;
+    }
+    let mut cast = parse_effect_chain("you may cast that card", kind);
+    let Effect::CastFromZone { target, driver, .. } = &mut *cast.effect else {
+        return None;
+    };
+    *target = TargetFilter::LastCreated;
+    *driver = CastFromZoneDriver::DuringResolution;
+    cast.optional = true;
+    cast.target_choice_timing = TargetChoiceTiming::Resolution;
+    cast.sub_link = SubAbilityLink::ContinuationStep;
+    let mut copy = step(
+        kind,
+        Effect::CreateCardCopyByName {
+            name: None,
+            template: CardCopyTemplate::Object {
+                of: TargetFilter::ParentTarget,
+            },
+            destination: Zone::Exile,
+            count: QuantityExpr::Fixed { value: 1 },
+        },
+        Some(cast),
+    );
+    copy.repeat_for = Some(QuantityExpr::Ref {
+        qty: QuantityRef::TrackedSetSize,
+    });
+    exile.sub_ability = Some(Box::new(copy));
+    Some(exile)
+}
+
+// ---------------------------------------------------------------------------
+// Two cards looked at, one of them buried
+// ---------------------------------------------------------------------------
+
+/// "Look at the top two cards of your library. Put one of them into your graveyard [and the
+/// other back on top of your library]." (Jace, the Living Guildpact; Scion of Halaster) —
+/// CR 608.2d: one of them, chosen as this resolves. CR 701.20e: a card looked at hasn't left
+/// the library, so the other one stays where it is, named or not.
+fn one_buried_one_back(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        delimited(
+            tag("look at the top "),
+            nom_primitives::parse_number,
+            tag(" cards of your library"),
+        ),
+        clause_joint,
+        opt(tag("then ")),
+        tag("put one of them into your graveyard"),
+        opt((
+            clause_joint,
+            opt(tag("put ")),
+            alt((tag("the other"), tag("the rest"))),
+            tag(" back on top of your library"),
+        )),
+    ))
+    .parse(lower);
+    let (_, (seen, ..)) = parsed.ok()?;
+    Some(step(
+        kind,
+        Effect::Dig {
+            player: TargetFilter::Controller,
+            count: QuantityExpr::Fixed {
+                value: i32::try_from(seen).ok()?,
+            },
+            destination: Some(Zone::Graveyard),
+            keep_count: Some(1),
+            keep_count_expr: None,
+            up_to: false,
+            filter: TargetFilter::Any,
+            rest_destination: None,
+            rest_remainder: DigRestRemainder::StayInLibrary,
+            rest_split_top_count: None,
+            rest_order: DigRestOrder::Preserve,
+            reveal: false,
+            enter_tapped: false,
+            enters_attacking: false,
+            source: DigSource::Library,
+            enter_with_counters: Vec::new(),
+            conditional_enter_with_counters: Vec::new(),
+            second_keep: None,
+            constraint: None,
+            selection: Default::default(),
+        },
+        None,
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// How many of the looked-at cards to keep, by a condition
+// ---------------------------------------------------------------------------
+
+/// "Look at the top five cards of your library. If you control more creatures than each other
+/// player, put two of those cards into your hand. Otherwise, put one of them into your hand.
+/// Then put the rest on the bottom of your library in any order." (Advice from the Fae) —
+/// CR 608.2c: one look, kept one way or the other. Looking changes nothing the condition
+/// reads, so each branch is the whole instruction with its own count.
+fn kept_by_condition(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        recognize((
+            tag("look at the top "),
+            nom_primitives::parse_number,
+            tag(" cards of your library"),
+        )),
+        tag(". if "),
+        take_until(", put "),
+        tag(", put "),
+        nom_primitives::parse_number,
+        tag(" of those cards into your hand. otherwise, put "),
+        nom_primitives::parse_number,
+        alt((tag(" of them"), tag(" of those cards"))),
+        tag(" into your hand"),
+        clause_joint,
+        opt(tag("then ")),
+        tag("put the rest on the bottom of your library in any order"),
+    ))
+    .parse(lower);
+    let (_, (look, _, condition, _, more, _, fewer, ..)) = parsed.ok()?;
+    let gate = parse_effect_chain(&format!("if {condition}, draw a card"), kind).condition?;
+    let keeping = |count: u32| {
+        let whole = format!(
+            "{look}. put {count} of them into your hand and the rest on the bottom of your library in any order"
+        );
+        let dig = parse_effect_chain(&whole, kind);
+        matches!(&*dig.effect, Effect::Dig { keep_count: Some(kept), .. } if *kept == count)
+            .then_some(dig)
+    };
+    let mut kept = keeping(more)?;
+    kept.condition = Some(gate);
+    kept.else_ability = Some(Box::new(keeping(fewer)?));
+    Some(under_a_head(kind, kept))
+}
+
+// ---------------------------------------------------------------------------
+// One milled card for each opponent, back unless they pay
+// ---------------------------------------------------------------------------
+
+/// "For each opponent, you mill a card, then return that card from your graveyard to your hand
+/// unless that player pays 3 life." (Sivriss, Nightmare Speaker) — CR 608.2c: the whole
+/// process once per opponent. CR 118.12a: the payment stops the return alone.
+fn a_card_per_opponent(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming(delimited(
+        (
+            tag("for each opponent, you mill a card"),
+            alt((tag(", then "), tag(". then "), tag(". "))),
+            tag("return that card from your graveyard to your hand unless that player pays "),
+        ),
+        nom_primitives::parse_number,
+        tag(" life"),
+    ))
+    .parse(lower);
+    let (_, life) = parsed.ok()?;
+    let mut back = step(
+        kind,
+        move_to(
+            Zone::Hand,
+            TargetFilter::ParentTarget,
+            Some(Zone::Graveyard),
+        ),
+        None,
+    );
+    back.unless_pay = Some(UnlessPayModifier {
+        cost: AbilityCost::PayLife {
+            amount: QuantityExpr::Fixed {
+                value: i32::try_from(life).ok()?,
+            },
+        },
+        payer: TargetFilter::ScopedPlayer,
+    });
+    back.target_choice_timing = TargetChoiceTiming::Resolution;
+    back.sub_link = SubAbilityLink::ContinuationStep;
+    let mut mill = parse_effect_chain("mill a card", kind);
+    mill.forward_result = true;
+    mill.sub_ability = Some(Box::new(back));
+    mill.repeat_for = Some(QuantityExpr::Ref {
+        qty: QuantityRef::PlayerCount {
+            filter: PlayerFilter::Opponent,
+        },
+    });
+    Some(under_a_head(kind, mill))
+}
+
+// ---------------------------------------------------------------------------
+// The library exiled, and a few exiled cards put in its place
+// ---------------------------------------------------------------------------
+
+/// "Choose up to seven face-up exiled cards you own. Exile all the cards from your library,
+/// then put the chosen cards on top of your library." (Mirror of Fate) — CR 608.2d: chosen
+/// before the library goes, so none of its cards can be.
+fn library_out_chosen_in(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        delimited(
+            tag("choose up to "),
+            nom_primitives::parse_number,
+            tag(" face-up exiled cards you own. exile all the cards from your library"),
+        ),
+        alt((tag(", then "), tag(". then "), tag(". "))),
+        tag("put the chosen cards on top of your library"),
+    ))
+    .parse(lower);
+    let (_, (most, ..)) = parsed.ok()?;
+    let put = step(
+        kind,
+        Effect::PutAtLibraryPosition {
+            target: TargetFilter::ParentTarget,
+            count: QuantityExpr::Fixed {
+                value: i32::try_from(most).ok()?,
+            },
+            position: LibraryPosition::Top,
+            arranger: None,
+        },
+        None,
+    );
+    let mut exile = parse_effect_chain("exile all cards from your library", kind);
+    if !matches!(*exile.effect, Effect::ChangeZoneAll { .. }) || exile.sub_ability.is_some() {
+        return None;
+    }
+    exile.sub_ability = Some(Box::new(put));
+    exile.sub_link = SubAbilityLink::SequentialSibling;
+    // "The chosen cards" are the picks for both steps, not the two halves of a partition.
+    let mut exile = step(
+        kind,
+        Effect::TargetOnly {
+            target: TargetFilter::ParentTarget,
+        },
+        Some(exile),
+    );
+    exile.target_choice_timing = TargetChoiceTiming::Resolution;
+    Some(step(
+        kind,
+        Effect::ChooseFromZone {
+            count: most,
+            zone: Zone::Exile,
+            additional_zones: Vec::new(),
+            zone_owner: ZoneOwner::Controller,
+            filter: Some(TargetFilter::Not {
+                filter: Box::new(TargetFilter::Typed(
+                    TypedFilter::default().properties(vec![FilterProp::FaceDown]),
+                )),
+            }),
+            chooser: Chooser::Controller.into(),
+            candidate_source: ZoneChoiceCandidateSource::Direct,
+            reciprocal_role: None,
+            gather_role: None,
+            up_to: true,
+            selection: Default::default(),
+            constraint: None,
+        },
+        Some(exile),
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// A craft material at random
+// ---------------------------------------------------------------------------
+
+/// "Choose an exiled card used to craft this artifact at random. You may cast that card
+/// without paying its mana cost." (Cosmium Catalyst) — CR 702.167c: the cards its craft
+/// exiled, as long as they are still there.
+fn random_craft_material(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("choose an exiled card used to craft "),
+        alt((tag("~"), tag("this artifact"), tag("this permanent"))),
+        tag(" at random. "),
+        recognize((
+            tag("you may cast that card without paying its mana cost"),
+            opt(char('.')),
+        )),
+    ))
+    .parse(lower);
+    let (_, (_, _, _, cast)) = parsed.ok()?;
+    let mut cast = parse_effect_chain(cast, kind);
+    let Effect::CastFromZone { target, driver, .. } = &mut *cast.effect else {
+        return None;
+    };
+    *target = TargetFilter::ParentTarget;
+    *driver = CastFromZoneDriver::DuringResolution;
+    cast.optional = true;
+    cast.target_choice_timing = TargetChoiceTiming::Resolution;
+    cast.sub_link = SubAbilityLink::SequentialSibling;
+    Some(step(
+        kind,
+        Effect::ChooseFromZone {
+            count: 1,
+            zone: Zone::Exile,
+            additional_zones: Vec::new(),
+            zone_owner: ZoneOwner::AllOwners,
+            filter: Some(TargetFilter::ExiledBySource),
+            chooser: Chooser::Controller.into(),
+            candidate_source: ZoneChoiceCandidateSource::Direct,
+            reciprocal_role: None,
+            gather_role: None,
+            up_to: false,
+            selection: CardSelectionMode::Random,
+            constraint: None,
+        },
+        Some(cast),
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// The next adaptation
+// ---------------------------------------------------------------------------
+
+/// "The next time target creature adapts this turn, it adapts as though it had no +1/+1
+/// counters on it." (Biomancer's Familiar) — CR 701.46a.
+fn next_adaptation(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming(delimited(
+        tag("the next time "),
+        take_until(" adapts this turn, it adapts"),
+        tag(" adapts this turn, it adapts as though it had no +1/+1 counters on it"),
+    ))
+    .parse(lower);
+    let (_, creature) = parsed.ok()?;
+    let (target, unread) = parse_target(creature);
+    if !unread.trim().is_empty() {
+        return None;
+    }
+    Some(step(kind, Effect::AdaptIgnoringCounters { target }, None))
+}
+
+// ---------------------------------------------------------------------------
+// A token whose size is another sentence
+// ---------------------------------------------------------------------------
+
+/// "Create a green Saproling creature token. It has "This token's power and toughness are each
+/// equal to the number of fade counters on Saproling Burst."" (Saproling Burst) — CR 208.2a:
+/// the same token "with" that ability makes (Gutter Grime).
+fn token_sized_by_its_maker(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        recognize((
+            tag("create a "),
+            take_until(" token. it has \""),
+            tag(" token"),
+        )),
+        tag(". it has "),
+        recognize((
+            alt((tag("\"~'s"), tag("\"this token's"))),
+            tag(" power and toughness are each equal to "),
+            rest,
+        )),
+    ))
+    .parse(lower);
+    let (_, (token, _, size)) = parsed.ok()?;
+    let token = parse_effect_chain(&format!("{token} with {size}"), kind);
+    matches!(*token.effect, Effect::Token { .. }).then_some(token)
+}
+
+// ---------------------------------------------------------------------------
+// Searching part of a library
+// ---------------------------------------------------------------------------
+
+/// "Search the top third of your library, rounded up, for a card. Put that card into your hand,
+/// then shuffle." (Assemble the Team) — CR 701.23a + CR 107.1a.
+fn top_portion_search(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        preceded(
+            tag("search the top "),
+            alt((
+                value(2, tag("half")),
+                value(3, tag("third")),
+                value(4, tag("quarter")),
+            )),
+        ),
+        tag(" of your library, rounded "),
+        alt((
+            value(RoundingMode::Up, tag("up")),
+            value(RoundingMode::Down, tag("down")),
+        )),
+        tag(", for "),
+        take_until(". put that card into your hand"),
+        tag(". put that card into your hand"),
+        alt((tag(", then "), tag(". then "), tag(". "))),
+        tag("shuffle"),
+    ))
+    .parse(lower);
+    let (_, (divisor, _, rounding, _, sought, ..)) = parsed.ok()?;
+    let mut search = parse_effect_chain(
+        &format!("search your library for {sought}, put that card into your hand, then shuffle"),
+        kind,
+    );
+    let Effect::SearchLibrary { filter, .. } = &mut *search.effect else {
+        return None;
+    };
+    let portion =
+        TargetFilter::Typed(
+            TypedFilter::card().properties(vec![FilterProp::InTopOfLibrary {
+                count: Box::new(QuantityExpr::DivideRounded {
+                    inner: Box::new(QuantityExpr::Ref {
+                        qty: QuantityRef::ZoneCardCount {
+                            zone: ZoneRef::Library,
+                            card_types: Vec::new(),
+                            filter: None,
+                            scope: CountScope::Controller,
+                        },
+                    }),
+                    divisor,
+                    rounding,
+                }),
+            }]),
+        );
+    *filter = match std::mem::replace(filter, TargetFilter::Any) {
+        TargetFilter::Any => portion,
+        described => TargetFilter::And {
+            filters: vec![described, portion],
+        },
+    };
+    Some(search)
+}
+
+// ---------------------------------------------------------------------------
+// A reveal measured against a die roll
+// ---------------------------------------------------------------------------
+
+/// "Reveal the top card of your library. Whenever you reveal a card with mana value less than
+/// the result this way, you may exile it. If you do, you may play it this turn." (Priority
+/// Boarding) — CR 706.2: "the result" is that of the roll the ability triggered on. The second
+/// "whenever" names nothing but this reveal, so it gates the exile on the revealed card.
+fn revealed_below_the_result(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        recognize((
+            opt(tag("you may ")),
+            tag("reveal the top card of your library"),
+            char('.'),
+        )),
+        tag(" whenever you reveal a card with mana value less than the result this way,"),
+        recognize((
+            tag(" you may exile it. if you do, you may play it this turn"),
+            opt(char('.')),
+        )),
+    ))
+    .parse(lower);
+    let (_, (reveal, _, exile)) = parsed.ok()?;
+    let mut block = parse_effect_chain(&format!("{reveal}{exile}"), kind);
+    let offered = block.sub_ability.as_deref_mut()?;
+    if !matches!(
+        *offered.effect,
+        Effect::ChangeZone {
+            destination: Zone::Exile,
+            ..
+        }
+    ) || offered.condition.is_some()
+    {
+        return None;
+    }
+    offered.condition = Some(AbilityCondition::RevealedHasCardType {
+        card_types: Vec::new(),
+        additional_filter: Some(FilterProp::Cmc {
+            comparator: Comparator::LT,
+            value: QuantityExpr::Ref {
+                qty: QuantityRef::EventContextAmount,
+            },
+        }),
+        subtype_filter: None,
+    });
+    Some(block)
+}
+
+// ---------------------------------------------------------------------------
+// Spells only some spells can't counter
+// ---------------------------------------------------------------------------
+
+/// "Spells you control can't be countered by blue or black spells this turn[, and creatures you
+/// control can't be the targets of blue or black spells this turn]." (Autumn's Veil) —
+/// CR 101.2: the blanket prohibition (Veil of Summer) with a description of what it stops.
+fn uncounterable_by(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        recognize((
+            opt(nom_primitives::parse_color),
+            opt(char(' ')),
+            tag("spells you control "),
+        )),
+        parse_countering_restriction,
+        tag(" this turn"),
+        opt(preceded(alt((tag(", and "), tag(". "))), rest)),
+    ))
+    .parse(lower);
+    let (_, (spells, restriction, _, second)) = parsed.ok()?;
+    let mut first = parse_effect_chain(&format!("{spells}can't be countered this turn"), kind);
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = &mut *first.effect
+    else {
+        return None;
+    };
+    let [prohibition] = &mut static_abilities[..] else {
+        return None;
+    };
+    let qualified = StaticMode::CantBeCounteredBy { restriction };
+    prohibition.mode = qualified.clone();
+    prohibition.modifications = vec![ContinuousModification::AddStaticMode { mode: qualified }];
+    if let Some(second) = second {
+        let mut second = parse_effect_chain(second, kind);
+        second.sub_link = SubAbilityLink::SequentialSibling;
+        first.sub_ability = Some(Box::new(second));
+    }
+    Some(first)
+}
+
+// ---------------------------------------------------------------------------
+// Life for the damage, up to what its recipient had
+// ---------------------------------------------------------------------------
+
+/// "… deals X damage to any target. You gain life equal to the damage dealt, but not more life
+/// than the player's life total before the damage was dealt, the planeswalker's loyalty before
+/// the damage was dealt, or the creature's toughness." (Drain Life) — CR 608.2h.
+fn life_for_what_it_had(text: &str, lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    const GAIN: &str = ". you gain life equal to the damage dealt, but not more life than the player's life total before the damage was dealt, the planeswalker's loyalty before the damage was dealt, or the creature's toughness";
+    let parsed: OracleResult<'_, &str> =
+        all_consuming(terminated(take_until(GAIN), tag(GAIN))).parse(lower);
+    let (_, deals) = parsed.ok()?;
+    let mut block = parse_effect_chain(&format!("{}. You gain 1 life", &text[..deals.len()]), kind);
+    if !matches!(*block.effect, Effect::DealDamage { .. }) {
+        return None;
+    }
+    let gain = block.sub_ability.as_deref_mut()?;
+    let Effect::GainLife { amount, .. } = &mut *gain.effect else {
+        return None;
+    };
+    *amount = QuantityExpr::Ref {
+        qty: QuantityRef::DamageDealtThisTurn {
+            source: Box::new(TargetFilter::SelfRef),
+            target: Box::new(TargetFilter::Any),
+            aggregate: AggregateFunction::Sum,
+            group_by: None,
+            damage_kind: DamageKindFilter::NoncombatOnly,
+            channel: DamageChannel::Absorbed,
+        },
+    };
+    Some(block)
+}
+
+// ---------------------------------------------------------------------------
+// The next spell back to hand
+// ---------------------------------------------------------------------------
+
+/// "The next time you cast an instant or sorcery spell from your hand this turn, put that card
+/// into your hand instead of into your graveyard as it resolves." (Soulfire Grand Master) —
+/// CR 614.1a + CR 608.2n.
+fn back_to_hand_as_it_resolves(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming(delimited(
+        (tag("the next time you cast a"), opt(char('n')), char(' ')),
+        take_until(" spell from your hand this turn, "),
+        (
+            tag(" spell from your hand this turn, put that card into your hand instead of into your graveyard as it resolves"),
+            opt(char('.')),
+        ),
+    ))
+    .parse(lower);
+    let (_, described) = parsed.ok()?;
+    let (spell, unread) = parse_type_phrase_folding(described);
+    if !unread.trim().is_empty() || matches!(spell, TargetFilter::Any) {
+        return None;
+    }
+    Some(step(
+        kind,
+        Effect::GrantNextSpellAbility {
+            modifier: NextSpellModifier::ReturnsToHandAsItResolves,
+            player: PlayerScope::Controller,
+            spell_filter: Some(TargetFilter::And {
+                filters: vec![
+                    spell,
+                    TargetFilter::Typed(
+                        TypedFilter::card()
+                            .properties(vec![FilterProp::CastFromZone { zone: Zone::Hand }]),
+                    ),
+                ],
+            }),
+        },
+        None,
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// Up to N of the exiled cards
+// ---------------------------------------------------------------------------
+
+/// "Exile the top X cards of your library. You may play up to two of those cards until the end
+/// of your next turn." (March of Reckless Joy) — CR 611.2a: the "one of those cards" permission
+/// (Unlucky Witness) once per card allowed; each play uses one of them up for the whole pile.
+fn play_several_of_those(text: &str, lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    fn one_play(def: &mut AbilityDefinition) -> Option<&mut AbilityDefinition> {
+        if matches!(
+            &*def.effect,
+            Effect::GrantCastingPermission {
+                permission: CastingPermission::PlayFromExile {
+                    single_use: true,
+                    ..
+                },
+                ..
+            }
+        ) {
+            return Some(def);
+        }
+        one_play(def.sub_ability.as_deref_mut()?)
+    }
+    let parsed: OracleResult<'_, _> = (
+        take_until("play up to "),
+        tag("play up to "),
+        nom_primitives::parse_number,
+        tag(" of those cards"),
+    )
+        .parse(lower);
+    let (after, (before, _, most, _)) = parsed.ok()?;
+    let mut block = parse_effect_chain(
+        &format!(
+            "{}play one of those cards{}",
+            &text[..before.len()],
+            &text[text.len() - after.len()..]
+        ),
+        kind,
+    );
+    let grant = one_play(&mut block)?;
+    for _ in 1..most {
+        let mut again = grant.clone();
+        again.sub_link = SubAbilityLink::SequentialSibling;
+        grant.sub_ability = Some(Box::new(again));
+    }
+    Some(block)
+}
+
+// ---------------------------------------------------------------------------
+// A milled card cast by waterbending
+// ---------------------------------------------------------------------------
+
+/// "Target opponent mills three cards. Exile up to one noncreature, nonland card from that
+/// player's graveyard. For as long as you control ~, you may cast the exiled card during your
+/// turn by waterbending {X} rather than paying its mana cost, where X is its mana value."
+/// (Hama, the Bloodbender) — CR 118.9 + CR 701.67a.
+fn milled_card_by_waterbending(
+    text: &str,
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        take_until(". exile up to one "),
+        tag(". exile up to one "),
+        take_until(" from that player's graveyard. for as long as you control "),
+        tag(" from that player's graveyard. "),
+        recognize((tag("for as long as you control "), take_until(", you may cast the exiled card"), tag(", you may cast the exiled card"))),
+        tag(" during your turn by waterbending {x} rather than paying its mana cost, where x is its mana value"),
+        opt(char('.')),
+    ))
+    .parse(lower);
+    let (_, (mills, _, described, _, lasting, ..)) = parsed.ok()?;
+    let (card, unread) = parse_type_phrase_folding(described);
+    if !unread.trim().is_empty() {
+        return None;
+    }
+    let mut cast = parse_effect_chain(&format!("{lasting} without paying its mana cost"), kind);
+    let Effect::CastFromZone {
+        target,
+        without_paying_mana_cost,
+        alt_ability_cost,
+        constraint,
+        duration: Some(_),
+        ..
+    } = &mut *cast.effect
+    else {
+        return None;
+    };
+    *target = TargetFilter::ParentTarget;
+    *without_paying_mana_cost = false;
+    *alt_ability_cost = Some(AbilityCost::Waterbend {
+        cost: ManaCost::SelfManaValue,
+    });
+    *constraint = Some(CastPermissionConstraint::DuringYourTurn);
+    cast.sub_link = SubAbilityLink::SequentialSibling;
+    let exile = step(
+        kind,
+        move_to(
+            Zone::Exile,
+            TargetFilter::ParentTarget,
+            Some(Zone::Graveyard),
+        ),
+        Some(cast),
+    );
+    // "The exiled card" is the pick for both steps, not the other half of a partition.
+    let mut exile = step(
+        kind,
+        Effect::TargetOnly {
+            target: TargetFilter::ParentTarget,
+        },
+        Some(exile),
+    );
+    exile.target_choice_timing = TargetChoiceTiming::Resolution;
+    let mut choice = step(
+        kind,
+        Effect::ChooseFromZone {
+            count: 1,
+            zone: Zone::Graveyard,
+            additional_zones: Vec::new(),
+            zone_owner: ZoneOwner::TargetedPlayer,
+            filter: Some(card),
+            chooser: Chooser::Controller.into(),
+            candidate_source: ZoneChoiceCandidateSource::Direct,
+            reciprocal_role: None,
+            gather_role: None,
+            up_to: true,
+            selection: Default::default(),
+            constraint: None,
+        },
+        Some(exile),
+    );
+    choice.sub_link = SubAbilityLink::SequentialSibling;
+    let mut block = parse_effect_chain(&text[..mills.len()], kind);
+    if !matches!(*block.effect, Effect::Mill { .. }) || block.sub_ability.is_some() {
+        return None;
+    }
+    block.sub_ability = Some(Box::new(choice));
+    Some(block)
+}
+
+// ---------------------------------------------------------------------------
+// Hands exiled for the energy paid
+// ---------------------------------------------------------------------------
+
+/// "Each player may exile their hand and draw a number of cards equal to the amount of {E} paid
+/// this way. If seven or more {E} was paid this way, you may play cards you own exiled this way
+/// until the end of your next turn." (Wheel of Potential) — CR 107.14: the amount the previous
+/// paragraph's "you may pay any amount of {E}" settled, which that payment binds as X.
+fn hands_exiled_for_energy(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("each player may exile their hand"),
+        clause_joint,
+        tag("draw a number of cards equal to the amount of {e} paid this way"),
+        opt(preceded(
+            tag(". if "),
+            (
+                terminated(nom_primitives::parse_number, tag(" or more {e} was paid this way, ")),
+                recognize((
+                    tag("you may play cards you own exiled this way until the end of your next turn"),
+                    opt(char('.')),
+                )),
+            ),
+        )),
+    ))
+    .parse(lower);
+    let (_, (.., rider)) = parsed.ok()?;
+    let paid = QuantityExpr::Ref {
+        qty: QuantityRef::Variable {
+            name: "X".to_string(),
+        },
+    };
+    let mut exile = parse_effect_chain(
+        "each player may exile their hand and draw seven cards",
+        kind,
+    );
+    let draw = exile.sub_ability.as_deref_mut()?;
+    let Effect::Draw { count, .. } = &mut *draw.effect else {
+        return None;
+    };
+    *count = paid.clone();
+    if let Some((least, _)) = rider {
+        let mut play = parse_effect_chain(
+            "you may play those cards until the end of your next turn",
+            kind,
+        );
+        let Effect::GrantCastingPermission { target, .. } = &mut *play.effect else {
+            return None;
+        };
+        *target = TargetFilter::TrackedSetFiltered {
+            id: TrackedSetId(0),
+            filter: Box::new(TargetFilter::Typed(TypedFilter::card().properties(vec![
+                FilterProp::Owned {
+                    controller: ControllerRef::You,
+                },
+            ]))),
+            caused_by: Some(ThisWayCause::Exiled),
+        };
+        play.condition = Some(AbilityCondition::QuantityCheck {
+            lhs: paid,
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed {
+                value: i32::try_from(least).ok()?,
+            },
+        });
+        play.sub_link = SubAbilityLink::SequentialSibling;
+        draw.sub_ability = Some(Box::new(play));
+    }
+    Some(under_a_head(kind, exile))
+}
+
+// ---------------------------------------------------------------------------
+// Unless you waterbend
+// ---------------------------------------------------------------------------
+
+/// "Discard a card unless you waterbend {2}." (Waterbending Lesson) — CR 118.12a +
+/// CR 701.67a: the payment is mana that artifacts and creatures may help with.
+fn unless_you_waterbend(text: &str, lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        opt(tag("then ")),
+        take_until(" unless you waterbend {"),
+        delimited(
+            tag(" unless you waterbend {"),
+            nom_primitives::parse_number,
+            char('}'),
+        ),
+    ))
+    .parse(lower);
+    let (_, (then, instruction, amount)) = parsed.ok()?;
+    let start = then.map_or(0, str::len);
+    let mut taxed = parse_effect_chain(&text[start..start + instruction.len()], kind);
+    if taxed.sub_ability.is_some() || taxed.unless_pay.is_some() {
+        return None;
+    }
+    taxed.unless_pay = Some(UnlessPayModifier {
+        cost: AbilityCost::Waterbend {
+            cost: ManaCost::generic(amount),
+        },
+        payer: TargetFilter::Controller,
+    });
+    Some(under_a_head(kind, taxed))
+}
+
+// ---------------------------------------------------------------------------
+// Any number of target players searching
+// ---------------------------------------------------------------------------
+
+/// "Any number of target players may each search their library for a basic land card, put it
+/// onto the battlefield under their control, then shuffle." (Turtle Tracks) — CR 115.1d +
+/// CR 701.23a: every chosen player's own choice and own search.
+fn target_players_may_each_search(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("any number of target players may each search their library for "),
+        is_not(",."),
+        clause_joint,
+        tag("put it onto the battlefield under their control"),
+        alt((tag(", then "), tag(". then "), tag(". "))),
+        tag("shuffle"),
+    ))
+    .parse(lower);
+    let (_, (_, sought, ..)) = parsed.ok()?;
+    let group = ChosenGroupId::declared_player(0);
+    let mut search = parse_effect_chain(
+        &format!(
+            "each player may search their library for {sought}, put it onto the battlefield, then shuffle"
+        ),
+        kind,
+    );
+    if search.player_scope != Some(PlayerFilter::All) {
+        return None;
+    }
+    search.player_scope = Some(PlayerFilter::DeclaredPlayers { group });
+    search.sub_link = SubAbilityLink::SequentialSibling;
+    let mut chosen = step(
+        kind,
+        Effect::TargetOnly {
+            target: TargetFilter::Player,
+        },
+        Some(search),
+    );
+    chosen.declares_chosen_group = Some(group);
+    chosen.multi_target = Some(MultiTargetSpec {
+        min: QuantityExpr::Fixed { value: 0 },
+        max: None,
+    });
+    Some(under_a_head(kind, chosen))
+}
+
+// ---------------------------------------------------------------------------
+// One creature spared by each player
+// ---------------------------------------------------------------------------
+
+/// "Choose a creature you control, then each opponent chooses a creature they control with
+/// equal or lesser power. If you chose a creature this way, exile each creature not chosen by
+/// any player this way." (Sculpted Sunburst) — CR 608.2d: nobody's creature is a target, and
+/// each opponent's choice is measured against yours.
+fn one_spared_by_each(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("choose a creature you control"),
+        alt((tag(", then "), tag(". then "), tag(". "))),
+        tag("each opponent chooses a creature they control with equal or lesser power. "),
+        tag("if you chose a creature this way, exile each creature not chosen by any player this way"),
+    ))
+    .parse(lower);
+    parsed.ok()?;
+    let chosen = || FilterProp::InTrackedSet {
+        id: TrackedSetId(0),
+    };
+    let yours = || TypedFilter::creature().controller(ControllerRef::You);
+    let mut exile = parse_effect_chain("exile all creatures", kind);
+    let Effect::ChangeZoneAll {
+        target: TargetFilter::Typed(population),
+        ..
+    } = &mut *exile.effect
+    else {
+        return None;
+    };
+    population.properties.push(FilterProp::Not {
+        prop: Box::new(chosen()),
+    });
+    exile.condition = Some(AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::FilteredTrackedSetSize {
+                filter: Box::new(TargetFilter::Typed(yours())),
+                caused_by: None,
+                destination: None,
+            },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    });
+    exile.sub_link = SubAbilityLink::SequentialSibling;
+    // Yours is chosen first, so it is the strongest of the chosen ones from then on.
+    let weaker = TypedFilter::creature().properties(vec![FilterProp::PtComparison {
+        stat: PtStat::Power,
+        scope: PtValueScope::Current,
+        comparator: Comparator::LE,
+        value: QuantityExpr::Ref {
+            qty: QuantityRef::PropertyAggregate(
+                PropertyAggregate::new(
+                    AggregateFunction::Max,
+                    ObjectProperty::Power,
+                    CardTypeSetSource::Objects {
+                        filter: TargetFilter::Typed(
+                            TypedFilter::creature().properties(vec![chosen()]),
+                        ),
+                    },
+                )
+                .ok()?,
+            ),
+        },
+    }]);
+    let each = PerPlayerScope::AllPlayers;
+    let mut spared = step(
+        kind,
+        Effect::ChooseFromZone {
+            count: 1,
+            zone: Zone::Battlefield,
+            additional_zones: Vec::new(),
+            zone_owner: ZoneOwner::Each(each),
+            filter: Some(TargetFilter::Or {
+                filters: vec![TargetFilter::Typed(yours()), TargetFilter::Typed(weaker)],
+            }),
+            chooser: ZoneChoiceChooser::Each(DistributedZoneChoice::Scope(each)),
+            candidate_source: ZoneChoiceCandidateSource::Direct,
+            reciprocal_role: None,
+            gather_role: None,
+            up_to: false,
+            selection: Default::default(),
+            constraint: None,
+        },
+        Some(exile),
+    );
+    spared.starting_with = Some(TurnOrderAnchor::Player(ControllerRef::You));
+    Some(under_a_head(kind, spared))
+}
+
+// ---------------------------------------------------------------------------
+// Coins flipped for doubling life stakes
+// ---------------------------------------------------------------------------
+
+/// "Flip a coin. If you win the flip, you gain 1 life and target opponent loses 1 life, and
+/// you decide whether to flip again. If you lose the flip, you lose 1 life and that opponent
+/// gains 1 life, and that player decides whether to flip again. Double the life stakes with
+/// each flip." (Game of Chaos) — CR 705.2 + CR 608.2c: one process, repeated while the player
+/// each result names keeps asking for it. The stake is the printed amount doubled once for
+/// each flip after the first.
+fn doubling_coin_stakes(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let joint = || alt((tag(", and "), tag(" and "), tag(". "), tag(", ")));
+    let life = || delimited(char(' '), nom_primitives::parse_number, tag(" life"));
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("flip a coin. if you win the flip, you gain"),
+        life(),
+        joint(),
+        preceded(tag("target opponent loses"), life()),
+        joint(),
+        tag("you decide whether to flip again. if you lose the flip, you lose"),
+        life(),
+        joint(),
+        preceded(tag("that opponent gains"), life()),
+        joint(),
+        tag("that player decides whether to flip again. double the life stakes with each flip"),
+    ))
+    .parse(lower);
+    let (_, (_, stake, _, lost, _, _, own_loss, _, gained, ..)) = parsed.ok()?;
+    if [lost, own_loss, gained] != [stake; 3] {
+        return None;
+    }
+    let stake = || QuantityExpr::Multiply {
+        factor: i32::try_from(stake).unwrap_or(i32::MAX),
+        inner: Box::new(QuantityExpr::Power {
+            base: 2,
+            exponent: Box::new(QuantityExpr::Offset {
+                inner: Box::new(QuantityExpr::Ref {
+                    qty: QuantityRef::CoinFlips { result: None },
+                }),
+                offset: -1,
+            }),
+        }),
+    };
+    let gains = |player, next| {
+        step(
+            kind,
+            Effect::GainLife {
+                amount: stake(),
+                player,
+            },
+            next,
+        )
+    };
+    let loses = |player, next| {
+        step(
+            kind,
+            Effect::LoseLife {
+                amount: stake(),
+                target: Some(player),
+            },
+            next,
+        )
+    };
+    // CR 608.2d: the one who won the flip is the one asked.
+    let again = |asked| {
+        let mut again = step(
+            kind,
+            Effect::RuntimeHandled {
+                handler: RuntimeHandler::RepeatProcess,
+            },
+            None,
+        );
+        again.optional = true;
+        again.optional_player = asked;
+        again.description = Some("Flip again".to_string());
+        Some(again)
+    };
+    let (you, opponent) = (TargetFilter::Controller, TargetFilter::ParentTarget);
+    let group = ChosenGroupId::declared_player(0);
+    let asked = TargetFilter::DeclaredPlayer { group };
+    let won = gains(you.clone(), Some(loses(opponent.clone(), again(None))));
+    let lost = loses(you, Some(gains(opponent, again(Some(asked)))));
+    let flip = step(
+        kind,
+        Effect::FlipCoins {
+            flips: CoinFlipRun::Exactly {
+                count: QuantityExpr::Fixed { value: 1 },
+            },
+            win_effect: Some(Box::new(won)),
+            lose_effect: Some(Box::new(lost)),
+            flipper: TargetFilter::Controller,
+        },
+        None,
+    );
+    let mut game = parse_effect_chain("choose target opponent", kind);
+    if !matches!(*game.effect, Effect::TargetOnly { .. }) || game.sub_ability.is_some() {
+        return None;
+    }
+    game.declares_chosen_group = Some(group);
+    game.sub_ability = Some(Box::new(flip));
+    let mut process = under_a_head(kind, game);
+    process.repeat_until = Some(RepeatContinuation::WhileCondition {
+        condition: Box::new(AbilityCondition::EffectOutcome {
+            signal: EffectOutcomeSignal::RepeatDirectiveReached,
+        }),
+        max_iterations: None,
+    });
+    Some(process)
+}
+
+// ---------------------------------------------------------------------------
+// Creature types noted for an object
+// ---------------------------------------------------------------------------
+
+/// "Note one of its creature types that hasn't been noted for ~'s Journal." (the token of
+/// Volo, Itinerant Scholar) — CR 607.2d: a choice kept by the noting object itself.
+fn note_a_creature_type(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming(delimited(
+        tag("note "),
+        alt((
+            value(
+                CreatureTypeSource::TriggeringObject,
+                tag("one of its creature types"),
+            ),
+            value(CreatureTypeSource::All, tag("a creature type")),
+        )),
+        (
+            tag(" that hasn't been noted for "),
+            alt((recognize((tag("~'s "), is_not(" ,."))), tag("~"))),
+        ),
+    ))
+    .parse(lower);
+    let (_, among) = parsed.ok()?;
+    Some(step(
+        kind,
+        Effect::Choose {
+            choice_type: ChoiceType::UnnotedCreatureType { among },
+            persist: true,
+            selection: Default::default(),
+            chooser: ControllerRef::You,
+        },
+        None,
+    ))
+}
+
+/// "Draw a card for each creature type noted for target permanent you control named Volo's
+/// Journal." (Volo, Itinerant Scholar) — the notes are the target's.
+fn draw_for_each_noted_type(
+    text: &str,
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("draw a card for each creature type noted for "),
+        recognize((tag("target "), is_not(",."))),
+    ))
+    .parse(lower);
+    let (_, (head, noted)) = parsed.ok()?;
+    let (target, rest) = parse_target(&text[head.len()..head.len() + noted.len()]);
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let draw = step(
+        kind,
+        Effect::Draw {
+            count: QuantityExpr::Ref {
+                qty: QuantityRef::NotedCreatureTypes,
+            },
+            target: TargetFilter::Controller,
+        },
+        None,
+    );
+    Some(step(kind, Effect::TargetOnly { target }, Some(draw)))
+}
+
+// ---------------------------------------------------------------------------
+// A creature and cards of the library, cloaked together
+// ---------------------------------------------------------------------------
+
+/// "Exile target nontoken creature you own and the top two cards of your library in a
+/// face-down pile, shuffle that pile, then cloak those cards. They enter tapped." (Become
+/// Anonymous) — CR 701.58a + CR 701.24a: once shuffled, nobody knows which one is which.
+fn creature_hidden_in_a_cloaked_pile(
+    text: &str,
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        recognize((tag("exile target "), take_until(" and the top "))),
+        delimited(
+            tag(" and the top "),
+            nom_primitives::parse_number,
+            (
+                alt((tag(" cards"), tag(" card"))),
+                tag(" of your library in a face-down pile"),
+            ),
+        ),
+        (clause_joint, tag("shuffle that pile")),
+        alt((tag(", then "), tag(". then "), tag(". "))),
+        tag("cloak those cards"),
+        opt(tag(". they enter tapped")),
+    ))
+    .parse(lower);
+    let (_, (exiled, count, .., tapped)) = parsed.ok()?;
+    let pile = || TargetFilter::TrackedSet {
+        id: TrackedSetId(0),
+    };
+    let mut cloaked = move_all(Zone::Battlefield, pile(), Some(Zone::Exile));
+    if let Effect::ChangeZoneAll {
+        enters_under,
+        enter_tapped,
+        face_down_profile,
+        ..
+    } = &mut cloaked
+    {
+        *enters_under = Some(ControllerRef::You);
+        *face_down_profile = Some(FaceDownProfile::cloaked_2_2());
+        if tapped.is_some() {
+            *enter_tapped = EtbTapState::Tapped;
+        }
+    }
+    let cloak = step(kind, cloaked, None);
+    let shuffle = step(kind, Effect::Shuffle { target: pile() }, Some(cloak));
+    let top = step(
+        kind,
+        Effect::ExileTop {
+            actor: Default::default(),
+            player: TargetFilter::Controller,
+            count: QuantityExpr::Fixed {
+                value: i32::try_from(count).ok()?,
+            },
+            position: LibraryPosition::Top,
+            face_down: true,
+        },
+        Some(shuffle),
+    );
+    let mut exile = parse_effect_chain(&text[..exiled.len()], kind);
+    if !matches!(*exile.effect, Effect::ChangeZone { .. }) || exile.sub_ability.is_some() {
+        return None;
+    }
+    exile.sub_ability = Some(Box::new(top));
+    Some(exile)
+}
+
+// ---------------------------------------------------------------------------
+// Searched cards, one of them for an opponent
+// ---------------------------------------------------------------------------
+
+/// "Search your library for up to four basic land cards and reveal them. Put one of them onto
+/// the battlefield tapped under an opponent's control if the {3}{G} cost was paid. Put two of
+/// them onto the battlefield tapped under your control and the rest into your hand. Then
+/// shuffle." (Verdant Mastery) — CR 118.9 + CR 608.2c: the opponent's card is taken first,
+/// then yours, and what is left goes to the hand.
+fn found_lands_shared_with_an_opponent(
+    text: &str,
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        recognize((
+            tag("search your library for up to "),
+            is_not("."),
+            opt(tag(". reveal them")),
+        )),
+        delimited(
+            tag(". put "),
+            nom_primitives::parse_number,
+            tag(" of them onto the battlefield tapped under an opponent's control if the "),
+        ),
+        (
+            many1(delimited(char('{'), is_not("{}"), char('}'))),
+            tag(" cost was paid. put "),
+        ),
+        terminated(
+            nom_primitives::parse_number,
+            tag(" of them onto the battlefield tapped under your control"),
+        ),
+        alt((tag(" and "), tag(". "))),
+        tag("the rest into your hand"),
+        alt((tag(". then "), tag(", then "), tag(". "))),
+        tag("shuffle"),
+    ))
+    .parse(lower);
+    let (_, (sought, theirs, _, yours, ..)) = parsed.ok()?;
+    let take = |count: u32, under: ControllerRef, next: Option<AbilityDefinition>| {
+        let mut enter = move_to(
+            Zone::Battlefield,
+            TargetFilter::ParentTarget,
+            Some(Zone::Library),
+        );
+        if let Effect::ChangeZone {
+            enters_under,
+            enter_tapped,
+            ..
+        } = &mut enter
+        {
+            *enters_under = Some(under);
+            *enter_tapped = EtbTapState::Tapped;
+        }
+        let mut enter = step(kind, enter, next);
+        enter.sub_link = SubAbilityLink::ContinuationStep;
+        step(
+            kind,
+            Effect::ChooseFromZone {
+                count,
+                zone: Zone::Library,
+                additional_zones: Vec::new(),
+                zone_owner: ZoneOwner::Controller,
+                // What the first pick took is no longer there to take.
+                filter: Some(TargetFilter::Typed(TypedFilter::default().properties(
+                    vec![FilterProp::InZone {
+                        zone: Zone::Library,
+                    }],
+                ))),
+                chooser: Chooser::Controller.into(),
+                candidate_source: ZoneChoiceCandidateSource::Tracked,
+                reciprocal_role: None,
+                gather_role: None,
+                up_to: false,
+                selection: Default::default(),
+                constraint: None,
+            },
+            Some(enter),
+        )
+    };
+    let shuffle = step(
+        kind,
+        Effect::Shuffle {
+            target: TargetFilter::Controller,
+        },
+        None,
+    );
+    // Only what neither pick took is still in the library.
+    let rest = step(
+        kind,
+        move_all(
+            Zone::Hand,
+            TargetFilter::TrackedSet {
+                id: TrackedSetId(0),
+            },
+            Some(Zone::Library),
+        ),
+        Some(shuffle),
+    );
+    let paid = || Some(AbilityCondition::AlternativeManaCostPaid);
+    let mut given = take(theirs, ControllerRef::ChosenPlayer { index: 0 }, None);
+    given.condition = paid();
+    if let Some(enter) = given.sub_ability.as_deref_mut() {
+        enter.condition = paid();
+        enter.sub_ability = Some(Box::new(take(yours, ControllerRef::You, Some(rest))));
+    }
+    let mut opponent = step(
+        kind,
+        Effect::Choose {
+            choice_type: ChoiceType::Opponent {
+                restriction: None,
+                distinctness: Default::default(),
+            },
+            persist: false,
+            selection: Default::default(),
+            chooser: ControllerRef::You,
+        },
+        Some(given),
+    );
+    opponent.condition = paid();
+    let mut search = parse_effect_chain(&text[..sought.len()], kind);
+    if !matches!(*search.effect, Effect::SearchLibrary { .. }) {
+        return None;
+    }
+    search.sub_ability = Some(Box::new(opponent));
+    Some(search)
+}
+
+/// "You draw a card and chaos ensues" (Missy) — CR 311.7: chaos ensuing is an instruction of its
+/// own, after the one it is joined to.
+fn something_and_chaos_ensues(
+    text: &str,
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming(terminated(
+        take_until(" and chaos ensues"),
+        tag(" and chaos ensues"),
+    ))
+    .parse(lower);
+    let (_, first) = parsed.ok()?;
+    let mut first = parse_effect_chain(&text[..first.len()], kind);
+    // In a villainous choice the two belong to the second option, which comes back here alone.
+    if first.sub_ability.is_some()
+        || matches!(
+            *first.effect,
+            Effect::Unimplemented { .. } | Effect::ChooseOneOf { .. }
+        )
+    {
+        return None;
+    }
+    first.sub_ability = Some(Box::new(step(kind, Effect::ChaosEnsues, None)));
+    Some(first)
+}
+
+// ---------------------------------------------------------------------------
+// Searches that reach outside the game
+// ---------------------------------------------------------------------------
+
+/// "Search your library, graveyard, and/or outside the game for an instant or sorcery card you
+/// own, reveal it, and put it into your hand. If you search your library this way, shuffle."
+/// (Invasion of Arcavios) — the search of library and graveyard, with outside the game as one more
+/// place to choose (CR 400.11b), offered only while there is something there.
+fn sought_inside_and_outside(
+    text: &str,
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("search your library, graveyard, and/or outside the game for "),
+        take_until(" you own, reveal it"),
+        tag(" you own, reveal it"),
+        alt((
+            tag(", and put it into your hand. "),
+            tag(". put it into your hand. "),
+        )),
+        tag("if you search your library this way, shuffle"),
+    ))
+    .parse(lower);
+    let (_, (head, sought, ..)) = parsed.ok()?;
+    let sought = &text[head.len()..head.len() + sought.len()];
+    let mut inside = parse_effect_chain(
+        &format!(
+            "Search your library and/or graveyard for {sought}, reveal it, and put it into your hand. If you search your library this way, shuffle."
+        ),
+        kind,
+    );
+    let outside = parse_effect_chain(
+        &format!(
+            "You may reveal {sought} you own from outside the game and put it into your hand."
+        ),
+        kind,
+    );
+    if !matches!(*outside.effect, Effect::SearchOutsideGame { .. }) {
+        return None;
+    }
+    let Effect::ChooseOneOf { branches, .. } = &mut *inside.effect else {
+        return None;
+    };
+    branches.push(outside);
+    Some(inside)
+}
+
+/// "Search your library and/or outside the game for exactly four legendary creature cards you own
+/// with different names, then reveal those cards. An opponent chooses two of them. Put the chosen
+/// cards into your hand and shuffle the rest into your library." (Turtles Forever) — CR 701.23a:
+/// the cards an opponent leaves never left the library.
+fn four_names_an_opponent_halves(
+    text: &str,
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("search your library and/or outside the game for "),
+        take_until(" you own with different names"),
+        tag(" you own with different names"),
+        alt((tag(", then reveal "), tag(". reveal "), tag(" and reveal "))),
+        alt((tag("those cards"), tag("them"))),
+        tag(". an opponent chooses "),
+        nom_primitives::parse_number,
+        tag(" of them. put the chosen cards into your hand"),
+        alt((tag(" and "), tag(". "))),
+        tag("shuffle the rest into your library"),
+    ))
+    .parse(lower);
+    let (_, (head, sought, _, _, _, _, chosen, ..)) = parsed.ok()?;
+    let sought = &text[head.len()..head.len() + sought.len()];
+    let mut search = parse_effect_chain(
+        &format!("Search your library for {sought} with different names and reveal them."),
+        kind,
+    );
+    if !matches!(*search.effect, Effect::SearchLibrary { .. }) {
+        return None;
+    }
+    let shuffle = step(
+        kind,
+        Effect::Shuffle {
+            target: TargetFilter::Controller,
+        },
+        None,
+    );
+    let mut keep = step(
+        kind,
+        move_to(Zone::Hand, TargetFilter::ParentTarget, Some(Zone::Library)),
+        Some(shuffle),
+    );
+    keep.sub_link = SubAbilityLink::ContinuationStep;
+    search.sub_ability = Some(Box::new(step(
+        kind,
+        Effect::ChooseFromZone {
+            count: chosen,
+            zone: Zone::Library,
+            additional_zones: Vec::new(),
+            zone_owner: ZoneOwner::Controller,
+            filter: None,
+            chooser: Chooser::Opponent.into(),
+            candidate_source: ZoneChoiceCandidateSource::Tracked,
+            reciprocal_role: None,
+            gather_role: None,
+            up_to: false,
+            selection: Default::default(),
+            constraint: None,
+        },
+        Some(keep),
+    )));
+    Some(search)
+}
+
+// ---------------------------------------------------------------------------
+// Playing another player's hand for them
+// ---------------------------------------------------------------------------
+
+/// "Look at target opponent's hand and choose a card from it. You control that player until ~
+/// finishes resolving. The player plays that card if able. While doing so, … If the chosen card is
+/// cast as a spell, you control the player while that spell is resolving." (Word of Command) —
+/// CR 723.2 + CR 723.5: the player casts it, for its cost and with mana of their own lands, and every
+/// choice is yours.
+fn commanded_to_play(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        recognize((
+            tag("look at target opponent's hand"),
+            alt((tag(" and "), tag(". "))),
+            tag("choose a card from it"),
+        )),
+        tag(". you control that player until ~ finishes resolving. "),
+        tag("the player plays that card if able. "),
+        tag("while doing so, the player can activate mana abilities only if they're from lands that player controls and only if mana they produce is spent to activate other mana abilities of lands the player controls and/or to play that card. "),
+        tag("if the chosen card is cast as a spell, you control the player while that spell is resolving"),
+    ))
+    .parse(lower);
+    let (_, (look, ..)) = parsed.ok()?;
+    let mut block = parse_effect_chain(look, kind);
+    if !matches!(*block.effect, Effect::RevealHand { .. }) || block.sub_ability.is_some() {
+        return None;
+    }
+    let mut play = step(
+        kind,
+        Effect::CastFromZone {
+            caster: TargetFilter::ParentTargetOwner,
+            target: TargetFilter::ParentTarget,
+            without_paying_mana_cost: false,
+            mode: crate::types::ability::CardPlayMode::Play,
+            cast_transformed: false,
+            alt_ability_cost: None,
+            constraint: None,
+            duration: None,
+            driver: CastFromZoneDriver::DuringResolution,
+            mana_spend_permission: None,
+            additional_cost: None,
+            cast_cost_modifier: None,
+        },
+        None,
+    );
+    play.sub_link = SubAbilityLink::ContinuationStep;
+    let mut command = step(kind, Effect::CommandPlayer, Some(play));
+    command.sub_link = SubAbilityLink::ContinuationStep;
+    block.sub_ability = Some(Box::new(command));
+    Some(block)
+}
+
+/// "You may choose a creature card in your hand whose mana cost could be paid by some amount of, or
+/// all of, the mana you spent on {X}. If you do, you may cast that card face down as a 2/2 creature
+/// spell without paying its mana cost. If the creature that spell becomes as it resolves has not
+/// been turned face up and would assign or deal damage, be dealt damage, or become tapped, instead
+/// it's turned face up and …" (Illusionary Mask) — the replacement goes with the creature the cast
+/// makes (CR 614.1a).
+fn cast_behind_a_mask(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("you may choose a creature card in your hand whose mana cost could be paid by some amount of, or all of, the mana you spent on {x}. "),
+        tag("if you do, you may cast that card face down as a 2/2 creature spell without paying its mana cost. "),
+        tag("if the creature that spell becomes as it resolves has not been turned face up and would assign or deal damage, be dealt damage, or become tapped, instead "),
+        tag("it's turned face up and assigns or deals damage, is dealt damage, or becomes tapped"),
+    ))
+    .parse(lower);
+    parsed.ok()?;
+    Some(AbilityDefinition::new(
+        kind,
+        Effect::MaskedCast { casting: false },
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// Sectors (Space Beleren)
+// ---------------------------------------------------------------------------
+
+/// Narrows a filter over creatures to the ones in a sector.
+fn in_sector(filter: &mut TargetFilter, sector: Option<crate::types::ability::Sector>) -> bool {
+    match filter {
+        TargetFilter::Typed(typed) => {
+            typed.properties.push(FilterProp::InSector { sector });
+            true
+        }
+        _ => false,
+    }
+}
+
+/// "Creatures in each sector can be blocked this turn only by creatures in the same sector." —
+/// CR 702.158e + CR 509.1b.
+fn blocked_only_in_their_sector(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("creatures in each sector can be blocked this turn "),
+        tag("only by creatures in the same sector"),
+    ))
+    .parse(lower);
+    parsed.ok()?;
+    let mut evasion = parse_effect_chain(
+        "Creatures can't be blocked this turn except by creatures.",
+        kind,
+    );
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = &mut *evasion.effect
+    else {
+        return None;
+    };
+    let [grant] = static_abilities.as_mut_slice() else {
+        return None;
+    };
+    let narrowed = |mode: &mut StaticMode| match mode {
+        StaticMode::CantBeBlockedExceptBy {
+            kind: crate::types::statics::BlockExceptionKind::Quality(allowed),
+        } => in_sector(allowed, None),
+        _ => false,
+    };
+    let mut granted = narrowed(&mut grant.mode);
+    for modification in &mut grant.modifications {
+        if let ContinuousModification::AddStaticMode { mode } = modification {
+            granted &= narrowed(mode);
+        }
+    }
+    granted.then_some(evasion)
+}
+
+/// "Put a +1/+1 counter on each creature in the sector of your choice" / "Destroy all creatures in
+/// the sector of your choice" — CR 702.158d: the sector is chosen as the ability resolves, and the
+/// instruction acts on each creature with that designation.
+fn to_the_sector_of_your_choice(
+    text: &str,
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming(terminated(
+        take_until(" in the sector of your choice"),
+        tag(" in the sector of your choice"),
+    ))
+    .parse(lower);
+    let (_, instruction) = parsed.ok()?;
+    let act = parse_effect_chain(&text[..instruction.len()], kind);
+    if act.sub_ability.is_some() {
+        return None;
+    }
+    let branches = crate::types::ability::Sector::ALL
+        .into_iter()
+        .map(|sector| {
+            let mut act = act.clone();
+            let (Effect::PutCounterAll { target, .. } | Effect::DestroyAll { target, .. }) =
+                &mut *act.effect
+            else {
+                return None;
+            };
+            in_sector(target, Some(sector)).then_some(())?;
+            act.description = Some(sector.name().to_string());
+            Some(act)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(AbilityDefinition::new(
+        kind,
+        Effect::ChooseOneOf {
+            chooser: PlayerFilter::Controller,
+            branches,
+            kind: Default::default(),
+        },
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// Targets changed by whoever reveals the greatest card
+// ---------------------------------------------------------------------------
+
+/// "Each player reveals the top card of their library. The player who reveals the card with the
+/// greatest mana value may change the target or targets. If two or more cards are tied for
+/// greatest, the target or targets remain unchanged. Changing targets this way doesn't trigger
+/// abilities of permanents named Psychic Battle." (Psychic Battle) — CR 115.7: the spell or
+/// ability whose targets were just chosen. No change of targets is a new choosing of them here,
+/// so the last sentence holds by itself.
+fn greatest_revealed_card_changes_targets(
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("each player reveals the top card of their library. "),
+        tag("the player who reveals the card with the greatest mana value may change the target or targets. "),
+        tag("if two or more cards are tied for greatest, the target or targets remain unchanged"),
+        opt((
+            tag(". changing targets this way doesn't trigger abilities of permanents named "),
+            is_not("."),
+        )),
+    ))
+    .parse(lower);
+    parsed.ok()?;
+    let mut change = step(
+        kind,
+        Effect::ChangeTargets {
+            target: TargetFilter::TriggeringSource,
+            subjects: EffectScope::Single,
+            scope: RetargetScope::All,
+            forced_to: None,
+            new_target: None,
+            pick: crate::types::ability::RetargetPick::Chosen,
+        },
+        None,
+    );
+    change.optional = true;
+    Some(step(
+        kind,
+        Effect::ExileTopCardContest {
+            winner_effect: Box::new(change),
+            contest: TopCardContest::RevealedOnce,
+        },
+        None,
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// A spell card played as a face-down creature that remembers its name
+// ---------------------------------------------------------------------------
+
+/// "Note the name of target instant or sorcery card in your graveyard and put it onto the
+/// battlefield face down. It's a 3/3 creature with "…" and "If this creature would leave the
+/// battlefield, exile it instead of putting it anywhere else."" (Magar of the Magic Strings) —
+/// CR 708.2a: the effect says what the face-down permanent is. The name noted is that of the
+/// card the permanent is, so nothing else has to keep it.
+fn noted_spell_card_as_a_creature(
+    text: &str,
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("note the name of "),
+        recognize((tag("target "), take_until(" in your graveyard"))),
+        (
+            tag(" in your graveyard"),
+            clause_joint,
+            tag("put it onto the battlefield face down. it's a "),
+        ),
+        (
+            nom_primitives::parse_number,
+            char('/'),
+            nom_primitives::parse_number,
+        ),
+        tag(" creature with "),
+        recognize(delimited(char('"'), is_not("\""), char('"'))),
+        alt((tag(" and "), tag(". "))),
+        (
+            tag("\"if "),
+            alt((tag("~"), tag("this creature"))),
+            tag(" would leave the battlefield, exile it instead of putting it anywhere else"),
+            opt(char('.')),
+            char('"'),
+        ),
+    ))
+    .parse(lower);
+    let (_, (head, card, joint, (power, _, toughness), with, ability, ..)) = parsed.ok()?;
+    let _ = (joint, with);
+    let card = &text[head.len()..head.len() + card.len()];
+    let start = lower.find(ability)?;
+    let ability = &text[start..start + ability.len()];
+    let mut put = parse_effect_chain(
+        &format!(
+            "return {card} from your graveyard to the battlefield. It gains {ability}. If it would leave the battlefield, exile it instead of putting it anywhere else."
+        ),
+        kind,
+    );
+    let Effect::ChangeZone {
+        face_down_profile, ..
+    } = &mut *put.effect
+    else {
+        return None;
+    };
+    *face_down_profile = Some(FaceDownProfile {
+        power: i32::try_from(power).ok(),
+        toughness: i32::try_from(toughness).ok(),
+        ..FaceDownProfile::vanilla_2_2()
+    });
+    Some(put)
+}
+
+/// "You may create a copy of the card with the noted name. You may cast the copy without paying
+/// its mana cost" — CR 707.12: the ability belongs to the permanent that card became.
+fn cast_a_copy_of_the_noted_card(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        opt(tag("you may ")),
+        tag("create a copy of the card with the noted name. "),
+        tag("you may cast the copy without paying its mana cost"),
+    ))
+    .parse(lower);
+    parsed.ok()?;
+    let mut cast = step(
+        kind,
+        Effect::CastCopyOfCard {
+            target: TargetFilter::SelfRef,
+            cost: ManaCost::zero(),
+            count: None,
+            constraint: None,
+            obligation: Default::default(),
+        },
+        None,
+    );
+    cast.optional = true;
+    Some(cast)
 }

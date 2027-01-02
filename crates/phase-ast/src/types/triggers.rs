@@ -436,7 +436,8 @@ impl UpkeepCostKeyword {
             | AbilityTag::PowerUp
             | AbilityTag::Equip
             | AbilityTag::Augment
-            | AbilityTag::ClassLevel => None,
+            | AbilityTag::ClassLevel
+            | AbilityTag::Modular => None,
         }
     }
 }

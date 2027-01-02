@@ -633,6 +633,8 @@ const STATIC_CONTAINS_PATTERNS: &[&str] = &[
     "can't search libraries",
     "cannot search libraries",
     "may not search libraries",
+    // CR 602.1 + CR 702.29a: Stabilizer — cycling-ability prohibition.
+    "can't cycle cards",
     // CR 603.2g + CR 603.6a + CR 700.4: Torpor Orb / Hushbringer trigger suppression.
     "don't cause abilities to trigger",
     "skip your ",
@@ -742,6 +744,10 @@ pub(crate) fn is_static_pattern(lower: &str) -> bool {
     if super::oracle_static::is_control_players_during_own_library_search(lower)
         || super::oracle_static::is_activation_spend_static(lower)
     {
+        return true;
+    }
+
+    if super::oracle_static::is_space_sculptor(lower) {
         return true;
     }
 
@@ -1339,6 +1345,11 @@ fn is_replacement_compound_pattern(lower: &str) -> bool {
     // payments (Phyrexian Processor class) route to `parse_replacement_line`;
     // the builder carries the anchored-`as ` frame guard (F7).
     if is_as_enters_pay_pattern(lower) {
+        return true;
+    }
+    // CR 614.1c + CR 201.4: "As ~ enters, each opponent reveals their hand. You choose the
+    // name of …" (Alhammarret, High Arbiter).
+    if super::oracle_replacement::is_as_enters_revealed_name(lower) {
         return true;
     }
     // CR 701.3a + CR 614.1: "As ~ becomes attached [to X], choose …" — the

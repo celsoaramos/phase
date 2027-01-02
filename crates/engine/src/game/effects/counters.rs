@@ -5,10 +5,10 @@ use crate::game::game_object::GameObject;
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::game::replacement::{self, ReplacementResult};
 use crate::types::ability::{
-    AbilityCost, AbilityTag, CounterKindScope, CounterLoss, CounterMoveSelection, CounterTransferMode,
-    DelayedTriggerCondition, DelayedTriggerKind, Duration, Effect, EffectError, EffectKind,
-    EffectScope, EventCounterReproductionCount, QuantityExpr, ResolvedAbility, TargetChoiceTiming,
-    TargetFilter, TargetRef,
+    AbilityCost, AbilityTag, CounterKindScope, CounterLoss, CounterMoveSelection,
+    CounterTransferMode, DelayedTriggerCondition, DelayedTriggerKind, Duration, Effect,
+    EffectError, EffectKind, EffectScope, EventCounterReproductionCount, QuantityExpr,
+    ResolvedAbility, TargetChoiceTiming, TargetFilter, TargetRef,
 };
 #[cfg(test)]
 use crate::types::counter::parse_counter_type;
@@ -2473,6 +2473,80 @@ fn emit_evolved_event_for_counter_addition(
 /// `resolve_move` this reads the DELTA the event placed, not the recipient's
 /// total counter map. The multiset is snapshotted from the firing's events
 /// (CR 608.2h), so later changes to the recipient's counters don't affect it.
+/// CR 607.2e + CR 122.2: the counters noted for `object_id` — the number and
+/// kind of counters it had as it last existed on the battlefield (its last known
+/// information once it has left, since its counters ceased to exist then), or
+/// the ones it has now while it is still there. Sorted by kind, so the note is
+/// the same however the counter map iterates.
+pub(crate) fn noted_counters_of(state: &GameState, object_id: ObjectId) -> Vec<(CounterType, u32)> {
+    let counters = state
+        .objects
+        .get(&object_id)
+        .filter(|object| object.zone == Zone::Battlefield)
+        .map(|object| &object.counters)
+        .or_else(|| state.lki_cache.get(&object_id).map(|lki| &lki.counters));
+    let mut noted: Vec<(CounterType, u32)> = counters
+        .into_iter()
+        .flatten()
+        .filter(|(_, count)| **count > 0)
+        .map(|(kind, count)| (kind.clone(), *count))
+        .collect();
+    noted.sort();
+    noted
+}
+
+/// CR 607.2e + CR 122.6: "… with the noted number and kind of counters on it"
+/// (Tawnos's Coffin). The object is given the noted counters as it next enters
+/// the battlefield: they are registered as its pending entry counters, which the
+/// zone pipeline gives it with its entry (and consumes), so the move that
+/// follows returns it with them. Only the noted object itself, off the
+/// battlefield, is given them: once it has changed zones again it is a new
+/// object (CR 400.7) the note does not describe, and its creation-time pin no
+/// longer matches.
+pub fn resolve_enter_with_noted_counters(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    let Effect::EnterWithNotedCounters { target, noted } = &ability.effect else {
+        return Err(EffectError::MissingParam(
+            "EnterWithNotedCounters".to_string(),
+        ));
+    };
+    let subjects: Vec<ObjectId> = match target {
+        TargetFilter::SpecificObject { id } => vec![*id],
+        _ => ability
+            .live_object_targets(state)
+            .into_iter()
+            .filter_map(|target| match target {
+                TargetRef::Object(id) => Some(id),
+                TargetRef::Player(_) => None,
+            })
+            .collect(),
+    };
+    for object_id in subjects {
+        if state
+            .objects
+            .get(&object_id)
+            .is_none_or(|object| object.zone == Zone::Battlefield)
+        {
+            continue;
+        }
+        let counters = noted
+            .clone()
+            .unwrap_or_else(|| noted_counters_of(state, object_id));
+        for (kind, count) in counters {
+            state.pending_etb_counters.push((object_id, kind, count));
+        }
+    }
+    events.push(GameEvent::EffectResolved {
+        kind: EffectKind::EnterWithNotedCounters,
+        source_id: ability.source_id,
+        subject: None,
+    });
+    Ok(())
+}
+
 pub fn resolve_reproduce_event_counters(
     state: &mut GameState,
     ability: &ResolvedAbility,

@@ -2164,6 +2164,7 @@ mod tests {
             }],
             cast_filter: None,
             duration: None,
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
         };
         let mut events = Vec::new();
         resolve_with_face_policy(

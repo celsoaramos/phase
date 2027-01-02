@@ -2582,7 +2582,7 @@ fn pay_ability_cost_inner(
         // deliberate decision here.
         AbilityCost::ExileMaterials { .. } => {}
         // Waterbend cost was already paid via ManaPayment before reaching pay_ability_cost.
-        AbilityCost::Waterbend { .. } => {}
+        AbilityCost::Waterbend { .. } | AbilityCost::ConvokeMana { .. } => {}
         // CR 118.1: An effect performed as a cost — "a cost is an action or
         // payment necessary to take another action … to pay a cost, a player
         // carries out the instructions specified". (NOT CR 118.3, which is the
@@ -2597,7 +2597,7 @@ fn pay_ability_cost_inner(
         // choice, which parks the payment as `Paused` in the `PutCounter`,
         // `Draw` and self-to-library-position arms below. A draw cost is one
         // instruction of its printed size.
-        AbilityCost::EffectCost { effect } => {
+        AbilityCost::EffectCost { effect, .. } => {
             use crate::types::ability::Effect;
             match effect.as_ref() {
                 Effect::PutCounter {
@@ -2780,6 +2780,28 @@ fn pay_ability_cost_inner(
                             }
                         }
                     }
+                }
+                // CR 602.1a + CR 701.20a: "Reveal your hand: …" (Sasaya, Orochi Ascendant) shows
+                // the payer's whole hand, an empty one included, and asks for no card.
+                Effect::RevealHand {
+                    target: TargetFilter::SelfRef | TargetFilter::Controller,
+                    reveal: true,
+                    count: None,
+                    ..
+                } => {
+                    let mut shown = effect.as_ref().clone();
+                    if let Effect::RevealHand {
+                        target,
+                        card_filter,
+                        ..
+                    } = &mut shown
+                    {
+                        *target = TargetFilter::Controller;
+                        *card_filter = TargetFilter::None;
+                    }
+                    let reveal = ResolvedAbility::new(shown, Vec::new(), source_id, player);
+                    super::effects::reveal_hand::resolve(state, &reveal, events)
+                        .map_err(|error| EngineError::InvalidAction(error.to_string()))?;
                 }
                 // CR 118.3 + CR 701.26a: tapping one determined permanent (the granter, or the
                 // permanent the source is attached to) pays only while it is untapped.
@@ -3672,7 +3694,10 @@ pub(crate) fn can_pay(
             // the `{T}` leg's tapped-source state — `is_payable`'s Tap arm is
             // unconditionally true. Every other shape (including such a
             // Composite) relies on the relocated A2 simulation guarantee.
-            if matches!(cost, AbilityCost::Waterbend { .. }) {
+            if matches!(
+                cost,
+                AbilityCost::Waterbend { .. } | AbilityCost::ConvokeMana { .. }
+            ) {
                 return true;
             }
             crate::game::perf_counters::record_state_clone_for_legality();
@@ -4164,7 +4189,7 @@ fn draw_legs_are_drawable(state: &GameState, legs: &[AbilityCost], frame: DrawLe
 pub(crate) fn cost_includes_draw(cost: &AbilityCost) -> bool {
     match cost {
         AbilityCost::Composite { costs } => costs.iter().any(cost_includes_draw),
-        AbilityCost::EffectCost { effect } => matches!(effect.as_ref(), Effect::Draw { .. }),
+        AbilityCost::EffectCost { effect, .. } => matches!(effect.as_ref(), Effect::Draw { .. }),
         _ => false,
     }
 }
@@ -4176,7 +4201,7 @@ pub(crate) fn cost_asks_for_mana(cost: &AbilityCost) -> bool {
     match cost {
         AbilityCost::Mana { .. } | AbilityCost::ManaDynamic { .. } => true,
         // CR 701.67a: pays a mana cost, generic legs optionally by tapping.
-        AbilityCost::Waterbend { .. } => true,
+        AbilityCost::Waterbend { .. } | AbilityCost::ConvokeMana { .. } => true,
         // CR 702.49a: ninjutsu's [cost] is paid to activate it; this variant's
         // `mana_cost` is that payment.
         AbilityCost::NinjutsuFamily { .. } => true,
@@ -4191,7 +4216,7 @@ pub(crate) fn cost_asks_for_mana(cost: &AbilityCost) -> bool {
         AbilityCost::PerCounter { base, .. } => cost_asks_for_mana(base),
         // Only `PayCost` carries a payment; every other effect performed as a
         // cost (draws, added mana, counters) asks for none.
-        AbilityCost::EffectCost { effect } => {
+        AbilityCost::EffectCost { effect, .. } => {
             matches!(effect.as_ref(), Effect::PayCost { cost, .. } if cost_asks_for_mana(cost))
         }
         AbilityCost::Tap
@@ -4254,6 +4279,7 @@ pub(crate) fn single_choice_payment(cost: &AbilityCost) -> Option<SingleChoicePa
         | AbilityCost::Mana { .. }
         | AbilityCost::Composite { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::PerCounter { .. }
         | AbilityCost::SayPhrase { .. }
@@ -4316,7 +4342,7 @@ fn accumulate_draw_leg_totals(
             }
             return;
         }
-        AbilityCost::EffectCost { effect } => effect,
+        AbilityCost::EffectCost { effect, .. } => effect,
         // Non-draw legs are outside the question; their own arms judge them.
         _ => return,
     };
@@ -4372,7 +4398,7 @@ pub(crate) fn resolution_cost_includes_impossible_event(
             }
             crate::types::ability::BlightCount::AnnouncedX { .. } => true,
         },
-        AbilityCost::EffectCost { effect } => match effect.as_ref() {
+        AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
             // CR 614.17b + CR 702.24a: cumulative upkeep's source-counter effect-cost shape.
             Effect::PutCounter {
                 counter_type,
@@ -4518,6 +4544,7 @@ pub(crate) fn resolution_cost_includes_impossible_event(
         | AbilityCost::Reveal { .. }
         | AbilityCost::Behold { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::KeywordCostOfCastSpell { .. }
         | AbilityCost::Unimplemented { .. } => false,
@@ -4819,6 +4846,7 @@ fn can_pay_resolution(
         | AbilityCost::Reveal { .. }
         | AbilityCost::Behold { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::EffectCost { .. }
         | AbilityCost::PerCounter { .. }
@@ -5217,6 +5245,7 @@ mod tests {
                 scale: None,
                 payer: TargetFilter::Controller,
             }),
+            constraint: None,
         }
     }
 
@@ -5233,6 +5262,7 @@ mod tests {
                 expiry: None,
                 target: None,
             }),
+            constraint: None,
         }
     }
 
@@ -5379,7 +5409,9 @@ mod tests {
                 count: CostObjectCount::default(),
                 constraint: None,
             },
-            AbilityCost::CollectEvidence { .. } => AbilityCost::CollectEvidence { amount: 1 },
+            AbilityCost::CollectEvidence { .. } => AbilityCost::CollectEvidence {
+                amount: crate::types::ability::EvidenceAmount::Fixed(1),
+            },
             AbilityCost::ExileWithAggregate { .. } => AbilityCost::ExileWithAggregate {
                 filter: TargetFilter::Any,
                 function: crate::types::ability::AggregateFunction::Sum,
@@ -5438,6 +5470,9 @@ mod tests {
             AbilityCost::OneOf { .. } => AbilityCost::OneOf {
                 costs: vec![AbilityCost::Tap],
             },
+            AbilityCost::ConvokeMana { .. } => AbilityCost::ConvokeMana {
+                cost: ManaCost::generic(1),
+            },
             AbilityCost::Waterbend { .. } => AbilityCost::Waterbend {
                 cost: ManaCost::generic(1),
             },
@@ -5451,6 +5486,7 @@ mod tests {
                     count: QuantityExpr::Fixed { value: 1 },
                     target: TargetFilter::SelfRef,
                 }),
+                constraint: None,
             },
             AbilityCost::PerCounter { .. } => AbilityCost::PerCounter {
                 counter: CounterType::Age,
@@ -5508,7 +5544,9 @@ mod tests {
                 count: CostObjectCount::default(),
                 constraint: None,
             },
-            AbilityCost::CollectEvidence { amount: 0 },
+            AbilityCost::CollectEvidence {
+                amount: crate::types::ability::EvidenceAmount::Fixed(0),
+            },
             AbilityCost::ExileWithAggregate {
                 filter: TargetFilter::Any,
                 function: crate::types::ability::AggregateFunction::Sum,
@@ -5576,6 +5614,7 @@ mod tests {
                     count: QuantityExpr::Fixed { value: 1 },
                     target: TargetFilter::SelfRef,
                 }),
+                constraint: None,
             },
             AbilityCost::PerCounter {
                 counter: CounterType::Age,
@@ -5965,6 +6004,7 @@ mod tests {
                 position,
                 arranger: None,
             }),
+            constraint: None,
         }
     }
 
@@ -6050,6 +6090,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 target: TargetFilter::SelfRef,
             }),
+            constraint: None,
         };
         assert!(counter.supports_effect_cost_payment());
     }
@@ -6980,6 +7021,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 target: TargetFilter::SelfRef,
             }),
+            constraint: None,
         };
 
         // (i) Reach guard: the same cost on the same board is payable before the
@@ -7037,6 +7079,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: count },
                 target: TargetFilter::Controller,
             }),
+            constraint: None,
         }
     }
 
@@ -7434,6 +7477,7 @@ mod tests {
                 expiry: None,
                 target: None,
             }),
+            constraint: None,
         };
         let prevented_legs = [
             (
@@ -7451,6 +7495,7 @@ mod tests {
                         count: QuantityExpr::Fixed { value: 1 },
                         target: TargetFilter::SelfRef,
                     }),
+                    constraint: None,
                 },
             ),
         ];

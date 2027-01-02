@@ -2546,8 +2546,10 @@ fn constraint_can_prune_prefix(constraint: &TargetSelectionConstraint) -> bool {
         | TargetSelectionConstraint::SameZoneOwner { .. }
         | TargetSelectionConstraint::DistinctCategoryMembers { .. }
         | TargetSelectionConstraint::SharesQualities { .. } => true,
-        // A later target can still be the required one.
-        TargetSelectionConstraint::IncludesOneOf { .. } => false,
+        // A later target can still be the required one, or bring the
+        // missing category members.
+        TargetSelectionConstraint::IncludesOneOf { .. }
+        | TargetSelectionConstraint::MinimumDistinctCategories { .. } => false,
     }
 }
 
@@ -8039,7 +8041,7 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
-        | FilterProp::NthSpellCastThisTurn { .. }
+        | FilterProp::NthSpellCastThisTurn { .. } | FilterProp::InTopOfLibrary { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -8049,6 +8051,7 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::BlockingAlone
         | FilterProp::Tapped
         | FilterProp::Untapped
+        | FilterProp::InSector { .. }
         | FilterProp::IsSaddled
         | FilterProp::SaddledSource
         | FilterProp::CrewedThisTurn { .. }
@@ -8146,6 +8149,7 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
         | FilterProp::AbilitySourceMatches { .. }
+        | FilterProp::AttachmentMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -14573,8 +14577,46 @@ pub(crate) fn validate_selection_budget(
     if constraints.is_empty() {
         return Ok(());
     }
+    // CR 608.2d + CR 205.2a / CR 105.1: "with four or more card types among
+    // them" reads the completed set. An empty choice performs nothing and is
+    // not held to the minimum.
+    for constraint in constraints {
+        if let TargetSelectionConstraint::MinimumDistinctCategories { category, minimum } =
+            constraint
+        {
+            if !chosen.is_empty()
+                && distinct_category_member_count(state, chosen, *category)
+                    < usize::try_from(*minimum).unwrap_or(usize::MAX)
+            {
+                return Err(EngineError::InvalidAction(format!(
+                    "Selected cards must have at least {minimum} different {category:?} among them"
+                )));
+            }
+        }
+    }
     let targets: Vec<TargetRef> = chosen.iter().copied().map(TargetRef::Object).collect();
     validate_target_constraints(Some(state), &targets, constraints, None)
+}
+
+/// CR 205.2a / CR 105.1: how many distinct members of `category` — card types,
+/// or colors — the objects have among them (a multi-type or multicolored object
+/// contributes each of its members).
+fn distinct_category_member_count(
+    state: &GameState,
+    objects: &[ObjectId],
+    category: crate::types::ability::IterationCategory,
+) -> usize {
+    let objects = objects.iter().filter_map(|id| state.objects.get(id));
+    match category {
+        crate::types::ability::IterationCategory::CardType => objects
+            .flat_map(|obj| obj.card_types.core_types.iter().copied())
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        crate::types::ability::IterationCategory::Color => objects
+            .flat_map(|obj| obj.color.iter().copied())
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+    }
 }
 
 /// CR 115.3 + CR 601.2c: the group restrictions over a list of target
@@ -14695,6 +14737,10 @@ fn validate_occurrence_constraints(
                     )));
                 }
             }
+            // CR 608.2d: a relation of the completed set, which a prefix of the
+            // choice can still grow into; `validate_selection_budget` reads it
+            // once the selection is submitted.
+            TargetSelectionConstraint::MinimumDistinctCategories { .. } => {}
             TargetSelectionConstraint::IncludesOneOf { objects } => {
                 if !targets()
                     .any(|target| matches!(target, TargetRef::Object(id) if objects.contains(id)))

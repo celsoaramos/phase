@@ -14,25 +14,13 @@ use crate::types::identifiers::{CardId, ObjectId};
 use crate::types::player::PlayerId;
 use crate::types::zones::Zone;
 
-pub fn resolve(
-    state: &mut GameState,
+/// CR 400.11: the cards outside the game `ability` could bring in now.
+fn candidates(
+    state: &GameState,
     ability: &ResolvedAbility,
-    events: &mut Vec<GameEvent>,
-) -> Result<(), EffectError> {
-    let Effect::SearchOutsideGame {
-        filter,
-        count,
-        reveal,
-        destination,
-        source_pool,
-    } = &ability.effect
-    else {
-        return Ok(());
-    };
-
-    let (inner_count, up_to) = count.peel_up_to();
-    let count = resolve_quantity_with_targets(state, inner_count, ability).max(0) as usize;
-
+    filter: &TargetFilter,
+    source_pool: crate::types::ability::OutsideGameSourcePool,
+) -> Vec<OutsideGameChoiceEntry> {
     // CR 400.11a: Sideboard half of the candidate pool. Absent when no deck
     // pool is registered for the controller (casual play / no sideboard).
     let mut choices: Vec<OutsideGameChoiceEntry> = state
@@ -105,10 +93,53 @@ pub fn resolve(
     // declaring the pre-M10 Wish reach widens a plain `Sideboard` search to this
     // same pool, and that decision belongs to the axis authority rather than to
     // every site that consumes a pool.
-    if crate::game::wish_scope::effective_pool(state, *source_pool).includes_face_up_exile() {
+    if crate::game::wish_scope::effective_pool(state, source_pool).includes_face_up_exile() {
         let exile_candidates = collect_face_up_exile_candidates(state, ability, filter);
         choices.extend(exile_candidates);
     }
+    choices
+}
+
+/// Whether `branch`, one of several places to search, is a search outside the game that has
+/// nothing to offer `player`.
+pub(super) fn finds_nothing_outside(
+    state: &GameState,
+    branch: &crate::types::ability::AbilityDefinition,
+    source_id: ObjectId,
+    player: PlayerId,
+) -> bool {
+    let Effect::SearchOutsideGame {
+        filter,
+        source_pool,
+        ..
+    } = &*branch.effect
+    else {
+        return false;
+    };
+    let search = crate::game::ability_utils::build_resolved_from_def(branch, source_id, player);
+    candidates(state, &search, filter, *source_pool).is_empty()
+}
+
+pub fn resolve(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    let Effect::SearchOutsideGame {
+        filter,
+        count,
+        reveal,
+        destination,
+        source_pool,
+    } = &ability.effect
+    else {
+        return Ok(());
+    };
+
+    let (inner_count, up_to) = count.peel_up_to();
+    let count = resolve_quantity_with_targets(state, inner_count, ability).max(0) as usize;
+
+    let choices = candidates(state, ability, filter, *source_pool);
 
     if choices.is_empty() || count == 0 {
         events.push(GameEvent::EffectResolved {
@@ -345,7 +376,7 @@ pub(crate) fn put_outside_game_face_into(
     Some(obj_id)
 }
 
-fn available_sideboard_count(
+pub(super) fn available_sideboard_count(
     state: &GameState,
     player: PlayerId,
     sideboard_index: usize,

@@ -697,6 +697,12 @@ pub(crate) fn apply_damage_to_target(
     is_combat: bool,
     events: &mut Vec<GameEvent>,
 ) -> Result<DamageResult, EffectError> {
+    if amount > 0 {
+        super::turn_face_up::unmask(state, ctx.source_id, events);
+        if let TargetRef::Object(dealt) = target {
+            super::turn_face_up::unmask(state, dealt, events);
+        }
+    }
     let proposed = match pre_replacement_damage_gate(state, ctx, &target, amount, is_combat) {
         DamageGateOutcome::Proposed(proposed) => proposed,
         DamageGateOutcome::Gated => return Ok(DamageResult::Applied(0)),
@@ -1009,11 +1015,33 @@ pub(crate) fn apply_damage_after_replacement(
                 // many loyalty counters. Routed through the single-authority
                 // resolver so replacement effects apply and obj.loyalty stays
                 // in sync with counters[Loyalty] (CR 306.5b).
+                // "instead all but one of those counters are removed" (Deification): the
+                // damage dealt is unchanged, only its result is.
+                let held = state.objects.get(obj_id).map_or(0, |object| {
+                    object
+                        .counters
+                        .get(&CounterType::Loyalty)
+                        .copied()
+                        .unwrap_or(0)
+                });
+                let removed = if actual_amount >= held
+                    && crate::game::static_abilities::check_static_ability(
+                        state,
+                        crate::types::statics::StaticMode::KeepsLastLoyaltyFromDamage,
+                        &crate::game::static_abilities::StaticCheckContext {
+                            target_id: Some(*obj_id),
+                            ..Default::default()
+                        },
+                    ) {
+                    held.saturating_sub(1)
+                } else {
+                    actual_amount
+                };
                 super::counters::remove_counter_with_replacement(
                     state,
                     *obj_id,
                     CounterType::Loyalty,
-                    actual_amount,
+                    removed,
                     events,
                 );
             }
@@ -1658,6 +1686,56 @@ pub(crate) fn emit_damage_dealt_and_record(
     );
 }
 
+/// CR 120.3 + CR 608.2h: how much of the damage its recipient had to lose (Drain Life). The
+/// damage's own results already happened, so what the player had is their life now plus what
+/// this damage made them lose, and what the planeswalker had is the damage less its excess.
+fn damage_absorbed_by_recipient(
+    state: &GameState,
+    source_id: ObjectId,
+    target: &TargetRef,
+    dealt: u32,
+    excess: u32,
+    events: &[GameEvent],
+) -> u32 {
+    match target {
+        TargetRef::Player(player) => {
+            let lost: i64 = events
+                .iter()
+                .rev()
+                .take_while(|event| !matches!(event, GameEvent::DamageDealt { .. }))
+                .map(|event| match event {
+                    GameEvent::LifeChanged {
+                        player_id,
+                        amount,
+                        damage_source,
+                        ..
+                    } if player_id == player && damage_source.0 == Some(source_id) => {
+                        -i64::from(*amount)
+                    }
+                    _ => 0,
+                })
+                .sum();
+            let before = i64::from(crate::game::players::team_life_total(state, *player)) + lost;
+            dealt.min(u32::try_from(before.max(0)).unwrap_or(u32::MAX))
+        }
+        TargetRef::Object(id) => {
+            let Some(object) = state.objects.get(id) else {
+                return dealt;
+            };
+            let types = &object.card_types.core_types;
+            let mut absorbed = dealt;
+            if types.contains(&CoreType::Creature) {
+                let toughness = object.toughness.unwrap_or(0).max(0);
+                absorbed = absorbed.min(toughness.unsigned_abs());
+            }
+            if types.contains(&CoreType::Planeswalker) {
+                absorbed = absorbed.min(dealt - excess.min(dealt));
+            }
+            absorbed
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn emit_damage_dealt_at_recipient(
     state: &mut GameState,
@@ -1676,6 +1754,14 @@ fn emit_damage_dealt_at_recipient(
     // record. That includes a permanent whose whole hit an excess redirect sent to its
     // controller instead (CR 120.4a).
     if dealt_amount > 0 {
+        let absorbed = damage_absorbed_by_recipient(
+            state,
+            source_id,
+            target,
+            dealt_amount,
+            dealt_excess,
+            events,
+        );
         // CR 400.7 + CR 608.2h: Snapshot the target's incarnation at damage time
         // so subsequent zone-change look-backs and recipient-sourced triggers
         // (e.g., Pain for All / Arcbond after a blink and repeat hit) identify
@@ -1758,6 +1844,7 @@ fn emit_damage_dealt_at_recipient(
             // leg below, so the creature's record reports `primary_excess` (zero
             // when the rider redirected it).
             excess: dealt_excess,
+            absorbed: Some(absorbed),
             // CR 608.2i + CR 608.2h: the obj- or LKI-derived source snapshot
             // below overwrites these when the exact incarnation exists; the
             // empty/default tail covers the source-already-gone case.

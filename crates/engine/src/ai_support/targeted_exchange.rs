@@ -1117,6 +1117,7 @@ mod tests {
     fn fight_cost() -> AbilityCost {
         AbilityCost::EffectCost {
             effect: Box::new(fight_effect()),
+            constraint: None,
         }
     }
 
@@ -1714,6 +1715,7 @@ mod tests {
                 AbilityKind::Spell,
                 Effect::ExileTopCardContest {
                     winner_effect: Box::new(fight_def()),
+                    contest: Default::default(),
                 },
             ),
         ));

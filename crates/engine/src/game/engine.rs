@@ -10053,7 +10053,7 @@ fn pending_cast_is_draw_cost_activation(
 pub(crate) fn cost_includes_draw_instruction(cost: &crate::types::ability::AbilityCost) -> bool {
     use crate::types::ability::AbilityCost;
     match cost {
-        AbilityCost::EffectCost { effect } => {
+        AbilityCost::EffectCost { effect, .. } => {
             matches!(effect.as_ref(), crate::types::ability::Effect::Draw { .. })
         }
         AbilityCost::Composite { costs } | AbilityCost::OneOf { costs } => {
@@ -16641,12 +16641,14 @@ fn apply_non_priority_pass_action(
                     effect,
                     chosen: earlier,
                     legs,
+                    constraint,
                 } => engine_payment_choices::continue_unless_effect_on_chosen(
                     state,
                     *player,
                     effect,
                     earlier,
                     *legs,
+                    constraint.as_deref(),
                     choices,
                     &chosen,
                     unless,
@@ -16742,11 +16744,18 @@ fn apply_non_priority_pass_action(
         // still make a different declaration, unless a mana tax was already paid.
         (
             WaitingFor::PayCost {
+                player,
                 resume: CostResume::AttackDeclaration { attack },
                 ..
             },
             GameAction::CancelCast,
-        ) if !attack.mana_paid => super::combat::build_declare_attackers_waiting_for(state),
+        ) if !attack.mana_paid => {
+            if attack.blocks.is_empty() {
+                super::combat::build_declare_attackers_waiting_for(state)
+            } else {
+                super::combat::build_declare_blockers_waiting_for(state, *player)
+            }
+        }
         // CR 116.2d: nothing has been paid, so the player may still think better of it.
         (
             WaitingFor::PayCost {

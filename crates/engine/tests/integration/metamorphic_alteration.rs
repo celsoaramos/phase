@@ -814,12 +814,11 @@ fn enchanted_is_a_copy_of_chosen_parses_to_copy_chosen_static() {
 }
 
 /// COVERAGE HONESTY: as-enters permanent-object choices WITHOUT a CopyChosen
-/// companion must not gain a Moved / ChoosePermanent shape. Scheming Fence is
-/// the parse-diff blast-radius representative — its choose line stays an
-/// explicit Unimplemented ability. (Dauntless Bodyguard's choice is read by a
+/// companion must not gain a ChoosePermanent shape. Scheming Fence's choice is
+/// read by its own linked statics instead. (Dauntless Bodyguard's choice is read by a
 /// linked "the chosen creature" ability — see the test below.)
 #[test]
-fn non_copy_chosen_as_enters_permanent_choose_stays_unsupported() {
+fn non_copy_chosen_as_enters_permanent_choose_is_not_a_copy_choice() {
     const CASES: &[(&str, &str, &[&str], &[&str])] = &[
         (
             "Scheming Fence",
@@ -854,12 +853,8 @@ fn non_copy_chosen_as_enters_permanent_choose_stays_unsupported() {
             "{name}: sanity — no CopyChosen static on this class"
         );
         assert!(
-            parsed.abilities.iter().any(|a| {
-                a.effect
-                    .unimplemented_description()
-                    .is_some_and(|d| d.to_lowercase().contains("choose"))
-            }),
-            "{name}: as-enters permanent choose must remain an explicit Unimplemented ability gap"
+            !format!("{parsed:?}").contains("Unimplemented"),
+            "{name}: the choice and its readers are all read"
         );
     }
 }

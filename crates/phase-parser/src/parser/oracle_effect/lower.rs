@@ -262,15 +262,45 @@ pub(super) fn patch_self_ref_head_tap_anaphor(def: &mut AbilityDefinition) {
             // permanent referent — carry the antecedent through unchanged.
             _ => carried_self_ref,
         };
+        // CR 400.7j: only a head that itself moved the source ("exile ~")
+        // makes a following targetless grant's "it" that moved object. After
+        // any other self head, a `ParentTarget` grant names another object
+        // ("sacrifice ~ and that land gains …", "~ and that creature each …").
+        let head_moved_self = matches!(
+            def.effect.as_ref(),
+            Effect::ChangeZone {
+                target: TargetFilter::SelfRef,
+                ..
+            }
+        );
         if let Some(sub) = def.sub_ability.as_deref_mut() {
             if active_self_ref {
-                if let Effect::SetTapState {
-                    target: target @ TargetFilter::ParentTarget,
-                    scope: EffectScope::Single,
-                    ..
-                } = sub.effect.as_mut()
-                {
-                    *target = TargetFilter::SelfRef;
+                match sub.effect.as_mut() {
+                    Effect::SetTapState {
+                        target: target @ TargetFilter::ParentTarget,
+                        scope: EffectScope::Single,
+                        ..
+                    } => *target = TargetFilter::SelfRef,
+                    // CR 400.7j + CR 608.2c: "exile ~. If you do, it gains …"
+                    // (Cosima, God of the Voyage) — the targetless grant's "it"
+                    // is the source the head just moved. `SelfRef` finds that
+                    // new object through the resolution's own relatch; an empty
+                    // `ParentTarget` would name no object and grant nothing.
+                    Effect::GenericEffect {
+                        target: target @ (None | Some(TargetFilter::ParentTarget)),
+                        static_abilities,
+                        ..
+                    } if head_moved_self => {
+                        if target.is_some() {
+                            *target = Some(TargetFilter::SelfRef);
+                        }
+                        for static_def in static_abilities.iter_mut() {
+                            if static_def.affected == Some(TargetFilter::ParentTarget) {
+                                static_def.affected = Some(TargetFilter::SelfRef);
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
             walk(sub, active_self_ref);
@@ -1785,6 +1815,87 @@ pub(super) fn attach_land_enters_tapped_to_previous_play_from_exile(
     };
     *land_enter_tapped = EtbTapState::Tapped;
     true
+}
+
+/// CR 614.1d: the "it enters tapped" sentence of a play grant's rider — "You
+/// may play target snow permanent card from your graveyard this turn. If you
+/// do, it enters tapped." (Kaldring, the Rimestaff). The gate restates that the
+/// rider applies only to the card played through the grant.
+fn parses_granted_card_enters_tapped_rider(input: &str) -> bool {
+    all_consuming((
+        opt(tag::<_, _, OracleError<'_>>("if you do, ")),
+        alt((tag("it"), tag("that card"), tag("that permanent"))),
+        tag(" enters tapped"),
+    ))
+    .parse(input)
+    .is_ok()
+}
+
+/// CR 614.1d + CR 608.2c: Detect the "If you do, it enters tapped" rider of a
+/// preceding play/cast grant — a clause gated on the grant being used
+/// (`OptionalEffectPerformed`) whose whole text is the enters-tapped sentence.
+pub(super) fn is_cast_grant_enters_tapped_rider(clause: &ClauseIr) -> bool {
+    if !matches!(
+        clause.condition,
+        Some(AbilityCondition::EffectOutcome {
+            signal: crate::types::ability::EffectOutcomeSignal::OptionalEffectPerformed,
+        })
+    ) {
+        return false;
+    }
+    let lower = clause
+        .source
+        .fragment()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let trimmed = lower.trim().trim_end_matches('.').trim();
+    parses_granted_card_enters_tapped_rider(trimmed)
+}
+
+/// CR 614.1d + CR 608.2c: Fold the "it enters tapped" rider into the preceding
+/// lingering `Effect::CastFromZone` as its entry rider
+/// (`PendingEntersModifications::enter_tapped`), the metadata the grant's
+/// resolver records on the permissions it builds: the cast half latches it on
+/// the spell, the land-play half as `land_enter_tapped`. Only the lingering
+/// driver records riders on permissions; another driver, or a host whose
+/// rider slot already holds a gated or tapped rider, declines and the clause
+/// stays an honest gap.
+pub(super) fn attach_enters_tapped_to_prior_cast_from_zone(defs: &mut [AbilityDefinition]) -> bool {
+    fn walk(def: &mut AbilityDefinition) -> Option<&mut AbilityDefinition> {
+        if matches!(
+            def.effect.as_ref(),
+            Effect::CastFromZone { driver, .. } if driver.is_lingering()
+        ) {
+            return Some(def);
+        }
+        def.sub_ability.as_deref_mut().and_then(walk)
+    }
+    let Some(host) = defs.last_mut().and_then(walk) else {
+        return false;
+    };
+    match host.sub_ability.as_deref_mut() {
+        None => {
+            host.sub_ability = Some(Box::new(AbilityDefinition::new(
+                AbilityKind::Spell,
+                Effect::AddPendingEntersModifications {
+                    rider: crate::types::ability::PendingEntersModifications {
+                        enter_tapped: EtbTapState::Tapped,
+                        ..Default::default()
+                    },
+                },
+            )));
+            true
+        }
+        Some(sub) => match sub.effect.as_mut() {
+            Effect::AddPendingEntersModifications { rider }
+                if rider.cast_filter.is_none() && rider.enter_tapped.is_unspecified() =>
+            {
+                rider.enter_tapped = EtbTapState::Tapped;
+                true
+            }
+            _ => false,
+        },
+    }
 }
 
 /// CR 608.2g + CR 608.2c + CR 400.7j: the single admission gate for the
@@ -4826,6 +4937,8 @@ impl ReflexiveGateParent {
             | Effect::Vote { .. }
             | Effect::ExileTopCardContest { .. }
             | Effect::BidLife { .. }
+            | Effect::SplitBlockers { .. }
+            | Effect::OfferFromOutside { .. }
             | Effect::SeparateIntoPiles { .. }
             | Effect::SwitchPT { .. }
             | Effect::CopySpell { .. }
@@ -4882,6 +4995,7 @@ impl ReflexiveGateParent {
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
             | Effect::Ungoad { .. }
+            | Effect::EnterWithNotedCounters { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -4926,6 +5040,7 @@ impl ReflexiveGateParent {
             | Effect::ChaosEnsues
             | Effect::ReverseTurnOrder
             | Effect::ExchangeZones { .. }
+            | Effect::AuraSwap
             | Effect::RedistributeLifeTotals
             | Effect::OpenAttractions { .. }
             | Effect::RollToVisitAttractions
@@ -4968,6 +5083,7 @@ impl ReflexiveGateParent {
             | Effect::Goad { .. }
             | Effect::GoadAll { .. }
             | Effect::Detain { .. }
+            | Effect::AdaptIgnoringCounters { .. }
             | Effect::SetRoomDoorLock { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
@@ -4996,6 +5112,11 @@ impl ReflexiveGateParent {
             | Effect::Forage
             | Effect::CompletePlayerAction { .. }
             | Effect::Harness
+            | Effect::OriginalSpell { .. }
+            | Effect::RollPlanarDie { .. }
+            | Effect::AssignSector { .. }
+            | Effect::CommandPlayer
+            | Effect::MaskedCast { .. }
             | Effect::CollectEvidence { .. }
             | Effect::Endure { .. }
             | Effect::BlightEffect { .. }
@@ -13287,6 +13408,39 @@ pub(super) fn parse_distinct_category_target_constraint(
     )
 }
 
+/// CR 608.2d + CR 205.2a / CR 105.1: "with four or more card types among them"
+/// (Winter, Cynical Opportunist) — the chosen set must have at least N distinct
+/// card types (or colors) among its cards.
+fn minimum_distinct_category_bound(
+    input: &str,
+) -> OracleResult<'_, (u32, crate::types::ability::IterationCategory)> {
+    use crate::types::ability::IterationCategory;
+    (
+        preceded(tag("with "), nom_primitives::parse_number),
+        preceded(
+            alt((tag(" or more "), tag(" or greater "))),
+            terminated(
+                alt((
+                    value(IterationCategory::CardType, tag("card types")),
+                    value(IterationCategory::Color, tag("colors")),
+                )),
+                tag(" among them"),
+            ),
+        ),
+    )
+        .parse(input)
+}
+
+/// CR 608.2d: attach the chosen-set minimum to the selection it describes.
+pub(super) fn parse_minimum_distinct_category_constraint(
+    text: &str,
+) -> Option<TargetSelectionConstraint> {
+    let lower = text.to_lowercase();
+    let (_, (minimum, category), _) =
+        nom_primitives::scan_preceded(&lower, minimum_distinct_category_bound)?;
+    Some(TargetSelectionConstraint::MinimumDistinctCategories { category, minimum })
+}
+
 pub(super) fn parse_controlled_by_same_player_target_constraint(text: &str) -> bool {
     let lower = text.to_lowercase();
     // "controlled by the same opponent" (Trial of Agony) relates the targets the
@@ -19745,7 +19899,7 @@ fn apply_where_x_to_ability_cost(
         // `apply_where_x_effect_expression` rewriter so a "where X is …" clause
         // flows into the nested effect's count exactly as it does for the
         // sub-ability's effects — never re-implement the per-effect quantity walk.
-        AbilityCost::EffectCost { effect } => {
+        AbilityCost::EffectCost { effect, .. } => {
             apply_where_x_effect_expression(effect, where_x);
         }
         // (the nested effect reports its own unrepresentable where-X binding by
@@ -19758,6 +19912,7 @@ fn apply_where_x_to_ability_cost(
         // rewrite).
         AbilityCost::Mana { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::Tap
         | AbilityCost::Untap
@@ -20630,13 +20785,32 @@ pub(crate) fn parse_counter_suffix_body_combinator(
         }
     }
 
-    // Count: digits, English word, or article ("a"/"an").
-    let (rest, count) = nom_primitives::parse_number.parse(input)?;
+    // Count: digits, English word, or article ("a"/"an"), or a bare X.
+    // CR 107.3a + CR 107.3i: "with X +1/+1 counters on it" keeps X as the
+    // variable it is; a trailing "where X is …" rebinds it through
+    // `bind_where_x_enter_with_counters` (Cosima, God of the Voyage), and with
+    // no definition it is the X announced for the spell's cost.
+    let (rest, count) = alt((
+        map(nom_primitives::parse_number, |n: u32| QuantityExpr::Fixed {
+            value: n as i32,
+        }),
+        value(
+            QuantityExpr::Ref {
+                qty: QuantityRef::Variable {
+                    name: "X".to_string(),
+                },
+            },
+            tag("x"),
+        ),
+    ))
+    .parse(input)?;
     let (rest, _) = tag(" ").parse(rest)?;
     // "N fewer [type] counter(s)" — counter-relative-to-LKI pattern (Nine-Lives Familiar class).
     // CR 603.7c + CR 107.1b: The delayed trigger reads the source's pre-death counter count
     // via LKI and subtracts N, clamped to zero.
-    if let Ok((fewer_rest, _)) = tag::<_, _, OracleError<'_>>("fewer ").parse(rest) {
+    if let (QuantityExpr::Fixed { value: fewer }, Ok((fewer_rest, _))) =
+        (&count, tag::<_, _, OracleError<'_>>("fewer ").parse(rest))
+    {
         let (fewer_rest, type_token) = take_until(" counter").parse(fewer_rest)?;
         let counter_type = crate::types::counter::parse_counter_type(type_token);
         let (fewer_rest, _) = tag(" counter").parse(fewer_rest)?;
@@ -20656,7 +20830,7 @@ pub(crate) fn parse_counter_suffix_body_combinator(
                                 counter_type: Some(counter_type),
                             },
                         }),
-                        offset: -(count as i32),
+                        offset: -*fewer,
                     }),
                     minimum: 0,
                 },
@@ -20688,15 +20862,7 @@ pub(crate) fn parse_counter_suffix_body_combinator(
     // grammar does not determine whether its caller is an entry clause.
     let (rest, _) = nom::combinator::opt(tag::<_, _, OracleError<'_>>(" on it")).parse(rest)?;
 
-    Ok((
-        rest,
-        (
-            counter_type,
-            QuantityExpr::Fixed {
-                value: count as i32,
-            },
-        ),
-    ))
+    Ok((rest, (counter_type, count)))
 }
 
 /// Parses "a number of <type> counter(s) on it equal to <quantity>" dynamic
@@ -24575,6 +24741,57 @@ mod where_x_tests {
                 comparator: Comparator::LE,
                 value: QuantityExpr::Fixed { value: 6 },
             })
+        );
+    }
+
+    #[test]
+    fn object_trigger_doubling_statement_reads_the_whole_doubler_sentence() {
+        use crate::parser::oracle_effect::object_trigger_doubling_statement;
+
+        assert!(object_trigger_doubling_statement(
+            "if a triggered ability of that creature triggers, that ability triggers an additional time"
+        )
+        .is_ok());
+        assert!(object_trigger_doubling_statement(
+            "if a triggered ability of it triggers, it triggers an additional time."
+        )
+        .is_ok());
+        // NEGATIVE: an ordinary gate followed by an instruction is not a doubler.
+        assert!(object_trigger_doubling_statement(
+            "if a triggered ability of that creature triggers, draw a card"
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn parse_minimum_distinct_category_constraint_reads_the_chosen_set_minimum() {
+        use crate::types::ability::IterationCategory;
+        use crate::types::game_state_kinds::TargetSelectionConstraint;
+
+        assert_eq!(
+            super::parse_minimum_distinct_category_constraint(
+                "you may exile any number of cards from your graveyard with four or more card types among them"
+            ),
+            Some(TargetSelectionConstraint::MinimumDistinctCategories {
+                category: IterationCategory::CardType,
+                minimum: 4,
+            })
+        );
+        assert_eq!(
+            super::parse_minimum_distinct_category_constraint(
+                "exile any number of cards with two or more colors among them"
+            ),
+            Some(TargetSelectionConstraint::MinimumDistinctCategories {
+                category: IterationCategory::Color,
+                minimum: 2,
+            })
+        );
+        // NEGATIVE: a population count is not a chosen-set relation.
+        assert_eq!(
+            super::parse_minimum_distinct_category_constraint(
+                "if there are four or more card types among cards in your graveyard"
+            ),
+            None
         );
     }
 

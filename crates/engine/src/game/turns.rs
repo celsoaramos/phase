@@ -2654,6 +2654,14 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     for player in &mut state.players {
         if window_reset.contains(&player.id) {
             player.opponent_spells_cast_since_own_last_turn = 0;
+            // CR 508.1c: what "during their last turn" asks of this player until their next
+            // turn ends (Arboria). Both ledgers were latched above.
+            player.acted_during_last_turn = player.spells_cast_last_turn > 0
+                || state.battlefield_entries_last_turn.iter().any(|entry| {
+                    entry.controller == player.id
+                        && entry.token_status
+                            != Some(crate::types::game_state::EntryTokenStatus::Token)
+                });
             // CR 120.2a + CR 603.4: the combat-damage window restarts too.
             player.combat_damage_taken_since_own_last_turn = 0;
         }
@@ -2663,6 +2671,7 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
         // CR 603.4: Snapshot life lost before reset for "lost life during their last turn" conditions.
         player.life_lost_last_turn = player.life_lost_this_turn;
         player.life_lost_this_turn = 0;
+        player.life_loss_occurrences_this_turn = 0;
         player.energy_paid_or_lost_this_turn = 0;
         player.descended_this_turn = false;
         player.counters_lost_this_turn.clear();
@@ -3178,6 +3187,7 @@ fn untap_permanents(
     for id in to_untap {
         untap_through_replacement(state, id, events);
     }
+    return_as_you_untap(state, &turn_players, events);
 
     // CR 502.3 + CR 805.4: Prune "until controller's next untap step" effects
     // AFTER the untap step has been processed, for every living turn player so
@@ -3191,6 +3201,53 @@ fn untap_permanents(
     }
     // CR 502.3 + CR 502.4: "becomes untapped" triggers also wait for priority.
     hold_turn_based_action_triggers(state, events, untap_start);
+}
+
+/// CR 502.3: "during your next untap step, as you untap your permanents, return this land to
+/// its owner's hand" (Undiscovered Paradise) — done with the untapping, without the stack.
+fn return_as_you_untap(
+    state: &mut GameState,
+    turn_players: &[PlayerId],
+    events: &mut Vec<GameEvent>,
+) {
+    let due = |state: &GameState, effect: &crate::types::game_state::TransientContinuousEffect| {
+        effect.modifications.iter().any(|modification| {
+            matches!(
+                modification,
+                crate::types::ability::ContinuousModification::AddStaticMode {
+                    mode: StaticMode::Other(name),
+                } if name == crate::types::statics::RETURNS_AS_YOU_UNTAP
+            )
+        }) && (turn_players.contains(&effect.controller)
+            || (turn_players.is_empty() && effect.controller == state.active_player))
+    };
+    let mut returning = Vec::new();
+    for effect in &state.transient_continuous_effects {
+        if let TargetFilter::SpecificObject { id } = &effect.affected {
+            if due(state, effect) && state.battlefield.contains(id) && !returning.contains(id) {
+                returning.push(*id);
+            }
+        }
+    }
+    if returning.is_empty() {
+        return;
+    }
+    let kept: Vec<_> = state
+        .transient_continuous_effects
+        .iter()
+        .map(|effect| !due(state, effect))
+        .collect();
+    let mut kept = kept.into_iter();
+    state
+        .transient_continuous_effects
+        .retain(|_| kept.next().unwrap_or(true));
+    let requests = returning
+        .into_iter()
+        .map(|id| {
+            super::zone_pipeline::ZoneMoveRequest::effect(id, crate::types::zones::Zone::Hand, id)
+        })
+        .collect();
+    let _ = super::zone_pipeline::move_objects_simultaneously(state, requests, events);
 }
 
 /// CR 805.4 + CR 805.4a: A teammate's next turn is the team's next shared turn.
@@ -4893,6 +4950,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
             HandSizeModification::AdjustedBy(n) => HandSizeEffect::Adjustment(*n),
         }),
         StaticMode::CantBeTargetedBy { .. }
+        | StaticMode::CantBeCounteredBy { .. }
         | StaticMode::IncreaseDevotion { .. }
         | StaticMode::Continuous
         | StaticMode::DamageNotRemovedDuringCleanup
@@ -4917,6 +4975,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::GrantsExtraVote { .. }
         | StaticMode::GrantsExtraVillainousChoice
         | StaticMode::CastWithKeyword { .. }
+        | StaticMode::CastFromLibraryWhileSearching
         | StaticMode::CastWithAlternativeCost { .. }
         | StaticMode::AlternativeKeywordCost { .. }
         | StaticMode::ModifyCost { .. }
@@ -4924,6 +4983,13 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::GrantSpellAdditionalCost { .. }
         | StaticMode::ReduceAbilityCost { .. }
         | StaticMode::ReduceActionCost { .. }
+        | StaticMode::SpecialActionAnyTurn { .. }
+        | StaticMode::ExhaustAsUnactivated
+        | StaticMode::KeepsLastLoyaltyFromDamage
+        | StaticMode::ExtraPlanarDie
+        | StaticMode::SpaceSculptor
+        | StaticMode::AttackAsThoughHaste
+        | StaticMode::ExilesInsteadOfCountering
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantPayCost { .. }

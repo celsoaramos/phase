@@ -966,6 +966,7 @@ fn cost_x_sibling_slot_still_unbound(def: &crate::types::ability::AbilityDefinit
             | TargetSelectionConstraint::ObjectControllers { relation: _ }
             | TargetSelectionConstraint::SameZoneOwner { .. }
             | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+            | TargetSelectionConstraint::MinimumDistinctCategories { .. }
             | TargetSelectionConstraint::IncludesOneOf { .. }
             | TargetSelectionConstraint::SharesQualities { .. } => {}
         }
@@ -1756,12 +1757,10 @@ fn attack_rider_source_independent(filter: TargetFilter) -> TargetFilter {
 /// fan-out in `matching_you_attack_events_by_attacked_player` already is the
 /// "one or more" ceiling. The corpus census 2026-12-05 finds 2 cards with this
 /// exact head — Bitter Work ("creatures with power 4 or greater") and Akiri,
-/// Fearless Voyager ("equipped creatures") — both printing "one or more". The
-/// open sibling is Rigo, Streetwise Mentor ("you attack a player or
-/// planeswalker with one or more creatures with power 1 or less"): this tail
-/// does not admit it, because its attacked object is `PlayerOrPlaneswalker`
-/// and `you_attack_binds_attacked_player` deliberately keeps that out of the
-/// per-object fan-out, so covering it is a follow-up, not a one-liner.
+/// Fearless Voyager ("equipped creatures") — both printing "one or more". Rigo,
+/// Streetwise Mentor ("you attack a player or planeswalker with one or more
+/// creatures with power 1 or less") is the sibling whose firing is one per
+/// attacked player or planeswalker (`you_attack_binds_destination`).
 ///
 /// A different threshold ("two or more ...") is not modelled HERE yet, and the
 /// head fails closed as `Unknown` rather than guessing; the matcher can
@@ -1828,6 +1827,12 @@ fn parse_you_attack_head(lower: &str) -> Option<YouAttackTail> {
 /// text still leaves the head unrecognized.
 fn parse_you_attack_player_object(rest: &str) -> OracleResult<'_, AttackTargetFilter> {
     alt((
+        // CR 508.3a: "a player or planeswalker" (Rigo, Streetwise Mentor) — each attacked
+        // player and each attacked planeswalker is a firing of its own.
+        value(
+            AttackTargetFilter::PlayerOrPlaneswalker,
+            tag(" a player or planeswalker"),
+        ),
         value(
             AttackTargetFilter::Player,
             tag::<_, _, OracleError<'_>>(" a player"),
@@ -4265,6 +4270,7 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     // drops it from the stacked condition, while an intervening "if" composed
     // beside it below is still rechecked as the ability resolves.
     rebind_state_trigger_event_anaphors(&mut def);
+    bind_state_trigger_population(&mut def);
     bind_zone_change_batch_head_anaphor(&mut def);
     let head_condition = def.condition.take().map(|head| {
         if def.mode == TriggerMode::StateCondition {
@@ -4285,6 +4291,7 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     // gains …" (Maze's Mantle) — "that creature" is the attached creature the
     // intervening-if named, not the Aura whose ETB triggered.
     rebind_attached_condition_subject(&mut def);
+    bind_enchanted_equipment_host(&mut def);
 
     // CR 603.4 + CR 608.2c + CR 122.1: a source-counter intervening-if
     // establishes the source as the antecedent for its immediate counter
@@ -4504,11 +4511,12 @@ pub(crate) fn lower_trigger_ir_with_provenance(
         Some(TriggerConstraint::OncePerTurn {
             spent_by: TriggerLimitSpend::IndicatedAction
         })
-    ) && !def
-        .execute
-        .as_deref()
-        .is_some_and(has_single_indicated_action_instruction)
-    {
+    ) && !def.execute.as_deref().is_some_and(|execute| {
+        has_single_indicated_action_instruction(execute)
+            || (limit_closes_the_first_sentence(&ir.source_text)
+                && execute.optional
+                && first_instruction_is_the_indicated_action(execute))
+    }) {
         return crate::parser::oracle_ir::history_provenance::Lowered {
             value: unknown_trigger_definition(&ir.source_text).1,
             history: Vec::new(),
@@ -7127,6 +7135,32 @@ fn chain_creates_reflexive_ability(def: &AbilityDefinition) -> bool {
             .is_some_and(chain_creates_reflexive_ability)
 }
 
+/// CR 603.2h: "Whenever you roll a die, you may reveal the top card of your library. Do this
+/// only once each turn. Whenever you reveal …, you may exile it." (Priority Boarding) — the
+/// limit sentence closes the first instruction and more follow, so "this" is that instruction
+/// and no later one.
+fn limit_closes_the_first_sentence(source_text: &str) -> bool {
+    let lower = source_text.to_lowercase();
+    let parsed: OracleResult<'_, _> = (
+        nom::bytes::complete::take_till::<_, _, OracleError<'_>>(|c: char| c == '.'),
+        tag(". do this only once each turn. "),
+    )
+        .parse(lower.as_str());
+    parsed.is_ok_and(|(more, _)| !more.trim().is_empty())
+}
+
+/// Whether the chain's first instruction, read alone, is the one observable indicated action.
+/// A later cast made during the resolution would spend the limit as well, so it is refused.
+fn first_instruction_is_the_indicated_action(def: &AbilityDefinition) -> bool {
+    let later_cast = std::iter::successors(def.sub_ability.as_deref(), |node| {
+        node.sub_ability.as_deref()
+    })
+    .any(|node| matches!(&*node.effect, Effect::CastFromZone { .. }));
+    let mut first = def.clone();
+    first.sub_ability = None;
+    !later_cast && has_single_indicated_action_instruction(&first)
+}
+
 /// CR 603.2h: whether this chain names exactly one observable indicated action — a single
 /// non-iterated "you may" instruction (`optional`) across its `sub_ability` /
 /// `else_ability` spine, answered by the source's controller at resolution. Its
@@ -8347,6 +8381,7 @@ fn reflexive_optional_cost_payable_by_resolution_prompt(cost: &AbilityCost) -> b
         | AbilityCost::Reveal { .. }
         | AbilityCost::Behold { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::EffectCost { .. }
         | AbilityCost::PerCounter { .. }
@@ -8817,7 +8852,7 @@ fn parse_unless_put_effect_cost(text: &str) -> Option<AbilityCost> {
         .ok()?;
     let cost = super::oracle_cost::parse_single_cost(put.trim_end_matches('.').trim());
     match &cost {
-        AbilityCost::EffectCost { effect }
+        AbilityCost::EffectCost { effect, .. }
             if matches!(effect.as_ref(), Effect::PutAtLibraryPosition { .. }) =>
         {
             Some(cost)
@@ -9375,6 +9410,7 @@ fn parse_unless_they_exile_graveyard_cost(input: &str) -> Option<(AbilityCost, &
     Some((
         AbilityCost::EffectCost {
             effect: Box::new(effect),
+            constraint: None,
         },
         rest,
     ))
@@ -10530,6 +10566,7 @@ pub fn static_condition_to_trigger_condition(sc: &StaticCondition) -> Option<Tri
         | StaticCondition::RecipientBlockingOrBlockedBy { .. }
         | StaticCondition::RecipientAttackingOwnerTarget { .. }
         | StaticCondition::DefendingPlayerControls { .. }
+        | StaticCondition::DefendingPlayerActedLastTurn
         | StaticCondition::SourceAttackingAlone
         | StaticCondition::SourceIsAttacking
         | StaticCondition::SourceIsBlocking
@@ -15017,6 +15054,23 @@ fn try_parse_ability_activation_trigger(lower: &str) -> Option<(TriggerMode, Tri
                     TypedFilter::new(TypeFilter::Planeswalker)
                         .properties(vec![FilterProp::IsChosenPlaneswalkerType]),
                 )),
+            ));
+        }
+        // CR 113.6k + CR 602.2: "of a card in your graveyard" (Neerdiv, Devious Diver) — one
+        // that functions there; where the card was is a fact of the activation.
+        if let Ok((rest, _)) =
+            tag::<_, _, OracleError<'_>>(" of a card in your graveyard").parse(rest)
+        {
+            return Ok((
+                rest,
+                Some(TargetFilter::Typed(TypedFilter::card().properties(vec![
+                    FilterProp::InZone {
+                        zone: Zone::Graveyard,
+                    },
+                    FilterProp::Owned {
+                        controller: ControllerRef::You,
+                    },
+                ]))),
             ));
         }
         // CR 602.1a + CR 205.3j: "of a <subtype> planeswalker" narrows the source
@@ -23622,7 +23676,7 @@ fn try_parse_event(
                     return None;
                 }
                 def.mode = match channel {
-                    DamageChannel::Total => TriggerMode::DamageReceived,
+                    DamageChannel::Total | DamageChannel::Absorbed => TriggerMode::DamageReceived,
                     DamageChannel::Excess => TriggerMode::ExcessDamageAll,
                 };
                 def.damage_kind = kind;
@@ -25681,8 +25735,127 @@ fn try_parse_special_trigger_pattern(lower: &str) -> Option<(TriggerMode, Trigge
     if let Some(result) = try_parse_source_controlled_by_non_owner_state_trigger(lower) {
         return Some(result);
     }
+    if let Some(result) = try_parse_population_state_trigger(lower) {
+        return Some(result);
+    }
 
     None
+}
+
+/// CR 603.8: "whenever one or more <permanents> are on the battlefield" (City in a Bottle)
+/// — it triggers on their being there, however they arrived.
+fn try_parse_population_state_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefinition)> {
+    let (_, noun) = all_consuming(delimited(
+        (
+            alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when "))),
+            tag("one or more "),
+        ),
+        take_until(" are on the battlefield"),
+        tag(" are on the battlefield"),
+    ))
+    .parse(lower)
+    .ok()?;
+    let (filter, unread) = parse_type_phrase_folding(noun);
+    if !unread.trim().is_empty() || !matches!(filter, TargetFilter::Typed(_)) {
+        return None;
+    }
+    let mut def = make_base();
+    def.mode = TriggerMode::StateCondition;
+    def.condition = Some(TriggerCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount { filter },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    });
+    Some((TriggerMode::StateCondition, def))
+}
+
+/// CR 608.2c: "if enchanted Equipment is attached to a creature, destroy that creature"
+/// (Artificer's Hex) — "that creature" is the one the condition found the Equipment on, not
+/// anything the trigger event names. At most one permanent is equipped with it.
+fn bind_enchanted_equipment_host(def: &mut TriggerDefinition) {
+    let Some(TriggerCondition::ControlsType {
+        filter: TargetFilter::Typed(equipment),
+    }) = &def.condition
+    else {
+        return;
+    };
+    let host = equipment
+        .properties
+        .iter()
+        .find_map(|property| match property {
+            FilterProp::AttachedTo {
+                to: crate::types::ability::AttachmentReferent::Host { filter },
+            } => Some(filter.as_ref()),
+            _ => None,
+        });
+    let (Some(TargetFilter::Typed(host)), true) = (
+        host,
+        equipment.properties.contains(&FilterProp::EnchantedBy),
+    ) else {
+        return;
+    };
+    let Some(execute) = def.execute.as_deref_mut() else {
+        return;
+    };
+    let Effect::Destroy {
+        target,
+        cant_regenerate,
+    } = &*execute.effect
+    else {
+        return;
+    };
+    if !target.is_context_ref() {
+        return;
+    }
+    let mut host = host.clone();
+    host.properties.push(FilterProp::AttachmentMatches {
+        filter: Box::new(TargetFilter::Typed(equipment.clone())),
+    });
+    *execute.effect = Effect::DestroyAll {
+        target: TargetFilter::Typed(host),
+        cant_regenerate: *cant_regenerate,
+    };
+}
+
+/// CR 608.2c: "their controllers sacrifice them" after a trigger on a population's being on
+/// the battlefield names that population (City in a Bottle).
+fn bind_state_trigger_population(def: &mut TriggerDefinition) {
+    if def.mode != TriggerMode::StateCondition {
+        return;
+    }
+    let Some(TriggerCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount { filter },
+        },
+        ..
+    }) = &def.condition
+    else {
+        return;
+    };
+    let Some(execute) = def.execute.as_deref_mut() else {
+        return;
+    };
+    let names_them = execute
+        .effect
+        .unimplemented_description()
+        .is_some_and(|text| {
+            let text = text.to_lowercase();
+            let parsed: OracleResult<'_, _> =
+                all_consuming((tag("their controllers sacrifice them"), opt(tag("."))))
+                    .parse(text.trim());
+            parsed.is_ok()
+        });
+    if !names_them || execute.sub_ability.is_some() {
+        return;
+    }
+    if let Some(block) = crate::parser::oracle_effect::sentence_blocks::each_controller_sacrifices(
+        filter,
+        execute.kind,
+    ) {
+        *execute = block;
+    }
 }
 
 /// Fork (MagicFinder) — CR 603.8 + CR 108.3 + CR 108.4: "when a player other
@@ -28356,6 +28529,43 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         return Some((TriggerMode::Foretell, def));
     }
 
+    // CR 601.2c + CR 603.2c: "whenever a player chooses one or more targets" (Psychic Battle)
+    // — one occurrence for each spell or ability, however many targets it has and whatever
+    // they are.
+    if all_consuming(preceded(
+        parse_trigger_keyword_prefix,
+        tag("a player chooses one or more targets"),
+    ))
+    .parse(lower)
+    .is_ok()
+    {
+        let mut def = make_base();
+        def.mode = TriggerMode::BecomesTarget;
+        def.valid_card = Some(TargetFilter::Any);
+        def.valid_subject_player = Some(TargetFilter::Player);
+        def.batched = true;
+        return Some((TriggerMode::BecomesTarget, def));
+    }
+
+    // CR 608.2c + CR 701.18b: "whenever you play a land or cast a spell this way" (Apple of
+    // Eden, Isu Relic) — the cards the same resolution set aside, which a delayed trigger
+    // keeps as it is created.
+    if all_consuming(preceded(
+        opt(parse_trigger_keyword_prefix),
+        tag("you play a land or cast a spell this way"),
+    ))
+    .parse(lower)
+    .is_ok()
+    {
+        let mut def = make_base();
+        def.mode = TriggerMode::PlayCard;
+        def.valid_target = Some(TargetFilter::Controller);
+        def.valid_card = Some(TargetFilter::TrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0),
+        });
+        return Some((TriggerMode::PlayCard, def));
+    }
+
     // CR 601.1a + CR 701.18b: "whenever you play a card" — playing a card means
     // playing it as a land OR casting it as a spell, so this fires on both
     // events. A single `PlayCard` trigger mode (Recycle, Null Profusion) covers
@@ -28728,6 +28938,28 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         def.valid_source = Some(becomes_target_source_filter(ControllerRef::You));
         def.life_amount = amount;
         return Some((TriggerMode::LifeLost, def));
+    }
+
+    // CR 119.3 + CR 120.3f: "whenever a white instant or sorcery spell causes you to gain
+    // life" (Firesong and Sunspeaker).
+    if let Ok((_, spell)) = all_consuming(delimited(
+        alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when "))),
+        take_until(" causes you to gain life"),
+        tag(" causes you to gain life"),
+    ))
+    .parse(lower)
+    {
+        let noun = nom_primitives::parse_article(spell).map_or(spell, |(noun, _)| noun);
+        let (cause, unread) = parse_type_phrase_folding(noun);
+        if unread.trim().is_empty()
+            && matches!(cause, TargetFilter::Typed(_) | TargetFilter::Or { .. })
+        {
+            let mut def = make_base();
+            def.mode = TriggerMode::LifeGained;
+            def.valid_target = Some(TargetFilter::Controller);
+            def.valid_source = Some(cause);
+            return Some((TriggerMode::LifeGained, def));
+        }
     }
 
     if matches!(lower, "whenever you lose life" | "when you lose life") {

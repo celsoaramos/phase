@@ -486,6 +486,13 @@ pub fn resolve(
     // (`resolve_mana_ability_sub_chain` stamps `SpellContext::mana_tap_state`);
     // every other production is not.
     let tapped_for_mana = ability.context.mana_tap_state.tapped_for_mana();
+    let mana_types = crate::game::replacement::collapse_tapped_production(
+        state,
+        ability.source_id,
+        recipient,
+        tapped_for_mana,
+        mana_types,
+    );
     // CR 106.4: When an effect instructs a player to add mana, that mana goes
     // into that player's mana pool.
     let produced_mana = !mana_types.is_empty();
@@ -638,6 +645,13 @@ pub fn handle_choose_mana_effect(
     let tapped_for_mana = ability.context.mana_tap_state.tapped_for_mana();
     let mut total = 0_u32;
     if let Some(recipient) = recipient {
+        let mana_types = crate::game::replacement::collapse_tapped_production(
+            state,
+            ability.source_id,
+            recipient,
+            tapped_for_mana,
+            mana_types,
+        );
         for &mana_type in &mana_types {
             // CR 614.1a: Count the units deposited after mana replacements.
             let deposited = mana_payment::produce_mana_with_attributes_from_source_quality(

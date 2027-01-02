@@ -1260,20 +1260,13 @@ fn saproling_burst_granted_cda_reads_the_granter() {
         .iter()
         .find(|a| matches!(a.cost, Some(AbilityCost::RemoveCounter { .. })))
         .expect("the fade-counter ability");
-    assert!(matches!(*activated.effect, Effect::Unimplemented { .. }));
-    let grant = match activated.sub_ability.as_deref().map(|s| s.effect.as_ref()) {
-        Some(Effect::GenericEffect {
-            static_abilities, ..
-        }) => static_abilities[0]
-            .modifications
-            .iter()
-            .find_map(|m| match m {
-                ContinuousModification::GrantStaticAbility { definition } => Some(definition),
-                _ => None,
-            })
-            .expect("GrantStaticAbility"),
-        other => panic!("expected a GenericEffect grant, got {other:?}"),
+    let Effect::Token {
+        static_abilities, ..
+    } = &*activated.effect
+    else {
+        panic!("expected the token, got {:?}", activated.effect)
     };
+    let grant = &static_abilities[0];
     let fade = QuantityExpr::Ref {
         qty: QuantityRef::CountersOn {
             scope: ObjectScope::GrantingObject,
@@ -1350,7 +1343,7 @@ fn fishing_pole_tap_cost_names_the_granter() {
     let tap = cost_parts(def.cost.as_ref().expect("a cost"))
         .into_iter()
         .find_map(|c| match c {
-            AbilityCost::EffectCost { effect } => match effect.as_ref() {
+            AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
                 Effect::SetTapState { target, .. } => Some(target.clone()),
                 _ => None,
             },

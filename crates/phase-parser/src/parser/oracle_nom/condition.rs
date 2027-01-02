@@ -1068,6 +1068,7 @@ fn parse_damage_dealt_this_turn_conditions(input: &str) -> OracleResult<'_, Stat
         parse_n_or_more_damage_was_dealt_to_source_this_turn,
         parse_player_was_dealt_damage_threshold_this_turn,
         parse_player_dealt_combat_damage_by_source_this_turn,
+        parse_you_dealt_damage_by_n_or_more_sources_this_turn,
         parse_source_dealt_n_or_more_damage_this_turn,
         parse_source_dealt_damage_this_turn,
         parse_source_was_dealt_damage_this_turn,
@@ -1468,6 +1469,50 @@ fn parse_player_dealt_combat_damage_by_source_this_turn(
                 channel: DamageChannel::Total,
             },
             1,
+        ),
+    ))
+}
+
+/// CR 120.1 + CR 608.2i: "you've been / you were dealt damage by N or more
+/// <sources> this turn" — Inferno Trap's alternative-cost gate ("If you've been
+/// dealt damage by two or more creatures this turn"). The threshold counts the
+/// DISTINCT sources that dealt you damage this turn, not the damage: the turn's
+/// records are grouped by source and `AggregateFunction::Count` reduces the
+/// groups to how many there are. The `by` qualifier is matched against each
+/// record's source snapshot taken at damage time (CR 608.2i), so a creature that
+/// has since left the battlefield still counts, and any damage counts — combat
+/// or not, whoever controlled the source.
+fn parse_you_dealt_damage_by_n_or_more_sources_this_turn(
+    input: &str,
+) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = alt((
+        (parse_youve, tag(" been dealt damage by ")),
+        (tag("you"), tag(" were dealt damage by ")),
+    ))
+    .parse(input)?;
+    let (rest, count) = parse_number(rest)?;
+    let (rest, _) = tag(" or more ").parse(rest)?;
+    // CR 608.2i: the `by` source qualifier — "creatures", "Zombies", etc.
+    let (source, after_source) = parse_type_phrase_folding(rest);
+    if matches!(source, TargetFilter::Any) {
+        return Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::Fail,
+        )));
+    }
+    let (rest, _) = tag(" this turn").parse(after_source)?;
+    Ok((
+        rest,
+        make_quantity_ge(
+            QuantityRef::DamageDealtThisTurn {
+                source: Box::new(source),
+                target: Box::new(player_recipient_filter(ControllerRef::You)),
+                aggregate: AggregateFunction::Count,
+                group_by: Some(DamageGroupKey::SourceId),
+                damage_kind: DamageKindFilter::Any,
+                channel: DamageChannel::Total,
+            },
+            count,
         ),
     ))
 }
@@ -2669,6 +2714,13 @@ fn parse_attached_condition_subject_core(
             },
             tag("equipped creature"),
         ),
+        value(
+            AttachedConditionSubject {
+                type_filter: TypeFilter::Subtype("Equipment".to_string()),
+                attachment_prop: FilterProp::EnchantedBy,
+            },
+            tag("enchanted equipment"),
+        ),
     ))
     .parse(input)
 }
@@ -2887,6 +2939,22 @@ fn parse_attached_predicate_filter<'a>(
         let mut typed = attached_subject_typed_filter(subject);
         typed.properties.push(status);
         return Ok((rest, TargetFilter::Typed(typed)));
+    }
+
+    // CR 301.5: "enchanted Equipment is attached to a creature" (Artificer's Hex).
+    if let Ok((host, _)) =
+        (tag::<_, _, OracleError<'_>>("attached to "), parse_article).parse(input)
+    {
+        let (host, rest) = parse_type_phrase_folding(host);
+        if matches!(host, TargetFilter::Typed(_)) {
+            let mut typed = attached_subject_typed_filter(subject);
+            typed.properties.push(FilterProp::AttachedTo {
+                to: crate::types::ability::AttachmentReferent::Host {
+                    filter: Box::new(host),
+                },
+            });
+            return Ok((rest, TargetFilter::Typed(typed)));
+        }
     }
 
     let (rest, first) = parse_attached_predicate_single(input, subject)?;
@@ -5106,7 +5174,9 @@ fn parse_optional_tied_for_tail(
         AggregateFunction::Min => Comparator::LT,
         // Sum aggregate is not produced by this combinator; default to GT
         // for completeness (this arm is dead).
-        AggregateFunction::Sum | AggregateFunction::DistinctCardTypes => Comparator::GT,
+        AggregateFunction::Sum
+        | AggregateFunction::DistinctCardTypes
+        | AggregateFunction::Count => Comparator::GT,
     };
     // The leading clause may end here (no "or is tied for" tail) — return GT/LT.
     let Ok((rest, _)) = alt((
@@ -5294,9 +5364,9 @@ fn parse_agent_moved_superlative_among_chain_set(input: &str) -> OracleResult<'_
     let comparator = match function {
         AggregateFunction::Max => Comparator::GE,
         AggregateFunction::Min => Comparator::LE,
-        AggregateFunction::Sum | AggregateFunction::DistinctCardTypes => {
-            return Err(oracle_err(input))
-        }
+        AggregateFunction::Sum
+        | AggregateFunction::DistinctCardTypes
+        | AggregateFunction::Count => return Err(oracle_err(input)),
     };
     // CR 701.9a + CR 109.4: a moved card has no controller, so the agent is
     // read as the card's owner — a discarded card leaves its owner's hand.
@@ -5443,9 +5513,9 @@ pub(crate) fn parse_spell_target_has_superlative(
     let comparator = match aggregate {
         AggregateFunction::Min => Comparator::LE,
         AggregateFunction::Max => Comparator::GE,
-        AggregateFunction::Sum | AggregateFunction::DistinctCardTypes => {
-            return Err(oracle_err(rest))
-        }
+        AggregateFunction::Sum
+        | AggregateFunction::DistinctCardTypes
+        | AggregateFunction::Count => return Err(oracle_err(rest)),
     };
     Ok((
         remainder,
@@ -5655,14 +5725,13 @@ fn parse_you_have_conditions(input: &str) -> OracleResult<'_, StaticCondition> {
         }
         // CR 603.4 + CR 404.2: Oversold Cemetery's intervening-if predicate
         // counts face-up creature cards in its controller's graveyard.
-        if let Ok((rest, type_filters)) =
-            parse_you_have_typed_cards_in_your_graveyard(after_or_more)
+        if let Ok((rest, (zone, type_filters))) = parse_you_have_typed_cards_in_zone(after_or_more)
         {
             return Ok((
                 rest,
                 make_quantity_ge(
                     QuantityRef::ZoneCardCount {
-                        zone: ZoneRef::Graveyard,
+                        zone,
                         card_types: type_filters,
                         filter: None,
                         scope: CountScope::Controller,
@@ -5708,11 +5777,20 @@ fn parse_you_have_conditions(input: &str) -> OracleResult<'_, StaticCondition> {
     )))
 }
 
-/// CR 404.2: Parse the typed card-count tail of a controller graveyard predicate.
-fn parse_you_have_typed_cards_in_your_graveyard(input: &str) -> OracleResult<'_, Vec<TypeFilter>> {
-    let (rest, type_text) =
-        take_until::<_, _, OracleError<'_>>(" cards in your graveyard").parse(input)?;
-    let (rest, _) = tag::<_, _, OracleError<'_>>(" cards in your graveyard").parse(rest)?;
+/// CR 404.2 + CR 402.1: Parse the typed card-count tail of a predicate about the
+/// controller's graveyard or hand ("land cards in your hand" — Sasaya, Orochi Ascendant).
+fn parse_you_have_typed_cards_in_zone(input: &str) -> OracleResult<'_, (ZoneRef, Vec<TypeFilter>)> {
+    let (rest, (type_text, zone)) = alt((
+        (
+            take_until::<_, _, OracleError<'_>>(" cards in your graveyard"),
+            value(ZoneRef::Graveyard, tag(" cards in your graveyard")),
+        ),
+        (
+            take_until(" cards in your hand"),
+            value(ZoneRef::Hand, tag(" cards in your hand")),
+        ),
+    ))
+    .parse(input)?;
     let type_filters = parse_zone_card_type_text(type_text.trim());
     if type_filters.is_empty() {
         return Err(nom::Err::Error(nom::error::Error::new(
@@ -5720,7 +5798,7 @@ fn parse_you_have_typed_cards_in_your_graveyard(input: &str) -> OracleResult<'_,
             nom::error::ErrorKind::Fail,
         )));
     }
-    Ok((rest, type_filters))
+    Ok((rest, (zone, type_filters)))
 }
 
 /// CR 122.1: Recognize a named player-counter absence predicate. The caller
@@ -9962,7 +10040,10 @@ fn parse_zone_history_condition(input: &str) -> OracleResult<'_, StaticCondition
                 },
                 1,
             ),
-            tag("one or more cards were put into exile this turn"),
+            alt((
+                tag("one or more cards were put into exile this turn"),
+                tag("a card was put into exile this turn"),
+            )),
         ),
     ))
     .parse(input)
@@ -10535,7 +10616,10 @@ fn parse_life_history_condition(input: &str) -> OracleResult<'_, StaticCondition
         // aggregate: Max } }`.
         parse_player_lost_life_this_turn,
         // "you gained life this turn" / "you gained N or more life this turn"
-        parse_you_gained_life_this_turn,
+        alt((
+            parse_you_gained_life_this_turn,
+            parse_your_team_gained_life_this_turn,
+        )),
         alt((
             parse_you_lost_life_this_turn,
             parse_you_paid_or_lost_energy_this_turn,
@@ -11941,6 +12025,12 @@ fn parse_color_mana_spent_threshold(input: &str) -> OracleResult<'_, StaticCondi
 fn parse_combat_context_conditions(input: &str) -> OracleResult<'_, StaticCondition> {
     alt((
         parse_defending_player_controls,
+        // CR 508.1c: "creatures can't attack a player unless that player cast a spell or put
+        // a nontoken permanent onto the battlefield during their last turn" (Arboria).
+        value(
+            StaticCondition::DefendingPlayerActedLastTurn,
+            tag("that player cast a spell or put a nontoken permanent onto the battlefield during their last turn"),
+        ),
         value(
             StaticCondition::SourceAttackingAlone,
             (parse_it_is, tag(" attacking alone")),
@@ -12061,6 +12151,27 @@ fn parse_you_gained_life_this_turn(input: &str) -> OracleResult<'_, StaticCondit
             1,
         ),
     ))
+}
+
+/// "your team gained life this turn" (Regna, the Redeemer) — CR 102.3 + CR 119.3: somebody
+/// gained life who is no opponent of yours, which without teams is you.
+fn parse_your_team_gained_life_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
+    let gained_by = |player| QuantityExpr::Ref {
+        qty: QuantityRef::LifeGainedThisTurn { player },
+    };
+    let aggregate = AggregateFunction::Sum;
+    value(
+        StaticCondition::QuantityComparison {
+            lhs: gained_by(PlayerScope::AllPlayers {
+                aggregate,
+                exclude: None,
+            }),
+            comparator: Comparator::GT,
+            rhs: gained_by(PlayerScope::Opponent { aggregate }),
+        },
+        tag("your team gained life this turn"),
+    )
+    .parse(input)
 }
 
 fn life_lost_in_window(player: PlayerScope, window: TurnWindow) -> QuantityRef {
@@ -15725,6 +15836,27 @@ fn parse_unless_pay_condition(input: &str) -> OracleResult<'_, StaticCondition> 
 /// land" (Exalted Dragon), "you return an enchantment you control to its owner's hand"
 /// (Floodtide Serpent), after "unless".
 fn parse_permanents_paid(input: &str) -> OracleResult<'_, StaticCondition> {
+    if let Ok(paid) = parse_controllers_combat_cost(input) {
+        return Ok(paid);
+    }
+    // Hollow Warrior. That the creature isn't itself in combat is how every tap is paid
+    // (`PermanentPayment::Tap`).
+    let tapped: OracleResult<'_, _> = value(
+        StaticCondition::UnlessPermanentsPaid {
+            payment: PermanentPayment::Tap,
+            count: 1,
+            filter: TargetFilter::Typed(TypedFilter::creature()),
+            defended: None,
+        },
+        (
+            tag("you tap an untapped creature you control "),
+            tag("not declared as an attacking or blocking creature this combat"),
+        ),
+    )
+    .parse(input);
+    if tapped.is_ok() {
+        return tapped;
+    }
     let (rest, payment) = alt((
         value(PermanentPayment::Sacrifice, tag("you sacrifice ")),
         value(PermanentPayment::ReturnToHand, tag("you return ")),
@@ -15740,7 +15872,7 @@ fn parse_permanents_paid(input: &str) -> OracleResult<'_, StaticCondition> {
         return Err(oracle_err(input));
     };
     let rest = match payment {
-        PermanentPayment::Sacrifice => rest,
+        PermanentPayment::Sacrifice | PermanentPayment::Tap | PermanentPayment::Life => rest,
         PermanentPayment::ReturnToHand => {
             let (rest, _) = alt((
                 tag("to its owner's hand"),
@@ -15757,6 +15889,66 @@ fn parse_permanents_paid(input: &str) -> OracleResult<'_, StaticCondition> {
             payment,
             count,
             filter: TargetFilter::Typed(filter),
+            defended: None,
+        },
+    ))
+}
+
+/// CR 508.1h + CR 509.1d: "their controller sacrifices a land of their choice for each green
+/// creature they control that's attacking" (Flooded Woodlands, Reclamation), "their controller
+/// pays 1 life for each blocking creature they control" (Heat Wave) — one payment for each creature
+/// the static ability restricts, which is what the "for each" counts.
+fn parse_controllers_combat_cost(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = tag("their controller ").parse(input)?;
+    let (rest, (payment, count, filter)) = alt((
+        map(
+            (
+                tag("sacrifices "),
+                parse_article,
+                alt((
+                    value(TypeFilter::Land, tag("land")),
+                    value(TypeFilter::Creature, tag("creature")),
+                    value(TypeFilter::Artifact, tag("artifact")),
+                    value(TypeFilter::Permanent, tag("permanent")),
+                )),
+                opt(tag(" of their choice")),
+            ),
+            |(_, _, kind, _)| {
+                (
+                    PermanentPayment::Sacrifice,
+                    1,
+                    TargetFilter::Typed(TypedFilter::new(kind)),
+                )
+            },
+        ),
+        map(
+            nom::sequence::delimited(tag("pays "), parse_number, tag(" life")),
+            |life| (PermanentPayment::Life, life, TargetFilter::Any),
+        ),
+    ))
+    .parse(rest)?;
+    let (rest, _) = alt((
+        recognize((
+            tag(" for each "),
+            opt(terminated(parse_color, multispace1)),
+            tag("creature they control that's "),
+            alt((tag("attacking"), tag("blocking"))),
+        )),
+        recognize((
+            tag(" for each "),
+            alt((tag("attacking"), tag("blocking"))),
+            tag(" creature they control"),
+        )),
+        tag(" for each of those creatures"),
+    ))
+    .parse(rest)?;
+    Ok((
+        rest,
+        StaticCondition::UnlessPermanentsPaid {
+            payment,
+            count,
+            filter,
+            defended: None,
         },
     ))
 }
@@ -28698,6 +28890,45 @@ mod tests {
                 assert_player_recipient(&target, ControllerRef::You);
             }
             other => panic!("expected player damage threshold quantity, got {other:?}"),
+        }
+    }
+
+    /// CR 120.1 + CR 608.2i: Inferno Trap — "you've been dealt damage by two or
+    /// more creatures this turn" counts the distinct creature sources (records
+    /// grouped by source, reduced by `Count`), not the damage.
+    #[test]
+    fn test_youve_been_dealt_damage_by_two_or_more_creatures_this_turn() {
+        for text in [
+            "you've been dealt damage by two or more creatures this turn",
+            "you were dealt damage by two or more creatures this turn",
+        ] {
+            let (rest, c) = parse_inner_condition(text).unwrap();
+            assert_eq!(rest, "", "{text}");
+            match c {
+                StaticCondition::QuantityComparison {
+                    lhs:
+                        QuantityExpr::Ref {
+                            qty:
+                                QuantityRef::DamageDealtThisTurn {
+                                    source,
+                                    target,
+                                    aggregate: AggregateFunction::Count,
+                                    group_by: Some(DamageGroupKey::SourceId),
+                                    damage_kind: DamageKindFilter::Any,
+                                    channel: DamageChannel::Total,
+                                },
+                        },
+                    comparator: Comparator::GE,
+                    rhs: QuantityExpr::Fixed { value: 2 },
+                } => {
+                    assert!(
+                        matches!(&*source, TargetFilter::Typed(t) if t.type_filters.contains(&TypeFilter::Creature)),
+                        "{text}: the sources are creatures, got {source:?}"
+                    );
+                    assert_player_recipient(&target, ControllerRef::You);
+                }
+                other => panic!("{text}: expected a distinct-source count, got {other:?}"),
+            }
         }
     }
 

@@ -31,7 +31,8 @@ pub fn quantity_expr_references_tracked_set(qty: &QuantityExpr) -> bool {
         QuantityExpr::Ref { qty } => match qty {
             QuantityRef::TrackedSetSize
             | QuantityRef::TrackedSetMembersBeforeRecipient
-            | QuantityRef::FilteredTrackedSetSize { .. } => true,
+            | QuantityRef::FilteredTrackedSetSize { .. }
+            | QuantityRef::RepeatedProcessSetSize { .. } => true,
             // CR 608.2c: the three characteristic-set quantities share the
             // population axis, so a tracked set nested inside an `AnyOf` union
             // must be detected too — a direct-only `TrackedSet` match would let

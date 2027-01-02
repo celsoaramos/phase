@@ -2159,7 +2159,7 @@ fn try_parse_combat_tax_effect_clause(text: &str) -> Option<ParsedEffectClause> 
     let static_def = parse_static_line(text)?;
     if !matches!(
         static_def.condition,
-        Some(StaticCondition::UnlessPay { .. })
+        Some(StaticCondition::UnlessPay { .. } | StaticCondition::UnlessPermanentsPaid { .. })
     ) {
         return None;
     }
@@ -3392,6 +3392,7 @@ fn try_parse_subject_restriction_clause(
             // CR 606.2: "<subject>'s activated abilities can't be activated"
             // (Dovin Baan, Xathrid Gorgon) is not kind-narrowed.
             kind: None,
+            keyword: None,
         };
         return Some(ParsedEffectClause {
             history: Vec::new(),

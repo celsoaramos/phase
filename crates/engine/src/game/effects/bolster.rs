@@ -128,6 +128,29 @@ pub(crate) fn awaits_tie_break(chain: &ResolvedAbility) -> bool {
     is_tie_break(chain) && chosen_creature(chain).is_none()
 }
 
+/// CR 701.39a + CR 608.2c: "Bolster 2. The chosen creature gains trample …" (Optimus
+/// Prime, Autobot Leader) — with no tie to break, the instruction bound to the creature the
+/// rule chooses, so what follows names it just as it names a tie-break's answer.
+pub(crate) fn with_chosen_creature(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> Option<ResolvedAbility> {
+    if !matches!(ability.effect, Effect::Bolster { .. })
+        || is_tie_break(ability)
+        || ability.sub_ability.is_none()
+    {
+        return None;
+    }
+    let least = least_toughness_creatures(state, ability.controller);
+    let [only] = least.as_slice() else {
+        return None;
+    };
+    let mut bound = ability.clone();
+    bound.set_unpinned_targets(vec![TargetRef::Object(*only)]);
+    bound.target_choice_timing = TargetChoiceTiming::Resolution;
+    Some(bound)
+}
+
 /// Whether `ability` is the tie-break continuation [`resolve`] parks: a
 /// Bolster whose choice is made during its resolution.
 fn is_tie_break(ability: &ResolvedAbility) -> bool {

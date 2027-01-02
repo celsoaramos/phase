@@ -1,8 +1,8 @@
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::game::replacement::{self, ReplacementResult};
 use crate::types::ability::{
-    AbilityCondition, AbilityCost, BlightCount, Effect, EffectKind, ResolvedAbility,
-    SacrificeRequirement, SubAbilityLink, TargetFilter, TargetRef,
+    AbilityCondition, AbilityCost, BlightCount, ChooseFromZoneConstraint, Effect, EffectKind,
+    ResolvedAbility, SacrificeRequirement, SubAbilityLink, TargetFilter, TargetRef,
 };
 use crate::types::events::{GameEvent, PlayerActionKind};
 use crate::types::game_state::{
@@ -1502,6 +1502,39 @@ fn handle_player_scope_token_unless_payment(
     };
     Ok(action_result(events, state.waiting_for.clone()))
 }
+/// CR 118.3 + CR 701.67a: an unless cost of mana and taps ("waterbend {2}" paid with one of
+/// each) is paid whole or not at all. The mana, which asks nothing, is paid here once a dry run
+/// has shown that the taps can follow; the taps are returned as what is still owed. `None` when
+/// the whole cannot be paid; any other cost is returned as it came.
+fn pay_mana_before_taps(
+    state: &mut GameState,
+    player: PlayerId,
+    pending_effect: &ResolvedAbility,
+    cost: AbilityCost,
+    events: &mut Vec<GameEvent>,
+) -> Result<Option<AbilityCost>, EngineError> {
+    let AbilityCost::Composite { costs } = &cost else {
+        return Ok(Some(cost));
+    };
+    let [mana @ AbilityCost::Mana { .. }, taps @ AbilityCost::TapCreatures { .. }] = &costs[..]
+    else {
+        return Ok(Some(cost));
+    };
+    let mut payer = pending_effect.clone();
+    payer.controller = player;
+    let mut probe = state.clone();
+    let mut ignored = Vec::new();
+    let mut settles = |cost: &AbilityCost| {
+        costs::pay_ability_cost_for_resolution(&mut probe, player, cost, &payer, &mut ignored)
+    };
+    if !matches!(settles(mana)?, PaymentOutcome::Paid)
+        || matches!(settles(taps)?, PaymentOutcome::Failed { .. })
+    {
+        return Ok(None);
+    }
+    costs::pay_ability_cost_for_resolution(state, player, mana, &payer, events)?;
+    Ok(Some(taps.clone()))
+}
 
 pub(super) fn handle_unless_payment(
     state: &mut GameState,
@@ -1667,14 +1700,20 @@ pub(super) fn handle_unless_payment(
         // CR 702.24a + CR 118.3: an effect-as-cost acting on an object the
         // payer chooses ("put a +1/+1 counter on a creature an opponent
         // controls") — one choice per repetition, then the whole set is paid.
-        if let Some((effect, legs)) = chosen_object_effect_legs(&cost) {
+        if let Some((effect, legs, constraint)) = chosen_object_effect_legs(&cost) {
             let unless = crate::types::game_state::UnlessCostResume {
                 pending_effect: pending_effect.ability.clone(),
                 trigger_event: trigger_event.clone(),
             };
-            if let Some(prompt) =
-                chosen_object_leg_prompt(state, player, effect, Vec::new(), legs, unless)?
-            {
+            if let Some(prompt) = chosen_object_leg_prompt(
+                state,
+                player,
+                effect,
+                Vec::new(),
+                legs,
+                constraint,
+                unless,
+            )? {
                 state.waiting_for = prompt;
                 return Ok(action_result(events, state.waiting_for.clone()));
             }
@@ -1707,6 +1746,16 @@ pub(super) fn handle_unless_payment(
             )?;
             return Ok(action_result(events, waiting_for));
         }
+        let cost = match pay_mana_before_taps(state, player, pending_effect.as_ref(), cost, events)?
+        {
+            Some(owed) => owed,
+            None => {
+                payment_failed = true;
+                AbilityCost::Mana {
+                    cost: ManaCost::zero(),
+                }
+            }
+        };
         match cost {
             // CR 118.12: Pay the static mana component of the unless cost
             // through the single payment authority (cost-payment unification,
@@ -1950,6 +1999,17 @@ pub(super) fn handle_unless_payment(
             // cards with enough total mana value; unpayable (CR 701.59b) when
             // their graveyard can't reach it.
             AbilityCost::CollectEvidence { amount } => {
+                let amount = match amount {
+                    crate::types::ability::EvidenceAmount::Fixed(amount) => amount,
+                    crate::types::ability::EvidenceAmount::Dynamic(amount) => {
+                        crate::game::quantity::resolve_quantity_with_targets(
+                            state,
+                            &amount,
+                            pending_effect.as_ref(),
+                        )
+                        .max(0) as u32
+                    }
+                };
                 match effects::collect_evidence::begin_unless_payment(
                     state,
                     player,
@@ -2437,13 +2497,14 @@ pub(super) fn handle_unless_payment(
             | AbilityCost::Reveal { .. }
             | AbilityCost::Behold { .. }
             | AbilityCost::Waterbend { .. }
+            | AbilityCost::ConvokeMana { .. }
             | AbilityCost::NinjutsuFamily { .. } => {
                 payment_failed = true;
             }
             // CR 118.12a: "unless [target's controller] has [~] deal N damage to
             // them" — the payer takes damage from the ability source instead of
             // the primary effect (Blazing Salvo, Lava Blister, Barbarian Bully).
-            AbilityCost::EffectCost { effect } => match effect.as_ref() {
+            AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
                 Effect::DealDamage { .. } => {
                     let mut damage_ability = pending_effect.as_ref().clone();
                     damage_ability.effect = *effect.clone();
@@ -2581,28 +2642,33 @@ pub(super) fn finish_unless_tap_payment(
 /// payment — the effect and how many separate choices the payment takes. A
 /// single leg is the cost itself; `expand_per_counter` repeats it as a
 /// `Composite` of identical legs, one per age counter.
-fn chosen_object_effect_legs(cost: &AbilityCost) -> Option<(&Effect, u32)> {
-    fn leg_effect(leg: &AbilityCost) -> Option<&Effect> {
+fn chosen_object_effect_legs(
+    cost: &AbilityCost,
+) -> Option<(&Effect, u32, Option<&ChooseFromZoneConstraint>)> {
+    fn leg_effect(leg: &AbilityCost) -> Option<(&Effect, Option<&ChooseFromZoneConstraint>)> {
         match leg {
-            AbilityCost::EffectCost { effect } if leg.chosen_object_effect_filter().is_some() => {
-                Some(effect.as_ref())
+            AbilityCost::EffectCost { effect, constraint }
+                if leg.chosen_object_effect_filter().is_some() =>
+            {
+                Some((effect.as_ref(), constraint.as_deref()))
             }
             _ => None,
         }
     }
-    let (effect, repetitions) = match cost {
+    let ((effect, constraint), repetitions) = match cost {
         AbilityCost::Composite { costs } => {
             let (first, rest) = costs.split_first()?;
-            let effect = leg_effect(first)?;
+            let leg = leg_effect(first)?;
             rest.iter()
                 .all(|leg| leg == first)
-                .then(|| (effect, u32::try_from(costs.len()).unwrap_or(u32::MAX)))?
+                .then(|| (leg, u32::try_from(costs.len()).unwrap_or(u32::MAX)))?
         }
         leaf => (leg_effect(leaf)?, 1),
     };
     Some((
         effect,
         repetitions.saturating_mul(chosen_objects_per_leg(effect)),
+        constraint,
     ))
 }
 
@@ -2653,7 +2719,7 @@ fn chosen_opponent_payment(
 /// names — "put two cards from your graveyard on the bottom of your library"
 /// (Gurzigost) is two separate choices of one card each; every other leg acts on
 /// the single object chosen for it.
-fn chosen_objects_per_leg(effect: &Effect) -> u32 {
+pub(super) fn chosen_objects_per_leg(effect: &Effect) -> u32 {
     match effect {
         Effect::PutAtLibraryPosition {
             count: crate::types::ability::QuantityExpr::Fixed { value },
@@ -2700,6 +2766,7 @@ fn chosen_object_effect_candidates_on(
 ) -> Vec<ObjectId> {
     let cost = AbilityCost::EffectCost {
         effect: Box::new(effect.clone()),
+        constraint: None,
     };
     let (Some(filter), Some(zone)) = (
         cost.chosen_object_effect_filter(),
@@ -2760,7 +2827,11 @@ pub(super) fn chosen_object_legs_payable(
     source_id: ObjectId,
     effect: &Effect,
     legs: u32,
+    constraint: Option<&ChooseFromZoneConstraint>,
 ) -> bool {
+    if let Some(group) = same_owner_group(effect, constraint) {
+        return same_owner_choices_payable(board, payer, source_id, effect, group, None, legs);
+    }
     let mut board = board.clone();
     let mut scratch = Vec::new();
     for _ in 0..legs {
@@ -2778,6 +2849,56 @@ pub(super) fn chosen_object_legs_payable(
     true
 }
 
+/// CR 118.3 + CR 400.3: the number of choices that must share an owner when a
+/// chosen-object cost carries `SameOwner` — every card one instruction names
+/// ("put two cards from a single graveyard …" — Jötun Grunt: two). `None` when
+/// the choices are unrelated.
+fn same_owner_group(effect: &Effect, constraint: Option<&ChooseFromZoneConstraint>) -> Option<u32> {
+    match constraint {
+        Some(ChooseFromZoneConstraint::SameOwner) => {
+            Some(chosen_objects_per_leg(effect)).filter(|group| *group > 1)
+        }
+        _ => None,
+    }
+}
+
+/// CR 601.2h + CR 118.3 + CR 400.3: whether `remaining` more choices can be made
+/// on `board` when the choices come in groups of `group` cards sharing an owner,
+/// and the group under way (if any) already holds cards of `open.0` and needs
+/// `open.1` more. Each choice moves one candidate out of its owner's pile (to
+/// the owner's library), so a count per owner decides it: the open group needs
+/// that many from its owner, and every later group needs `group` from any one
+/// owner.
+fn same_owner_choices_payable(
+    board: &GameState,
+    payer: PlayerId,
+    source_id: ObjectId,
+    effect: &Effect,
+    group: u32,
+    open: Option<(PlayerId, u32)>,
+    remaining: u32,
+) -> bool {
+    let mut per_owner: std::collections::BTreeMap<PlayerId, u32> =
+        std::collections::BTreeMap::new();
+    for id in chosen_object_effect_candidates_on(board, payer, source_id, effect) {
+        if let Some(object) = board.objects.get(&id) {
+            *per_owner.entry(object.owner).or_default() += 1;
+        }
+    }
+    let mut remaining = remaining;
+    if let Some((owner, needed)) = open {
+        let needed = needed.min(remaining);
+        let available = per_owner.entry(owner).or_default();
+        if *available < needed {
+            return false;
+        }
+        *available -= needed;
+        remaining -= needed;
+    }
+    let groups: u32 = per_owner.values().map(|count| count / group).sum();
+    remaining.div_ceil(group) <= groups
+}
+
 /// CR 601.2h + CR 118.3: whether each run of identical chosen-object legs in one
 /// cost ("untap two tapped creatures you control" — two legs) can be paid
 /// together, every repetition with its own object.
@@ -2789,7 +2910,7 @@ pub(super) fn chosen_object_leg_groups_payable(
 ) -> bool {
     let mut checked: Vec<&AbilityCost> = Vec::new();
     costs.iter().all(|leg| {
-        let AbilityCost::EffectCost { effect } = leg else {
+        let AbilityCost::EffectCost { effect, constraint } = leg else {
             return true;
         };
         if leg.chosen_object_effect_filter().is_none() || checked.contains(&leg) {
@@ -2802,7 +2923,10 @@ pub(super) fn chosen_object_leg_groups_payable(
             payer,
             source_id,
             effect,
-            u32::try_from(repetitions).unwrap_or(u32::MAX),
+            u32::try_from(repetitions)
+                .unwrap_or(u32::MAX)
+                .saturating_mul(chosen_objects_per_leg(effect)),
+            constraint.as_deref(),
         )
     })
 }
@@ -2815,8 +2939,8 @@ pub(super) fn chosen_object_effect_cost_impossible(
     source_id: ObjectId,
     cost: &AbilityCost,
 ) -> bool {
-    chosen_object_effect_legs(cost).is_some_and(|(effect, legs)| {
-        !chosen_object_legs_payable(state, payer, source_id, effect, legs)
+    chosen_object_effect_legs(cost).is_some_and(|(effect, legs, constraint)| {
+        !chosen_object_legs_payable(state, payer, source_id, effect, legs, constraint)
     })
 }
 
@@ -2831,19 +2955,45 @@ pub(super) fn next_chosen_object_leg_options(
     effect: &Effect,
     chosen: &[ObjectId],
     legs: u32,
+    constraint: Option<&ChooseFromZoneConstraint>,
 ) -> Result<Vec<ObjectId>, EngineError> {
     let board = board_after_chosen_legs(state, payer, source_id, effect, chosen)?;
     let after = legs
         .saturating_sub(u32::try_from(chosen.len()).unwrap_or(u32::MAX))
         .saturating_sub(1);
+    // CR 118.3 + CR 400.3: with "from a single graveyard", a choice inside an
+    // instruction's group must share the owner of the group's earlier cards.
+    let group = same_owner_group(effect, constraint);
+    let owner_of = |id: &ObjectId| state.objects.get(id).map(|object| object.owner);
+    let in_group = group.map_or(0, |group| {
+        u32::try_from(chosen.len()).unwrap_or(u32::MAX) % group
+    });
+    let group_owner = (in_group > 0)
+        .then(|| chosen.last().and_then(owner_of))
+        .flatten();
     let mut options = Vec::new();
     for object in chosen_object_effect_candidates_on(&board, payer, source_id, effect) {
+        if group_owner.is_some() && owner_of(&object) != group_owner {
+            continue;
+        }
         let mut next = board.clone();
         let mut scratch = Vec::new();
         if apply_chosen_object_effect(&mut next, payer, source_id, effect, object, &mut scratch)
-            .is_ok()
-            && chosen_object_legs_payable(&next, payer, source_id, effect, after)
+            .is_err()
         {
+            continue;
+        }
+        let payable = match group {
+            Some(group) => {
+                let left_in_group = group - (in_group + 1) % group;
+                let open = (left_in_group < group)
+                    .then(|| owner_of(&object).map(|owner| (owner, left_in_group)))
+                    .flatten();
+                same_owner_choices_payable(&next, payer, source_id, effect, group, open, after)
+            }
+            None => chosen_object_legs_payable(&next, payer, source_id, effect, after, None),
+        };
+        if payable {
             options.push(object);
         }
     }
@@ -2859,10 +3009,12 @@ fn chosen_object_leg_prompt(
     effect: &Effect,
     chosen: Vec<ObjectId>,
     legs: u32,
+    constraint: Option<&ChooseFromZoneConstraint>,
     unless: crate::types::game_state::UnlessCostResume,
 ) -> Result<Option<WaitingFor>, EngineError> {
     let source_id = unless.pending_effect.source_id;
-    let options = next_chosen_object_leg_options(state, payer, source_id, effect, &chosen, legs)?;
+    let options =
+        next_chosen_object_leg_options(state, payer, source_id, effect, &chosen, legs, constraint)?;
     if options.is_empty() {
         return Ok(None);
     }
@@ -2872,6 +3024,7 @@ fn chosen_object_leg_prompt(
             effect: Box::new(effect.clone()),
             chosen,
             legs,
+            constraint: constraint.map(|constraint| Box::new(constraint.clone())),
         },
         choices: options,
         count: 1,
@@ -2893,6 +3046,7 @@ pub(super) fn continue_unless_effect_on_chosen(
     effect: &Effect,
     earlier: &[ObjectId],
     legs: u32,
+    constraint: Option<&ChooseFromZoneConstraint>,
     legal: &[ObjectId],
     chosen: &[ObjectId],
     unless: &crate::types::game_state::UnlessCostResume,
@@ -2910,8 +3064,15 @@ pub(super) fn continue_unless_effect_on_chosen(
     }
     let picked: Vec<ObjectId> = earlier.iter().copied().chain([*object]).collect();
     if u32::try_from(picked.len()).unwrap_or(u32::MAX) < legs {
-        let Some(prompt) =
-            chosen_object_leg_prompt(state, payer, effect, picked, legs, unless.clone())?
+        let Some(prompt) = chosen_object_leg_prompt(
+            state,
+            payer,
+            effect,
+            picked,
+            legs,
+            constraint,
+            unless.clone(),
+        )?
         else {
             return Err(EngineError::InvalidAction(
                 "CR 601.2h: no choice is left that completes this payment".to_string(),
@@ -4631,6 +4792,7 @@ pub(crate) fn fixed_unless_blight_count(cost: &AbilityCost) -> Option<u32> {
         | AbilityCost::Behold { .. }
         | AbilityCost::OneOf { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::EffectCost { .. }
         | AbilityCost::PerCounter { .. }
@@ -5000,6 +5162,7 @@ fn prepare_unless_selection_payment_in(
         | AbilityCost::Behold { .. }
         | AbilityCost::Composite { .. }
         | AbilityCost::Waterbend { .. }
+        | AbilityCost::ConvokeMana { .. }
         | AbilityCost::NinjutsuFamily { .. }
         | AbilityCost::EffectCost { .. }
         | AbilityCost::PerCounter { .. }
@@ -9142,6 +9305,7 @@ mod tests {
                     count: QuantityExpr::Fixed { value: 1 },
                     target: TargetFilter::OriginalController,
                 }),
+                constraint: None,
             },
             pending_effect: Box::new(pending.into()),
             trigger_event: None,
