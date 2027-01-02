@@ -263,7 +263,7 @@ impl ChosenAttribute {
             },
             // Player covers both Player and Opponent choice types
             Self::Player(_) => ChoiceType::player(),
-            Self::TwoColors(_) => ChoiceType::TwoColors,
+            Self::TwoColors(_) => ChoiceType::two_colors(),
             // CR 702.104: Tribute outcome uses a dedicated prompt type rather than
             // a NamedChoice (two fixed labels: Paid / Declined). Classify under the
             // Labeled category so external listings (e.g., AI candidate generation)

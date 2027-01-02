@@ -3402,7 +3402,22 @@ fn fmt_choice_type(ct: &ChoiceType) -> String {
         ChoiceType::CardPredicateGuess { .. } => "card predicate guess",
         ChoiceType::Opponent { .. } => "opponent",
         ChoiceType::Player { .. } => "player",
-        ChoiceType::TwoColors => "two colors",
+        ChoiceType::Colors { count, among } => {
+            if *ct == ChoiceType::two_colors() {
+                return "two colors".to_string();
+            }
+            let count = match count {
+                crate::types::ability::ColorChoiceCount::Exactly(n) => n.to_string(),
+                crate::types::ability::ColorChoiceCount::UpTo(n) => format!("up to {n}"),
+            };
+            let pool = match among {
+                crate::types::ability::ColorChoicePool::AllColors => "",
+                crate::types::ability::ColorChoicePool::CardsInChoosersHand => {
+                    " from among cards in hand"
+                }
+            };
+            return format!("{count} colors{pool}");
+        }
         ChoiceType::Word => "word",
         ChoiceType::Artist => "artist",
         // CR 608.2d: "choose an ability" — Urborg / Walking Sponge prompt.
@@ -4084,6 +4099,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 Some(SpellStackToGraveyardReplacement::Library {
                     position: LibraryPosition::RandomWithinTop { .. },
                 }) => d.push(("redirect".into(), "library random within top X".into())),
+                Some(SpellStackToGraveyardReplacement::LibraryTopOrBottom) => {
+                    d.push(("redirect".into(), "library top or bottom".into()))
+                }
                 Some(SpellStackToGraveyardReplacement::Hand) => {
                     d.push(("redirect".into(), "hand".into()))
                 }

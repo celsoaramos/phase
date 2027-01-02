@@ -4346,7 +4346,7 @@ fn legacy_choice_type(choice_type: &crate::types::ability::ChoiceType) -> bool {
         | crate::types::ability::ChoiceType::CardPredicate { .. }
         | crate::types::ability::ChoiceType::CardPredicateGuess { .. }
         | crate::types::ability::ChoiceType::Player { .. }
-        | crate::types::ability::ChoiceType::TwoColors
+        | crate::types::ability::ChoiceType::Colors { .. }
         | crate::types::ability::ChoiceType::Word
         | crate::types::ability::ChoiceType::Artist
         | crate::types::ability::ChoiceType::Keyword { .. }
@@ -7675,7 +7675,7 @@ fn rw_choice_type(choice_type: &crate::types::ability::ChoiceType) -> RwProfile 
         | crate::types::ability::ChoiceType::CardPredicate { .. }
         | crate::types::ability::ChoiceType::CardPredicateGuess { .. }
         | crate::types::ability::ChoiceType::Player { .. }
-        | crate::types::ability::ChoiceType::TwoColors
+        | crate::types::ability::ChoiceType::Colors { .. }
         | crate::types::ability::ChoiceType::Word
         | crate::types::ability::ChoiceType::Artist
         | crate::types::ability::ChoiceType::Keyword { .. }

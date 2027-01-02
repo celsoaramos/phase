@@ -237,6 +237,12 @@ fn cmp_payload(a: &GameAction, b: &GameAction) -> Ordering {
             };
             a0.cmp_stable(b0)
         }
+        GameAction::ActivatePlayerManaAbility { ability: a0 } => {
+            let GameAction::ActivatePlayerManaAbility { ability: b0 } = b else {
+                unreachable!("cmp_payload: same-variant invariant");
+            };
+            cmp_val(a0, b0)
+        }
         GameAction::BackToManaPayment => {
             let GameAction::BackToManaPayment = b else {
                 unreachable!("cmp_payload: same-variant invariant");

@@ -973,6 +973,80 @@ fn try_parse_mulligan_time_ability(line: &str, lower: &str) -> Option<AbilityIr>
     Some(ir)
 }
 
+/// CR 113.1b + CR 605.1a + CR 605.3a: "<duration>, any time you could activate
+/// a mana ability, you may <cost>. If you do, <add mana>." (Channel) grants
+/// the spell's controller an activated mana ability for the duration: the
+/// player, not an object, has the ability, and may activate it exactly when a
+/// mana ability could be activated. The body reads as "[Cost]: [Effect]." —
+/// the optional payment is the cost, the "if you do" mana production is the
+/// effect — and is lowered by the normal effect-chain path; any other body
+/// shape (no payment, no mana production, a further instruction) fails the
+/// recognizer closed and the line falls through to the generic path.
+#[inline(never)]
+fn try_parse_player_granted_mana_ability(
+    line: &str,
+    lower: &str,
+) -> Option<crate::parser::oracle_ir::history_provenance::Lowered<AbilityDefinition>> {
+    let (duration, body) = nom_on_lower(line, lower, |input| {
+        let (input, duration) =
+            terminated(super::oracle_nom::duration::parse_duration, tag(", ")).parse(input)?;
+        let (input, _) = tag("any time you could activate a mana ability, ").parse(input)?;
+        Ok((input, duration))
+    })?;
+
+    let lowered = crate::parser::oracle_effect::lower_ability_ir_with_provenance(
+        &crate::parser::oracle_effect::parse_ability_ir_standalone(body, AbilityKind::Spell),
+    );
+    let payment = &lowered.value;
+    // CR 118.1: "you may pay [cost]" by the ability's controller is the cost.
+    let Effect::PayCost {
+        cost,
+        scale: None,
+        payer: TargetFilter::Controller,
+    } = payment.effect.as_ref()
+    else {
+        return None;
+    };
+    // CR 605.1a: "If you do, add [mana]" is the mana ability's whole effect.
+    let production = payment.sub_ability.as_deref()?;
+    // CR 119.4: the engine activates a player-held mana ability whose cost is
+    // a life payment; any other cost fails closed.
+    if !matches!(cost, AbilityCost::PayLife { .. })
+        || !payment.optional
+        || production.condition != Some(AbilityCondition::effect_performed())
+        || !matches!(production.effect.as_ref(), Effect::Mana { .. })
+        || production.sub_ability.is_some()
+        || has_unimplemented(production)
+    {
+        return None;
+    }
+
+    let mut granted = AbilityDefinition::new(AbilityKind::Activated, (*production.effect).clone())
+        .cost(cost.clone());
+    granted.description = Some(body.trim_end_matches('.').to_string());
+
+    let grant = StaticDefinition::continuous()
+        .affected(TargetFilter::Controller)
+        .modifications(vec![ContinuousModification::GrantAbility {
+            definition: Box::new(granted),
+        }]);
+    let mut def = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::GenericEffect {
+            static_abilities: vec![grant],
+            duration: Some(duration.clone()),
+            target: None,
+            end_cost: None,
+        },
+    )
+    .description(line.to_string());
+    def.duration = Some(duration);
+    Some(crate::parser::oracle_ir::history_provenance::Lowered {
+        value: def,
+        history: Vec::new(),
+    })
+}
+
 /// CR 614.1c + CR 603.6d: emit the "As ~ enters, <one-shot>" replacement for
 /// `line` when the gated arm accepts it. Shared by the two routing sites (the
 /// Priority-7 static-shaped reroute and the post-Priority-8 last resort).
@@ -11606,6 +11680,14 @@ fn parse_normalized_oracle_ir(
         }
 
         if let Some(def) = try_parse_opening_hand_reveal_delayed_trigger(&line, &lower) {
+            emitter.ability_with_provenance_at_route(item_line, def, OuterRoute::ImperativeEffect);
+            i += 1;
+            continue;
+        }
+
+        // CR 113.1b + CR 605.3a: "<duration>, any time you could activate a mana
+        // ability, you may <cost>. If you do, <add mana>." (Channel).
+        if let Some(def) = try_parse_player_granted_mana_ability(&line, &lower) {
             emitter.ability_with_provenance_at_route(item_line, def, OuterRoute::ImperativeEffect);
             i += 1;
             continue;

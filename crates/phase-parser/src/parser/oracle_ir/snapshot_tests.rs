@@ -768,15 +768,16 @@ fn trigger_die_table_scanner_preserves_non_table_and_unsupported_rows() {
 /// to give it a private one. `OracleDocIr.diagnostics` is the single warning
 /// channel; `parse_warnings` is a copy of it.
 ///
-/// Fixture is pool-verified, not synthetic: Hinder's Oracle text is verbatim
+/// Fixture is pool-verified, not synthetic: Lava Burst's Oracle text is verbatim
 /// MTGJSON, and it carries a live `Replacement_Instead` swallowed-clause warning —
-/// "put that card on your choice of the top or bottom of its owner's library
-/// instead of into that player's graveyard" has no modeled countered-spell
-/// destination, so the redirect is genuinely dropped from the parse. A synthetic
-/// fixture could go vacuously green if the detector stopped firing; this one
-/// cannot without that separately-tracked defect being fixed.
+/// "that damage can't be prevented or dealt instead to another permanent or
+/// player" is genuinely dropped from the parse. A synthetic fixture could go
+/// vacuously green if the detector stopped firing; this one cannot without that
+/// separately-tracked defect being fixed.
 ///
-/// (Boing! previously served as this fixture, until its "scry a number of cards
+/// (Hinder served as this fixture until its "your choice of the top or bottom"
+/// redirect became the typed `LibraryTopOrBottom` destination. Boing! served
+/// before that, until its "scry a number of cards
 /// equal to the result" stopped swallowing: the count position now reads or
 /// fails closed. Intermediate Chirography served before that, until issue
 /// #5638's fix taught `parse_class_oracle_text` to compose a level-gated
@@ -785,11 +786,11 @@ fn trigger_die_table_scanner_preserves_non_table_and_unsupported_rows() {
 #[test]
 fn swallow_diagnostics_are_homed_in_the_doc_ir_channel() {
     let (ir, lowered) = parse_two_layer(
-        "Counter target spell. If that spell is countered this way, put that card on your \
-         choice of the top or bottom of its owner's library instead of into that player's \
-         graveyard.",
-        "Hinder",
-        &["Instant"],
+        "Lava Burst deals X damage to any target. If Lava Burst would deal damage to a \
+         creature, that damage can't be prevented or dealt instead to another permanent or \
+         player.",
+        "Lava Burst",
+        &["Sorcery"],
         &[],
     );
 
