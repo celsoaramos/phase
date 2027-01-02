@@ -2867,10 +2867,10 @@
   },
   {
    "carta": "Desert Cenote",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-mec39",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270101-mec59",
    "grupo": 194,
-   "motivo": "\"choose up to two colors from among cards in your hand\" pede uma escolha de até duas cores limitada às cores dos cards na mão; a escolha de cor ao entrar só aceita uma cor de uma lista fixa."
+   "motivo": "lido e jogado: escolhe até duas cores entre as dos cards da própria mão; o {T} gera uma das cores escolhidas (nenhuma escolhida: nada) e entra virada para quem começou; testes desert_cenote_* (faixa C, mec59)"
   },
   {
    "carta": "Helm of Kaldra",
@@ -6056,10 +6056,10 @@
   },
   {
    "carta": "Cultivator Drone",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261221-mec21",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270101-mec59",
    "grupo": 23,
-   "motivo": "\"or pay a cost that contains {C}\": o contexto de pagamento de ativação não traz as cores da fonte nem o custo que está sendo pago, então a restrição \"permanente incolor / custo com {C}\" não pode ser checada"
+   "motivo": "lido e jogado: a mana só paga mágica incolor, habilidade de permanente incolor ou custo que contém {C}; testes cultivator_drone_* (faixa C, mec59)"
   },
   {
    "carta": "Dovin Baan",
@@ -7447,10 +7447,10 @@
   },
   {
    "carta": "Hinder",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 2,
-   "branch": "card/mf-cobertura-20261224-cel46",
-   "motivo": "o desvio da contramágica só tem destino fixo (SpellStackToGraveyardReplacement::Library{Top|Bottom}); \"your choice of the top or bottom\" pede uma escolha interativa dentro da resolução do Counter (hoje vira ChangeZone para o cemitério). Única carta da classe."
+   "branch": "card/mf-cobertura-20270101-mec59",
+   "motivo": "lido e jogado: o controlador da mágica anulada escolhe topo ou fundo do grimório; testes hinder_* (faixa C, mec59)"
   },
   {
    "carta": "Erebos's Intervention",
@@ -10932,9 +10932,9 @@
   },
   {
    "carta": "Channel",
-   "estado": "bloqueada",
-   "branch": null,
-   "motivo": "Concede ao jogador uma habilidade de mana até o fim do turno (\"any time you could activate a mana ability, you may pay 1 life. If you do, add {C}\"); o motor não tem habilidade de mana de jogador."
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270101-mec59",
+   "motivo": "lido e jogado: até o fim do turno, pagar 1 de vida a qualquer momento em que se poderia ativar habilidade de mana dá {C}; testes channel_* (faixa C, mec59)"
   },
   {
    "carta": "Common Goal",
@@ -14479,8 +14479,9 @@
   },
   {
    "carta": "Fasting",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:replacement_structure: If you would begin your draw step, you may skip that step instead. If you do, you gain 2 life."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: pular o passo de compra é opcional e, se pular, ganha 2 de vida; recusar compra e destrói o encantamento; testes fasting_* (faixa C, mec59)",
+   "branch": "card/mf-cobertura-20270101-mec59"
   },
   {
    "carta": "Hazduhr the Abbot",
