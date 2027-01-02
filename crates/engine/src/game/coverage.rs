@@ -25123,16 +25123,21 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 "Emblazoned Golem",
                 vec!["Artifact".to_string(), "Creature".to_string()],
                 "Kicker {X}\nSpend only colored mana on X. No more than one mana of each color may be spent this way.\nIf this creature was kicked, it enters with X +1/+1 counters on it.",
-                vec![CastingRestriction::SpendOnlyOnX {
-                    colors: vec![
-                        ManaColor::White,
-                        ManaColor::Blue,
-                        ManaColor::Black,
-                        ManaColor::Red,
-                        ManaColor::Green,
-                    ],
-                }],
-                Some("No more than one mana of each color"),
+                // CR 601.2h: "No more than one mana of each color may be spent this way" is
+                // its own typed restriction on the mana spent on X.
+                vec![
+                    CastingRestriction::SpendOnlyOnX {
+                        colors: vec![
+                            ManaColor::White,
+                            ManaColor::Blue,
+                            ManaColor::Black,
+                            ManaColor::Red,
+                            ManaColor::Green,
+                        ],
+                    },
+                    CastingRestriction::OneManaOfEachColorOnX,
+                ],
+                None,
             ),
         ] {
             let parsed = crate::parser::parse_oracle_text(oracle, name, &[], &types, &[]);
