@@ -42793,7 +42793,9 @@ pub mod tests {
         let entry = state
             .pending_trigger_entry
             .expect("legal Impound pushed this modal trigger");
-        assert!(output
+        // CR 603.3c + CR 603.3d: the entry waits for its mode, so its push is
+        // withheld until the placement completes.
+        assert!(!output
             .iter()
             .any(|e| matches!(e, GameEvent::StackPushed { object_id, .. } if *object_id == entry)));
         // CR 800.4a / CR 724.1a: departure and ending the turn can retire
@@ -43054,6 +43056,7 @@ pub mod tests {
             provenance: None,
         };
         let stack_before = state.stack.len();
+        let next_id_before = state.next_object_id;
         let mut events_out = Vec::new();
 
         let disposition = dispatch_pending_trigger_context(
@@ -43067,11 +43070,14 @@ pub mod tests {
             .any(|event| matches!(event, GameEvent::StackResolved { .. })));
         // Reach guard: the entry was pushed before construction failed.
         assert!(
-            events_out
-                .iter()
-                .any(|event| matches!(event, GameEvent::StackPushed { .. })),
+            state.next_object_id > next_id_before,
             "the random-modal arm is reached only after the entry is pushed"
         );
+        // CR 603.3c: the dropped entry never finished its placement, so its
+        // withheld push is never announced.
+        assert!(!events_out
+            .iter()
+            .any(|event| matches!(event, GameEvent::StackPushed { .. })));
         assert!(
             matches!(disposition, TriggerDispatchDisposition::DroppedNoLegalMode),
             "construction failure after the push must drop, got {disposition:?}"

@@ -2250,7 +2250,7 @@ fn damage_control_crew_without_legal_modes_reports_placement_removal() {
         assert_ne!(*removed, crew);
         assert_eq!(reports(&events, *removed), [NoLegalTarget]);
         assert!(!events.iter().any(
-            |event| matches!(event, GameEvent::StackPushed {object_id} if object_id == removed)
+            |event| matches!(event, GameEvent::StackPushed { object_id, .. } if object_id == removed)
         ));
         let occurrences: Vec<_> = events
             .iter()
