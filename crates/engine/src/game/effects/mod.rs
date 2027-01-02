@@ -20562,7 +20562,9 @@ fn card_type_set_source_references_tracked_set(source: &CardTypeSetSource) -> bo
 /// a future variant could join silently.
 fn quantity_ref_references_tracked_set(qty: &QuantityRef) -> bool {
     match qty {
-        QuantityRef::TrackedSetSize | QuantityRef::FilteredTrackedSetSize { .. } => true,
+        QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
+        | QuantityRef::FilteredTrackedSetSize { .. } => true,
         // Characteristic-set quantities can nest a tracked set in their source.
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }

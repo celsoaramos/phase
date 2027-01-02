@@ -4171,6 +4171,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::BasicLandTypeCount { .. }
         | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount

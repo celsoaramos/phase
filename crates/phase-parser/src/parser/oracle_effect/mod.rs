@@ -24900,6 +24900,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::AntecedentExcessDamage
         | QuantityRef::TriggeringDamageAmount
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::FilteredTrackedSetSize { .. } => true,
         QuantityRef::PropertyAggregate(aggregate) => source_reads_chain_set(aggregate.source()),
         QuantityRef::DistinctCardTypes { source }
@@ -28319,6 +28320,129 @@ fn parse_sequential_distinct_object_choice_ir(
         repeat_until: None,
         injected_color_choice: InjectedColorChoice::Permitted,
     })
+}
+
+/// CR 608.2c + CR 608.2d: "Choose <objects> one at a time until each <object>
+/// has been chosen." (Starlight Spectacular). No object is targeted: while the
+/// ability resolves, its controller chooses every object of the population,
+/// one after another. Lowered as one `ChooseObjectsIntoTrackedSet` with
+/// `ObjectSelectionCardinality::EachInOrder`: the chosen set holds every object
+/// in the order it was chosen, and a trailing "<those objects> ..." sentence
+/// acts on that set once every object has been chosen.
+///
+/// Grammar:
+/// ```text
+/// "choose " OBJECTS " one at a time until each " OBJECT
+///   " has been chosen" ["."] [" " SENTENCE]
+/// ```
+fn parse_one_at_a_time_full_choice_ir(
+    text: &str,
+    kind: AbilityKind,
+    ctx: &mut ParseContext,
+) -> Option<EffectChainIr> {
+    let lower = text.to_lowercase();
+    let ((plural_len, single_at, single_len), rest) = nom_on_lower(text, &lower, |input| {
+        let (input, _) = tag("choose ").parse(input)?;
+        let (input, plural) = take_until(" one at a time until each ").parse(input)?;
+        let (input, _) = tag(" one at a time until each ").parse(input)?;
+        let single_at = input.len();
+        let (input, single) = take_until(" has been chosen").parse(input)?;
+        let (input, _) = (tag(" has been chosen"), opt(tag("."))).parse(input)?;
+        Ok((input, (plural.len(), single_at, single.len())))
+    })?;
+    let plural_start = "choose ".len();
+    let plural_text = text.get(plural_start..plural_start + plural_len)?;
+    let single_start = lower.len() - single_at;
+    let single_text = text.get(single_start..single_start + single_len)?;
+    let population = parse_choose_all_population(plural_text, ctx)?;
+    // The population chosen from and the one exhausted must be the same.
+    if parse_choose_all_population(single_text, ctx)? != population {
+        return None;
+    }
+    let remainder = rest.trim();
+    let remainder_source = if remainder.is_empty() {
+        None
+    } else {
+        let (after, _) = terminated(
+            nom::bytes::complete::take_till1::<_, _, OracleError<'_>>(|c: char| c == '.'),
+            opt(tag(".")),
+        )
+        .parse(remainder)
+        .ok()?;
+        if !after.trim().is_empty() {
+            return None;
+        }
+        Some(remainder.trim_end_matches('.').trim_end())
+    };
+    let choice_source = text.get(..text.len() - rest.len())?.trim_end();
+    let mut builder = ClauseIrBuilder::new(text);
+    builder
+        .clause(
+            choice_source,
+            parsed_clause(Effect::ChooseObjectsIntoTrackedSet {
+                chooser: TargetFilter::Controller,
+                filter: population,
+                min: 0,
+                max: None,
+                cardinality: Some(crate::types::ability::ObjectSelectionCardinality::EachInOrder),
+                eligibility: None,
+                constraint: None,
+            }),
+            remainder_source.map(|_| ClauseBoundary::Sentence),
+            ClauseDisposition::Emit {
+                followup: None,
+                intrinsic: None,
+            },
+        )
+        .push();
+    if let Some(remainder_text) = remainder_source {
+        let mut parsed = parse_effect_clause(remainder_text, ctx);
+        // CR 608.2c: "those <objects>" names the objects chosen this way.
+        if !effect_subject_is_parent_target(&parsed.effect) {
+            return None;
+        }
+        rebind_parent_target_subject_to_tracked_set(&mut parsed.effect);
+        builder
+            .clause(
+                remainder_text,
+                parsed,
+                None,
+                ClauseDisposition::Emit {
+                    followup: None,
+                    intrinsic: None,
+                },
+            )
+            .push();
+    }
+    Some(EffectChainIr {
+        clauses: builder.finish(),
+        kind,
+        continuation_kind: Some(kind),
+        player_scope_rewrite: PlayerScopeRewrite::Preserve,
+        chain_rounding: None,
+        actor: ctx.actor.clone(),
+        in_trigger: ctx.in_trigger,
+        repeat_until: None,
+        injected_color_choice: InjectedColorChoice::Permitted,
+    })
+}
+
+/// CR 608.2d: a battlefield population named without an article, singular or
+/// plural ("creatures you control", "creature you control"), fully consumed.
+fn parse_choose_all_population(text: &str, ctx: &mut ParseContext) -> Option<TargetFilter> {
+    let lower = text.to_lowercase();
+    if nom_primitives::scan_contains(&lower, "target") {
+        return None;
+    }
+    let (filter, rem) = parse_target_with_ctx(text, ctx);
+    if !rem.trim().is_empty() || !matches!(filter, TargetFilter::Typed(_)) {
+        return None;
+    }
+    filter
+        .extract_zones()
+        .iter()
+        .all(|zone| *zone == Zone::Battlefield)
+        .then_some(filter)
 }
 
 /// CR 109.4 + CR 608.2c: the object a per-player subject chooses, where "they"
@@ -37013,6 +37137,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::BasicLandTypeCount { .. }
             | QuantityRef::UnlockedDoorCount { .. }
             | QuantityRef::TrackedSetSize
+            | QuantityRef::TrackedSetMembersBeforeRecipient
             | QuantityRef::FilteredTrackedSetSize { .. }
             | QuantityRef::ExiledFromHandThisResolution
             | QuantityRef::PreviousEffectAmount { .. }
@@ -71133,6 +71258,9 @@ fn parse_effect_chain_ir_body(
         return ir;
     }
     if let Some(ir) = parse_sequential_distinct_object_choice_ir(text, kind, ctx) {
+        return ir;
+    }
+    if let Some(ir) = parse_one_at_a_time_full_choice_ir(text, kind, ctx) {
         return ir;
     }
     if let Some(ir) = parse_balance_equalization_ir(text, kind, ctx) {

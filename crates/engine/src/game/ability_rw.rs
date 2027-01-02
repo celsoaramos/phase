@@ -2440,6 +2440,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         | QuantityRef::DeployedBossCount
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::FilteredTrackedSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         // CR 608.2c: the resolution's placed-sticker record, not a frozen tag.
@@ -7854,6 +7855,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         // carries its own stored value ⇒ refuse batch-T1 (fail-closed).
         QuantityRef::ExiledCardPower { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::FilteredTrackedSetSize { .. }
         | QuantityRef::ChosenNumber
         // CR 101.4 + CR 608.2d: the player-axis chosen-number read. Its producer

@@ -24117,7 +24117,8 @@ fn object_selection_bounds(selection: ObjectSelectionCardinality) -> (u32, Optio
         ObjectSelectionCardinality::UpTo { count } => (0, Some(count)),
         ObjectSelectionCardinality::AnyNumber
         | ObjectSelectionCardinality::AtRandom { .. }
-        | ObjectSelectionCardinality::OnePerDistinct { .. } => (0, None),
+        | ObjectSelectionCardinality::OnePerDistinct { .. }
+        | ObjectSelectionCardinality::EachInOrder => (0, None),
     }
 }
 
@@ -24376,7 +24377,8 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                 ObjectSelectionCardinality::UpTo { count } => (0, Some(count), None),
                 ObjectSelectionCardinality::AnyNumber
                 | ObjectSelectionCardinality::AtRandom { .. }
-                | ObjectSelectionCardinality::OnePerDistinct { .. } => (0, None, None),
+                | ObjectSelectionCardinality::OnePerDistinct { .. }
+                | ObjectSelectionCardinality::EachInOrder => (0, None, None),
             };
             let mut clause = parsed_clause(Effect::ChooseObjectsIntoTrackedSet {
                 chooser: TargetFilter::Controller,

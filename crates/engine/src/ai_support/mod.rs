@@ -932,6 +932,10 @@ fn cheap_reject_candidate(state: &GameState, action: &GameAction) -> bool {
                     | crate::types::ability::ObjectSelectionCardinality::OnePerDistinct {
                         ..
                     } => None,
+                    // CR 608.2c + CR 608.2d: every card, in the order chosen.
+                    crate::types::ability::ObjectSelectionCardinality::EachInOrder => {
+                        Some(cards.len())
+                    }
                 };
                 selection_mismatch(chosen, cards, exact_count)
             }

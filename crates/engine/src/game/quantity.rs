@@ -2829,6 +2829,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::BasicLandTypeCount { .. }
         | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::FilteredTrackedSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
@@ -3279,6 +3280,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::ZoneCardCount { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::FilteredTrackedSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
@@ -3646,6 +3648,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::ExiledFromHandThisResolution
         // CR 123.6d + CR 123.6e: letters are counted on the name sticker itself
         // (`GameObject::stickers`), not in the object's name as changed by
@@ -3996,6 +3999,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::ZoneCardCount { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::FilteredTrackedSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
@@ -7712,6 +7716,21 @@ fn resolve_ref(
                 .map(|(_, ids)| usize_to_i32_saturating(ids.len()))
                 .unwrap_or(0)
         }
+        // CR 608.2c: "for each creature chosen before it" — an in-order choice
+        // (`ObjectSelectionCardinality::EachInOrder`) publishes its picks in
+        // the order they were chosen, so the members before the recipient are
+        // the ones chosen before it. The set read is the one `TrackedSetSize`
+        // reads.
+        QuantityRef::TrackedSetMembersBeforeRecipient => ctx
+            .recipient
+            .and_then(|recipient| {
+                state
+                    .tracked_object_sets
+                    .iter()
+                    .max_by_key(|(id, _)| id.0)
+                    .and_then(|(_, ids)| ids.iter().position(|id| *id == recipient))
+            })
+            .map_or(0, usize_to_i32_saturating),
         // CR 608.2c + CR 400.7: Count only the members of the most recent tracked
         // set that also satisfy the inner filter. Used for "for each nontoken
         // creature you controlled that was destroyed this way" — the tracked set

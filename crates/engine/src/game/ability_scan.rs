@@ -3966,7 +3966,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_controller_ref(controller));
             acc
         }
-        QuantityRef::TrackedSetSize => Axes::NONE,
+        QuantityRef::TrackedSetSize | QuantityRef::TrackedSetMembersBeforeRecipient => Axes::NONE,
         // CR 608.2c: with a cause, the set is what one zone change, keyword action or control
         // change produced "this way", so its size scales only through that producer, whose own
         // arm carries any population read.

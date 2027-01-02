@@ -21160,7 +21160,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         // same resolution, published it while every seat may see its members
         // (`could_produce::performed_hand_off`); a filtered count also needs its
         // member filter decided, like every other population.
-        QuantityRef::TrackedSetSize => match reader {
+        QuantityRef::TrackedSetSize | QuantityRef::TrackedSetMembersBeforeRecipient => match reader {
             BindingReader::DelayedTriggerFireTime => true,
             BindingReader::HypotheticalResolution(bindings) => {
                 bindings.tracked_set == HypotheticalTrackedSet::Unpublished
