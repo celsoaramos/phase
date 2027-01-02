@@ -80219,6 +80219,8 @@ fn tracked_anaphor_cause(before_lower: &str, is_dig_anaphor: bool) -> Option<Opt
             value(Some(ThisWayCause::Discarded), tag("discarded this way")),
             value(Some(ThisWayCause::Returned), tag("returned this way")),
             value(None, tag("revealed this way")),
+            // CR 608.2c: the cards a player chose from a selection set.
+            value(None, tag("chosen this way")),
         ))
         .parse(input)
     })

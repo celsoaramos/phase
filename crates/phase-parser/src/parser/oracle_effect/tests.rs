@@ -77097,10 +77097,11 @@ fn glimpse_of_tomorrow_keeps_aura_partition_and_rest_placement() {
         !json.contains("\"Unimplemented\""),
         "Glimpse's handled sentence must not leave an unimplemented clause: {json}"
     );
+    // CR 608.2c: "the rest" are the revealed cards still in the
+    // library after both moves; they go to the bottom in a random order.
     assert!(
         // allow-noncombinator: test assertion checks the serialized AST, not parser dispatch
-        json.contains("\"type\":\"PutAtLibraryPosition\"")
-            && json.contains("\"position\":{\"type\":\"Bottom\"}"),
+        json.contains("\"target\":{\"type\":\"LastRevealed\"},\"library_position\":{\"type\":\"Bottom\"},\"random_order\":true"),
         "Glimpse must retain the later rest-on-bottom placement: {json}"
     );
 }
