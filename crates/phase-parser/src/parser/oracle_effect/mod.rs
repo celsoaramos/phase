@@ -22,7 +22,7 @@ mod split_targets;
 pub(crate) mod subject;
 mod text_change;
 pub mod token;
-mod top_card_contest;
+pub(crate) mod top_card_contest;
 mod zone_change_reflexive;
 
 pub(crate) use search::parse_distinct_qualities_budget;
