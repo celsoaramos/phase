@@ -25099,7 +25099,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 vec![CastingRestriction::SpendOnlyOnX {
                     colors: vec![ManaColor::Black],
                 }],
-                None,
+                None::<&str>,
             ),
             (
                 "Drain Life",
