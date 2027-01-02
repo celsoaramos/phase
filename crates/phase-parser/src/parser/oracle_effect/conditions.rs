@@ -1601,7 +1601,7 @@ fn strip_reflexive_conditional_body_separator(input: &str) -> &str {
 /// performed.
 pub(super) fn strip_guess_outcome_conditional(text: &str) -> (Option<AbilityCondition>, String) {
     let lower = text.to_ascii_lowercase();
-    let parsed: Result<(&str, (Option<()>, GuessOutcome)), nom::Err<()>> = (
+    let parsed = (
         tag::<_, _, ()>("if "),
         opt(value((), tag("you do and "))),
         alt((tag("they"), tag("the player"), tag("your opponent"))),
@@ -1615,8 +1615,9 @@ pub(super) fn strip_guess_outcome_conditional(text: &str) -> (Option<AbilityCond
         tag(", "),
     )
         .parse(lower.as_str())
-        .map(|(rest, (_, you_did, _, _, _, _, outcome, _))| (rest, (you_did, outcome)));
-    if let Ok((rest, (you_did, outcome))) = parsed {
+        .ok()
+        .map(|(rest, (_, you_did, _, _, _, _, outcome, _))| (rest, you_did, outcome));
+    if let Some((rest, you_did, outcome)) = parsed {
         let consumed = lower.len() - rest.len();
         let body = text[consumed..].trim_start().to_string();
         let guessed = AbilityCondition::EffectOutcome {
