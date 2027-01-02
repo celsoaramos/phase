@@ -297,7 +297,10 @@ pub fn resolve(
         | VoterScope::TargetPlayerByController
         | VoterScope::ScopedPlayer
         | VoterScope::Controller
-        | VoterScope::ControllerAndTargetPlayer => VoteActor::SubjectActs,
+        | VoterScope::ControllerAndTargetPlayer => match votes_chosen_by(state) {
+            Some(chooser) => VoteActor::Delegated(chooser),
+            None => VoteActor::SubjectActs,
+        },
     };
 
     state.waiting_for = WaitingFor::VoteChoice {
@@ -893,6 +896,25 @@ pub(crate) fn player_ballot_entry(player: PlayerId) -> u32 {
 /// CR 701.38b: whether a player-vote ballot entry names `player`.
 pub(crate) fn ballot_names_player(entry: u32, player: PlayerId) -> bool {
     entry == player_ballot_entry(player)
+}
+
+/// CR 701.38: the player who chooses how each player votes this turn (Illusion of Choice),
+/// the latest such effect deciding.
+fn votes_chosen_by(state: &GameState) -> Option<PlayerId> {
+    state
+        .restrictions
+        .iter()
+        .rev()
+        .find_map(|restriction| match restriction {
+            crate::types::ability::GameRestriction::VotesChosenBy { chooser, .. } => *chooser,
+            _ => None,
+        })
+        .filter(|chooser| {
+            state
+                .players
+                .iter()
+                .any(|player| player.id == *chooser && !player.is_eliminated)
+        })
 }
 
 fn resolve_starting_voter(

@@ -1278,6 +1278,9 @@ fn discard_at_random_recording_members(
     } = request;
     let mut remaining = eligible;
     let mut picks = Vec::new();
+    if count > 0 && !remaining.is_empty() {
+        events.push(GameEvent::ActedAtRandom { player_id: player });
+    }
     for pick in 0..count {
         if remaining.is_empty() {
             break;

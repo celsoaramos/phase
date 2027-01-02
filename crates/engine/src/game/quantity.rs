@@ -116,6 +116,9 @@ pub struct QuantityContext<'a> {
     /// `StaticCondition::DefendingPlayerControls` reads it. `None` everywhere
     /// else.
     pub declared_attack: Option<crate::game::combat::AttackTarget>,
+    /// CR 601.2b + CR 602.2b: the opponent chosen as the spell or ability was announced,
+    /// read by `CountScope::AnnouncedOpponent`. `None` before that choice.
+    pub announced_opponent: Option<PlayerId>,
 }
 
 impl<'a> QuantityContext<'a> {
@@ -135,6 +138,7 @@ impl<'a> QuantityContext<'a> {
             event_amount: None,
             granting_object: None,
             declared_attack: None,
+            announced_opponent: None,
         }
     }
 
@@ -5046,6 +5050,7 @@ fn ability_quantity_context(ability: &ResolvedAbility) -> QuantityContext<'_> {
         spell: None,
         granting_object: None,
         declared_attack: None,
+        announced_opponent: ability.context.announced_opponent,
     }
 }
 
@@ -5229,6 +5234,7 @@ pub fn resolve_quantity_with_parked_targets(
                 event_amount: None,
                 granting_object: None,
                 declared_attack: None,
+                announced_opponent: None,
             },
             &[],
             None,
@@ -8268,27 +8274,35 @@ fn resolve_ref(
                         .filter_map(|player| state.spells_cast_this_turn_by_player.get(&player.id))
                         .map(|list| match filter {
                             None => list.len(),
-                            Some(filter) => list
-                                .iter()
-                                .filter(|record| {
-                                    spell_record_matches_filter(
-                                        record,
-                                        filter,
-                                        controller,
-                                        &state.all_creature_types,
-                                    )
-                                })
-                                .count(),
+                            Some(filter) => {
+                                let (rest, names) = revealed_names_to_share(state, filter);
+                                let filter = rest.as_ref().unwrap_or(filter);
+                                list.iter()
+                                    .filter(|record| {
+                                        names.as_ref().is_none_or(|names| {
+                                            names
+                                                .iter()
+                                                .any(|name| record.name.eq_ignore_ascii_case(name))
+                                        }) && spell_record_matches_filter(
+                                            record,
+                                            filter,
+                                            controller,
+                                            &state.all_creature_types,
+                                        )
+                                    })
+                                    .count()
+                            }
                         })
                         .sum(),
                 )
             }
         }
         // CR 603.2 + CR 603.3: A trigger's spell event fixes the upper bound
-        // for "before it this turn" counts. The per-player journal is ordered
+        // for "before it this turn" counts. Each per-player journal is ordered
         // by cast time, so records strictly before that spell's own record are
         // the printed population even if players cast responses before this
-        // triggered ability resolves.
+        // triggered ability resolves. Between two players' journals the turn-wide
+        // ordinal of the cast decides (CR 601.2i).
         QuantityRef::SpellsCastBeforeTriggeringSpell { scope, ref filter } => {
             let Some(crate::types::events::GameEvent::SpellCast {
                 object_id: triggering_spell,
@@ -8297,22 +8311,37 @@ fn resolve_ref(
             else {
                 return 0;
             };
-            let Some((records, boundary)) =
-                scoped_players(state, scope, ctx, controller).find_map(|player| {
-                    let records = state.spells_cast_this_turn_by_player.get(&player.id)?;
+            let journals: Vec<_> = scoped_players(state, scope, ctx, controller)
+                .filter_map(|player| state.spells_cast_this_turn_by_player.get(&player.id))
+                .collect();
+            let Some((caster, boundary)) =
+                journals.iter().enumerate().find_map(|(index, records)| {
                     records
                         .iter()
                         .rposition(|record| record.spell_object_id == Some(*triggering_spell))
-                        .map(|boundary| (records, boundary))
+                        .map(|boundary| (index, boundary))
                 })
             else {
                 return 0;
             };
+            let triggering_ordinal = journals[caster][boundary].turn_ordinal;
             usize_to_i32_saturating(
-                records
+                journals
                     .iter()
-                    .take(boundary)
-                    .filter(|record| {
+                    .enumerate()
+                    .flat_map(|(index, records)| {
+                        records
+                            .iter()
+                            .enumerate()
+                            .filter(move |(position, record)| {
+                                if index == caster {
+                                    *position < boundary
+                                } else {
+                                    record.turn_ordinal < triggering_ordinal
+                                }
+                            })
+                    })
+                    .filter(|(_, record)| {
                         filter.as_ref().is_none_or(|filter| {
                             spell_record_matches_filter(
                                 record,
@@ -9311,6 +9340,40 @@ fn scoped_players<'a>(
     scoped_players_matching(state, scope, ctx, controller, false)
 }
 
+/// CR 201.2: a filter over cast spells that asks for the name of the card just revealed
+/// ("with the same name as that card", Grim Reminder), as the rest of the filter and the
+/// names that satisfy it. A cast record holds no object to compare with, only its name.
+fn revealed_names_to_share(
+    state: &GameState,
+    filter: &TargetFilter,
+) -> (Option<TargetFilter>, Option<Vec<String>>) {
+    let asks = |property: &FilterProp| {
+        matches!(
+            property,
+            FilterProp::SharesQuality {
+                quality: crate::types::ability::SharedQuality::Name,
+                reference: Some(reference),
+                ..
+            } if matches!(reference.as_ref(), TargetFilter::LastRevealed)
+        )
+    };
+    let TargetFilter::Typed(typed) = filter else {
+        return (None, None);
+    };
+    if !typed.properties.iter().any(asks) {
+        return (None, None);
+    }
+    let mut rest = typed.clone();
+    rest.properties.retain(|property| !asks(property));
+    let names = state
+        .last_revealed_ids
+        .iter()
+        .filter_map(|id| state.objects.get(id))
+        .map(|object| object.name.clone())
+        .collect();
+    (Some(TargetFilter::Typed(rest)), Some(names))
+}
+
 /// CR 800.4i: `scoped_players` for an action-history read that "can find actions
 /// that were taken by a player who has left the game". Same scope selection,
 /// but the `All` / `Opponents` populations keep a departed player's record.
@@ -9374,6 +9437,9 @@ fn scoped_players_matching<'a>(
             crate::game::players::is_opponent(state, controller, p.id)
                 && (include_departed || !p.is_eliminated)
         }
+        // CR 601.2b + CR 602.2b: the one opponent named at announcement; nobody before
+        // the choice (every announcement path makes it before reading the count).
+        CountScope::AnnouncedOpponent => ctx.announced_opponent == Some(p.id),
     })
 }
 
@@ -9485,6 +9551,8 @@ fn count_scope_owner_matches(
             crate::game::players::is_opponent(state, controller, owner)
                 && !player_has_left(state, owner)
         }
+        // CR 601.2b + CR 602.2b: the opponent named on announcement.
+        CountScope::AnnouncedOpponent => ctx.announced_opponent == Some(owner),
     }
 }
 
@@ -9528,6 +9596,8 @@ fn count_scope_actor_matches(
         }
         CountScope::All => true,
         CountScope::Opponents => actor != controller,
+        // CR 601.2b + CR 602.2b: the opponent named on announcement.
+        CountScope::AnnouncedOpponent => ctx.announced_opponent == Some(actor),
     }
 }
 
@@ -10067,6 +10137,7 @@ pub(crate) fn distinct_counter_kinds_among(
             // CR 201.5a: the definition's granter stamp, as every filter-derived read carries it.
             granting_object: filter_ctx.granting_object,
             declared_attack: None,
+            announced_opponent: None,
         };
         let targets = filter_ctx
             .ability

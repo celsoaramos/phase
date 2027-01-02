@@ -437,6 +437,73 @@ pub(crate) fn parse_chosen_planeswalkers_have(text: &str, lower: &str) -> Option
     )
 }
 
+/// "If ~'s power is negative, he assigns combat damage as though his power were positive."
+/// (Loot, the Anomaly), or without the "if" (Zimone the Calculating) — CR 510.1a + CR 107.1b.
+pub(crate) fn parse_negative_power_as_positive(
+    text: &str,
+    lower: &str,
+) -> Option<StaticDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        alt((
+            value(
+                (),
+                (
+                    tag("if ~'s power is negative, "),
+                    alt((tag("he"), tag("she"), tag("it"), tag("they"))),
+                ),
+            ),
+            value((), tag("~")),
+        )),
+        alt((tag(" assigns"), tag(" assign"))),
+        tag(" combat damage as though "),
+        alt((tag("his"), tag("her"), tag("its"), tag("their"))),
+        tag(" power were positive"),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim());
+    parsed.ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::AssignsNegativePowerAsPositive)
+            .affected(TargetFilter::SelfRef)
+            .description(text.to_string()),
+    )
+}
+
+/// "The chosen player reveals each card they draw." (Booby Trap) — CR 701.20a.
+pub(crate) fn parse_chosen_player_reveals_draws(
+    text: &str,
+    lower: &str,
+) -> Option<StaticDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("the chosen player reveals each card they draw"),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim());
+    parsed.ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::RevealEachDraw)
+            .affected(TargetFilter::SourceChosenPlayer)
+            .description(text.to_string()),
+    )
+}
+
+/// "Rather than the attacking player, you assign the combat damage of each creature attacking
+/// you. You can divide that creature's combat damage as you choose among any of the creatures
+/// blocking it." (Defensive Formation) — CR 510.1c.
+pub(crate) fn parse_assigns_attackers_damage(text: &str, lower: &str) -> Option<StaticDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("rather than the attacking player, you assign the combat damage of each creature attacking you. "),
+        tag("you can divide that creature's combat damage as you choose among any of the creatures blocking it"),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim());
+    parsed.ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::AssignsDamageOfAttackersAtYou)
+            .description(text.to_string()),
+    )
+}
+
 /// "As long as you control a creature, if damage dealt to a planeswalker you control of the
 /// chosen type would result in all loyalty counters on it being removed, instead all but one of
 /// those counters are removed." (Deification) — CR 306.8 + CR 614.1a.

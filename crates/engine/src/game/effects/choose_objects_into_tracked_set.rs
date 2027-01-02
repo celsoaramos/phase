@@ -77,7 +77,15 @@ pub fn resolve(
 
     // CR 614.12a + CR 609.3: with nothing it could be attached to there is no choice
     // to make, and the permanent enters unattached.
-    if eligible.is_empty() && eligibility == Some(ObjectSelectionEligibility::CouldHostSource) {
+    if eligible.is_empty()
+        && matches!(
+            eligibility,
+            Some(
+                ObjectSelectionEligibility::CouldHostSource
+                    | ObjectSelectionEligibility::BlockableByTarget
+            )
+        )
+    {
         super::publish_fresh_tracked_set(state, Vec::new());
         events.push(GameEvent::EffectResolved {
             kind: EffectKind::from(&ability.effect),
@@ -313,6 +321,17 @@ fn eligible_targets(
             Some(ObjectSelectionEligibility::CouldHostSource) => {
                 crate::game::effects::attach::can_attach_to_object(state, ctx.source_id, obj_id)
             }
+            Some(ObjectSelectionEligibility::BlockableByTarget) => ctx
+                .ability
+                .and_then(|ability| {
+                    ability.targets.iter().find_map(|target| match target {
+                        TargetRef::Object(id) => Some(*id),
+                        TargetRef::Player(_) => None,
+                    })
+                })
+                .is_some_and(|blocker| {
+                    crate::game::combat::instructed_block_is_possible(state, blocker, obj_id)
+                }),
         })
         .map(|&obj_id| TargetRef::Object(obj_id))
         .collect()

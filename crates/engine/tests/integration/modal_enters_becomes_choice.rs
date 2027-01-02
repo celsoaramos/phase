@@ -9,7 +9,7 @@
 //!     defender, all "in addition to its other types" (CR 205.1b additive)
 //!   - Corrupted Shapeshifter: 3/3 flying | 2/5 vigilance | 0/12 defender
 //!     (plus an independent Devoid line)
-//!   - Aquamorph Entity: 5/1 | 1/5, with an honest face-up unimplemented gap
+//!   - Aquamorph Entity: 5/1 | 1/5, chosen again as it is turned face up
 //!
 //! Each test drives the PRODUCTION pipeline: the parsed `Moved`/Battlefield
 //! `Effect::Choose { ChoiceType::Labeled, persist }` replacement's answer is
@@ -268,11 +268,10 @@ fn v7_devoid_line_parses_independently_of_modal() {
     );
 }
 
-/// V8: Aquamorph Entity. Choosing "5/1" yields a 5/1; AND the parser surfaces an
-/// honest `Effect::unimplemented` for the "or is turned face up" arm rather than
-/// silently dropping it (CR 614.1e).
+/// V8: Aquamorph Entity. Choosing "5/1" yields a 5/1, and the line leaves nothing unread:
+/// "or is turned face up" is a second replacement (CR 614.1e).
 #[test]
-fn v8_aquamorph_five_one_and_face_up_gap() {
+fn v8_aquamorph_five_one() {
     use engine::parser::oracle::parse_oracle_text;
 
     const AQ_ORACLE: &str =
@@ -284,17 +283,9 @@ fn v8_aquamorph_five_one_and_face_up_gap() {
     assert_eq!(o.power, Some(5), "5/1 mode: power 5");
     assert_eq!(o.toughness, Some(1), "5/1 mode: toughness 1");
 
-    // Coverage-red honest gap for the face-up arm.
     let parsed = parse_oracle_text(AQ_ORACLE, "~", &[], &["Creature".to_string()], &[]);
-    let has_face_up_gap = parsed.abilities.iter().any(|a| {
-        a.effect
-            .unimplemented_description()
-            .is_some_and(|d| d.contains("turned face up"))
-    });
-    assert!(
-        has_face_up_gap,
-        "the 'or is turned face up' arm must be an honest Effect::unimplemented, not dropped"
-    );
+    assert!(parsed.abilities.is_empty(), "{:?}", parsed.abilities);
+    assert_eq!(parsed.replacements.len(), 2);
 }
 
 /// V9 collision: a hostile fixture with two modes that synthesize identical

@@ -12,7 +12,7 @@ use engine::types::card_type::Supertype;
 use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
 use engine::types::format::GameFormat;
-use engine::types::game_state::{CastPaymentMode, ExileLink, ExileLinkKind, WaitingFor};
+use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};

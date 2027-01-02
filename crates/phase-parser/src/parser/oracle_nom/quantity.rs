@@ -1698,6 +1698,7 @@ fn parse_quantity_ref_inner(input: &str) -> OracleResult<'_, QuantityRef> {
     alt((
         alt((
             parse_kicker_count_number_ref,
+            parse_spells_cast_before_that_spell,
             parse_guessed_number_ref,
             parse_object_count_by_shared_quality,
             parse_chosen_number_ref,
@@ -3212,7 +3213,7 @@ fn parse_object_property_aggregate<'a>(
     ) {
         if let Ok(aggregate) = PropertyAggregate::new(
             function,
-            property.clone(),
+            property,
             CardTypeSetSource::TargetedObjects { slot: None },
         ) {
             return Ok((rest, Ok(QuantityRef::PropertyAggregate(aggregate))));
@@ -4903,6 +4904,20 @@ enum ZoneCardPopulationContext<'a> {
     ContextFree,
     WhereX(&'a PlayerAntecedents),
     Clause(&'a PlayerAntecedents),
+    /// CR 601.2b + CR 602.2b: a text-defined X whose "an opponent's <zone>" names the
+    /// opponent chosen on announcement. Elsewhere that possessive means any opponent.
+    Announcement,
+}
+
+/// CR 601.2b + CR 602.2b + CR 115.10a: "<cards> in an opponent's <zone>" inside a definition
+/// of X ("X is the number of cards in an opponent's hand" — Bargaining Table; "artifact
+/// and/or creature cards in an opponent's graveyard as you cast this spell" — Spoils of
+/// War): the cards of the one opponent the controller names as the spell or ability is
+/// announced.
+pub(crate) fn parse_announcement_zone_card_count(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, bound) = parse_zone_card_population(input, ZoneCardPopulationContext::Announcement)?;
+    let qty = bound.map_err(|_| oracle_err(input))?;
+    Ok((rest, qty))
 }
 
 pub(crate) fn parse_contextual_zone_card_count<'a>(
@@ -4981,7 +4996,9 @@ fn parse_zone_card_population<'a>(
             )
             .parse(input)?,
             ZoneCardPopulationContext::Clause(_) => parse_zone_card_anaphor(input)?,
-            ZoneCardPopulationContext::ContextFree => return Err(oracle_err(input)),
+            ZoneCardPopulationContext::ContextFree | ZoneCardPopulationContext::Announcement => {
+                return Err(oracle_err(input))
+            }
         };
         let (rest, zone) = verify(parse_zone_ref_singular, |zone: &ZoneRef| {
             zone.zone().is_per_player()
@@ -4999,6 +5016,24 @@ fn parse_zone_card_population<'a>(
             let owner =
                 bind_player_anaphor(anaphor, antecedents).ok_or_else(|| oracle_err(input))?;
             Some((rest, zone, Some(owner)))
+        }
+        ZoneCardPopulationContext::Announcement => {
+            let (rest, zone) = all_consuming(preceded(
+                tag("an opponent's "),
+                verify(parse_zone_ref_singular, |zone: &ZoneRef| {
+                    zone.zone().is_per_player()
+                }),
+            ))
+            .parse(rest)?;
+            return Ok((
+                rest,
+                Ok(QuantityRef::ZoneCardCount {
+                    zone,
+                    card_types,
+                    scope: CountScope::AnnouncedOpponent,
+                    filter: base_filter,
+                }),
+            ));
         }
         ZoneCardPopulationContext::ContextFree => None,
     };
@@ -5774,7 +5809,9 @@ fn scoped_zone_card_filter(zone: ZoneRef, scope: CountScope) -> TargetFilter {
         CountScope::All => None,
         CountScope::ScopedPlayer => Some(ControllerRef::ScopedPlayer),
         CountScope::TriggeringPlayer => Some(ControllerRef::TriggeringPlayer),
-        CountScope::SourceChosenPlayer | CountScope::RecipientController => None,
+        CountScope::SourceChosenPlayer
+        | CountScope::RecipientController
+        | CountScope::AnnouncedOpponent => None,
         CountScope::DefendingPlayer { reading } => Some(ControllerRef::DefendingPlayer { reading }),
     };
     TargetFilter::Typed(filter)
@@ -8647,6 +8684,39 @@ fn parse_for_each_recipient_attack_count(input: &str) -> OracleResult<'_, Quanti
 /// meaning.
 fn parse_for_each_spells_before_triggering_spell(input: &str) -> OracleResult<'_, QuantityRef> {
     let (rest, _) = tag("other ").parse(input)?;
+    map(
+        terminated(
+            parse_spells_of_types,
+            tag(" you've cast before it this turn"),
+        ),
+        |filter| QuantityRef::SpellsCastBeforeTriggeringSpell {
+            scope: CountScope::Controller,
+            filter: Some(filter),
+        },
+    )
+    .parse(rest)
+}
+
+/// "the number of instant and sorcery spells cast this turn before that spell" (Sentinel
+/// Tower) — every player's spells, up to the one that triggered the ability.
+fn parse_spells_cast_before_that_spell(input: &str) -> OracleResult<'_, QuantityRef> {
+    map(
+        delimited(
+            opt(tag("the number of ")),
+            parse_spells_of_types,
+            tag(" cast this turn before that spell"),
+        ),
+        |filter| QuantityRef::SpellsCastBeforeTriggeringSpell {
+            scope: CountScope::All,
+            filter: Some(filter),
+        },
+    )
+    .parse(input)
+}
+
+/// "<type> [and|or <type>] spell[s]".
+fn parse_spells_of_types(input: &str) -> OracleResult<'_, TargetFilter> {
+    let rest = input;
     let (rest, first_type) = parse_type_filter_word(rest)?;
     let (rest, second_type) = opt(preceded(
         alt((tag(" and "), tag(" or "))),
@@ -8655,7 +8725,6 @@ fn parse_for_each_spells_before_triggering_spell(input: &str) -> OracleResult<'_
     .parse(rest)?;
     let (rest, _) = tag(" spell").parse(rest)?;
     let (rest, _) = opt(tag("s")).parse(rest)?;
-    let (rest, _) = tag(" you've cast before it this turn").parse(rest)?;
     let first = TargetFilter::Typed(TypedFilter::new(first_type));
     let filter = match second_type {
         Some(second_type) => TargetFilter::Or {
@@ -8663,13 +8732,7 @@ fn parse_for_each_spells_before_triggering_spell(input: &str) -> OracleResult<'_
         },
         None => first,
     };
-    Ok((
-        rest,
-        QuantityRef::SpellsCastBeforeTriggeringSpell {
-            scope: CountScope::Controller,
-            filter: Some(filter),
-        },
-    ))
+    Ok((rest, filter))
 }
 
 /// CR 120.1 + CR 603.2c + CR 608.2c: "opponent(s) dealt damage [this way]"
@@ -8835,6 +8898,7 @@ pub(crate) fn population_count_filter(qty: &QuantityRef) -> Option<TargetFilter>
                 | CountScope::TriggeringPlayer
                 | CountScope::RecipientController
                 | CountScope::DefendingPlayer { .. }
+                | CountScope::AnnouncedOpponent
                 | CountScope::Opponents => {
                     return None;
                 }
@@ -9150,6 +9214,7 @@ fn parse_for_each_clause_ref_arms<'a>(
             alt((
                 parse_chroma_permanents_symbols,
                 parse_mana_symbols_in_object_mana_cost_for_each,
+                parse_mana_symbols_among_those_cards,
             )),
             // CR 205.2a: "for each card type among <population>" and "card type
             // they share with <population>" share the population grammar; nested
@@ -10070,6 +10135,30 @@ fn parse_name_sticker_set(input: &str) -> OracleResult<'_, NameStickerSet> {
         ),
     ))
     .parse(input)
+}
+
+/// CR 107.4 + CR 202.1 + CR 608.2c: "<color> mana symbol in those cards' mana costs"
+/// (Phosphorescent Feast) — the symbols summed over the cards the instruction before it
+/// set apart.
+fn parse_mana_symbols_among_those_cards(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, color) = super::primitives::parse_color(input)?;
+    let (rest, _) = (
+        tag(" mana symbol"),
+        opt(tag("s")),
+        tag(" in those cards' mana costs"),
+    )
+        .parse(rest)?;
+    let aggregate = crate::types::ability::PropertyAggregate::new(
+        AggregateFunction::Sum,
+        ObjectProperty::ManaSymbolCount(color),
+        crate::types::ability::CardTypeSetSource::TrackedSet {
+            set: Default::default(),
+            caused_by: None,
+            filter: None,
+        },
+    )
+    .map_err(|_| oracle_err(input))?;
+    Ok((rest, QuantityRef::PropertyAggregate(aggregate)))
 }
 
 /// CR 107.4 + CR 202.1: Parse

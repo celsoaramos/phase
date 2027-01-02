@@ -10502,3 +10502,86 @@ fn a_return_without_the_noted_counters_rider_is_not_wrapped() {
     assert!(json.contains("ChangeZone"), "{json}");
     assert!(!json.contains("EnterWithNotedCounters"), "{json}");
 }
+
+/// CR 601.2b + CR 115.10a: Spoils of War — "X is the number of artifact and/or creature
+/// cards in an opponent's graveyard as you cast this spell." defines the X the next
+/// sentence reads, counted in the graveyard of the opponent named on announcement.
+#[test]
+fn leading_x_definition_counts_the_announced_opponents_graveyard() {
+    use crate::types::ability::{CountScope, ZoneRef};
+    let parsed = parse(
+        "X is the number of artifact and/or creature cards in an opponent's graveyard as you cast this spell.\nDistribute X +1/+1 counters among any number of target creatures.",
+        "Spoils of War",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert_eq!(parsed.abilities.len(), 1, "{parsed:#?}");
+    let spell = &parsed.abilities[0];
+    assert!(
+        matches!(&*spell.effect, Effect::PutCounter { .. }),
+        "{spell:#?}"
+    );
+    assert!(spell.sub_ability.is_none(), "{spell:#?}");
+    assert!(spell.distribute.is_some(), "{spell:#?}");
+    let Some(QuantityExpr::Ref {
+        qty:
+            QuantityRef::ZoneCardCount {
+                zone,
+                card_types,
+                scope,
+                ..
+            },
+    }) = &spell.announced_x
+    else {
+        panic!("announce-time X: {:?}", spell.announced_x);
+    };
+    assert_eq!(*zone, ZoneRef::Graveyard);
+    assert_eq!(*scope, CountScope::AnnouncedOpponent);
+    assert_eq!(card_types.len(), 2, "{card_types:?}");
+}
+
+/// CR 601.2b: without "as you cast this spell" the count is not fixed on announcement, so
+/// the opening sentence keeps its honest gap rather than becoming the spell's X.
+#[test]
+fn leading_x_definition_needs_the_announcement_lock() {
+    let parsed = parse(
+        "X is the number of cards in an opponent's graveyard.\nYou draw X cards.",
+        "Quiet Tally",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let spell = &parsed.abilities[0];
+    assert!(
+        spell.effect.unimplemented_description().is_some(),
+        "{spell:#?}"
+    );
+    assert!(spell.announced_x.is_none(), "{spell:#?}");
+}
+
+/// CR 601.2b + CR 602.2b: Bargaining Table — "X is the number of cards in an opponent's
+/// hand" prices the activation from the opponent named on announcement.
+#[test]
+fn defined_activation_x_reads_the_announced_opponents_hand() {
+    use crate::types::ability::AbilityCost;
+    let parsed = parse(
+        "{X}, {T}: Draw a card. X is the number of cards in an opponent's hand.",
+        "Bargaining Table",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    let ability = &parsed.abilities[0];
+    let mut reads = false;
+    let Some(AbilityCost::Composite { costs }) = &ability.cost else {
+        panic!("cost: {:?}", ability.cost);
+    };
+    for cost in costs {
+        if let AbilityCost::ManaDynamic { quantity, .. } = cost {
+            reads |= quantity.reads_announced_opponent();
+        }
+    }
+    assert!(reads, "{ability:#?}");
+    assert!(ability.sub_ability.is_none(), "{ability:#?}");
+}

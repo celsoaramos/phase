@@ -1601,7 +1601,7 @@ fn strip_reflexive_conditional_body_separator(input: &str) -> &str {
 /// performed.
 pub(super) fn strip_guess_outcome_conditional(text: &str) -> (Option<AbilityCondition>, String) {
     let lower = text.to_ascii_lowercase();
-    let parsed: Result<(&str, (Option<()>, GuessOutcome)), nom::Err<()>> = (
+    let parsed = (
         tag::<_, _, ()>("if "),
         opt(value((), tag("you do and "))),
         alt((tag("they"), tag("the player"), tag("your opponent"))),
@@ -1615,8 +1615,9 @@ pub(super) fn strip_guess_outcome_conditional(text: &str) -> (Option<AbilityCond
         tag(", "),
     )
         .parse(lower.as_str())
-        .map(|(rest, (_, you_did, _, _, _, _, outcome, _))| (rest, (you_did, outcome)));
-    if let Ok((rest, (you_did, outcome))) = parsed {
+        .ok()
+        .map(|(rest, (_, you_did, _, _, _, _, outcome, _))| (rest, you_did, outcome));
+    if let Some((rest, you_did, outcome)) = parsed {
         let consumed = lower.len() - rest.len();
         let body = text[consumed..].trim_start().to_string();
         let guessed = AbilityCondition::EffectOutcome {
@@ -4636,6 +4637,13 @@ fn target_filter_can_occur_on_permanent(filter: &TargetFilter) -> bool {
 /// CR 109.2: Checks whether `text` contains the word "card" or "cards" as a discrete word token.
 /// Per CR 109.2, descriptions including "card" refer to objects outside the battlefield
 /// (e.g. revealed cards), whereas descriptions omitting "card", "spell", etc. mean a permanent.
+/// CR 112.1: whether a type predicate's remainder ends on the word "spell"
+/// ("a creature spell", "an instant or sorcery spell").
+fn condition_remainder_names_spell(text: &str) -> bool {
+    let trimmed = text.trim().trim_end_matches('.').trim_end();
+    trimmed.ends_with(" spell") || trimmed.ends_with(" spells")
+}
+
 fn condition_remainder_contains_card_word(text: &str) -> bool {
     nom_primitives::scan_split_at_phrase(text, |i| {
         recognize(preceded(
@@ -4731,6 +4739,21 @@ fn parse_target_type_membership_condition<'a>(
             let Some(slot) = declared_object_target else {
                 return Err(oracle_err(input));
             };
+            // CR 608.2c + CR 112.1: the declared target is a spell on the stack
+            // ("Choose target spell. If it's a creature spell, …",
+            // Undersimplify). "it" names that spell, and the predicate must
+            // print the word "spell" — the stack mirror of the battlefield
+            // gate below (a bare "it's a creature" keeps refusing here).
+            if matches!(slot, TargetFilter::StackSpell) {
+                if matches!(tense, ReferentTense::Past) || !condition_remainder_names_spell(rest) {
+                    return Err(oracle_err(input));
+                }
+                let (remainder, filter) = parse_type_phrase_predicate(rest)?;
+                return Ok((
+                    remainder,
+                    lower_referent_filter(filter, polarity, tense, ObjectScope::Target),
+                ));
+            }
             if matches!(tense, ReferentTense::Past)
                 || slot.is_player_scope()
                 || slot_zone_class(slot) != AnaphorZoneClass::BattlefieldPermanent
@@ -12648,10 +12671,14 @@ fn try_routed_nom_condition_in_scope(
     // the more specific anaphoric combat-history form above; its predicate tail is
     // a type/subtype phrase, so it does not collide with the bare-color form
     // (which `parse_condition_text` handles separately).
-    if let Some(condition) = parse_target_type_membership_condition_text(
-        lower.as_str(),
-        ctx.chain_declared_object_target.as_ref(),
-    ) {
+    let stack_slot = TargetFilter::StackSpell;
+    let declared_slot = ctx
+        .chain_declared_object_target
+        .as_ref()
+        .or(ctx.chain_declared_stack_spell_target.then_some(&stack_slot));
+    if let Some(condition) =
+        parse_target_type_membership_condition_text(lower.as_str(), declared_slot)
+    {
         return Some((condition, LeadingConditionRoute::General));
     }
 

@@ -176,6 +176,7 @@ pub mod exchange_stat;
 pub mod exchange_zones;
 pub mod exile_face_down_pile;
 pub mod exile_from_top_until;
+mod exile_hand_by_turns;
 pub mod exile_top;
 pub mod exile_top_card_contest;
 pub mod exploit;
@@ -233,7 +234,9 @@ pub mod paradigm;
 pub mod pay;
 pub mod phase_out;
 pub mod planeswalk;
+mod play_revealed_top_card;
 pub mod player_counter;
+mod player_feud;
 pub mod populate;
 pub mod prepare;
 pub mod prevent_damage;
@@ -242,6 +245,7 @@ pub mod pump;
 pub mod put_on_top;
 pub mod put_on_top_or_bottom;
 pub mod rad_counters;
+mod reblock;
 pub mod rebound;
 pub mod redistribute_life_totals;
 pub mod regenerate;
@@ -7020,6 +7024,9 @@ fn try_materialize_reflexive_trigger_inner(
             &reflexive.target_constraints,
         )
         .map_err(|e| EffectError::InvalidParam(e.to_string()))?;
+        events.push(GameEvent::ActedAtRandom {
+            player_id: reflexive.controller,
+        });
         let mut reflexive_clone = reflexive.clone();
         // CR 603.12 + CR 608.2c: the reflexive ability is its own resolution; the
         // creating chain's "this way" actions are not its own.
@@ -8782,6 +8789,7 @@ fn batch_completion_matches(
         | BatchCompletion::DigPriorLookRestComplete { .. }
         | BatchCompletion::RemoveExileLinks { .. }
         | BatchCompletion::NinjutsuPlacement { .. }
+        | BatchCompletion::NinjutsuReturned { .. }
         | BatchCompletion::AttractionOpenRemainder { .. }
         | BatchCompletion::ContraptionAssembleRemainder { .. }
         | BatchCompletion::SearchFoundZoneDelivery { .. }
@@ -10709,6 +10717,20 @@ pub(crate) fn optional_decline_branch<'a>(
     // with its own decline branch stops the walk.
     while is_step_of_optional_instruction(sub) {
         sub = sub.sub_ability.as_deref()?;
+    }
+    // CR 603.12 + CR 118.12a: the declined action creates no "when you do" ability, and the
+    // printed alternative to the action ("sacrifice ~ unless you discard a card") may stand
+    // behind it. CR 608.2c: a gate that is itself optional ("If you do, each opponent may
+    // sacrifice …", Braids, Arisen Nightmare) owns the "if they don't" written under it, so the
+    // walk stops there.
+    while sub_ability_is_reflexive(sub)
+        && !sub.optional
+        && !should_resolve_subability_on_optional_decline(sub)
+    {
+        match sub.sub_ability.as_deref() {
+            Some(next) if should_resolve_subability_on_optional_decline(next) => sub = next,
+            _ => break,
+        }
     }
     let selected = should_resolve_subability_on_optional_decline(sub)
         || (sub.sub_link == SubAbilityLink::SequentialSibling
@@ -13833,7 +13855,8 @@ fn effect_fields_read_filter_population(
         Effect::AddRestriction { restriction } => match restriction {
             GameRestriction::CantEnterBattlefieldFrom { filter, .. } => has_filter(filter),
             GameRestriction::DamagePreventionDisabled { .. }
-            | GameRestriction::ProhibitActivity { .. } => false,
+            | GameRestriction::ProhibitActivity { .. }
+            | GameRestriction::VotesChosenBy { .. } => false,
         },
         // A permission granted now: its card filter, its duration, the
         // alternative cost paid when the card is cast later, and the
@@ -14542,7 +14565,7 @@ fn choice_type_reads_filter_population(
         | ChoiceType::CardPredicate { .. }
         | ChoiceType::CardPredicateGuess { .. }
         | ChoiceType::Player { .. }
-        | ChoiceType::TwoColors
+        | ChoiceType::Colors { .. }
         | ChoiceType::Word
         | ChoiceType::Artist
         | ChoiceType::CounterKind { .. }
@@ -14597,6 +14620,7 @@ fn delayed_trigger_condition_reads_filter_population(
         DelayedTriggerCondition::AtNextPhase { .. }
         | DelayedTriggerCondition::AtNextPhaseForPlayer { .. }
         | DelayedTriggerCondition::AtBeginningOfAddedPhase { .. }
+        | DelayedTriggerCondition::AtNextPhaseOf { .. }
         | DelayedTriggerCondition::AtBeginningOfGrantedTurn { .. }
         | DelayedTriggerCondition::WhenLeavesPlay { .. } => false,
     }
@@ -15180,6 +15204,8 @@ fn trigger_condition_reads_filter_population(
         | TriggerCondition::SourceInZone { .. }
         | TriggerCondition::CounterAddedThisTurn
         | TriggerCondition::SacrificedWhileCastingEmergeSpell
+        | TriggerCondition::EventObjectSacrificed
+        | TriggerCondition::TriggeringSpellAssisted
         | TriggerCondition::LostLifeLastTurn
         | TriggerCondition::OpponentDealtNoncombatDamageLastTurn
         | TriggerCondition::ControllerLostLifeLastTurn
@@ -15265,6 +15291,7 @@ fn replacement_condition_reads_filter_population(
             static_condition_reads_filter_population(condition, leaf)
         }
         ReplacementCondition::DealtDamageThisTurnBySource { source } => has_filter(source),
+        ReplacementCondition::DrawnByCycling { card } => has_filter(card),
         ReplacementCondition::IfControlsMatching { filter, .. } => has_filter(filter),
         // Filter-free: nothing to read.
         ReplacementCondition::UnlessControlsSubtype { .. }
@@ -15290,6 +15317,7 @@ fn replacement_condition_reads_filter_population(
         | ReplacementCondition::LifeLossFrom { .. }
         | ReplacementCondition::LifeWouldFallTo { .. }
         | ReplacementCondition::OnlyExtraTurn
+        | ReplacementCondition::BeginsStep { .. }
         | ReplacementCondition::TokenSubtypeMatches { .. }
         | ReplacementCondition::TokenCoreTypeMatches { .. }
         | ReplacementCondition::FirstTokenCreationEachTurn { .. }
@@ -15439,6 +15467,9 @@ fn static_mode_reads_filter_population(
         | StaticMode::SpaceSculptor
         | StaticMode::AttackAsThoughHaste
         | StaticMode::ExilesInsteadOfCountering
+        | StaticMode::AssignsNegativePowerAsPositive
+        | StaticMode::AssignsDamageOfAttackersAtYou
+        | StaticMode::RevealEachDraw
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantGainLife
@@ -15452,6 +15483,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::DoubleTriggers { .. }
         | StaticMode::IgnoreHexproof
         | StaticMode::ExtraBlockers { .. }
+        | StaticMode::ExtraBlockersEqualTo { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
         | StaticMode::RevealFirstDraw { .. }
@@ -15499,6 +15531,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::MustAttackAwayFromSource
         | StaticMode::MustAttackIfControllerAttacks
         | StaticMode::MustAttackWithAtLeastOneCreature { .. }
+        | StaticMode::MustAttackIfAttacks { .. }
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn
@@ -19321,6 +19354,46 @@ fn resolve_legacy_effect(
         Effect::RuntimeHandled {
             handler: crate::types::ability::RuntimeHandler::ResumeCascade { .. },
         } => cascade::resume(state, ability, events),
+        Effect::RuntimeHandled {
+            handler: crate::types::ability::RuntimeHandler::Reblock(instruction),
+        } => reblock::resolve(state, ability, &instruction.clone(), events),
+        Effect::RuntimeHandled {
+            handler: crate::types::ability::RuntimeHandler::PhaseBothWays { filter },
+        } => {
+            let context = crate::game::filter::FilterContext::from_ability(ability);
+            let described: Vec<ObjectId> = state
+                .battlefield
+                .iter()
+                .copied()
+                .filter(|id| {
+                    crate::game::filter::matches_target_filter_including_phased_out(
+                        state, *id, filter, &context,
+                    )
+                })
+                .collect();
+            crate::game::phasing::phase_both_ways(state, &described, events);
+            events.push(GameEvent::EffectResolved {
+                kind: EffectKind::from(&ability.effect),
+                source_id: ability.source_id,
+                subject: None,
+            });
+            Ok(())
+        }
+        Effect::RuntimeHandled {
+            handler: crate::types::ability::RuntimeHandler::FeudUntilYourNextTurn,
+        } => player_feud::resolve(state, ability, events),
+        Effect::RuntimeHandled {
+            handler: crate::types::ability::RuntimeHandler::DrawWithSpellHelper,
+        } => draw_with_spell_helper(state, ability, events),
+        Effect::RuntimeHandled {
+            handler: crate::types::ability::RuntimeHandler::ThoseTwoFight,
+        } => those_two_fight(state, ability, events),
+        Effect::RuntimeHandled {
+            handler: crate::types::ability::RuntimeHandler::PlayRevealedTopCard,
+        } => play_revealed_top_card::resolve(state, ability, events),
+        Effect::RuntimeHandled {
+            handler: crate::types::ability::RuntimeHandler::ExileHandByTurns { .. },
+        } => exile_hand_by_turns::resolve(state, ability, events),
         Effect::RuntimeHandled { .. } => Ok(()), // Handled by dedicated engine path
         Effect::Learn => learn::resolve(state, ability, events),
         Effect::BlightEffect { .. } => blight::resolve(state, ability, events),
@@ -23933,6 +24006,27 @@ fn effect_iterates_over_parent_target(effect: &Effect) -> bool {
     {
         return true;
     }
+    // CR 608.2c + CR 509.1g: a grant to "creatures blocking that creature" (Tidal Flats)
+    // names the member by its place in combat.
+    if let Effect::GenericEffect {
+        static_abilities,
+        target: None,
+        ..
+    } = effect
+    {
+        if static_abilities.iter().any(|granted| {
+            matches!(&granted.affected, Some(TargetFilter::Typed(typed))
+            if typed.properties.iter().any(|property| matches!(
+                property,
+                FilterProp::CombatRelation {
+                    subject: crate::types::ability::CombatRelationSubject::AnaphoricTarget,
+                    ..
+                }
+            )))
+        }) {
+            return true;
+        }
+    }
     // CR 705.2 + CR 608.2c: "for each creature, flip a coin. If you lose the flip,
     // destroy that creature": the member is named by the coin's outcome.
     if let Effect::FlipCoins {
@@ -28053,6 +28147,8 @@ fn settle_discard_result(state: &mut GameState, source: ObjectId, events: &[Game
             | GameEvent::SagaChapterAbilityResolved { .. }
             | GameEvent::ObjectIntensified { .. }
             | GameEvent::Evolved { .. }
+            | GameEvent::Mentored { .. }
+            | GameEvent::Trained { .. }
             | GameEvent::UnTellPerformed { .. }
             | GameEvent::PhraseSaid { .. }
             | GameEvent::GotchaSaid { .. }
@@ -28109,6 +28205,7 @@ fn settle_discard_result(state: &mut GameState, source: ObjectId, events: &[Game
             | GameEvent::DieRolled { .. }
             | GameEvent::DieRollIgnored { .. }
             | GameEvent::StartingPlayerContest { .. }
+            | GameEvent::ActedAtRandom { .. }
             | GameEvent::CoinFlipped { .. }
             | GameEvent::RingTemptsYou { .. }
             | GameEvent::RoomEntered { .. }
@@ -40270,6 +40367,11 @@ pub(crate) fn unless_payment_prompt(
     repeat: Option<u32>,
 ) -> WaitingFor {
     let mut pending = ability.clone();
+    let waterbends = ability
+        .unless_pay
+        .as_ref()
+        .is_some_and(|tax| matches!(tax.cost, AbilityCost::Waterbend { .. }));
+    pending.context.unless_waterbender = waterbends.then_some(payer);
     pending.unless_pay = None;
     // CR 118.12a + CR 608.2c: surface the object the gated effect acts on. A
     // member-driven loop rebinds each iteration's member into the first object
@@ -42601,6 +42703,7 @@ pub fn evaluate_condition(
                 event_amount: None,
                 granting_object: None,
                 declared_attack: None,
+                announced_opponent: None,
             };
             let (Some(attacker_id), Some(defender_id)) = (
                 crate::game::quantity::resolve_single_player_scope(
@@ -42886,10 +42989,93 @@ fn event_outcome_was_won_by_controller(event: &GameEvent, controller: PlayerId) 
     }
 }
 
+/// CR 701.14a: the creatures the chain put onto the battlefield fight, if there are two.
+fn those_two_fight(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    // CR 608.2i: the one just put onto the battlefield and the one the same ability put
+    // there before it, if that one is still there.
+    let latest: Vec<ObjectId> = state
+        .chain_tracked_set_id
+        .and_then(|id| state.tracked_object_sets.get(&id))
+        .cloned()
+        .unwrap_or_default();
+    let here = |record: &&crate::types::game_state::ZoneChangeRecord| {
+        record.from_zone == Some(Zone::Library)
+            && record.to_zone == Zone::Battlefield
+            && record
+                .cause
+                .is_none_or(|cause| cause.source == ability.source_id)
+            && state.objects.get(&record.object_id).is_some_and(|object| {
+                object.zone == Zone::Battlefield
+                    && object
+                        .card_types
+                        .core_types
+                        .contains(&crate::types::card_type::CoreType::Creature)
+            })
+    };
+    let arrived: Vec<TargetRef> = state
+        .zone_changes_this_turn
+        .iter()
+        .rev()
+        .filter(here)
+        .take(2)
+        .map(|record| TargetRef::Object(record.object_id))
+        .collect();
+    if !matches!(arrived.first(), Some(TargetRef::Object(id)) if latest.contains(id)) {
+        return Ok(());
+    }
+    if arrived.len() != 2 {
+        return Ok(());
+    }
+    let fight = ResolvedAbility::new(
+        Effect::Fight {
+            target: TargetFilter::Any,
+            subject: TargetFilter::Any,
+        },
+        arrived,
+        ability.source_id,
+        ability.controller,
+    );
+    resolve_ability_chain(state, &fight, events, 1)
+}
+
+/// CR 121.2 + CR 702.132a: the controller draws, then the player who helped pay for the
+/// triggering spell.
+fn draw_with_spell_helper(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    let Some(helper) = state
+        .current_trigger_event
+        .as_ref()
+        .and_then(|event| crate::game::triggers::event_spell_helper(state, event))
+    else {
+        return Ok(());
+    };
+    let draw = |player: PlayerId| {
+        ResolvedAbility::new(
+            Effect::Draw {
+                count: QuantityExpr::Fixed { value: 1 },
+                target: TargetFilter::SpecificPlayer { id: player },
+            },
+            Vec::new(),
+            ability.source_id,
+            ability.controller,
+        )
+    };
+    let mut both = draw(ability.controller);
+    both.sub_ability = Some(Box::new(draw(helper)));
+    resolve_ability_chain(state, &both, events, 1)
+}
+
 /// Resolve the payer for an unless-pay modifier from the trigger event context.
 /// `TriggeringPlayer` resolves to the player involved in the triggering event
 /// (e.g., the opponent who cast a spell for Esper Sentinel).
-fn resolve_unless_payer(
+pub(crate) fn resolve_unless_payer(
     state: &GameState,
     ability: &ResolvedAbility,
     payer: &TargetFilter,
@@ -49040,6 +49226,7 @@ mod tests {
                     occasion: Default::default(),
                 },
                 TapStateChange::Untap => GameEvent::PermanentUntapped { object_id: tapped },
+                TapStateChange::Swap => unreachable!("only the two plain states are exercised"),
             };
 
             let mass = node(EffectScope::All);
@@ -71683,6 +71870,7 @@ mod tests {
                     ability.cost_reduction = Some(CostReduction {
                         mode: Default::default(),
                         amount_per: 1,
+                        symbols: Vec::new(),
                         count: count_of(filter),
                         condition: None,
                     });
@@ -71696,6 +71884,7 @@ mod tests {
                     ability.cost_reduction = Some(CostReduction {
                         mode: Default::default(),
                         amount_per: 1,
+                        symbols: Vec::new(),
                         count: QuantityExpr::Fixed { value: 1 },
                         condition: Some(ParsedCondition::YouCastSpellThisTurn {
                             filter: Some(filter),

@@ -2580,6 +2580,7 @@ fn standalone_batch_record(state: &mut GameState, destination: Zone) -> PendingB
             | ProposedEvent::Tap { .. }
             | ProposedEvent::Untap { .. }
             | ProposedEvent::TurnFaceUp { .. }
+            | ProposedEvent::Transform { .. }
             | ProposedEvent::Destroy { .. }
             | ProposedEvent::Sacrifice { .. }
             | ProposedEvent::BeginTurn { .. }
@@ -7718,6 +7719,7 @@ fn settle_batch_owner(
             | BatchCompletion::DigPriorLookRestComplete { .. }
             | BatchCompletion::RemoveExileLinks { .. }
             | BatchCompletion::NinjutsuPlacement { .. }
+            | BatchCompletion::NinjutsuReturned { .. }
             | BatchCompletion::AttractionOpenRemainder { .. }
             | BatchCompletion::ContraptionAssembleRemainder { .. }
             | BatchCompletion::LibrarySearchDeliverySettled { .. }

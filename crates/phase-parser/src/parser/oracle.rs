@@ -60,20 +60,22 @@ use super::oracle_nom::primitives::{
 use super::oracle_attraction::parse_attraction_visit_triggers;
 use super::oracle_casting::{
     additional_cost_line_text, extract_spend_only_on_x_prefix, is_cast_this_spell_only_line,
-    parse_additional_cost_copy_trigger, parse_additional_cost_line, parse_casting_restriction_line,
-    parse_conditional_self_payment, parse_spell_casting_option_line,
-    split_additional_cost_trailing_spell_reduction, split_additional_cost_when_you_do,
+    is_one_mana_of_each_color_line, parse_additional_cost_copy_trigger, parse_additional_cost_line,
+    parse_casting_restriction_line, parse_conditional_self_payment,
+    parse_spell_casting_option_line, split_additional_cost_trailing_spell_reduction,
+    split_additional_cost_when_you_do,
 };
 use super::oracle_class::parse_class_oracle_text;
 use super::oracle_classifier::{
     has_roll_die_pattern, has_trigger_prefix, is_ability_activate_cost_static,
     is_alternative_keyword_cost_pattern, is_as_enters_becomes_choice_pattern,
-    is_cant_win_lose_compound, is_cast_spells_alternative_cost_pattern,
-    is_collect_evidence_alt_cost_pattern, is_compound_turn_limit, is_defiler_cost_pattern,
-    is_enters_tapped_cant_untap_compound, is_enters_with_counter_replacement_line,
-    is_enters_with_counter_trigger, is_flashback_equal_mana_cost, is_granted_static_line,
-    is_instead_replacement_line, is_instruction_led_replacement_rider, is_one_time_boon_grant_line,
-    is_opening_hand_begin_game, is_pay_life_as_colored_mana_pattern, is_replacement_pattern,
+    is_as_self_transforms_into_head, is_cant_win_lose_compound,
+    is_cast_spells_alternative_cost_pattern, is_collect_evidence_alt_cost_pattern,
+    is_compound_turn_limit, is_defiler_cost_pattern, is_enters_tapped_cant_untap_compound,
+    is_enters_with_counter_replacement_line, is_enters_with_counter_trigger,
+    is_flashback_equal_mana_cost, is_granted_static_line, is_instead_replacement_line,
+    is_instruction_led_replacement_rider, is_one_time_boon_grant_line, is_opening_hand_begin_game,
+    is_pay_life_as_colored_mana_pattern, is_replacement_pattern,
     is_spells_alternative_cost_pattern, is_static_pattern, is_vehicle_tier_line, lower_starts_with,
     should_defer_spell_to_effect, split_flashback_trailing_self_spell_cost_reduction,
     strip_entry_this_way_riders,
@@ -971,6 +973,80 @@ fn try_parse_mulligan_time_ability(line: &str, lower: &str) -> Option<AbilityIr>
     ir.shell.optional = true;
     ir.shell.description = Some(line.to_string());
     Some(ir)
+}
+
+/// CR 113.1b + CR 605.1a + CR 605.3a: "<duration>, any time you could activate
+/// a mana ability, you may <cost>. If you do, <add mana>." (Channel) grants
+/// the spell's controller an activated mana ability for the duration: the
+/// player, not an object, has the ability, and may activate it exactly when a
+/// mana ability could be activated. The body reads as "[Cost]: [Effect]." —
+/// the optional payment is the cost, the "if you do" mana production is the
+/// effect — and is lowered by the normal effect-chain path; any other body
+/// shape (no payment, no mana production, a further instruction) fails the
+/// recognizer closed and the line falls through to the generic path.
+#[inline(never)]
+fn try_parse_player_granted_mana_ability(
+    line: &str,
+    lower: &str,
+) -> Option<crate::parser::oracle_ir::history_provenance::Lowered<AbilityDefinition>> {
+    let (duration, body) = nom_on_lower(line, lower, |input| {
+        let (input, duration) =
+            terminated(super::oracle_nom::duration::parse_duration, tag(", ")).parse(input)?;
+        let (input, _) = tag("any time you could activate a mana ability, ").parse(input)?;
+        Ok((input, duration))
+    })?;
+
+    let lowered = crate::parser::oracle_effect::lower_ability_ir_with_provenance(
+        &crate::parser::oracle_effect::parse_ability_ir_standalone(body, AbilityKind::Spell),
+    );
+    let payment = &lowered.value;
+    // CR 118.1: "you may pay [cost]" by the ability's controller is the cost.
+    let Effect::PayCost {
+        cost,
+        scale: None,
+        payer: TargetFilter::Controller,
+    } = payment.effect.as_ref()
+    else {
+        return None;
+    };
+    // CR 605.1a: "If you do, add [mana]" is the mana ability's whole effect.
+    let production = payment.sub_ability.as_deref()?;
+    // CR 119.4: the engine activates a player-held mana ability whose cost is
+    // a life payment; any other cost fails closed.
+    if !matches!(cost, AbilityCost::PayLife { .. })
+        || !payment.optional
+        || production.condition != Some(AbilityCondition::effect_performed())
+        || !matches!(production.effect.as_ref(), Effect::Mana { .. })
+        || production.sub_ability.is_some()
+        || has_unimplemented(production)
+    {
+        return None;
+    }
+
+    let mut granted = AbilityDefinition::new(AbilityKind::Activated, (*production.effect).clone())
+        .cost(cost.clone());
+    granted.description = Some(body.trim_end_matches('.').to_string());
+
+    let grant = StaticDefinition::continuous()
+        .affected(TargetFilter::Controller)
+        .modifications(vec![ContinuousModification::GrantAbility {
+            definition: Box::new(granted),
+        }]);
+    let mut def = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::GenericEffect {
+            static_abilities: vec![grant],
+            duration: Some(duration.clone()),
+            target: None,
+            end_cost: None,
+        },
+    )
+    .description(line.to_string());
+    def.duration = Some(duration);
+    Some(crate::parser::oracle_ir::history_provenance::Lowered {
+        value: def,
+        history: Vec::new(),
+    })
 }
 
 /// CR 614.1c + CR 603.6d: emit the "As ~ enters, <one-shot>" replacement for
@@ -4648,6 +4724,14 @@ fn detect_linked_choice_persisted_player(
                         .as_deref()
                         .is_some_and(ability_chain_has_player_choice)
                 })
+                // CR 712.20: "As this creature transforms into Shinryu, choose an
+                // opponent" chooses while the permanent transforms (a replacement).
+                || item_replacement(item).is_some_and(|replacement| {
+                    replacement
+                        .execute
+                        .as_deref()
+                        .is_some_and(ability_chain_has_player_choice)
+                })
         })
         .map(|item| item.id)
         .collect();
@@ -4665,6 +4749,7 @@ fn apply_linked_choice_persisted_player(
     relations: &[DocumentRelationIr],
     ability_ids: &[OracleItemId],
     trigger_ids: &[OracleItemId],
+    replacement_ids: &[OracleItemId],
 ) {
     for relation in relations {
         let DocumentRelationIr::LinkedChoice(LinkedChoiceKind::PersistedPlayer { choosers }) =
@@ -4677,6 +4762,10 @@ fn apply_linked_choice_persisted_player(
                 persist_player_choice_in_ability(&mut result.abilities[pos]);
             } else if let Some(pos) = position_of(trigger_ids, *id) {
                 if let Some(execute) = result.triggers[pos].execute.as_mut() {
+                    persist_player_choice_in_ability(execute);
+                }
+            } else if let Some(pos) = position_of(replacement_ids, *id) {
+                if let Some(execute) = result.replacements[pos].execute.as_mut() {
                     persist_player_choice_in_ability(execute);
                 }
             }
@@ -6697,7 +6786,13 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
     // from your graveyard" grant through the permission channel the runtime
     // actually reads.
     deliver_coordinated_graveyard_permission(&mut result);
-    apply_linked_choice_persisted_player(&mut result, &ir.relations, &ability_ids, &trigger_ids);
+    apply_linked_choice_persisted_player(
+        &mut result,
+        &ir.relations,
+        &ability_ids,
+        &trigger_ids,
+        &replacement_ids,
+    );
     apply_linked_chosen_object_readers(&mut result, &ir.relations, &ability_ids, &trigger_ids);
     apply_linked_choice_persisted_parity(
         &mut result,
@@ -6786,6 +6881,7 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
     apply_linked_exile(&mut result, ir, &trigger_ids, &ability_ids);
     bind_defined_x_activation_costs(&mut result);
     bind_creature_paid_activation_costs(&mut result);
+    bind_leading_announced_x_definition(&mut result);
     bind_defined_x_spell_text(&mut result);
     bind_additional_sacrifice_this_way_counts(&mut result);
     apply_active_player_punisher(&mut result, &ir.relations, &ability_ids);
@@ -7111,8 +7207,10 @@ fn trigger_is_ltb_return_with_entry_modifier(def: &TriggerDefinition) -> bool {
 /// you control" — Worldgorger Dragon). An exile with a printed duration
 /// ("until ...") is not this class.
 fn trigger_is_etb_linked_exile(def: &TriggerDefinition) -> bool {
-    def.mode == TriggerMode::ChangesZone
-        && def.destination == Some(Zone::Battlefield)
+    // CR 702.149c: an exile on "trains" (Savior of Ollenbock) supplies the same
+    // linked return.
+    let enters = def.mode == TriggerMode::ChangesZone && def.destination == Some(Zone::Battlefield);
+    (enters || def.mode == TriggerMode::Trains)
         && def.execute.as_deref().is_some_and(|ex| {
             ex.duration.is_none()
                 && matches!(
@@ -7454,6 +7552,80 @@ fn bind_defined_x_activation_costs(result: &mut ParsedAbilities) {
     }
 }
 
+/// CR 601.2b + CR 107.3c: a spell that opens by defining X at its announcement ("X is the
+/// number of artifact and/or creature cards in an opponent's graveyard as you cast this
+/// spell." — Spoils of War) measures X once, as it is cast, and the later instructions read
+/// that X. The effect parser leaves the opening sentence as an unrecognized head: it
+/// becomes `announced_x` on the instructions that follow, and the head is dropped. A head
+/// whose count has no typed reading, or a chain that never reads X, keeps its honest gap.
+fn bind_leading_announced_x_definition(result: &mut ParsedAbilities) {
+    fn is_x(leaf: &QuantityRef) -> bool {
+        matches!(leaf, QuantityRef::Variable { name } if name == "X")
+    }
+    for ability in result
+        .abilities
+        .iter_mut()
+        .filter(|ability| ability.kind == AbilityKind::Spell)
+    {
+        let Some(description) = ability.effect.unimplemented_description() else {
+            continue;
+        };
+        let Some(followers) = ability.sub_ability.as_deref() else {
+            continue;
+        };
+        let lower = description.trim().trim_end_matches('.').to_lowercase();
+        let Ok((_, definition)) =
+            preceded(tag::<_, _, OracleError<'_>>("x is "), nom::combinator::rest)
+                .parse(lower.as_str())
+        else {
+            continue;
+        };
+        let Some(count) = super::oracle_effect::lower::strip_announce_lock(definition) else {
+            continue;
+        };
+        let Ok((_, qty)) = all_consuming(alt((
+            preceded(
+                tag::<_, _, OracleError<'_>>("the number of "),
+                super::oracle_nom::quantity::parse_announcement_zone_card_count,
+            ),
+            super::oracle_nom::quantity::parse_quantity_ref_complete,
+        )))
+        .parse(count) else {
+            continue;
+        };
+        let mut reads_x = false;
+        let mut already_announced = false;
+        let mut node = Some(followers);
+        while let Some(current) = node {
+            current.effect.for_each_quantity_expr(&mut |quantity| {
+                reads_x |= quantity.any_ref(&mut |leaf| is_x(leaf));
+            });
+            if let Some(multi) = current.multi_target.as_ref() {
+                reads_x |= multi
+                    .max
+                    .as_ref()
+                    .is_some_and(|max| max.any_ref(&mut |l| is_x(l)));
+            }
+            already_announced |= current.announced_x.is_some();
+            node = current.sub_ability.as_deref();
+        }
+        if !reads_x || already_announced {
+            continue;
+        }
+        let Some(followers) = ability.sub_ability.take() else {
+            continue;
+        };
+        let description = ability.description.take();
+        let sub_link = ability.sub_link;
+        *ability = AbilityDefinition {
+            description,
+            sub_link,
+            announced_x: Some(QuantityExpr::Ref { qty }),
+            ..*followers
+        };
+    }
+}
+
 /// CR 107.3c: a spell whose own text defines X ("~ deals X damage to target
 /// creature and you gain X life. X is the number of creatures you control." —
 /// Lantern Flare's printed-cost reading) uses that value for every X in its
@@ -7616,15 +7788,11 @@ fn trailing_x_definition(node: Option<&AbilityDefinition>) -> Option<QuantityExp
     let (_, qty) = all_consuming(preceded(
         tag::<_, _, OracleError<'_>>("x is "),
         alt((
-            // CR 107.3c + CR 109.5: the activator names which opponent's hand sets the price of
-            // the same card (Bargaining Table), so the smallest is the one they name.
-            value(
-                QuantityRef::HandSize {
-                    player: crate::types::ability::PlayerScope::Opponent {
-                        aggregate: crate::types::ability::AggregateFunction::Min,
-                    },
-                },
-                tag("the number of cards in an opponent's hand"),
+            // CR 601.2b + CR 602.2b + CR 115.10a: "the number of cards in an opponent's hand"
+            // (Bargaining Table) counts the opponent the activator names on announcement.
+            preceded(
+                tag("the number of "),
+                super::oracle_nom::quantity::parse_announcement_zone_card_count,
             ),
             super::oracle_nom::quantity::parse_quantity_ref_complete,
         )),
@@ -8947,6 +9115,10 @@ fn parse_normalized_oracle_ir(
     // find nothing to replace and strategy 5 is short-circuited by its
     // `!result.contains('~')` guard, making re-entry an idempotent no-op.
     // allow-noncombinator: structural physical-line framing for source anchors, not Oracle phrase dispatch.
+    let first_spell_rider = split_first_spell_rider(normalized_oracle_text);
+    let normalized_oracle_text = first_spell_rider
+        .as_deref()
+        .unwrap_or(normalized_oracle_text);
     let source_lines: Vec<&str> = normalized_oracle_text.split('\n').collect();
     let document_view = mask_multiline_reminder_text(normalized_oracle_text);
     // allow-noncombinator: structural physical-line framing of the byte-preserving parser view.
@@ -9343,7 +9515,13 @@ fn parse_normalized_oracle_ir(
         let line = strip_x_cant_be_zero_suffix(&line);
         let line = if let Some((remaining, restriction)) = extract_spend_only_on_x_prefix(&line) {
             emitter.casting_restriction_at(item_line, restriction);
-            remaining.to_string()
+            if is_one_mana_of_each_color_line(remaining) {
+                emitter
+                    .casting_restriction_at(item_line, CastingRestriction::OneManaOfEachColorOnX);
+                String::new()
+            } else {
+                remaining.to_string()
+            }
         } else {
             line
         };
@@ -10159,6 +10337,7 @@ fn parse_normalized_oracle_ir(
                 ir.shell.cost_reduction = Some(CostReduction {
                     mode: crate::types::statics::CostModifyMode::Reduce,
                     amount_per: 1,
+                    symbols: Vec::new(),
                     count: QuantityExpr::Ref {
                         qty: QuantityRef::SelfManaValue,
                     },
@@ -10491,6 +10670,20 @@ fn parse_normalized_oracle_ir(
                     emitter.trigger_ir_at(item_line, TriggerNodeIr::Parsed(Box::new(__item)));
                 }
                 continue;
+            }
+            // CR 207.2c + CR 712.20: an ability word before an "As ~ transforms into ~"
+            // replacement (Sephiroth, One-Winged Angel's "Super Nova —") is a flavor
+            // marker; the body is the replacement, not a static granting what it creates.
+            if is_as_self_transforms_into_head(&effect_lower) {
+                if let Some(replacement_ir) = parse_replacement_line_ir(&effect_text, card_name) {
+                    emitter.emit_at(
+                        item_line,
+                        OracleNodeIr::Replacement(replacement_ir),
+                        OuterRoute::Replacement,
+                    );
+                    i += 1;
+                    continue;
+                }
             }
         }
 
@@ -10853,6 +11046,11 @@ fn parse_normalized_oracle_ir(
         // Monarch) — must run before the static parser, which reads "you may cast
         // this card from your graveyard" as a permission and declines the
         // alternative-cost rider.
+        if let Some(action) = super::oracle_cost::parse_discard_special_action(&line) {
+            emitter.ability_at(item_line, action);
+            i += 1;
+            continue;
+        }
         if let Some(kw) = super::oracle_special::parse_printed_escape_line(&line) {
             emitter.keyword_at(item_line, kw);
             i += 1;
@@ -11395,9 +11593,8 @@ fn parse_normalized_oracle_ir(
             //
             // Plan 05b U0-40: the recognizer returns typed IR nodes instead of
             // pushing into the shared scratch. Emission order reproduces
-            // `drain_result_vectors`' CATEGORY order exactly — the face-up
-            // residual (an ability) first, then the per-mode statics, then the
-            // choice replacement — because `emit_at` stamps
+            // `drain_result_vectors`' CATEGORY order exactly — the per-mode
+            // statics, then the choice replacements — because `emit_at` stamps
             // `ordinal_within_span` in emission order. Emitting directly rather
             // than draining the scratch is safe for the same reason the
             // `lower_as_enters_or_face_up_counters` site below gives: every
@@ -11407,9 +11604,6 @@ fn parse_normalized_oracle_ir(
             // below is unchanged.
             if is_as_enters_becomes_choice_pattern(&lower) {
                 if let Some(modal_ir) = lower_as_enters_becomes_choice_modal(&line) {
-                    if let Some(residual) = modal_ir.face_up_residual {
-                        emitter.ability_at(item_line, residual);
-                    }
                     emitter.emit_ir_nodes_at(item_line, modal_ir.nodes, OuterRoute::Modal);
                     if result.modal.is_some() {
                         modal_line.get_or_insert(item_line);
@@ -11599,6 +11793,14 @@ fn parse_normalized_oracle_ir(
         }
 
         if let Some(def) = try_parse_opening_hand_reveal_delayed_trigger(&line, &lower) {
+            emitter.ability_with_provenance_at_route(item_line, def, OuterRoute::ImperativeEffect);
+            i += 1;
+            continue;
+        }
+
+        // CR 113.1b + CR 605.3a: "<duration>, any time you could activate a mana
+        // ability, you may <cost>. If you do, <add mana>." (Channel).
+        if let Some(def) = try_parse_player_granted_mana_ability(&line, &lower) {
             emitter.ability_with_provenance_at_route(item_line, def, OuterRoute::ImperativeEffect);
             i += 1;
             continue;
@@ -14470,6 +14672,7 @@ fn parse_oracle_pipeline(
     let mut raw_lowered = capture_stages.then(|| parsed.clone());
     render_granting_self_descriptions(&mut parsed, card_name);
     fold_delayed_token_riders(&mut parsed);
+    link_token_departures(&mut parsed);
     demote_unbound_delayed_sweeps(&mut parsed);
     demote_unenforceable_replacement_lifetimes(&mut parsed);
     demote_unsupported_composite_counter_choice_costs(&mut parsed);
@@ -15567,6 +15770,81 @@ fn fold_token_riders_in(def: &mut AbilityDefinition) {
     }
 }
 
+/// CR 603.2: "The first spell you cast during each of your turns has assist. When you cast
+/// that spell, if another player spent mana to cast it, you and that player each draw a
+/// card." (Yume, Chronicler of Valor) is a static ability and a triggered ability in one
+/// paragraph. The triggered one stands alone once "that spell" is spelled out.
+fn split_first_spell_rider(text: &str) -> Option<String> {
+    let (_, (before, after)) = super::oracle_nom::primitives::split_once_on(
+        text,
+        ". When you cast that spell, if another player spent mana to cast it, you and that player each draw a card.",
+    )
+    .ok()?;
+    let line = before.rsplit_once('\n').map_or(before, |(_, line)| line);
+    tag::<_, _, OracleError<'_>>("The first spell you cast during each of your turns has ")
+        .parse(line)
+        .ok()?;
+    Some(format!(
+        "{before}.\nWhenever you cast your first spell during each of your turns, if another player spent mana to cast it, you and that other player each draw a card.{after}"
+    ))
+}
+
+/// CR 607.2 + CR 603.7a: "When this enchantment leaves the battlefield, exile the token.
+/// When the token leaves the battlefield, sacrifice this enchantment." (Dance of Many)
+/// printed as abilities of their own name the token the enters ability made. Each becomes
+/// the delayed trigger that ability creates with the token, the form Stangg prints
+/// ("Exile that token when ~ leaves the battlefield. …").
+fn link_token_departures(parsed: &mut ParsedAbilities) {
+    fn leaves_with_nothing_else(trigger: &TriggerDefinition) -> Option<&Effect> {
+        let execute = trigger.execute.as_deref()?;
+        execute.sub_ability.is_none().then_some(&*execute.effect)
+    }
+    let exiles = parsed.triggers.iter().position(|trigger| {
+        trigger.mode == TriggerMode::LeavesBattlefield
+            && trigger.valid_card == Some(TargetFilter::SelfRef)
+            && matches!(
+                leaves_with_nothing_else(trigger),
+                Some(Effect::ChangeZone {
+                    destination: Zone::Exile,
+                    target: TargetFilter::ParentTarget,
+                    ..
+                })
+            )
+    });
+    let sacrifices = parsed.triggers.iter().position(|trigger| {
+        matches!(
+            &trigger.mode,
+            TriggerMode::Unknown(head)
+                if head.eq_ignore_ascii_case("when the token leaves the battlefield")
+        ) && matches!(
+            leaves_with_nothing_else(trigger),
+            Some(Effect::Sacrifice {
+                target: TargetFilter::SelfRef,
+                ..
+            })
+        )
+    });
+    let maker = parsed.triggers.iter().position(|trigger| {
+        matches!(
+            leaves_with_nothing_else(trigger),
+            Some(Effect::CopyTokenOf { .. } | Effect::Token { .. })
+        )
+    });
+    let (Some(exiles), Some(sacrifices), Some(maker)) = (exiles, sacrifices, maker) else {
+        return;
+    };
+    let Some(execute) = parsed.triggers[maker].execute.as_deref_mut() else {
+        return;
+    };
+    let linked = super::oracle_effect::token_and_source_leave_together(execute.kind);
+    execute.sub_ability = Some(Box::new(linked));
+    let mut index = 0;
+    parsed.triggers.retain(|_| {
+        index += 1;
+        index - 1 != exiles && index - 1 != sacrifices
+    });
+}
+
 fn token_rider_statics(node: &AbilityDefinition) -> Option<Vec<StaticDefinition>> {
     let Effect::GenericEffect {
         static_abilities,
@@ -15947,6 +16225,7 @@ fn render_delayed_condition_descriptions(
         | D::AtNextPhaseForPlayer { .. }
         | D::AtBeginningOfAddedPhase { .. }
         | D::AtBeginningOfGrantedTurn { .. }
+        | D::AtNextPhaseOf { .. }
         | D::WhenLeavesPlay { .. }
         | D::WhenDies { .. }
         | D::WhenLeavesPlayFiltered { .. }
@@ -16771,8 +17050,17 @@ fn strip_cost_reduction_node(
         ..
     } = *sub.effect
     {
-        if let Some(reduction) = super::oracle_cost::try_parse_cost_reduction(&desc.to_lowercase())
-        {
+        let lower = desc.to_lowercase();
+        let reduction = super::oracle_cost::try_parse_cost_reduction(&lower).or_else(|| {
+            // A closing "this turn" was read as the clause's duration; it belongs to the
+            // condition ("if another creature with flying entered … this turn", Flying Drone).
+            (sub.duration == Some(Duration::UntilEndOfTurn))
+                .then(|| {
+                    super::oracle_cost::try_parse_cost_reduction(&format!("{lower} this turn"))
+                })
+                .flatten()
+        });
+        if let Some(reduction) = reduction {
             // Remove this node, promote its child (usually None).
             *slot = sub.sub_ability.take();
             return Some(reduction);

@@ -300,6 +300,42 @@ pub fn execute_untap_step_phasing(state: &mut GameState, events: &mut Vec<GameEv
     }
 }
 
+/// CR 702.26a: the permanents of `described` that are phased out directly phase
+/// in and those with phasing phase out, all at once, as the untap step does.
+pub(crate) fn phase_both_ways(
+    state: &mut GameState,
+    described: &[ObjectId],
+    events: &mut Vec<GameEvent>,
+) {
+    let status = |wanted: fn(&crate::game::game_object::GameObject) -> bool| {
+        described
+            .iter()
+            .copied()
+            .filter(|id| state.objects.get(id).is_some_and(wanted))
+            .collect::<Vec<ObjectId>>()
+    };
+    let leaving = status(|object| {
+        object.is_phased_in() && object.has_keyword(&crate::types::keywords::Keyword::Phasing)
+    });
+    let returning = status(|object| {
+        matches!(
+            object.phase_status,
+            PhaseStatus::PhasedOut {
+                cause: PhaseOutCause::Directly
+            }
+        )
+    });
+    for id in returning {
+        // CR 101.2: "can't phase in" wins over the instruction.
+        if !crate::game::static_abilities::object_has_active_cant_phase_in(state, id) {
+            phase_in_object(state, id, events);
+        }
+    }
+    for id in leaving {
+        phase_out_object(state, id, PhaseOutCause::Directly, events);
+    }
+}
+
 /// Phase a player out. Player phasing is not formally governed by CR 702.26
 /// (which is permanent-only); semantics derive from the small set of card
 /// Oracle text that says "you phase out". The status field on `Player`

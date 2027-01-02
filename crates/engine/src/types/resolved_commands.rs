@@ -574,6 +574,23 @@ pub enum ResolvedCombatMembershipEdit {
     /// blocking creature assigned. Recorded only on a false-to-true transition,
     /// so the applier can require the bit is still clear.
     MarkBlocked,
+    /// CR 509.1h: an effect said the object, a blocked attacking creature, becomes
+    /// unblocked. Recorded only on a true-to-false transition.
+    MarkUnblocked,
+    /// CR 509.3b: an effect caused the object, a creature already on the
+    /// battlefield, to block the recorded attacker. Unlike [`Self::Block`] (a
+    /// creature put onto the battlefield blocking, CR 509.4) it did block, so the
+    /// pair also joins the block histories.
+    BlockByInstruction {
+        resulting_attacker: ObjectId,
+        expected_attacker_blocked: bool,
+    },
+    /// An effect moved the object's block from one blocked attacking creature to
+    /// another (General Jarkeld). No creature became blocked or unblocked.
+    MoveBlock {
+        expected_attacker: ObjectId,
+        resulting_attacker: ObjectId,
+    },
     /// CR 506.4: the object stopped being an attacking, blocking, and/or blocked
     /// creature. Records the exact roles it held so the applier can verify it is
     /// pruning the same edges, then re-runs the structural prune — which is a
@@ -3985,6 +4002,9 @@ impl ResolvedRulesJournal {
                     ResolvedCombatMembershipEdit::Attack { .. }
                     | ResolvedCombatMembershipEdit::Block { .. }
                     | ResolvedCombatMembershipEdit::MarkBlocked
+                    | ResolvedCombatMembershipEdit::MarkUnblocked
+                    | ResolvedCombatMembershipEdit::BlockByInstruction { .. }
+                    | ResolvedCombatMembershipEdit::MoveBlock { .. }
                     | ResolvedCombatMembershipEdit::Remove { .. }
                     | ResolvedCombatMembershipEdit::RetireAttacked { .. }
                     | ResolvedCombatMembershipEdit::Reselect { .. } => {}

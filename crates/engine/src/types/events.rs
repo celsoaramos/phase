@@ -2028,6 +2028,17 @@ pub enum GameEvent {
     Evolved {
         object_id: ObjectId,
     },
+    /// CR 702.149c: A creature trained because a resolving training ability put one or
+    /// more +1/+1 counters on it.
+    Trained {
+        object_id: ObjectId,
+    },
+    /// CR 702.134c: a mentor ability whose source is `mentor` and whose target is
+    /// `student` resolved.
+    Mentored {
+        mentor: ObjectId,
+        student: ObjectId,
+    },
     /// Un-card gesture (no CR entry): `player` performed `tell` from the
     /// Un-actions menu. Drives client animations and opens Gotcha windows.
     UnTellPerformed {
@@ -2590,6 +2601,11 @@ pub enum GameEvent {
     StartingPlayerContest {
         rounds: Vec<ContestRound>,
         winner: PlayerId,
+    },
+    /// CR 701.9b + CR 700.2: `player_id` discarded cards at random, or targets or modes of a
+    /// spell or ability they control were chosen at random (Chira, All In).
+    ActedAtRandom {
+        player_id: PlayerId,
     },
     /// CR 705: A coin was flipped.
     CoinFlipped {

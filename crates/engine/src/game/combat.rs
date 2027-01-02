@@ -71,6 +71,8 @@ struct CombatStaticGates {
     has_must_attack_if_controller_attacks: bool,
     /// CR 508.1d: any functioning `StaticMode::MustAttackWithAtLeastOneCreature`.
     has_must_attack_with_at_least_one: bool,
+    /// CR 508.1d: any functioning `StaticMode::MustAttackIfAttacks`.
+    has_must_attack_if_attacks: bool,
     has_goad: bool,
     /// CR 508.1c: any functioning `StaticMode::AttackOnlyNeighbor` present.
     has_attack_only_neighbor: bool,
@@ -129,6 +131,10 @@ impl CombatStaticGates {
             has_must_attack_with_at_least_one: static_kind_present(
                 state,
                 StaticModeKind::MustAttackWithAtLeastOneCreature,
+            ),
+            has_must_attack_if_attacks: static_kind_present(
+                state,
+                StaticModeKind::MustAttackIfAttacks,
             ),
             has_goad: static_kind_present(state, StaticModeKind::Goaded),
             has_attack_only_neighbor: static_kind_present(
@@ -1249,6 +1255,9 @@ pub(crate) fn migrate_restored_entering_block_history(state: &mut GameState) {
                 } => Some((command.object, resulting_attacker)),
                 ResolvedCombatMembershipEdit::Attack { .. }
                 | ResolvedCombatMembershipEdit::MarkBlocked
+                | ResolvedCombatMembershipEdit::MarkUnblocked
+                | ResolvedCombatMembershipEdit::BlockByInstruction { .. }
+                | ResolvedCombatMembershipEdit::MoveBlock { .. }
                 | ResolvedCombatMembershipEdit::Remove { .. }
                 | ResolvedCombatMembershipEdit::RetireAttacked { .. }
                 | ResolvedCombatMembershipEdit::Reselect { .. } => None,
@@ -1969,6 +1978,214 @@ pub fn mark_attacker_blocked(state: &mut GameState, oid: ObjectId) -> bool {
     true
 }
 
+/// Moves `blocker`'s block from one attacker to another, in both directions of
+/// the edge. `false` when it is not blocking `from`.
+fn move_block_edge(
+    combat: &mut CombatState,
+    blocker: ObjectId,
+    from: ObjectId,
+    to: ObjectId,
+) -> bool {
+    let Some(slot) = combat
+        .blocker_to_attacker
+        .get_mut(&blocker)
+        .and_then(|attackers| attackers.iter_mut().find(|attacker| **attacker == from))
+    else {
+        return false;
+    };
+    *slot = to;
+    if let Some(blockers) = combat.blocker_assignments.get_mut(&from) {
+        blockers.retain(|id| *id != blocker);
+    }
+    combat
+        .blocker_assignments
+        .entry(to)
+        .or_default()
+        .push(blocker);
+    true
+}
+
+/// CR 509.1h: "creatures it was blocking that had become blocked by only that
+/// creature this combat become unblocked" — every attacking creature whose one
+/// blocker this combat was `blocker`. Nothing while `blocker` is still blocking:
+/// the sentence follows its removal from combat.
+pub(crate) fn release_blocked_only_by(state: &mut GameState, blocker: ObjectId) {
+    let Some(reference) = state
+        .objects
+        .get(&blocker)
+        .map(ObjectIncarnationRef::from_object)
+    else {
+        return;
+    };
+    let Some(combat) = state.combat.as_mut() else {
+        return;
+    };
+    if combat.blocker_to_attacker.contains_key(&blocker) {
+        return;
+    }
+    let history = &combat.creature_blocked_attackers_this_combat;
+    let mut released = Vec::new();
+    for info in combat.attackers.iter_mut().filter(|info| info.blocked) {
+        let mut blockers = history
+            .iter()
+            .filter(|pair| pair.attacker.object_id == info.object_id)
+            .map(|pair| pair.blocker)
+            .peekable();
+        if blockers.peek().is_some() && blockers.all(|other| other == reference) {
+            info.blocked = false;
+            released.push(info.object_id);
+        }
+    }
+    for attacker in released {
+        state.layers_dirty.mark_full();
+        if let Some(reference) = state
+            .objects
+            .get(&attacker)
+            .map(ObjectIncarnationRef::from_object)
+        {
+            record_combat_membership_edit(
+                state,
+                reference,
+                ResolvedCombatMembershipEdit::MarkUnblocked,
+            );
+        }
+    }
+}
+
+/// CR 509.3b + CR 101.2: whether an effect may cause `blocker` to block
+/// `attacker` — it is attacking `blocker`'s controller (or something they
+/// defend), nothing says `blocker` can't block it, and it isn't blocking it.
+pub(crate) fn instructed_block_is_possible(
+    state: &GameState,
+    blocker: ObjectId,
+    attacker: ObjectId,
+) -> bool {
+    let Some(creature) = state.objects.get(&blocker) else {
+        return false;
+    };
+    let Some(combat) = state.combat.as_ref() else {
+        return false;
+    };
+    creature.card_types.core_types.contains(&CoreType::Creature)
+        && combat
+            .attackers
+            .iter()
+            .any(|info| info.object_id == attacker && info.defending_player == creature.controller)
+        && combat
+            .blocker_to_attacker
+            .get(&blocker)
+            .is_none_or(|blocked| !blocked.contains(&attacker))
+        && can_block_pair(state, blocker, attacker)
+}
+
+/// CR 509.3b: an effect causes a creature on the battlefield to block. Unlike a
+/// creature put onto the battlefield blocking (CR 509.4) it did block, so the
+/// block is recorded and announced as a declared one.
+pub(crate) fn block_by_instruction(
+    state: &mut GameState,
+    blocker: ObjectId,
+    attacker: ObjectId,
+    events: &mut Vec<GameEvent>,
+) -> bool {
+    crate::game::layers::flush_layers(state);
+    if !instructed_block_is_possible(state, blocker, attacker) {
+        return false;
+    }
+    let Some(reference) = state
+        .objects
+        .get(&blocker)
+        .map(ObjectIncarnationRef::from_object)
+    else {
+        return false;
+    };
+    let Some(combat) = state.combat.as_mut() else {
+        return false;
+    };
+    let Some(info) = combat
+        .attackers
+        .iter_mut()
+        .find(|info| info.object_id == attacker)
+    else {
+        return false;
+    };
+    let expected_attacker_blocked = std::mem::replace(&mut info.blocked, true);
+    record_block_edge(combat, blocker, attacker);
+    record_block_history(state, reference, attacker);
+    state.creatures_blocked_this_turn.insert(blocker);
+    state.layers_dirty.mark_full();
+    record_combat_membership_edit(
+        state,
+        reference,
+        ResolvedCombatMembershipEdit::BlockByInstruction {
+            resulting_attacker: attacker,
+            expected_attacker_blocked,
+        },
+    );
+    events.push(GameEvent::BlockersDeclared {
+        assignments: vec![(blocker, attacker)],
+        blocker_incarnations: vec![Some(reference.incarnation)],
+    });
+    true
+}
+
+/// General Jarkeld: when each of two blocked attackers could be blocked by every
+/// creature blocking the other, the creatures blocking exactly one of them trade
+/// sides. Neither attacker becomes blocked or unblocked.
+pub(crate) fn trade_blockers(state: &mut GameState, one: ObjectId, other: ObjectId) {
+    crate::game::layers::flush_layers(state);
+    let Some(combat) = state.combat.as_ref() else {
+        return;
+    };
+    let blocking = |attacker: ObjectId| {
+        combat
+            .blocker_assignments
+            .get(&attacker)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let (of_one, of_other) = (blocking(one), blocking(other));
+    let could = |blockers: &[ObjectId], attacker| {
+        blockers
+            .iter()
+            .all(|blocker| can_block_pair(state, *blocker, attacker))
+    };
+    if !could(&of_one, other) || !could(&of_other, one) {
+        return;
+    }
+    let moves = of_one
+        .iter()
+        .filter(|id| !of_other.contains(id))
+        .map(|id| (*id, one, other))
+        .chain(
+            of_other
+                .iter()
+                .filter(|id| !of_one.contains(id))
+                .map(|id| (*id, other, one)),
+        )
+        .collect::<Vec<_>>();
+    for (blocker, from, to) in moves {
+        let moved = state
+            .combat
+            .as_mut()
+            .is_some_and(|combat| move_block_edge(combat, blocker, from, to));
+        let reference = state
+            .objects
+            .get(&blocker)
+            .map(ObjectIncarnationRef::from_object);
+        if let (true, Some(reference)) = (moved, reference) {
+            state.layers_dirty.mark_full();
+            record_combat_membership_edit(
+                state,
+                reference,
+                ResolvedCombatMembershipEdit::MoveBlock {
+                    expected_attacker: from,
+                    resulting_attacker: to,
+                },
+            );
+        }
+    }
+}
+
 /// Installs one already-resolved CR 506.3 / CR 506.4 / CR 508.7
 /// combat-membership edit verbatim.
 ///
@@ -2100,6 +2317,70 @@ pub fn apply_resolved_combat_membership(
             // performed, in the same order.
             info.blocked = true;
             record_block_edge(combat, object_id, *resulting_attacker);
+        }
+        ResolvedCombatMembershipEdit::MarkUnblocked => {
+            let info = state
+                .combat
+                .as_mut()
+                .ok_or(ResolvedCombatMembershipReplayInvariantError::NoCombat)?
+                .attackers
+                .iter_mut()
+                .find(|a| a.object_id == object_id)
+                .ok_or(ResolvedCombatMembershipReplayInvariantError::NotAttacking(
+                    object_id,
+                ))?;
+            if !info.blocked {
+                return Err(
+                    ResolvedCombatMembershipReplayInvariantError::BlockedPreconditionMismatch {
+                        attacker: object_id,
+                        expected: true,
+                        found: false,
+                    },
+                );
+            }
+            info.blocked = false;
+        }
+        ResolvedCombatMembershipEdit::BlockByInstruction {
+            resulting_attacker,
+            expected_attacker_blocked,
+        } => {
+            let combat = state
+                .combat
+                .as_mut()
+                .ok_or(ResolvedCombatMembershipReplayInvariantError::NoCombat)?;
+            let info = combat
+                .attackers
+                .iter_mut()
+                .find(|a| a.object_id == *resulting_attacker)
+                .ok_or(ResolvedCombatMembershipReplayInvariantError::NotAttacking(
+                    *resulting_attacker,
+                ))?;
+            if info.blocked != *expected_attacker_blocked {
+                return Err(
+                    ResolvedCombatMembershipReplayInvariantError::BlockedPreconditionMismatch {
+                        attacker: *resulting_attacker,
+                        expected: *expected_attacker_blocked,
+                        found: info.blocked,
+                    },
+                );
+            }
+            info.blocked = true;
+            record_block_edge(combat, object_id, *resulting_attacker);
+            record_block_history(state, command.object, *resulting_attacker);
+        }
+        ResolvedCombatMembershipEdit::MoveBlock {
+            expected_attacker,
+            resulting_attacker,
+        } => {
+            let combat = state
+                .combat
+                .as_mut()
+                .ok_or(ResolvedCombatMembershipReplayInvariantError::NoCombat)?;
+            if !move_block_edge(combat, object_id, *expected_attacker, *resulting_attacker) {
+                return Err(ResolvedCombatMembershipReplayInvariantError::NotAttacking(
+                    *expected_attacker,
+                ));
+            }
         }
         ResolvedCombatMembershipEdit::MarkBlocked => {
             let combat = state
@@ -7240,6 +7521,10 @@ impl AttackDeclarationConstraints {
         if gates.has_must_attack_with_at_least_one {
             push_player_attack_requirements(state, &candidates, &all_targets, &mut requirements);
         }
+        // CR 508.1d: "if [that creature] attacks, [these creatures] attack if able".
+        if gates.has_must_attack_if_attacks {
+            push_led_attack_requirements(state, &candidates, &mut requirements);
+        }
 
         // CR 508.1c: a companion can only be a creature that could attack too.
         let needs_companions = companion_specs
@@ -7867,6 +8152,45 @@ fn push_player_attack_requirements(
                 cohort: cohort.clone(),
                 defenders,
             });
+        }
+    }
+}
+
+/// CR 508.1d: emits one [`AttackRequirement::MustAttackIfCohortAttacks`] per
+/// creature a functioning `MustAttackIfAttacks` static applies to. The cohort is
+/// every candidate the static's `leader` names, read relative to its source, so
+/// a declaration without any of them owes nothing.
+fn push_led_attack_requirements(
+    state: &GameState,
+    candidates: &[ObjectId],
+    requirements: &mut Vec<AttackRequirement>,
+) {
+    for (carrier, def) in super::functioning_abilities::game_functioning_statics(state) {
+        let StaticMode::MustAttackIfAttacks { leader } = &def.mode else {
+            continue;
+        };
+        let context = crate::game::filter::FilterContext::from_source(state, carrier.id);
+        let cohort: Vec<ObjectId> = candidates
+            .iter()
+            .copied()
+            .filter(|id| crate::game::filter::matches_target_filter(state, *id, leader, &context))
+            .collect();
+        if cohort.is_empty() {
+            continue;
+        }
+        for &creature in candidates {
+            if crate::game::static_abilities::static_ability_match_applies(
+                state,
+                &def.mode,
+                &static_target_ctx(creature),
+                carrier,
+                def,
+            ) {
+                requirements.push(AttackRequirement::MustAttackIfCohortAttacks {
+                    creature,
+                    cohort: cohort.clone(),
+                });
+            }
         }
     }
 }
@@ -10271,6 +10595,11 @@ fn block_capacity(state: &GameState, blocker: &GameObject) -> Option<u32> {
         if let StaticMode::ExtraBlockers { count } = &sd.mode {
             let n = (*count)?; // None = any number
             total = total.saturating_add(n);
+        }
+        if let StaticMode::ExtraBlockersEqualTo { count } = &sd.mode {
+            let more =
+                super::quantity::resolve_quantity(state, count, blocker.controller, blocker.id);
+            total = total.saturating_add(u32::try_from(more).unwrap_or(0));
         }
     }
     Some(total)

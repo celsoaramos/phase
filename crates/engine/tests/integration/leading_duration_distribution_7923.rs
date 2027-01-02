@@ -58,7 +58,7 @@ use engine::parser::oracle::parse_oracle_text;
 use engine::types::ability::{
     AbilityDefinition, CardPlayMode, CastingPermission, ContinuousModification, ControllerRef,
     Duration, Effect, GameRestriction, ManaSpendPermission, PlayerScope, ProhibitedActivity,
-    StaticCondition, SubAbilityLink, TargetFilter,
+    RuntimeHandler, StaticCondition, SubAbilityLink, TargetFilter,
 };
 use engine::types::actions::GameAction;
 use engine::types::events::GameEvent;
@@ -482,15 +482,14 @@ fn one_ring_hoisted_keyword_window_reaches_the_embedded_field() {
 /// could stay live past it. That is strictly worse than the pre-#7959 behaviour,
 /// which at least expired on time while dropping the condition.
 ///
-/// So the shape is STRICT-FAILED. Coverage honesty (CLAUDE.md) requires the gap be
-/// preserved as `Effect::unimplemented` rather than shipping a permission whose
-/// lifetime is wrong; modelling the conjunction needs a new `Duration` variant and
-/// is a serialized-shape change, deliberately out of scope here.
+/// So no `CastFromZone` may carry that window. The permission is the dedicated
+/// `PlayRevealedTopCard` handler instead, which checks both bounds whenever the card
+/// would be offered.
 ///
 /// FAILS AT BASE_SHA: there the node is a live `CastFromZone` carrying the
 /// unevaluable window.
 #[test]
-fn temporal_aperture_unevaluable_inner_window_strict_fails() {
+fn temporal_aperture_two_bound_permission_is_not_a_cast_from_zone_window() {
     let parsed = parse_oracle_text(
         TEMPORAL_APERTURE,
         "Temporal Aperture",
@@ -538,14 +537,24 @@ fn temporal_aperture_unevaluable_inner_window_strict_fails() {
         }
     }
 
-    // And the gap is PRESERVED rather than silently dropped: the clause is still
-    // present as an honest `Effect::Unimplemented` marker, so coverage does not
-    // count this card as supported.
+    // CR 401.5 + CR 611.2a: the permission is now the dedicated revealed-top-card
+    // handler, which checks both bounds whenever the card is offered (this turn, and
+    // still on top), so no `CastFromZone` window has to carry their conjunction.
+    // `temporal_aperture_offers_only_the_card_still_on_top` pins the runtime.
     assert!(
-        links
+        links.iter().any(|d| matches!(
+            &*d.effect,
+            Effect::RuntimeHandled {
+                handler: RuntimeHandler::PlayRevealedTopCard,
+            }
+        )),
+        "the permission is the revealed-top-card handler"
+    );
+    assert!(
+        !links
             .iter()
-            .any(|d| matches!(&*d.effect, Effect::Unimplemented { .. })),
-        "the unsupported permission is preserved as a strict-failure marker"
+            .any(|d| matches!(&*d.effect, Effect::CastFromZone { .. })),
+        "no CastFromZone carries the two-bound window"
     );
 }
 

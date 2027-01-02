@@ -99,19 +99,6 @@ fn zone(runner: &GameRunner, id: ObjectId) -> Zone {
     runner.state().objects[&id].zone
 }
 
-/// Conjura escolhendo os alvos dados, na ordem.
-fn cast_at(runner: &mut GameRunner, spell: ObjectId, targets: &[TargetRef]) {
-    cast(runner, spell);
-    let mut targets = targets.iter();
-    settle(runner, |runner| match &runner.state().waiting_for {
-        WaitingFor::TargetSelection { .. } => Some(GameAction::ChooseTarget {
-            target: Some(targets.next().expect("one more target").clone()),
-        }),
-        WaitingFor::ManaPayment { .. } => Some(GameAction::PassPriority),
-        _ => None,
-    });
-}
-
 fn mana(generic: u32, shards: Vec<ManaCostShard>) -> ManaCost {
     ManaCost::Cost { generic, shards }
 }

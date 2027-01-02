@@ -19,7 +19,8 @@ interface GiftRecipientModalContentProps {
  * CR 601.2 + CR 115.10a: The caster chooses one opponent while casting. The
  * engine-provided `purpose` says why: the recipient of a promised Gift
  * (CR 702.174a; absent `purpose` = Gift) or the opponent an effect-as-cost acts
- * on (CR 601.2h, e.g. "have an opponent gain 3 life"), whose cost is shown.
+ * on (CR 601.2h, e.g. "have an opponent gain 3 life"), whose cost is shown, or the
+ * opponent whose cards define X (CR 601.2b, e.g. Bargaining Table).
  *
  * Candidate order is engine-owned (`players::opponents` seat order) — render as
  * received; do not re-sort on the client.
@@ -32,10 +33,14 @@ export function GiftRecipientModalContent({
   const candidates = waitingFor.data.candidates;
   const purpose = waitingFor.data.purpose;
   const effectCost = purpose?.type === "EffectCost" ? purpose.cost : null;
-  const title = effectCost ? t("costRecipient.title") : t("giftRecipient.title");
+  const definedX = purpose?.type === "DefinedX";
+  const title =
+    effectCost || definedX ? t("costRecipient.title") : t("giftRecipient.title");
   const subtitle = effectCost
     ? t("costRecipient.subtitle", { cost: formatAbilityCost(effectCost) })
-    : t("giftRecipient.subtitle");
+    : definedX
+      ? t("definedXRecipient.subtitle")
+      : t("giftRecipient.subtitle");
 
   return (
     <ChoiceModal

@@ -719,7 +719,7 @@ fn register_transient_effect(
     if modifications.is_empty() && !static_def.modifications.is_empty() {
         return;
     }
-    let modifications = latch_chosen_text_words(state, modifications);
+    let modifications = latch_chosen_text_words(state, modifications, ability.source_id);
     bind_transient_effect(
         state,
         ability,
@@ -2226,6 +2226,7 @@ fn forwarded_result_object_targets(
 fn latch_chosen_text_words(
     state: &mut GameState,
     modifications: Vec<ContinuousModification>,
+    source_id: ObjectId,
 ) -> Vec<ContinuousModification> {
     use crate::types::ability::{ChoiceValue, TextSubstitution, TextSubstitutionSpec};
 
@@ -2234,7 +2235,8 @@ fn latch_chosen_text_words(
             m,
             ContinuousModification::SubstituteTextWord {
                 substitution: TextSubstitutionSpec::Chosen { .. }
-                    | TextSubstitutionSpec::ChosenReplaced { .. },
+                    | TextSubstitutionSpec::ChosenReplaced { .. }
+                    | TextSubstitutionSpec::ChosenCreatureTypes,
             }
         )
     });
@@ -2280,6 +2282,27 @@ fn latch_chosen_text_words(
                     ),
                 }
             }
+            // CR 612.2: the source keeps the type to be replaced, the answer replaces it.
+            ContinuousModification::SubstituteTextWord {
+                substitution: TextSubstitutionSpec::ChosenCreatureTypes,
+            } => {
+                let replaced = state
+                    .objects
+                    .get(&source_id)
+                    .and_then(|source| source.chosen_creature_type());
+                let latched = match (&replaced, &answer) {
+                    (Some(replaced), Some(ChoiceValue::CreatureType(with))) => {
+                        TextSubstitution::creature_type(replaced, with)
+                    }
+                    _ => None,
+                };
+                ContinuousModification::SubstituteTextWord {
+                    substitution: latched.map_or(
+                        TextSubstitutionSpec::ChosenCreatureTypes,
+                        TextSubstitutionSpec::Fixed,
+                    ),
+                }
+            }
             other => other,
         })
         .collect()
@@ -2310,6 +2333,7 @@ pub(crate) fn snapshot_transient_modifications(
         .iter()
         .flat_map(|modification| latch_keyword_family(state, ability, modification))
         .map(|modification| latch_announced_x_tax(ability, &modification))
+        .map(|modification| latch_chosen_landwalk(state, ability, modification))
         .flat_map(|modification| latch_referent_color_protection(state, ability, &modification))
         .map(|modification| match &modification {
             ContinuousModification::AddDynamicPower { value }
@@ -2616,6 +2640,37 @@ pub(crate) fn snapshot_transient_modifications(
             _ => modification.clone(),
         })
         .collect()
+}
+
+/// CR 702.14a + CR 608.2h: "landwalk of the chosen type" given by a resolving ability
+/// (Barbarian Guides, Illusionary Presence) is landwalk of the type just chosen, whatever its
+/// source chooses later.
+fn latch_chosen_landwalk(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    modification: ContinuousModification,
+) -> ContinuousModification {
+    use crate::types::ability::ChoiceValue;
+    let ContinuousModification::AddKeyword {
+        keyword: crate::types::keywords::Keyword::Landwalk(qualifier),
+    } = &modification
+    else {
+        return modification;
+    };
+    let chosen = match &state.last_named_choice {
+        Some(ChoiceValue::LandType(chosen)) => Some(chosen.clone()),
+        Some(ChoiceValue::BasicLandType(chosen)) => Some(chosen.as_subtype_str().to_string()),
+        _ => state
+            .objects
+            .get(&ability.source_id)
+            .and_then(|source| source.chosen_land_type()),
+    };
+    let Some(qualifier) = crate::game::keywords::landwalk_of_chosen_type(qualifier, chosen) else {
+        return modification;
+    };
+    ContinuousModification::AddKeyword {
+        keyword: crate::types::keywords::Keyword::Landwalk(qualifier),
+    }
 }
 
 /// CR 608.2h + CR 611.2c: "creatures you control gain landwalk [if a creature you
@@ -7363,7 +7418,7 @@ mod tests {
         };
         state.last_named_choice = Some(ChoiceValue::Label("Swamp -> Plains".into()));
 
-        let latched = latch_chosen_text_words(&mut state, chosen());
+        let latched = latch_chosen_text_words(&mut state, chosen(), ObjectId(0));
         let expected =
             TextSubstitution::from_label("Swamp -> Plains", &[TextWordDomain::BasicLandType])
                 .expect("valid pair");
@@ -7376,7 +7431,7 @@ mod tests {
         assert!(state.last_named_choice.is_none(), "the answer is taken");
 
         assert_eq!(
-            latch_chosen_text_words(&mut state, chosen()),
+            latch_chosen_text_words(&mut state, chosen(), ObjectId(0)),
             chosen(),
             "with no fresh answer the effect stays inert"
         );

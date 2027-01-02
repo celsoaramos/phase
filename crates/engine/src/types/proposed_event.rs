@@ -1160,6 +1160,14 @@ pub enum ProposedEvent {
         #[serde(serialize_with = "crate::types::deterministic_serde::hash_set")]
         applied: HashSet<AppliedReplacementKey>,
     },
+    /// CR 712.20: a double-faced permanent is transforming. An "As [this permanent]
+    /// transforms into …" ability of the face it turns to applies here, while the
+    /// permanent transforms, not afterward.
+    Transform {
+        object_id: ObjectId,
+        #[serde(serialize_with = "crate::types::deterministic_serde::hash_set")]
+        applied: HashSet<AppliedReplacementKey>,
+    },
     Destroy {
         object_id: ObjectId,
         source: Option<ObjectId>,
@@ -1642,6 +1650,7 @@ impl ProposedEvent {
             | ProposedEvent::Tap { .. }
             | ProposedEvent::Untap { .. }
             | ProposedEvent::TurnFaceUp { .. }
+            | ProposedEvent::Transform { .. }
             | ProposedEvent::Destroy { .. }
             | ProposedEvent::Sacrifice { .. }
             | ProposedEvent::BeginTurn { .. }
@@ -1686,6 +1695,7 @@ impl ProposedEvent {
             | ProposedEvent::Tap { .. }
             | ProposedEvent::Untap { .. }
             | ProposedEvent::TurnFaceUp { .. }
+            | ProposedEvent::Transform { .. }
             | ProposedEvent::Destroy { .. }
             | ProposedEvent::Sacrifice { .. }
             | ProposedEvent::BeginTurn { .. }
@@ -1733,6 +1743,7 @@ impl ProposedEvent {
             | ProposedEvent::Tap { applied, .. }
             | ProposedEvent::Untap { applied, .. }
             | ProposedEvent::TurnFaceUp { applied, .. }
+            | ProposedEvent::Transform { applied, .. }
             | ProposedEvent::Destroy { applied, .. }
             | ProposedEvent::Sacrifice { applied, .. }
             | ProposedEvent::BeginTurn { applied, .. }
@@ -1770,6 +1781,7 @@ impl ProposedEvent {
             | ProposedEvent::Tap { applied, .. }
             | ProposedEvent::Untap { applied, .. }
             | ProposedEvent::TurnFaceUp { applied, .. }
+            | ProposedEvent::Transform { applied, .. }
             | ProposedEvent::Destroy { applied, .. }
             | ProposedEvent::Sacrifice { applied, .. }
             | ProposedEvent::BeginTurn { applied, .. }
@@ -1886,6 +1898,7 @@ impl ProposedEvent {
             | ProposedEvent::Tap { .. }
             | ProposedEvent::Untap { .. }
             | ProposedEvent::TurnFaceUp { .. }
+            | ProposedEvent::Transform { .. }
             | ProposedEvent::Destroy { .. }
             | ProposedEvent::Sacrifice { .. }
             | ProposedEvent::BeginTurn { .. }
@@ -1961,6 +1974,7 @@ impl ProposedEvent {
             | ProposedEvent::Tap { .. }
             | ProposedEvent::Untap { .. }
             | ProposedEvent::TurnFaceUp { .. }
+            | ProposedEvent::Transform { .. }
             | ProposedEvent::Destroy { .. }
             | ProposedEvent::Sacrifice { .. }
             | ProposedEvent::BeginTurn { .. }
@@ -2087,6 +2101,7 @@ impl ProposedEvent {
             ProposedEvent::Tap { object_id, .. }
             | ProposedEvent::Untap { object_id, .. }
             | ProposedEvent::TurnFaceUp { object_id, .. }
+            | ProposedEvent::Transform { object_id, .. }
             | ProposedEvent::Destroy { object_id, .. }
             | ProposedEvent::RemoveCounter { object_id, .. }
             | ProposedEvent::Explore { object_id, .. } => state
@@ -2191,6 +2206,7 @@ impl ProposedEvent {
             | ProposedEvent::Tap { object_id, .. }
             | ProposedEvent::Untap { object_id, .. }
             | ProposedEvent::TurnFaceUp { object_id, .. }
+            | ProposedEvent::Transform { object_id, .. }
             | ProposedEvent::Destroy { object_id, .. }
             | ProposedEvent::RemoveCounter { object_id, .. }
             | ProposedEvent::Discard { object_id, .. }

@@ -410,8 +410,9 @@ pub(crate) fn structurally_valid_named_choice_answer(
 /// CR 608.2d + CR 614.12a + CR 701.23a + CR 732.2a + CR 732.2b: Whether the pending prompt's
 /// submission guard admits `action`, decided without mutating the game, for a library
 /// search selection ([`structurally_valid_search_selection`]), a named choice from the
-/// prompt's enumerated domain ([`structurally_valid_named_choice_answer`]), or a declaration or answer
-/// to a loop-shortcut offer ([`structurally_valid_shortcut_response`]).
+/// prompt's enumerated domain ([`structurally_valid_named_choice_answer`]), a declaration or answer
+/// to a loop-shortcut offer ([`structurally_valid_shortcut_response`]), or a cleanup-step discard
+/// ([`structurally_valid_cleanup_discard`]).
 /// `true` means the guard admits the answer; `false` means it rejects it or the
 /// shape is not modeled here.
 ///
@@ -435,6 +436,20 @@ pub fn structurally_valid_prompt_answer(state: &GameState, action: &GameAction) 
     structurally_valid_search_selection(state, action)
         || structurally_valid_named_choice_answer(state, action)
         || structurally_valid_shortcut_response(state, action)
+        || structurally_valid_cleanup_discard(state, action)
+}
+
+/// CR 514.1: whether `action` discards exactly the cards the cleanup step asks for. Any such
+/// choice is legal; applying it to find out would play the rest of the cleanup step and the next
+/// turn's start once for every combination of cards in a large hand.
+fn structurally_valid_cleanup_discard(state: &GameState, action: &GameAction) -> bool {
+    matches!(
+        (&state.waiting_for, action),
+        (
+            WaitingFor::DiscardToHandSize { cards, count, .. },
+            GameAction::SelectCards { cards: chosen },
+        ) if !selection_mismatch(chosen, cards, Some(*count))
+    )
 }
 
 /// CR 732.2a–c: whether the pending loop-shortcut window admits `action` as the proposer's
@@ -1629,6 +1644,7 @@ fn classify_flat_priority_action(action: &GameAction) -> FlatPriorityActionClass
         | GameAction::ReorderHand { .. }
         | GameAction::TapLandForMana { .. }
         | GameAction::ActivateManaSource { .. }
+        | GameAction::ActivatePlayerManaAbility { .. }
         | GameAction::BackToManaPayment
         | GameAction::UntapLandForMana { .. }
         | GameAction::SpendPoolMana { .. }
@@ -2778,6 +2794,25 @@ fn with_flat_legal_actions<R>(
                 },
             ]);
         }
+    }
+
+    // CR 113.1b + CR 605.3a: a mana ability the player has (Channel) can be
+    // activated whenever they could activate a mana ability — with priority or
+    // while paying mana. Like the remembered choice above it is excluded from AI
+    // candidate generation (paying life for mana is never a tactical line the
+    // planner needs), but it is a legal player action.
+    let player_mana_holder = match &state.waiting_for {
+        WaitingFor::Priority { player }
+        | WaitingFor::ManaPayment { player, .. }
+        | WaitingFor::ManaAbilityManaPayment { player, .. } => Some(*player),
+        _ => None,
+    };
+    if let Some(player) = player_mana_holder {
+        actions.extend(
+            crate::game::player_mana_abilities::activatable_player_mana_abilities(state, player)
+                .into_iter()
+                .map(|ability| GameAction::ActivatePlayerManaAbility { ability }),
+        );
     }
 
     // CR 502.3: "You may choose not to untap ~" (Seasinger, Vedalken Shackles,

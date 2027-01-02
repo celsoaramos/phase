@@ -78,6 +78,7 @@ use super::payment_transaction;
 use super::period_confirm::{CycleEnd, OfferRefusal};
 use super::planechase;
 use super::planeswalker;
+use super::player_mana_abilities;
 use super::priority;
 use super::public_state::{
     self, bump_state_revision, finalize_display_state, finalize_public_state, finalize_rules_state,
@@ -259,10 +260,11 @@ pub(in crate::game) enum PriorityReducerFamily {
     EndContinuousEffect,
     IgnoreStaticEffect,
     CastPreparedCopy,
+    ActivatePlayerManaAbility,
 }
 
 impl PriorityReducerFamily {
-    const ALL: [Self; 24] = [
+    const ALL: [Self; 25] = [
         Self::PlayLand,
         Self::TapLandForMana,
         Self::ActivateManaSource,
@@ -287,6 +289,7 @@ impl PriorityReducerFamily {
         Self::EndContinuousEffect,
         Self::IgnoreStaticEffect,
         Self::CastPreparedCopy,
+        Self::ActivatePlayerManaAbility,
     ];
 }
 
@@ -358,6 +361,7 @@ enum PriorityAnnouncement {
     EndContinuousEffect(end_continuous_effect::PriorityEndContinuousEffectAnnouncement),
     IgnoreStaticEffect(ignore_static_effect::PriorityIgnoreStaticEffectAnnouncement),
     CastPreparedCopy(effects::prepare::PriorityPreparedCopyAnnouncement),
+    ActivatePlayerManaAbility(player_mana_abilities::PriorityPlayerManaAbilityAnnouncement),
 }
 
 impl PriorityAnnouncement {
@@ -387,6 +391,7 @@ impl PriorityAnnouncement {
             Self::EndContinuousEffect(_) => PriorityReducerFamily::EndContinuousEffect,
             Self::IgnoreStaticEffect(_) => PriorityReducerFamily::IgnoreStaticEffect,
             Self::CastPreparedCopy(_) => PriorityReducerFamily::CastPreparedCopy,
+            Self::ActivatePlayerManaAbility(_) => PriorityReducerFamily::ActivatePlayerManaAbility,
         }
     }
 }
@@ -501,6 +506,11 @@ fn priority_announcement_to_action(announcement: PriorityAnnouncement) -> GameAc
         PriorityAnnouncement::CastPreparedCopy(announcement) => GameAction::CastPreparedCopy {
             source: announcement.source_id(&_access),
         },
+        PriorityAnnouncement::ActivatePlayerManaAbility(announcement) => {
+            GameAction::ActivatePlayerManaAbility {
+                ability: announcement.ability(&_access),
+            }
+        }
     }
 }
 
@@ -718,6 +728,12 @@ fn priority_preflight_candidates(
             .map(PriorityAnnouncement::IgnoreStaticEffect)
             .map(PriorityPreflightCandidate::Announcement),
     );
+    candidates.extend(
+        player_mana_abilities::priority_player_mana_ability_announcements(state, principal)
+            .into_iter()
+            .map(PriorityAnnouncement::ActivatePlayerManaAbility)
+            .map(PriorityPreflightCandidate::Announcement),
+    );
     if let Some(announcement) = planechase::priority_planar_die_announcement(state, principal) {
         candidates.push(PriorityPreflightCandidate::Announcement(
             PriorityAnnouncement::RollPlanarDie(announcement),
@@ -730,7 +746,7 @@ fn priority_preflight_candidates(
 /// boundary on an isolated clone. A reducer rejection is not interpreted as a
 /// pass: it remains an indeterminate mandatory-transition block.
 pub(in crate::game) fn preflight_priority_window(state: &GameState) -> PriorityPreflight {
-    debug_assert_eq!(PriorityReducerFamily::ALL.len(), 24);
+    debug_assert_eq!(PriorityReducerFamily::ALL.len(), 25);
     let principal = match priority_principal_for_preflight(state) {
         Ok(principal) => principal,
         Err(PriorityPreflightIndeterminate::NotPriority) => {
@@ -14957,7 +14973,9 @@ fn untap_completion_waiting_for(
         }
     };
     match completion {
-        turns::UntapCompletion::Determination(prompt) => *prompt,
+        turns::UntapCompletion::Determination(prompt) | turns::UntapCompletion::Paused(prompt) => {
+            *prompt
+        }
         // CR 500.8 + CR 500.9: a later step the interpreter reaches without
         // priority (another added untap step, or the cleanup step after a
         // step added after the end step) can defer its own transition. The
@@ -15325,6 +15343,24 @@ fn apply_non_priority_pass_action(
             )?;
             triggers::resolve_tap_mana_triggers_inline(state, &mut events, events_before);
             waiting_for
+        }
+        // CR 113.1b + CR 605.3a + CR 605.3b: a mana ability the player has
+        // (Channel) is activated whenever they could activate a mana ability
+        // and resolves immediately; priority stays with them.
+        (WaitingFor::Priority { player }, GameAction::ActivatePlayerManaAbility { ability }) => {
+            if state.priority_player
+                != turn_control::authorized_submitter_for_player(state, *player)
+            {
+                return Err(EngineError::NotYourPriority);
+            }
+            let player = *player;
+            player_mana_abilities::activate_player_mana_ability(
+                state,
+                team_priority_acting,
+                ability,
+                &mut events,
+            )?;
+            WaitingFor::Priority { player }
         }
         (WaitingFor::Priority { player }, GameAction::UntapLandForMana { object_id }) => {
             if state.priority_player
@@ -18139,6 +18175,23 @@ fn apply_non_priority_pass_action(
                     "Only mana abilities can be activated during mana payment".to_string(),
                 ));
             }
+        }
+        // CR 601.2g + CR 605.3a: a mana ability the player has is activated
+        // during a payment window like any other; the window stays open.
+        (
+            window @ (WaitingFor::ManaPayment { .. } | WaitingFor::ManaAbilityManaPayment { .. }),
+            GameAction::ActivatePlayerManaAbility { ability },
+        ) => {
+            let (player, _) =
+                payment_window_resume(window).expect("the arm matches only payment windows");
+            let window = window.clone();
+            player_mana_abilities::activate_player_mana_ability(
+                state,
+                player,
+                ability,
+                &mut events,
+            )?;
+            window
         }
         // CR 601.2g + CR 605.3a: use the same current semantic capability
         // during a payment window as during priority, retaining its parent.
@@ -21298,7 +21351,8 @@ fn apply_choose_objects_selection(
             // selection yields an empty fresh set (size 0).
             Some(
                 crate::types::ability::ObjectSelectionEligibility::RemovableCounter { .. }
-                | crate::types::ability::ObjectSelectionEligibility::CouldHostSource,
+                | crate::types::ability::ObjectSelectionEligibility::CouldHostSource
+                | crate::types::ability::ObjectSelectionEligibility::BlockableByTarget,
             )
             | None => {
                 effects::publish_fresh_tracked_set(state, ids);
@@ -23576,7 +23630,7 @@ fn mana_unit_eligible_for_cost(
         let accepts = |c: ManaType| {
             mana_spend_permission
                 .unwrap_or_default()
-                .accepts(unit.color, c)
+                .accepts_unit(unit, c)
         };
         match mana_payment::shard_to_mana_type(shard) {
             ShardRequirement::Single(mt) => accepts(mt),
@@ -23891,6 +23945,73 @@ pub(crate) fn record_crew_payment(
     state.crew_payment_snapshots_this_turn.extend(snapshots);
 }
 
+/// What an alternative crew cost removes, and the permanents that can pay it.
+pub(crate) struct AlternativeCrewPayment {
+    counter_type: crate::types::counter::CounterType,
+    count: u32,
+    pub(crate) payers: Vec<ObjectId>,
+}
+
+/// CR 118.9 + CR 702.122a: "You may remove a loyalty counter from a planeswalker you control
+/// rather than pay Heart of Kiran's crew cost." — the permanents `player` can take that counter
+/// from to crew `vehicle_id`, if some static ability offers the trade. A static with no subject
+/// is printed about its own crew cost.
+pub(crate) fn alternative_crew_payment(
+    state: &GameState,
+    player: PlayerId,
+    vehicle_id: ObjectId,
+) -> Option<AlternativeCrewPayment> {
+    use crate::types::ability::{AbilityCost, CounterCostSelection};
+    use crate::types::counter::CounterMatch;
+    super::functioning_abilities::battlefield_active_statics(state).find_map(
+        |(source, definition)| {
+            let crate::types::statics::StaticMode::AlternativeKeywordCost {
+                keyword: crate::types::keywords::KeywordKind::Crew,
+                cost:
+                    AbilityCost::RemoveCounter {
+                        count,
+                        counter_type: CounterMatch::OfType(counter_type),
+                        target: Some(from),
+                        selection: CounterCostSelection::SingleObject,
+                    },
+                ..
+            } = &definition.mode
+            else {
+                return None;
+            };
+            let context =
+                super::filter::FilterContext::from_source_with_controller(source.id, player);
+            let crews_this = match &definition.affected {
+                None => source.id == vehicle_id,
+                Some(filter) => {
+                    super::filter::matches_target_filter(state, vehicle_id, filter, &context)
+                }
+            };
+            if source.controller != player || !crews_this {
+                return None;
+            }
+            let payers: Vec<ObjectId> = state
+                .battlefield
+                .iter()
+                .copied()
+                .filter(|id| {
+                    super::filter::matches_target_filter(state, *id, from, &context)
+                        && state
+                            .objects
+                            .get(id)
+                            .and_then(|object| object.counters.get(counter_type))
+                            .is_some_and(|held| held >= count)
+                })
+                .collect();
+            (!payers.is_empty()).then(|| AlternativeCrewPayment {
+                counter_type: counter_type.clone(),
+                count: *count,
+                payers,
+            })
+        },
+    )
+}
+
 fn handle_crew_activation(
     state: &mut GameState,
     player: PlayerId,
@@ -23967,7 +24088,7 @@ fn handle_crew_activation(
     }
 
     // CR 702.122d: Exclude creatures with "can't crew Vehicles".
-    let eligible_creatures: Vec<ObjectId> = state
+    let mut eligible_creatures: Vec<ObjectId> = state
         .battlefield
         .iter()
         .copied()
@@ -23984,7 +24105,7 @@ fn handle_crew_activation(
     // per-creature contributions travel with the choice so the UI gates the
     // selection on the same adjusted values the engine validates against, rather
     // than re-deriving from raw power.
-    let contributions: Vec<i32> = eligible_creatures
+    let mut contributions: Vec<i32> = eligible_creatures
         .iter()
         .map(|&id| {
             super::static_abilities::object_crew_power_contribution(
@@ -23994,6 +24115,19 @@ fn handle_crew_activation(
             )
         })
         .collect();
+    // CR 118.9: each permanent that can pay the alternative cost is offered beside the
+    // creatures and covers the whole cost by itself.
+    if let Some(alternative) = alternative_crew_payment(state, player, vehicle_id) {
+        for payer in alternative.payers {
+            match eligible_creatures.iter().position(|id| *id == payer) {
+                Some(index) => contributions[index] = contributions[index].max(crew_power as i32),
+                None => {
+                    eligible_creatures.push(payer);
+                    contributions.push(crew_power as i32);
+                }
+            }
+        }
+    }
     let total_power: i32 = contributions.iter().sum();
 
     if total_power < crew_power as i32 {
@@ -24084,6 +24218,41 @@ fn handle_crew_announcement(
         if !eligible_creatures.contains(&cid) {
             return Err(EngineError::InvalidAction(
                 "Creature not in eligible list".to_string(),
+            ));
+        }
+    }
+
+    // CR 118.9 + CR 702.122a: one permanent alone that can pay the alternative cost, unless it
+    // is a creature whose own power already covers the crew cost.
+    if let [payer] = creature_ids {
+        let covers = is_tappable_creature_for_cost(state, *payer, player)
+            && !super::static_abilities::object_has_cant_crew(state, *payer)
+            && super::static_abilities::object_crew_power_contribution(
+                state,
+                *payer,
+                crate::types::statics::CrewAction::Crew,
+            ) >= crew_power as i32;
+        let alternative = alternative_crew_payment(state, player, vehicle_id)
+            .filter(|alternative| !covers && alternative.payers.contains(payer));
+        if let Some(alternative) = alternative {
+            super::effects::counters::remove_counter_with_replacement(
+                state,
+                *payer,
+                alternative.counter_type,
+                alternative.count,
+                events,
+            );
+            record_crew_activation(state, vehicle_id);
+            // No creature was tapped, so nothing crewed this Vehicle (CR 702.122b).
+            return Ok(push_keyword_action(
+                state,
+                player,
+                vehicle_id,
+                KeywordAction::Crew {
+                    vehicle_id,
+                    paid_creature_ids: Vec::new(),
+                },
+                events,
             ));
         }
     }
@@ -25405,6 +25574,7 @@ mod priority_reducer_census_tests {
         let expected = [
             "ActivateAbility",
             "ActivateManaSource",
+            "ActivatePlayerManaAbility",
             "ActivateNinjutsu",
             "ActivateStation",
             "BeginResolveAll",

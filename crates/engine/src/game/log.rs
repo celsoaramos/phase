@@ -479,6 +479,8 @@ fn importance(event: &GameEvent) -> LogImportance {
         | GameEvent::ResolutionHalted { .. }
         | GameEvent::ObjectIntensified { .. }
         | GameEvent::Evolved { .. }
+        | GameEvent::Mentored { .. }
+        | GameEvent::Trained { .. }
         | GameEvent::Attached { .. }
         | GameEvent::Unattached { .. }
         | GameEvent::ContinuousEffectEnded { .. }
@@ -511,6 +513,7 @@ fn importance(event: &GameEvent) -> LogImportance {
         | GameEvent::DieRolled { .. }
         | GameEvent::DieRollIgnored { .. }
         | GameEvent::StartingPlayerContest { .. }
+        | GameEvent::ActedAtRandom { .. }
         | GameEvent::CoinFlipped { .. }
         | GameEvent::UnTellPerformed { .. }
         | GameEvent::PhraseSaid { .. }
@@ -601,6 +604,7 @@ fn tone(event: &GameEvent) -> LogTone {
         | GameEvent::ArmyAmassed { .. }
         | GameEvent::DieRolled { .. }
         | GameEvent::DieRollIgnored { .. }
+        | GameEvent::ActedAtRandom { .. }
         | GameEvent::CoinFlipped { .. }
         | GameEvent::UnTellPerformed { .. }
         | GameEvent::PhraseSaid { .. }
@@ -667,6 +671,8 @@ fn tone(event: &GameEvent) -> LogTone {
         | GameEvent::CounterAdded { .. }
         | GameEvent::ObjectIntensified { .. }
         | GameEvent::Evolved { .. }
+        | GameEvent::Mentored { .. }
+        | GameEvent::Trained { .. }
         | GameEvent::CounterRemoved { .. }
         | GameEvent::ControllerChanged { .. }
         | GameEvent::EffectResolved { .. }
@@ -1073,6 +1079,8 @@ fn categorize(event: &GameEvent) -> LogCategory {
         | GameEvent::CounterAdded { .. }
         | GameEvent::ObjectIntensified { .. }
         | GameEvent::Evolved { .. }
+        | GameEvent::Mentored { .. }
+        | GameEvent::Trained { .. }
         | GameEvent::CounterRemoved { .. }
         | GameEvent::ControllerChanged { .. }
         | GameEvent::Transformed { .. }
@@ -1134,6 +1142,7 @@ fn categorize(event: &GameEvent) -> LogCategory {
         | GameEvent::EnduringStoryGained { .. }
         | GameEvent::DieRolled { .. }
         | GameEvent::DieRollIgnored { .. }
+        | GameEvent::ActedAtRandom { .. }
         | GameEvent::CoinFlipped { .. }
         | GameEvent::UnTellPerformed { .. }
         | GameEvent::PhraseSaid { .. }
@@ -1317,6 +1326,10 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
             let label = match ability_tag {
                 AbilityTag::Boast => " activates boast: ",
                 AbilityTag::Evolve => " activates evolve: ",
+                AbilityTag::Training => " activates training: ",
+                AbilityTag::Mentor => " activates mentor: ",
+                AbilityTag::Embalm => " activates embalm: ",
+                AbilityTag::Eternalize => " activates eternalize: ",
                 AbilityTag::Exhaust => " activates exhaust: ",
                 AbilityTag::Outlast => " activates outlast: ",
                 // CR 702.29c: Cycling emits a dedicated `GameEvent::Cycled`, not a
@@ -1828,6 +1841,16 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
             vec![card_seg(state, *object_id), text(" evolved")]
         }
 
+        GameEvent::Trained { object_id } => {
+            vec![card_seg(state, *object_id), text(" trained")]
+        }
+
+        GameEvent::Mentored { mentor, student } => vec![
+            card_seg(state, *mentor),
+            text(" mentored "),
+            card_seg(state, *student),
+        ],
+
         GameEvent::CounterRemoved {
             object_id,
             counter_type,
@@ -2122,6 +2145,10 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
             num(*result as i32),
         ],
 
+        GameEvent::ActedAtRandom { player_id } => vec![
+            player_seg(state, *player_id),
+            text(" made a choice at random"),
+        ],
         GameEvent::CoinFlipped { player_id, won } => vec![
             player_seg(state, *player_id),
             text(" flips a coin: "),

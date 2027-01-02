@@ -210,6 +210,43 @@ pub(crate) fn inherit_result_branch_source_identity(
 ///
 /// Idempotent via the `chosen_x.is_some()` gate, so a re-announced/resumed cast cannot
 /// re-measure the count against a board that has since changed.
+/// CR 601.2b + CR 602.2b + CR 115.10a: the announcement's choice of the opponent whose cards
+/// define its X ("in an opponent's graveyard as you cast this spell" — Spoils of War), made
+/// before X is measured. `None` when X reads no such opponent or the choice is made;
+/// `Some(candidates)` when the controller must choose among several. A single choosable
+/// opponent is chosen for them.
+pub(crate) fn announcement_opponent_choice(
+    state: &GameState,
+    resolved: &mut ResolvedAbility,
+    controller: PlayerId,
+) -> Option<Vec<PlayerId>> {
+    if resolved.chosen_x.is_some() || resolved.context.announced_opponent.is_some() {
+        return None;
+    }
+    let reads = std::iter::successors(Some(&*resolved), |node| node.sub_ability.as_deref())
+        .find_map(|node| node.announced_x.as_ref())
+        .is_some_and(QuantityExpr::reads_announced_opponent);
+    if !reads {
+        return None;
+    }
+    let candidates = super::players::choosable_opponents(state, controller);
+    match candidates.as_slice() {
+        [only] => {
+            stamp_announced_opponent(resolved, Some(*only));
+            None
+        }
+        _ => Some(candidates),
+    }
+}
+
+/// CR 115.10a: record the opponent named on announcement on every node of the chain.
+pub(crate) fn stamp_announced_opponent(ability: &mut ResolvedAbility, opponent: Option<PlayerId>) {
+    ability.context.announced_opponent = opponent;
+    for (_, child) in ability.child_links_mut() {
+        stamp_announced_opponent(child, opponent);
+    }
+}
+
 pub(crate) fn publish_announced_x(
     state: &GameState,
     resolved: &mut ResolvedAbility,
@@ -228,7 +265,27 @@ pub(crate) fn publish_announced_x(
     else {
         return;
     };
-    let value = super::quantity::resolve_quantity(state, &expr, controller, source_id);
+    // CR 601.2b + CR 602.2b: an X counting "an opponent's" cards reads the opponent named
+    // on announcement (`announcement_opponent_choice` asks first).
+    // Before that choice (a castability projection, CR 601.2f) the controller may still name
+    // any choosable opponent, so the smallest such X is the one they can reach.
+    let read = |opponent: Option<PlayerId>| {
+        let ctx = super::quantity::QuantityContext {
+            announced_opponent: opponent,
+            ..super::quantity::QuantityContext::new(source_id)
+        };
+        super::quantity::resolve_quantity_with_ctx(state, &expr, controller, ctx)
+    };
+    let value = match resolved.context.announced_opponent {
+        None if expr.reads_announced_opponent() => {
+            super::players::choosable_opponents(state, controller)
+                .into_iter()
+                .map(|opponent| read(Some(opponent)))
+                .min()
+                .unwrap_or(0)
+        }
+        opponent => read(opponent),
+    };
     // CR 107.3: X is never negative.
     resolved.set_chosen_x_recursive(u32::try_from(value.max(0)).unwrap_or(0));
 }
@@ -11479,7 +11536,19 @@ fn defers_conditional_target_selection(sub: &ResolvedAbility) -> bool {
                     origin: Some(Zone::Hand),
                     ..
                 }
-            ))
+            )
+            // CR 700.2d + CR 601.2c: a mode that ends in a choice made as it
+            // resolves (Obscura Confluence's "returns a creature card") does not
+            // hide the targets of the modes chosen after it.
+            && !another_mode_follows(sub))
+}
+
+/// CR 700.2: whether a later chosen mode is chained below `node`.
+fn another_mode_follows(node: &ResolvedAbility) -> bool {
+    std::iter::successors(node.sub_ability.as_deref(), |next| {
+        next.sub_ability.as_deref()
+    })
+    .any(|next| next.modal_instruction_ordinal.is_some())
 }
 
 /// CR 601.2b + CR 601.2c: whether `sub` is gated on an additional cost that the
@@ -15163,6 +15232,12 @@ fn node_slot_filters(ability: &ResolvedAbility) -> NodeSlotFilters {
         } else if let Some(src) = damage_replacement_source_slot_filter(&ability.effect) {
             lead.push(src.clone());
         }
+    }
+
+    // An announced copy recipient is slot 0, before what it becomes a copy of (Saheeli, Sublime
+    // Artificer).
+    if stack_timing {
+        lead.extend(become_copy_recipient_slot_filter(&ability.effect).cloned());
     }
 
     // Arm 2 — paired-subject. Returns here, exactly as the cast path does.

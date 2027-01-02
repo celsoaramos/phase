@@ -502,6 +502,7 @@ fn route_activated_modes(
             resolved.target_selection_mode,
             crate::types::ability::TargetSelectionMode::Random
         ) {
+            events.push(GameEvent::ActedAtRandom { player_id: player });
             Some(random_select_targets_for_ability(
                 state,
                 &target_slots,
@@ -640,6 +641,7 @@ pub(super) fn resolve_random_modal_trigger(
     else {
         return Ok(None);
     };
+    events.push(GameEvent::ActedAtRandom { player_id: player });
 
     // CR 700.2: Track per-turn/per-game mode usage exactly as the interactive
     // path does, then build the chained resolved ability for the drawn modes.
@@ -846,7 +848,10 @@ fn handle_triggered_mode_choice(
             crate::types::ability::TargetSelectionMode::Random
         ) {
             match random_select_targets_for_ability(state, &target_slots, &target_constraints) {
-                Ok(targets) => Some(targets),
+                Ok(targets) => {
+                    events.push(GameEvent::ActedAtRandom { player_id: player });
+                    Some(targets)
+                }
                 Err(err) => {
                     triggers::restore_trigger_event_context(state, mode_context_snapshot);
                     return Err(err);

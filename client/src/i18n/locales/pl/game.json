@@ -235,6 +235,7 @@
     "blockWithNone": "Nie blokuj nikim",
     "blockWithNoneConfirm": "Naciśnij ponownie: Nie blokuj nikim",
     "selectAttackerForBlocker": "Wybierz atakującego, przed którym ten blokujący ma bronić",
+    "activatePlayerManaAbility": "Zapłać 1 punkt życia: dodaj {C}",
     "companionToHand": "Towarzysz do ręki",
     "endContinuousEffect": "Zakończ efekt {{source}} —",
     "resolve": "Rozpatrz",
@@ -667,6 +668,7 @@
     "onlyForFaceDownSpell": "Wydaj tylko na rzucanie zakrytych czarów",
     "onlyForActivation": "Wydaj tylko na aktywowanie zdolności",
     "onlyForXCosts": "Wydaj tylko na koszty zawierające {X}",
+    "onlyForColorlessCosts": "Wydaj tylko na koszty zawierające {C}",
     "onlyForAny": "Wydaj tylko na jedno z wymienionych zastosowań",
     "onlyForSpecialAction": "Wydaj tylko na określoną akcję specjalną",
     "onlyForSpellProperty": "Wydaj tylko na rzucanie czarów o określonej właściwości",
@@ -1307,6 +1309,7 @@
       "onlyForActivation": "Tylko do aktywowania zdolności.",
       "onlyForTaggedActivation": "Tylko do aktywowania zdolności {{tag}}.",
       "onlyForXCosts": "Tylko na koszty zawierające X.",
+      "onlyForColorlessCosts": "Tylko na koszty zawierające {C}.",
       "onlyForSpellWithKeywordKind": "Tylko na czary z {{keyword}}.",
       "onlyForSpellWithKeywordKindFromZone": "Tylko na czary z {{keyword}} rzucone z {{zone}}.",
       "onlyForSpellWithManaValue": "Tylko na czary o wartości many {{comparator}} {{value}}.",
@@ -1326,7 +1329,8 @@
         "commander": "twojego dowódcy",
         "notOwnedByCaster": "czarów, których nie posiadasz",
         "noAbilities": "czarów bez zdolności",
-        "withoutXInManaCost": "czarów bez {X} w koszcie many"
+        "withoutXInManaCost": "czarów bez {X} w koszcie many",
+        "kicked": "zaklęcia z opłaconym kickerem"
       },
       "impossible": "Ta mana nie może zostać wydana.",
       "convokePayment": "Tylko do tej płatności konwokacji.",
@@ -2240,6 +2244,9 @@
     "title": "Wybierz przeciwnika",
     "subtitle": "Wybierz przeciwnika dla tego kosztu: {{cost}}."
   },
+  "definedXRecipient": {
+    "subtitle": "X jest liczone z kart przeciwnika, którego wybierzesz."
+  },
   "entryController": {
     "title": "Wybierz kontrolującego przy wejściu",
     "subtitle": "Wybierz przeciwnika, który kontroluje ten permanent, gdy wchodzi na pole bitwy."
@@ -2528,6 +2535,7 @@
       "landType": "Wybierz typ ziemi",
       "opponent": "Wybierz przeciwnika",
       "player": "Wybierz gracza",
+      "colors": "Wybierz kolory",
       "twoColors": "Wybierz dwa kolory",
       "numberRange": "Wybierz liczbę",
       "labeled": "Dokonaj wyboru",

@@ -839,6 +839,10 @@ fn effect_projection(effect: &Effect) -> Projection {
             TapStateChange::Untap => {
                 b.produces.insert(AxisKey::Tap);
             }
+            TapStateChange::Swap => {
+                b.produces.insert(AxisKey::Tap);
+                b.requires.insert(AxisKey::Tap);
+            }
             // CR 701.26a: tapping consumes untapped state (Opposition-style).
             TapStateChange::Tap => {
                 b.requires.insert(AxisKey::Tap);
@@ -1433,6 +1437,7 @@ fn trigger_axis(trig: &TriggerDefinition) -> Option<AxisKey> {
         | TriggerMode::RolledDie
         | TriggerMode::RolledDieOnce
         | TriggerMode::FlippedCoin
+        | TriggerMode::ActsAtRandom
         | TriggerMode::Clashed
         | TriggerMode::DayTimeChanges
         | TriggerMode::ClassLevelGained

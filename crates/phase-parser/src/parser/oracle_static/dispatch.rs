@@ -1517,6 +1517,18 @@ fn cant_be_targeted_gap(subject: Option<TargetFilter>, original: &str) -> Static
     }
 }
 
+/// CR 612.2: "All instances of color words in the text of spells and permanents are changed to
+/// the chosen color word." (Swirl the Mists)
+pub(crate) fn is_every_color_word_static(lower: &str) -> bool {
+    let parsed: OracleResult<'_, _> = (
+        tag("all instances of color words in the text of spells and permanents are changed to the chosen color word"),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(lower.trim());
+    parsed.is_ok()
+}
+
 pub(crate) fn parse_static_line_inner(
     text: &str,
     inverted: InvertedAsLongAs,
@@ -1561,6 +1573,25 @@ pub(crate) fn parse_static_line_inner(
             })
             .affected(TargetFilter::SelfRef)
             .description(text.to_string()),
+        );
+    }
+
+    // CR 612.2: Swirl the Mists. The chosen color is the source's, so the ability
+    // names no recipients of its own; the text layer finds them.
+    if is_every_color_word_static(tp.lower) {
+        return Some(
+            StaticDefinition::continuous()
+                .affected(TargetFilter::Or {
+                    filters: vec![
+                        TargetFilter::StackSpell,
+                        TargetFilter::Typed(TypedFilter::permanent()),
+                    ],
+                })
+                .modifications(vec![ContinuousModification::SubstituteTextWord {
+                    substitution:
+                        crate::types::ability::TextSubstitutionSpec::EveryColorWordToSourceChoice,
+                }])
+                .description(text.to_string()),
         );
     }
 
@@ -5075,7 +5106,9 @@ pub(crate) fn parse_static_line_inner(
     // --- "the \"legend rule\" doesn't apply [to <scope> you control]" (CR 704.5j) ---
     // Mirror Gallery (global), Sakashima of a Thousand Faces / Mirror Box
     // ("permanents you control"), Sliver Gravemother / Spider-Verse (subtype).
-    if let Some(def) = parse_legend_rule_exemption(&tp, &text) {
+    if let Some(def) = parse_legend_rule_exemption_by_count(&tp, &text)
+        .or_else(|| parse_legend_rule_exemption(&tp, &text))
+    {
         return Some(def);
     }
 

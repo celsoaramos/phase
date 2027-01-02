@@ -149,7 +149,9 @@ fn parse_replacement_line_inner(
     let normalized = replace_self_refs(&text, card_name);
     let norm_lower = normalized.to_lowercase();
 
-    if let Some(def) = parse_first_draw_each_turn_replacement(&lower, &text) {
+    if let Some(def) = parse_first_draw_each_turn_replacement(&lower, &text)
+        .or_else(|| parse_cycling_draw_replacement(&lower, &text))
+    {
         return Some(def);
     }
 
@@ -305,9 +307,12 @@ fn parse_replacement_line_inner(
     }
 
     // --- "As ~ is turned face up, [effect]" → TurnFaceUp replacement (megamorph/
-    //     disguise). CR 614.1e + CR 708.11: the effect applies as the permanent is
-    //     turned face up, so it is a replacement, not a stack triggered ability. ---
-    if let Some(def) = parse_turned_face_up_replacement_with_provenance(&norm_lower, &text) {
+    //     disguise), and "As ~ transforms into ~, [effect]" → Transform replacement.
+    //     CR 614.1e + CR 708.11 + CR 712.20: the effect applies as the permanent
+    //     changes face, so it is a replacement, not a stack triggered ability. ---
+    if let Some(def) =
+        parse_self_face_change_replacement_with_provenance(&norm_lower, &normalized, &text)
+    {
         *history = def.history;
         let def = def.value;
         return Some(def);
@@ -365,6 +370,14 @@ fn parse_replacement_line_inner(
     // CR 107.3 + CR 614.1d: Slumbering Trudge-class. Must precede the unconditional
     // "enters tapped" guard below so the X comparison is not dropped.
     if let Some(def) = parse_enters_tapped_if_x_comparison(&norm_lower, &text) {
+        return Some(def);
+    }
+
+    // --- "If <game-state condition>, ~ enters tapped" (static-condition gate) ---
+    // CR 614.1d + CR 103.1: Potential Horizon / Rising Chicane / Desert Cenote
+    // ("If you were the starting player, this land enters tapped."). After the
+    // count and X-comparison gates, before the unconditional guard below.
+    if let Some(def) = parse_enters_tapped_if_static_condition(&norm_lower, &text) {
         return Some(def);
     }
 
@@ -2277,7 +2290,9 @@ fn parse_as_enters_exile_action(
     original_text: &str,
 ) -> Option<ReplacementDefinition> {
     let (action_text, _) = (
-        tag::<_, _, OracleError<'_>>("as "),
+        // CR 207.2c: "Imprint" is an ability word (Dermotaxi).
+        opt(tag::<_, _, OracleError<'_>>("imprint — ")),
+        tag("as "),
         alt((
             tag("~ enters, "),
             tag("this creature enters, "),
@@ -3631,6 +3646,20 @@ pub(crate) fn entry_player_choice_count(choose_object: &str) -> Option<u32> {
     (count >= 2).then_some(count)
 }
 
+/// CR 614.12a: the second choice of "choose an opponent and a card name …" (Booby Trap),
+/// "choose a color and a creature type" (Riptide Replicator). Both stay with the permanent.
+fn second_entry_choice(choices: &str) -> Option<ChoiceType> {
+    let second: OracleResult<'_, &str> = preceded(
+        (
+            alt((tag("an opponent"), tag("a color"), tag("a creature type"))),
+            tag(" and "),
+        ),
+        rest,
+    )
+    .parse(choices);
+    parse_named_choice_object(second.ok()?.1)
+}
+
 fn parse_as_enters_choose(norm_lower: &str, original_text: &str) -> Option<ReplacementDefinition> {
     let has_phrase = |phrase: &'static str| {
         nom_primitives::scan_at_word_boundaries(norm_lower, |input| {
@@ -3757,7 +3786,12 @@ fn parse_as_enters_choose(norm_lower: &str, original_text: &str) -> Option<Repla
             };
             match entry_chooser {
                 EntryChooser::AnOpponent => opponent_entry_choice(choice_type, selection),
-                EntryChooser::You => own_choice(choice_type),
+                EntryChooser::You => {
+                    match second_entry_choice(first_sentence(choose_object.as_ref()).trim()) {
+                        Some(second) => own_choice(choice_type).sub_ability(own_choice(second)),
+                        None => own_choice(choice_type),
+                    }
+                }
                 // CR 101.4: each player chooses in turn, so the choice fans out
                 // over every player as its own chooser.
                 EntryChooser::EachPlayer => {
@@ -4562,27 +4596,11 @@ fn color_label_word(color: crate::types::mana::ManaColor) -> &'static str {
 /// The IR emission for one "As ~ enters, it becomes your choice of …" line
 /// (Plan 05b U0-40).
 ///
-/// # Emission order is load-bearing
-///
-/// This recognizer used to push into a scratch `ParsedAbilities` that
-/// `drain_result_vectors` then emitted in ITS fixed order — abilities, then
-/// triggers, then statics, then replacements — regardless of the order the
-/// pushes happened in. `emit_at` stamps `ordinal_within_span` in emission
-/// order, so emitting in any other order renumbers them. The caller therefore
-/// emits `face_up_residual` FIRST and `nodes` after, and `nodes` itself is
-/// ordered statics-then-replacement — none of which is the order this
-/// recognizer constructs them in.
+/// `nodes` is emitted in category order: `emit_at` stamps `ordinal_within_span` in emission
+/// order, so the statics come before the replacements.
 pub(crate) struct AsEntersChoiceModalIr {
-    /// CR 614.1e residual, `None` when the line has no "or is turned face up"
-    /// half. A bare `AbilityDefinition` rather than a node, so the caller emits
-    /// it through `ability_at`: it is a fixed strict-failure marker with no
-    /// parsed body to carry, and Plan 05b's burn-down ratchet keeps every
-    /// pre-lowered construction inside `oracle.rs` — constructing one here would
-    /// move a producer into a file the ledger does not track. Giving it a real
-    /// IR node is U0-62's residual-node question, which this row does not answer.
-    pub(crate) face_up_residual: Option<AbilityDefinition>,
-    /// The heterogeneous node sequence: one `Static` per mode, then the single
-    /// `Replacement`.
+    /// The heterogeneous node sequence: one `Static` per mode, then one
+    /// `Replacement` per event the choice is made on.
     pub(crate) nodes: Vec<OracleNodeIr>,
 }
 
@@ -4645,9 +4663,8 @@ pub(crate) fn lower_as_enters_becomes_choice_modal(text: &str) -> Option<AsEnter
         return None;
     };
 
-    // CR 614.1e: "or is turned face up" is a separate replacement class not yet
-    // supported for modal choice. Detect it on the framing so the honest gap can
-    // be surfaced after the enters-path modes are emitted.
+    // CR 614.1e + CR 708.11: "or is turned face up" makes the same choice again as the
+    // permanent is turned face up, which is a second replacement.
     let has_face_up = subject_lower_has_face_up(after_subject);
 
     // Recover the ORIGINAL-case descriptor tail — subtype proper-noun casing
@@ -4790,24 +4807,19 @@ pub(crate) fn lower_as_enters_becomes_choice_modal(text: &str) -> Option<AsEnter
             .into_iter()
             .map(|def| OracleNodeIr::Static(StaticIr::from_definition(text, def))),
     );
-    nodes.push(OracleNodeIr::Replacement(ReplacementIr::from_definition(
-        text,
-        choice_replacement,
-    )));
+    let face_up = has_face_up.then(|| {
+        let mut face_up = choice_replacement.clone();
+        face_up.event = ReplacementEvent::TurnFaceUp;
+        face_up.destination_zone = None;
+        face_up
+    });
+    nodes.extend(
+        std::iter::once(choice_replacement)
+            .chain(face_up)
+            .map(|def| OracleNodeIr::Replacement(ReplacementIr::from_definition(text, def))),
+    );
 
-    Some(AsEntersChoiceModalIr {
-        // CR 614.1e: "or is turned face up" is a separate replacement class not
-        // yet supported for modal choice. Surface it as an honest
-        // `Effect::unimplemented` (coverage-red) instead of silently dropping the
-        // face-up entry path — do NOT emit any `TurnFaceUp` replacement.
-        face_up_residual: has_face_up.then(|| {
-            AbilityDefinition::new(
-                AbilityKind::Spell,
-                Effect::unimplemented("modal-enters-face-up", "or is turned face up"),
-            )
-        }),
-        nodes,
-    })
+    Some(AsEntersChoiceModalIr { nodes })
 }
 
 /// nom combinator: the mode separator between profiles (", or " / ", " / " or ").
@@ -4840,8 +4852,7 @@ fn take_till_profile_boundary(input: &str) -> OracleResult<'_, &str> {
 
 /// CR 614.1e: detect the "or is turned face up" arm on the already-consumed
 /// framing (the `after_subject` slice starts at " enters"). Matches only the
-/// combined "enters or is turned face up" pivot via a `tag` combinator so the
-/// honest face-up gap is surfaced for Aquamorph Entity.
+/// combined "enters or is turned face up" pivot via a `tag` combinator.
 fn subject_lower_has_face_up(after_subject: &str) -> bool {
     tag::<_, _, OracleError<'_>>(" enters or is turned face up")
         .parse(after_subject)
@@ -5067,7 +5078,7 @@ pub(crate) fn lower_as_enters_or_face_up_choose_copy(text: &str) -> Option<Vec<R
 /// `Effect::Unimplemented` and any externally-targeted effect — this scopes
 /// `lower_as_enters_or_face_up_counters` to the CR 614.1c / CR 708.11
 /// event-modifier class (do NOT reuse the looser
-/// `turn_face_up_effect_is_self_resolving`, which also passes `Effect::Choose`).
+/// `face_change_effect_is_self_resolving`, which also passes `Effect::Choose`).
 ///
 /// `parse_effect_chain` represents "put … counters on it" as `SelfRef` for a
 /// fixed count but as `ParentTarget` for the dynamic "…, where X is …" form (the
@@ -5851,6 +5862,51 @@ fn parse_x_comparison_enters_tapped(input: &str) -> OracleResult<'_, (u32, Compa
     let (input, _) =
         alt((tag("enters tapped"), tag("enters the battlefield tapped"))).parse(input)?;
     Ok((input, (n, comparator)))
+}
+
+/// "if <condition>, [~|it] enters tapped[.]" anchored at the sentence start.
+/// The condition is read by `parse_inner_condition`, the single authority for
+/// game-state conditions, so the gate covers every condition it recognizes.
+fn parse_static_condition_enters_tapped(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (input, _) = tag("if ").parse(input)?;
+    let (input, condition) = parse_inner_condition(input)?;
+    let (input, _) = tag(", ").parse(input)?;
+    let (input, _) = alt((tag("~ "), tag("it "))).parse(input)?;
+    let (input, _) =
+        alt((tag("enters tapped"), tag("enters the battlefield tapped"))).parse(input)?;
+    let (input, _) = opt(char('.')).parse(input)?;
+    let (input, _) = eof(input)?;
+    Ok((input, condition))
+}
+
+/// CR 614.1d: "If <condition>, ~ enters tapped." — the tap replacement applies
+/// only while the condition holds as the permanent enters (Potential Horizon,
+/// Rising Chicane, Desert Cenote: "If you were the starting player", CR 103.1).
+/// The condition lowers through `replacement_condition_from_static`, so a
+/// condition with no replacement carrier declines the whole line instead of
+/// the permanent always entering tapped.
+fn parse_enters_tapped_if_static_condition(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (_, condition) = parse_static_condition_enters_tapped(norm_lower).ok()?;
+    let condition = replacement_condition_from_static(condition, GatePolarity::OnlyIf)?;
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(AbilityDefinition::new(
+                AbilityKind::Spell,
+                Effect::SetTapState {
+                    target: TargetFilter::SelfRef,
+                    scope: EffectScope::Single,
+                    state: TapStateChange::Tap,
+                },
+            ))
+            .valid_card(TargetFilter::SelfRef)
+            // CR 614.1c: battlefield-entry-scoped (see destination-gate note above).
+            .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string())
+            .condition(condition),
+    )
 }
 
 /// CR 107.3 + CR 614.1d: "If X is N or less/greater, [it] enters tapped" — a
@@ -9879,6 +9935,14 @@ pub(crate) fn parse_whenever_you_cast_enters_with_trigger(
     let text = strip_reminder_text(text);
     let normalized = replace_self_refs(&text, card_name);
     let norm_lower = normalized.to_lowercase();
+    // CR 603.4 + CR 107.4h: "if {S} of any of that spell's colors was spent to cast it"
+    // (Boreal Outrider) is a condition on the spell, read beside the rest of the line.
+    const PAID_WITH_SNOW: &str = ", if {s} of any of that spell's colors was spent to cast it";
+    let (norm_lower, paid_with_snow) =
+        match nom_primitives::split_once_on(&norm_lower, PAID_WITH_SNOW) {
+            Ok((_, (before, after))) => (format!("{before}{after}"), true),
+            Err(_) => (norm_lower, false),
+        };
 
     let (mut replacement, constraint, prelude) =
         parse_whenever_you_cast_enters_with(&norm_lower, &text)?;
@@ -9910,6 +9974,17 @@ pub(crate) fn parse_whenever_you_cast_enters_with_trigger(
         .execute(execute)
         .description(text.to_string());
     trigger.constraint = constraint;
+    if paid_with_snow {
+        trigger.condition = Some(
+            crate::types::ability::TriggerCondition::EventObjectMatchesFilter {
+                filter: TargetFilter::Typed(TypedFilter::card().properties(vec![
+                    FilterProp::History {
+                        claim: crate::types::ability::ObjectHistoryClaim::PaidWithSnowOfItsColors,
+                    },
+                ])),
+            },
+        );
+    }
     Some(trigger)
 }
 
@@ -10171,6 +10246,20 @@ fn replacement_condition_from_static(
             GatePolarity::Unless => None,
         },
         // CR 725.1 + CR 301.5a: read live by the static-condition authority.
+        // CR 103.1: starting-player status is fixed for the game, so both
+        // polarities have an exact carrier ("if you weren't the starting player"
+        // is the inverted gate).
+        condition @ StaticCondition::WasStartingPlayer { .. } => {
+            let gate = ReplacementCondition::OnlyIfStatic {
+                condition: Box::new(condition),
+            };
+            Some(match polarity {
+                GatePolarity::OnlyIf => gate,
+                GatePolarity::Unless => ReplacementCondition::Not {
+                    condition: Box::new(gate),
+                },
+            })
+        }
         condition @ (StaticCondition::IsMonarch { .. } | StaticCondition::SourceIsEquipped) => {
             match polarity {
                 GatePolarity::OnlyIf => Some(ReplacementCondition::OnlyIfStatic {
@@ -16535,51 +16624,81 @@ fn parse_connive_replacement_with_provenance(
 /// other times are unaffected). The alternative effect appears BEFORE "instead"
 /// ("remove all wind counters from it instead", "put two +1/+1 counters on it
 /// instead").
-/// CR 614.1e + CR 708.11: "As ~ is turned face up, [effect]"
-/// is a replacement effect — the alternative action applies AS the permanent is
-/// turned face up (no stack-response window), and the subject is always the
-/// permanent itself. Scoped to effects that resolve against the permanent itself
-/// (`SelfRef`): the self-counter class — Hooded Hydra "put five +1/+1 counters on
-/// it", Bubble Smuggler "put four +1/+1 counters on it" — and the self-attach to a
-/// described host chosen at resolution (Gift of Doom "you may attach it to a
-/// creature", CR 303.4k). Forms that need an external TARGET during the turn-up
-/// are gapped by `turn_face_up_effect_is_self_resolving` rather than mis-resolved.
-/// `norm_lower` has self-references normalized to `~`.
-fn parse_turned_face_up_replacement_with_provenance(
+/// The permanent's own change of face that an "As ~ …" replacement applies during.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SelfFaceChange {
+    /// CR 614.1e + CR 708.11: "As ~ is turned face up, [effect]".
+    TurnedFaceUp,
+    /// CR 712.20: "As ~ transforms into ~, [effect]" — printed on the face the permanent
+    /// transforms into, and applied while the permanent transforms, not afterward.
+    TransformsInto,
+}
+
+impl SelfFaceChange {
+    fn event(self) -> ReplacementEvent {
+        match self {
+            Self::TurnedFaceUp => ReplacementEvent::TurnFaceUp,
+            Self::TransformsInto => ReplacementEvent::Transform,
+        }
+    }
+}
+
+/// CR 614.1e + CR 712.20: the self-referential lead of a face-change replacement, on
+/// self-reference-normalized lowercase text. The face transformed into is the face
+/// printing the ability, so its name is normalized to `~` as well.
+fn parse_self_face_change_lead(input: &str) -> OracleResult<'_, SelfFaceChange> {
+    preceded(
+        tag("as ~ "),
+        alt((
+            value(SelfFaceChange::TurnedFaceUp, tag("is turned face up, ")),
+            value(SelfFaceChange::TransformsInto, tag("transforms into ~, ")),
+        )),
+    )
+    .parse(input)
+}
+
+/// CR 614.1e + CR 708.11 + CR 712.20: "As ~ is turned face up, [effect]" and
+/// "As ~ transforms into ~, [effect]" are applied AS the permanent changes face (no
+/// stack-response window), and the subject is always the permanent itself. Scoped to
+/// effects that resolve against the permanent itself (`SelfRef`) or need no target:
+/// the self-counter class — Hooded Hydra "put five +1/+1 counters on it", Bubble
+/// Smuggler "put four +1/+1 counters on it" — the self-attach to a described host
+/// chosen at resolution (Gift of Doom "you may attach it to a creature", CR 303.4k),
+/// a choice (Shinryu "choose an opponent") and an emblem (Sephiroth). Forms that need
+/// an external TARGET during the face change are gapped by
+/// `face_change_effect_is_self_resolving` rather than mis-resolved. `norm_lower` and
+/// `normalized` have self-references normalized to `~`.
+fn parse_self_face_change_replacement_with_provenance(
     norm_lower: &str,
+    normalized: &str,
     text: &str,
 ) -> Option<Lowered<ReplacementDefinition>> {
-    // Anchored self-referential lead.
-    tag::<_, _, OracleError<'_>>("as ~ is turned face up, ")
-        .parse(norm_lower)
-        .ok()?;
-    // The effect is everything after the lead; pull it from the original line so
-    // `parse_effect_chain` sees the printed casing.
-    let lower = text.to_lowercase();
-    let (_head, effect_text) = split_once_on_lower(text, &lower, " is turned face up, ")?;
+    let (face_change, effect_text) =
+        nom_on_lower(normalized, norm_lower, parse_self_face_change_lead)?;
+    // Punctuation cleanup on the pre-tokenized body (drop the sentence terminator).
     let effect_text = effect_text.trim().trim_end_matches('.').trim();
     if effect_text.is_empty() {
         return None;
     }
 
-    // CR 708.11: the effect applies AS the permanent is turned face up — there is
-    // no point at which the controller can use the targeting system. Effects that
-    // resolve against the permanent itself (`SelfRef`, e.g. Hooded Hydra's "put
-    // five +1/+1 counters on it") and the self-attach whose host is a choice made
-    // while it resolves (Gift of Doom, CR 303.4k) are modeled at this seam; an
+    // CR 708.11 + CR 712.20: the effect applies AS the permanent changes face — there
+    // is no point at which the controller can use the targeting system. Effects that
+    // resolve against the permanent itself (`SelfRef`, e.g. Hooded Hydra's "put five
+    // +1/+1 counters on it") and the self-attach whose host is a choice made while it
+    // resolves (Gift of Doom, CR 303.4k; Curse of Leeches) are modeled at this seam; an
     // effect that needs an external target is gapped rather than mis-resolved.
     let lowered =
         super::oracle_effect::parse_effect_chain_with_provenance(effect_text, AbilityKind::Spell);
     let mut execute = lowered.value;
     bind_turned_up_attachment_anaphor(&mut execute);
-    if !turn_face_up_effect_is_self_resolving(&execute) {
+    if !face_change_effect_is_self_resolving(&execute) {
         return None;
     }
 
     // CR 614.1e: "you may attach it …" is a replacement its controller may apply
     // or not — the "you may" belongs to the replacement, so it is an optional
-    // replacement (accept runs the execute, decline leaves the turn-up alone)
-    // rather than an optional effect nested inside the turn-up.
+    // replacement (accept runs the execute, decline leaves the face change alone)
+    // rather than an optional effect nested inside it.
     let mode = if std::mem::take(&mut execute.optional) {
         ReplacementMode::Optional { decline: None }
     } else {
@@ -16587,7 +16706,7 @@ fn parse_turned_face_up_replacement_with_provenance(
     };
 
     Some(Lowered {
-        value: ReplacementDefinition::new(ReplacementEvent::TurnFaceUp)
+        value: ReplacementDefinition::new(face_change.event())
             .valid_card(TargetFilter::SelfRef)
             .execute(execute)
             .mode(mode)
@@ -16603,7 +16722,7 @@ fn parse_turned_face_up_replacement_with_provenance(
 /// [`turn_face_up_attaches_self_to_described_host`]). An effect that targets an
 /// external object needs a targeting window the turn-up does not have and must be
 /// gapped.
-fn turn_face_up_effect_is_self_resolving(ability: &AbilityDefinition) -> bool {
+fn face_change_effect_is_self_resolving(ability: &AbilityDefinition) -> bool {
     let mut current = Some(ability);
     while let Some(def) = current {
         match def.effect.target_filter() {
@@ -17494,18 +17613,28 @@ fn parse_optional_token_substitution_choice(
     }
 
     let ((owner_scope, segments), remainder) = nom_on_lower(original_text, lower, |input| {
-        let (input, owner_scope) = terminated(
-            value(
-                ControllerRef::You,
-                tag("if you would create one or more tokens, "),
-            ),
-            tag("you may instead "),
+        let (input, owner_scope) = value(
+            ControllerRef::You,
+            tag("if you would create one or more tokens, "),
         )
         .parse(input)?;
-        let (input, _) = tag("create ").parse(input)?;
-        let (input, segments) =
-            separated_list1(tag(" or that many "), parse_jinnie_token_branch_segment)
-                .parse(input)?;
+        // "you may create that many Clue tokens instead" (Flitwing, Lyev Detective): one
+        // substitute, with "instead" at the end.
+        let only: OracleResult<'_, &str> = nom::sequence::delimited(
+            tag("you may create "),
+            take_until(" instead"),
+            (tag(" instead"), opt(char('.'))),
+        )
+        .parse(input);
+        if let Ok((input, only)) = only {
+            return Ok((input, (owner_scope, vec![only.to_string()])));
+        }
+        let (input, _) = tag("you may instead create ").parse(input)?;
+        let (input, segments) = verify(
+            separated_list1(tag(" or that many "), parse_jinnie_token_branch_segment),
+            |segments: &Vec<&str>| segments.len() > 1,
+        )
+        .parse(input)?;
         Ok((
             input,
             (
@@ -17518,9 +17647,6 @@ fn parse_optional_token_substitution_choice(
         ))
     })?;
 
-    if segments.len() < 2 {
-        return None;
-    }
     if !remainder.trim().trim_matches('.').is_empty() {
         return None;
     }
@@ -17540,20 +17666,25 @@ fn parse_optional_token_substitution_choice(
         }
         branches.push(AbilityDefinition::new(AbilityKind::Spell, effect));
     }
+    let substitute = if branches.len() == 1 {
+        branches.pop()?
+    } else {
+        AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::ChooseOneOf {
+                chooser: PlayerFilter::Controller,
+                branches,
+                kind: ChooseOneOfKind::Ordinary,
+            },
+        )
+    };
 
     Some(
         ReplacementDefinition::new(ReplacementEvent::CreateToken)
             // CR 109.5 + CR 111.2: "If you would create" — "you" is this object's controller and the creator of a token is its owner, so the substitution reaches only its controller's token creations (the "you would create" tag maps to ControllerRef::You, as in every sibling).
             .token_owner_scope(owner_scope)
             .mode(ReplacementMode::Optional { decline: None })
-            .execute(AbilityDefinition::new(
-                AbilityKind::Spell,
-                Effect::ChooseOneOf {
-                    chooser: PlayerFilter::Controller,
-                    branches,
-                    kind: ChooseOneOfKind::Ordinary,
-                },
-            ))
+            .execute(substitute)
             .description(original_text.to_string()),
     )
 }
@@ -17769,6 +17900,38 @@ fn parse_first_draw_each_turn_replacement(
         ReplacementDefinition::new(ReplacementEvent::Draw)
             .draw_scope(DrawReplacementScope::IndividualDraw)
             .condition(ReplacementCondition::FirstDrawEachTurn)
+            .execute(execute)
+            .description(original_text.to_string()),
+    )
+}
+
+/// CR 614.1a + CR 702.29a: "If a cycling ability of another nonland card would cause you to
+/// draw a card, instead <instructions>" (Unpredictable Cyclone). "The cycled card" among the
+/// instructions is the card discarded for that ability.
+fn parse_cycling_draw_replacement(
+    lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (card, instead) = nom_on_lower(original_text, lower, |input| {
+        nom::sequence::delimited(
+            tag("if a cycling ability of "),
+            map(
+                take_until(" would cause you to draw a card, instead "),
+                |card: &str| card.to_string(),
+            ),
+            tag(" would cause you to draw a card, instead "),
+        )
+        .parse(input)
+    })?;
+    let (card, unread) = parse_type_phrase_folding(&card);
+    if !unread.trim().is_empty() {
+        return None;
+    }
+    let execute = crate::parser::oracle_effect::parse_effect_chain(instead, AbilityKind::Spell);
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Draw)
+            .draw_scope(DrawReplacementScope::IndividualDraw)
+            .condition(ReplacementCondition::DrawnByCycling { card })
             .execute(execute)
             .description(original_text.to_string()),
     )
@@ -21716,6 +21879,12 @@ fn parse_event_substitution_replacement(
         return Some(def);
     }
 
+    // CR 614.1b + CR 614.10: "If you would begin your [step], you may skip that
+    // step instead. If you do, [effect]." (Fasting).
+    if let Some(def) = parse_begin_step_skip_replacement(norm_lower, original_text) {
+        return Some(def);
+    }
+
     // CR 104.3 + CR 614.1a: "If you would lose the game, instead [effect]"
     // (Exquisite Archangel, The Golden Throne) — the loss is replaced by the
     // effect after "instead".
@@ -21751,6 +21920,60 @@ fn parse_event_substitution_replacement(
     }
 
     None
+}
+
+/// CR 614.1b + CR 614.10 + CR 500.11: "If you would begin your [step], you may
+/// skip that step instead. If you do, [effect]." (Fasting). The beginning of
+/// the controller's named step is replaced with nothing — the step is skipped —
+/// and accepting the "you may" runs the "if you do" effect, which happens only
+/// when the skip does. Without "you may" the skip is mandatory. A body the
+/// effect parser can't read in full declines the line, so a skip never stands
+/// without what it promises.
+#[inline(never)]
+fn parse_begin_step_skip_replacement(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (rest, (step, optional)) = (
+        tag::<_, _, OracleError<'_>>("if you would begin your "),
+        super::oracle_static::parse_step_name_nom,
+        tag(", "),
+        opt(tag("you may ")),
+        tag("skip that step instead"),
+        opt(char('.')),
+        multispace0,
+    )
+        .map(|(_, step, _, may, _, _, _)| (step, may.is_some()))
+        .parse(norm_lower)
+        .ok()?;
+    let mut def = ReplacementDefinition::new(ReplacementEvent::BeginPhase)
+        .condition(ReplacementCondition::BeginsStep { step })
+        .description(original_text.to_string());
+    def.valid_player = Some(ReplacementPlayerScope::You);
+    if optional {
+        def = def.mode(ReplacementMode::Optional { decline: None });
+    }
+    if rest.is_empty() {
+        return Some(def);
+    }
+    let (body_lower, _) = tag::<_, _, OracleError<'_>>("if you do, ")
+        .parse(rest)
+        .ok()?;
+    if !optional {
+        return None;
+    }
+    let body = original_text
+        .get(original_text.len().checked_sub(body_lower.len())?..)?
+        .trim()
+        .trim_end_matches('.');
+    if body.is_empty() {
+        return None;
+    }
+    let execute = super::oracle_effect::parse_effect_chain(body, AbilityKind::Spell);
+    if super::oracle::has_unimplemented(&execute) {
+        return None;
+    }
+    Some(def.execute(execute))
 }
 
 /// CR 104.3 + CR 614.1a: "If you would lose the game, instead [effect]." The
@@ -28118,13 +28341,41 @@ mod tests {
         .unwrap();
         let execute = def.execute.as_ref().unwrap();
         assert!(matches!(
-            *execute.effect,
+            &*execute.effect,
             Effect::Choose {
-                choice_type: ChoiceType::TwoColors,
+                choice_type,
                 persist: true,
                 ..
-            }
+            } if *choice_type == ChoiceType::two_colors()
         ));
+    }
+
+    /// CR 105.2 + CR 608.2d: "choose up to two colors from among cards in your
+    /// hand" (Desert Cenote) — an up-to count over the chooser's hand colors.
+    #[test]
+    fn as_enters_choose_up_to_two_colors_from_among_cards_in_hand() {
+        use crate::types::ability::{ColorChoiceCount, ColorChoicePool};
+        let def = parse_replacement_line(
+            "As this land enters, choose up to two colors from among cards in your hand.",
+            "Desert Cenote",
+        )
+        .unwrap();
+        let execute = def.execute.as_ref().unwrap();
+        let Effect::Choose {
+            choice_type,
+            persist: true,
+            ..
+        } = &*execute.effect
+        else {
+            panic!("expected a persisted choice, got {:?}", execute.effect);
+        };
+        assert_eq!(
+            *choice_type,
+            ChoiceType::Colors {
+                count: ColorChoiceCount::UpTo(2),
+                among: ColorChoicePool::CardsInChoosersHand,
+            }
+        );
     }
 
     #[test]
@@ -33386,6 +33637,83 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         }
     }
 
+    /// CR 614.1d + CR 103.1: "If you were the starting player, this land enters
+    /// tapped." (Potential Horizon, Rising Chicane, Desert Cenote) keeps its
+    /// condition: the tap applies only for the starting player. The negated form
+    /// lowers the same gate with the opposite polarity.
+    #[test]
+    fn begin_step_skip_replacement_keeps_step_mode_and_rider() {
+        let def = parse_replacement_line(
+            "If you would begin your draw step, you may skip that step instead. If you do, you gain 2 life.",
+            "Fasting",
+        )
+        .expect("the optional draw-step skip must parse");
+        assert_eq!(def.event, ReplacementEvent::BeginPhase);
+        assert_eq!(
+            def.condition,
+            Some(ReplacementCondition::BeginsStep {
+                step: crate::types::phase::Phase::Draw
+            })
+        );
+        assert_eq!(def.valid_player, Some(ReplacementPlayerScope::You));
+        assert!(matches!(
+            def.mode,
+            ReplacementMode::Optional { decline: None }
+        ));
+        assert!(matches!(
+            *def.execute.as_ref().expect("the if-you-do rider").effect,
+            Effect::GainLife { .. }
+        ));
+        // Control: a mandatory skip of another step carries no rider.
+        let upkeep = parse_replacement_line(
+            "If you would begin your upkeep step, skip that step instead.",
+            "Test Card",
+        )
+        .expect("a mandatory skip parses");
+        assert_eq!(
+            upkeep.condition,
+            Some(ReplacementCondition::BeginsStep {
+                step: crate::types::phase::Phase::Upkeep
+            })
+        );
+        assert!(upkeep.mode.is_mandatory() && upkeep.execute.is_none());
+    }
+
+    #[test]
+    fn if_static_condition_enters_tapped_keeps_the_condition() {
+        let def = parse_replacement_line(
+            "If you were the starting player, this land enters tapped.",
+            "Potential Horizon",
+        )
+        .expect("the starting-player gate must parse");
+        assert_eq!(def.valid_card, Some(TargetFilter::SelfRef));
+        assert!(matches!(
+            *def.execute.as_ref().unwrap().effect,
+            Effect::SetTapState {
+                state: TapStateChange::Tap,
+                ..
+            }
+        ));
+        assert_eq!(
+            def.condition,
+            Some(ReplacementCondition::OnlyIfStatic {
+                condition: Box::new(StaticCondition::WasStartingPlayer {
+                    controller: ControllerRef::You,
+                }),
+            })
+        );
+        let negated = parse_replacement_line(
+            "If you weren't the starting player, this land enters tapped.",
+            "Test Land",
+        )
+        .expect("the negated gate must parse");
+        assert!(
+            negated.condition.is_some() && negated.condition != def.condition,
+            "the negated gate is a different condition: {:?}",
+            negated.condition
+        );
+    }
+
     /// CR 614.1d: "If you control N or more other lands, this land enters tapped."
     /// Covers Lair of the Hydra, Hall of Storm Giants, Celestial Colonnade, etc.
     /// The replacement must apply (enter tapped) when the controller has ≥ N other lands.
@@ -38548,9 +38876,6 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
              graveyard. That planeswalker enters with an additional loyalty counter on it.",
             "When you cast a Bolas planeswalker spell, exile this card from your graveyard. \
              That planeswalker gains hexproof until end of turn.",
-            "Whenever you cast a Bolas planeswalker spell, if {S} of any of that spell's \
-             colors was spent to cast it, that planeswalker enters with an additional \
-             loyalty counter on it.",
         ] {
             assert_self_exile_cast_shape(DARK_INTIMATIONS_CAST_LINE, CounterType::Loyalty, 1);
             assert!(
@@ -38576,6 +38901,21 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                 "{line}: no counter carrier anywhere, got {parsed:?}"
             );
         }
+        // Boreal Outrider's wording is its own shape: the entry counter waits on how the
+        // spell was paid for, and nothing exiles the card that says it.
+        let paid = "Whenever you cast a Bolas planeswalker spell, if {S} of any of that spell's \
+             colors was spent to cast it, that planeswalker enters with an additional \
+             loyalty counter on it.";
+        let parsed = parse_oracle_text(paid, "Filler", &[], &["Artifact".to_string()], &[]);
+        assert!(parsed.replacements.is_empty(), "{parsed:?}");
+        assert!(
+            parsed
+                .triggers
+                .iter()
+                .all(|trigger| trigger.condition.is_some())
+                && !parsed.triggers.is_empty(),
+            "{parsed:?}"
+        );
     }
 
     /// The cast-trigger rider class: Wildgrowth Archaic, Runadi and Communal
@@ -40144,27 +40484,29 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
     }
 
     #[test]
-    fn aquamorph_entity_emits_face_up_unimplemented_gap() {
-        // Aquamorph Entity: "As ~ enters or is turned face up, it becomes your
-        // choice of 5/1 or 1/5." The enters-path modal is emitted; the face-up
-        // arm is surfaced as an honest Effect::unimplemented (CR 614.1e).
+    fn aquamorph_entity_chooses_again_as_it_is_turned_face_up() {
+        // CR 614.1e: the same choice is made on entering and on being turned face up.
         let parsed = parse_modal_card(
             "As ~ enters or is turned face up, it becomes your choice of 5/1 or 1/5.",
         );
-        assert_modal_shape(&parsed, &["5/1", "1/5"]);
-
-        let has_face_up_gap = parsed.abilities.iter().any(|a| {
-            let Some(gap) = a.effect.unimplemented_description() else {
-                return false;
-            };
-            // allow-noncombinator: test fixture substring assertion on the gap's unparsed fragment, not parsing dispatch.
-            gap.contains("turned face up")
-        });
-        assert!(
-            has_face_up_gap,
-            "the 'or is turned face up' arm must be a coverage-red Effect::unimplemented, \
-             not silently dropped"
+        assert!(parsed.abilities.is_empty(), "{:?}", parsed.abilities);
+        let events: Vec<_> = parsed
+            .replacements
+            .iter()
+            .map(|r| r.event.clone())
+            .collect();
+        assert_eq!(
+            events,
+            [ReplacementEvent::Moved, ReplacementEvent::TurnFaceUp]
         );
+        assert_eq!(
+            parsed.replacements[0].execute,
+            parsed.replacements[1].execute
+        );
+        // Entering alone keeps the shape every modal entry has.
+        let mut entering = parsed;
+        entering.replacements.truncate(1);
+        assert_modal_shape(&entering, &["5/1", "1/5"]);
     }
 
     #[test]

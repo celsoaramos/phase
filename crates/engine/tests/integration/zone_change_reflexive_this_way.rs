@@ -1266,12 +1266,22 @@ fn reflexive_whose_event_is_not_the_preceding_instruction_fails_closed() {
         .as_deref()
         .expect("trigger body");
     assert_eq!(unimplemented_name(execute), None, "{execute:?}");
+    // CR 118.12a + CR 603.12: "sacrifice ~ unless you discard a card" is read as the
+    // discard the player may make, with the reflexive right behind it, so the gate reads
+    // that discard (Argentum Masticore, played in `mf_cobertura_20270101_dan20.rs`).
+    let masticore = parse_oracle_text(
+        "At the beginning of your upkeep, sacrifice this creature unless you discard a card. When you discard a card this way, destroy target nonland permanent an opponent controls with mana value less than or equal to the mana value of the discarded card.",
+        "Argentum Masticore",
+        &[],
+        &["Creature".to_string()],
+        &[],
+    );
+    let execute = masticore.triggers[0]
+        .execute
+        .as_deref()
+        .expect("trigger body");
+    assert_eq!(unimplemented_name(execute), None, "{execute:?}");
     for (name, text, types) in [
-        (
-            "Argentum Masticore",
-            "At the beginning of your upkeep, sacrifice this creature unless you discard a card. When you discard a card this way, destroy target nonland permanent an opponent controls with mana value less than or equal to the mana value of the discarded card.",
-            "Creature",
-        ),
         (
             "Goblin Crash Pilot",
             "Whenever this creature crews a Vehicle, that Vehicle gains haste until end of turn. At the beginning of the next end step, sacrifice that Vehicle. When you sacrifice a creature this way, it deals damage equal to its power to any target.",

@@ -263,7 +263,7 @@ impl ChosenAttribute {
             },
             // Player covers both Player and Opponent choice types
             Self::Player(_) => ChoiceType::player(),
-            Self::TwoColors(_) => ChoiceType::TwoColors,
+            Self::TwoColors(_) => ChoiceType::two_colors(),
             // CR 702.104: Tribute outcome uses a dedicated prompt type rather than
             // a NamedChoice (two fixed labels: Paid / Declined). Classify under the
             // Labeled category so external listings (e.g., AI candidate generation)
@@ -345,7 +345,12 @@ impl ChosenAttribute {
             // `Effect::PutChosenCounter` can read it.
             ChoiceValue::Counter(counter_type) => Some(Self::Counter(counter_type)),
             ChoiceValue::CardPredicate(_) => None,
-            ChoiceValue::LandType(_) => None,
+            // CR 205.3i: a basic land type is the same choice whichever list offered it.
+            ChoiceValue::LandType(land_type) => Some(
+                land_type
+                    .parse::<BasicLandType>()
+                    .map_or_else(|_| Self::Label(land_type), Self::BasicLandType),
+            ),
             ChoiceValue::PlaneswalkerType(value) => Some(Self::PlaneswalkerType(value)),
         }
     }
@@ -709,7 +714,7 @@ mod resolution_cast_face_policy_serde_tests {
 /// structurally distinct entry (holder-relative matching, "if you have a
 /// boon" membership, the boon-only embedded-condition gate), not a flag on
 /// an ordinary entry — hence a typed axis rather than a bool.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum DelayedTriggerKind {
     /// DEFAULT — an ordinary CR 603.7 delayed trigger. Every pre-existing
     /// entry is this variant.
@@ -718,6 +723,13 @@ pub enum DelayedTriggerKind {
     /// Digital-only Alchemy (no CR entry): a one-time boon installed by
     /// `Effect::CreateBoon`.
     Boon,
+    /// CR 116.2c: an ordinary trigger `payer` may stop before it fires by
+    /// paying the permission's cost as a special action ("… at the beginning of
+    /// their next draw step unless they pay {2} before that step").
+    PayableBeforehand {
+        payer: PlayerId,
+        permission: super::game_state::EndEffectPermission,
+    },
 }
 
 impl DelayedTriggerKind {
@@ -729,8 +741,20 @@ impl DelayedTriggerKind {
     }
 
     /// True for a one-time boon entry.
-    pub fn is_boon(self) -> bool {
+    pub fn is_boon(&self) -> bool {
         matches!(self, DelayedTriggerKind::Boon)
+    }
+
+    /// CR 116.2c: who may pay to stop this trigger, and under which permission.
+    pub fn stopping_permission(
+        &self,
+    ) -> Option<(PlayerId, &super::game_state::EndEffectPermission)> {
+        match self {
+            DelayedTriggerKind::PayableBeforehand { payer, permission } => {
+                Some((*payer, permission))
+            }
+            DelayedTriggerKind::Ordinary | DelayedTriggerKind::Boon => None,
+        }
     }
 }
 
@@ -2494,6 +2518,10 @@ pub struct SpellContext {
     /// the chosen branch reads the value its ability was cast with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch_chosen_x: Option<u32>,
+    /// CR 701.67c: the player asked for a waterbend unless-cost, who waterbends by paying
+    /// it, however they pay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unless_waterbender: Option<PlayerId>,
     /// CR 608.2c + CR 701.20b: each participant's top card at the reveal.
     /// An empty entry records a participant who revealed nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2696,6 +2724,11 @@ pub struct SpellContext {
     /// Distinct from `announcing_opponent` (CR 115.1 target-chooser).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gift_recipient: Option<PlayerId>,
+    /// CR 601.2b + CR 602.2b + CR 115.10a: the opponent chosen as the spell or ability was
+    /// announced, when its text defines X by "an opponent's" cards (Bargaining Table,
+    /// Spoils of War). A choice, not a target; distinct from `announcing_opponent`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub announced_opponent: Option<PlayerId>,
     /// Whether the spell's optional additional cost was paid during casting.
     #[serde(default)]
     pub additional_cost_paid: bool,

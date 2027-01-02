@@ -1,8 +1,6 @@
 //! Cobertura de cartas, 01/01/2027: custos de virar criaturas, escolhas de cada jogador,
 //! processos repetidos e proteção do que foi conjurado no turno.
 
-use engine::game::combat::AttackTarget;
-use engine::game::deck_loading::DeckEntry;
 use engine::game::layers::evaluate_layers;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
@@ -104,19 +102,6 @@ fn zone(runner: &GameRunner, id: ObjectId) -> Zone {
     runner.state().objects[&id].zone
 }
 
-/// Conjura escolhendo os alvos dados, na ordem.
-fn cast_at(runner: &mut GameRunner, spell: ObjectId, targets: &[TargetRef]) {
-    cast(runner, spell);
-    let mut targets = targets.iter();
-    settle(runner, |runner| match &runner.state().waiting_for {
-        WaitingFor::TargetSelection { .. } => Some(GameAction::ChooseTarget {
-            target: Some(targets.next().expect("one more target").clone()),
-        }),
-        WaitingFor::ManaPayment { .. } => Some(GameAction::PassPriority),
-        _ => None,
-    });
-}
-
 fn mana(generic: u32, shards: Vec<ManaCostShard>) -> ManaCost {
     ManaCost::Cost { generic, shards }
 }
@@ -139,23 +124,6 @@ fn aim(target: TargetRef) -> Option<GameAction> {
     Some(GameAction::ChooseTarget {
         target: Some(target),
     })
-}
-
-fn to_attack(runner: &mut GameRunner, player: PlayerId) {
-    play_until(
-        runner,
-        |runner| matches!(runner.state().waiting_for, WaitingFor::DeclareAttackers { player: p, .. } if p == player),
-        |_| None,
-    );
-}
-
-fn attack(runner: &mut GameRunner, attacks: Vec<(ObjectId, AttackTarget)>) {
-    runner
-        .act(GameAction::DeclareAttackers {
-            attacks,
-            bands: vec![],
-        })
-        .expect("declares");
 }
 
 fn give(runner: &mut GameRunner, player: PlayerId, mana: Vec<ManaUnit>) {
@@ -572,7 +540,14 @@ fn bargaining_table_costs_an_opponents_hand() {
         let started = activate(&mut runner, table, 0);
         assert_eq!(started, works);
         if works {
-            settle(&mut runner, |_| None);
+            // CR 601.2b + CR 602.2b: o oponente cuja mão define X é escolhido no anúncio.
+            settle(&mut runner, |runner| {
+                matches!(
+                    runner.state().waiting_for,
+                    WaitingFor::ChooseGiftRecipient { .. }
+                )
+                .then_some(GameAction::ChooseGiftRecipient { opponent: P1 })
+            });
             assert_eq!(names(&runner, P0, Zone::Hand).len(), 1);
             assert!(runner.state().players[0].mana_pool.is_empty());
         }

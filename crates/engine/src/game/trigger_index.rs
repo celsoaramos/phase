@@ -392,7 +392,10 @@ pub(crate) fn keys_from_trigger_def(def: &TriggerDefinition) -> (Keys, bool) {
         }
 
         // --- Dice / coin ---
-        TriggerMode::RolledDie | TriggerMode::RolledDieOnce | TriggerMode::FlippedCoin => {
+        TriggerMode::RolledDie
+        | TriggerMode::RolledDieOnce
+        | TriggerMode::ActsAtRandom
+        | TriggerMode::FlippedCoin => {
             push(TriggerEventKey::DieOrCoin);
         }
         TriggerMode::Clashed => push(TriggerEventKey::Clashed),
@@ -657,6 +660,7 @@ pub(crate) fn keys_from_event(event: &GameEvent, state: &GameState) -> Keys {
         // in the `unclassified` bucket. No key of its own.
         GameEvent::SagaChapterAbilityResolved { .. } => {}
         GameEvent::Evolved { .. } => {}
+        GameEvent::Trained { .. } | GameEvent::Mentored { .. } => {}
         GameEvent::UnTellPerformed { .. }
         | GameEvent::PhraseSaid { .. }
         | GameEvent::GotchaSaid { .. }
@@ -738,7 +742,9 @@ pub(crate) fn keys_from_event(event: &GameEvent, state: &GameState) -> Keys {
         GameEvent::CityBlessingGained { .. } | GameEvent::EnduringStoryGained { .. } => {}
         // CR 103.1: setup determination, not a CR 706 die-roll trigger source.
         GameEvent::StartingPlayerContest { .. } => {}
-        GameEvent::DieRolled { .. } | GameEvent::CoinFlipped { .. } => {
+        GameEvent::DieRolled { .. }
+        | GameEvent::ActedAtRandom { .. }
+        | GameEvent::CoinFlipped { .. } => {
             push(TriggerEventKey::DieOrCoin);
         }
         // CR 706.6: an ignored (dropped) die is display-only, never a rules

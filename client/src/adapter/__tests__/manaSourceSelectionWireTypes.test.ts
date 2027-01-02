@@ -21,6 +21,7 @@ describe("mana-source selection wire types", () => {
       "OnlyForActivation",
       { OnlyForTaggedActivation: { type: "Equip" } },
       "OnlyForXCosts",
+      "OnlyForColorlessCosts",
       { OnlyForSpellWithKeywordKind: "Flashback" },
       { OnlyForSpellWithKeywordKindFromZone: ["Flashback", "Graveyard"] },
       { OnlyForSpellWithManaValue: { comparator: "GE", value: 4 } },

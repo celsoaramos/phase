@@ -393,14 +393,22 @@ mod tests {
         );
     }
 
+    /// CR 612.2: both creature types are named as the effect resolves, the new one never Wall.
+    #[test]
+    fn artificial_evolution_names_both_creature_types() {
+        let abilities = parse(
+            "Artificial Evolution",
+            "Change the text of target spell or permanent by replacing all instances of one creature type with another. The new creature type can't be Wall. (This effect lasts indefinitely.)",
+            &[],
+        );
+        assert!(!has_unimplemented(&abilities));
+        assert!(has_word_substitution(&abilities));
+    }
+
     /// Fail-closed: every other word class stays an honest `Unimplemented`.
     #[test]
     fn other_word_classes_stay_unimplemented() {
         for (name, text) in [
-            (
-                "Artificial Evolution",
-                "Change the text of target spell or permanent by replacing all instances of one creature type with another. The new creature type can't be Wall. (This effect lasts indefinitely.)",
-            ),
             (
                 "Magical Hacker",
                 "{U}: Change the text of target spell or permanent by replacing all instances of + with -, and vice versa, until end of turn.",

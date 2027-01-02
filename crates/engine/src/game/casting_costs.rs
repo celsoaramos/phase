@@ -35,7 +35,7 @@ use crate::types::identifiers::{CardId, ObjectId, ObjectIncarnationRef};
 use crate::types::keywords::{GiftKind, Keyword};
 use crate::types::mana::{
     CostPermissionContext, ManaCost, ManaCostShard, ManaPool, ManaSpendPolicy, ManaSupertype,
-    ManaType, ManaUnit, PaymentContext,
+    ManaType, ManaTypeSet, ManaUnit, PaymentContext,
 };
 use crate::types::player::PlayerId;
 use crate::types::replacements::ReplacementEvent;
@@ -2160,6 +2160,26 @@ pub(crate) fn handle_choose_gift_recipient(
             });
             pay_deferred_life_gain_cost_at_commit(state, player, pending, *finalization, events)
         }
+        // CR 601.2b + CR 602.2b + CR 115.10a: the opponent whose cards define X; the
+        // announcement resumes with it, and X is worked out from that opponent's cards.
+        CastOpponentChoicePurpose::DefinedX => {
+            // CR 104.3a + CR 800.4a: an offered opponent may have left while asked.
+            if !super::players::choosable_opponents(state, player).contains(&opponent) {
+                return Err(EngineError::InvalidAction(
+                    "That opponent can no longer be chosen".to_string(),
+                ));
+            }
+            pending.ability.context.announced_opponent = Some(opponent);
+            stamp_pending_ability_context_recursive(&mut pending);
+            match pending.activation_ability_index {
+                Some(_) => super::casting::resume_activation_after_announced_opponent(
+                    state, player, pending, events,
+                ),
+                None => super::casting::resume_cast_after_announced_opponent(
+                    state, player, pending, events,
+                ),
+            }
+        }
     }
 }
 
@@ -3432,10 +3452,13 @@ fn handle_decide_kicker_cost(
     };
 
     if !pay {
+        // CR 601.2b: the answer stands for the whole cast, also when the cost is looked at
+        // again after targets are chosen.
+        if !pending.declined_kickers.contains(&variant) {
+            pending.declined_kickers.push(variant);
+        }
         if repeatability.is_repeatable() {
             pending.additional_cost_flow = None;
-        } else if !pending.declined_kickers.contains(&variant) {
-            pending.declined_kickers.push(variant);
         }
         return finish_pending_cost_or_cast(state, player, pending, events);
     }
@@ -3486,6 +3509,9 @@ fn next_kicker_option(
     };
 
     if repeatability.is_repeatable() {
+        if pending.declined_kickers.contains(&KickerVariant::First) {
+            return None;
+        }
         let cost = costs.first()?.clone();
         return Some((
             KickerVariant::First,
@@ -3515,6 +3541,32 @@ fn next_kicker_option(
     None
 }
 
+/// CR 601.2b + CR 601.2h: one more kicker beside the ones already declared and not yet paid. A
+/// spell with targets declares every kicker before it pays any (Comet Storm), so each new one
+/// is payable only together with those.
+fn cost_with_declared_kickers(pending: &PendingCast, cost: AbilityCost) -> AbilityCost {
+    let Some(AdditionalCost::Kicker { costs, .. }) = &pending.additional_cost_flow else {
+        return cost;
+    };
+    let mut all: Vec<AbilityCost> = pending
+        .declared_kickers_to_pay
+        .iter()
+        .filter_map(|variant| {
+            costs
+                .get(match variant {
+                    KickerVariant::First => 0,
+                    KickerVariant::Second => 1,
+                })
+                .cloned()
+        })
+        .collect();
+    if all.is_empty() {
+        return cost;
+    }
+    all.push(cost);
+    AbilityCost::Composite { costs: all }
+}
+
 fn next_offerable_kicker_option(
     state: &mut GameState,
     player: PlayerId,
@@ -3540,8 +3592,12 @@ fn next_offerable_kicker_option(
         preview.ability.context.additional_cost_paid = true;
         preview.ability.context.kickers_paid.push(variant);
         let prior_pending = state.pending_cast.replace(Box::new(preview));
-        let offerable =
-            additional_cost_declaration_is_offerable(state, player, pending, cost.clone());
+        let offerable = additional_cost_declaration_is_offerable(
+            state,
+            player,
+            pending,
+            cost_with_declared_kickers(pending, cost.clone()),
+        );
         state.pending_cast = prior_pending;
         if offerable? {
             return Ok(Some((variant, cost, repeatability)));
@@ -4578,12 +4634,13 @@ pub(crate) fn finish_pending_cost_or_cast(
             &pending.ability.context,
         );
         pending.target_constraints = target_constraints_from_modal(&capped);
-        return Ok(WaitingFor::ModeChoice {
+        let prompt = WaitingFor::ModeChoice {
             player,
             modal: capped,
             pending_cast: Box::new(pending),
             unavailable_modes,
-        });
+        };
+        return super::casting_targets::mode_prompt_or_draw(state, prompt, events);
     }
 
     // CR 601.2b: If a Required additional cost was deferred while an optional cost
@@ -5097,6 +5154,9 @@ pub(super) fn continue_deferred_target_selection(
     ) {
         let targets =
             random_select_targets_for_ability(state, &target_slots, &pending.target_constraints)?;
+        events.push(GameEvent::ActedAtRandom {
+            player_id: pending.ability.controller,
+        });
         let mut ability = pending.ability.clone();
         assign_selected_slots_in_chain(state, &mut ability, &targets)?;
         pending.ability = ability;
@@ -10181,6 +10241,16 @@ pub(crate) fn handle_effect_on_chosen_for_cost(
             "That object can't be chosen for this cost".to_string(),
         ));
     }
+    // CR 608.2k: "that card" is the object as the cost found it.
+    if pending.ability.cost_paid_object.is_none() {
+        if let Some(paid) = state
+            .objects
+            .get(object)
+            .map(|paid| CostPaidObjectSnapshot::capture(paid, paid.snapshot_for_mana_spent()))
+        {
+            bind_paid_cost_object(&mut pending, paid);
+        }
+    }
     super::engine_payment_choices::apply_chosen_object_effect(
         state,
         player,
@@ -12259,6 +12329,7 @@ pub(super) fn push_activated_ability_to_stack(
                 crate::types::ability::TargetSelectionMode::Random
             ) {
                 let targets = random_select_targets_for_ability(state, &target_slots, &[])?;
+                events.push(GameEvent::ActedAtRandom { player_id: player });
                 assign_selected_slots_in_chain(state, &mut resolved, &targets)?;
                 let mut pending = pending(resolved);
                 pending.crime_candidate = super::casting::targets_commit_crime(
@@ -13168,12 +13239,13 @@ pub(super) fn begin_modal_additional_cost_declaration(
         pending.linked_exile = linked_exile;
         pending.payment_mode = payment_mode;
         pending.target_constraints = target_constraints_from_modal(&capped);
-        return Ok(WaitingFor::ModeChoice {
+        let prompt = WaitingFor::ModeChoice {
             player,
             modal: capped,
             pending_cast: Box::new(pending),
             unavailable_modes,
-        });
+        };
+        return super::casting_targets::mode_prompt_or_draw(state, prompt, events);
     };
 
     let mut pending = PendingCast::new(object_id, card_id, ability, cost);
@@ -18865,6 +18937,8 @@ pub(super) struct CostLockInput {
     pub deferred_tapped_permanents: Vec<crate::types::game_state::DeferredSpellTap>,
     pub unpaid_replicate_energy: u32,
     pub restore_face_down_in_origin_zone: Option<bool>,
+    /// CR 601.2b: kickers turned down before targets were chosen stay turned down.
+    pub declined_kickers: Vec<KickerVariant>,
 }
 
 impl CostLockInput {
@@ -18882,6 +18956,7 @@ impl CostLockInput {
             deferred_tapped_permanents: pending.deferred_tapped_permanents.clone(),
             unpaid_replicate_energy: pending.unpaid_replicate_energy,
             restore_face_down_in_origin_zone: pending.restore_face_down_in_origin_zone,
+            declined_kickers: pending.declined_kickers.clone(),
         }
     }
 
@@ -18906,6 +18981,7 @@ impl CostLockInput {
             .clone_from(&self.deferred_tapped_permanents);
         pending.unpaid_replicate_energy = self.unpaid_replicate_energy;
         pending.restore_face_down_in_origin_zone = self.restore_face_down_in_origin_zone;
+        pending.declined_kickers.clone_from(&self.declined_kickers);
     }
 }
 
@@ -21402,6 +21478,16 @@ fn spell_graveyard_replacement_def(
             },
             "put it on its owner's library instead.",
         ),
+        // CR 401.7 + CR 608.2d: the redirect's controller ("your choice")
+        // picks the end of the owner's library.
+        SpellStackToGraveyardReplacement::LibraryTopOrBottom => (
+            Effect::PutOnTopOrBottom {
+                target: TargetFilter::SelfRef,
+                chooser: TargetFilter::Controller,
+                top_position: crate::types::ability::LibraryPosition::Top,
+            },
+            "put it on the top or bottom of its owner's library instead.",
+        ),
     };
     let mut replacement = ReplacementDefinition::new(ReplacementEvent::Moved)
         .valid_card(TargetFilter::SelfRef)
@@ -21534,7 +21620,7 @@ fn count_available_sources(
     used: &HashSet<ObjectId>,
     acceptable: &[ManaType],
     requires_two_or_more_color_source: bool,
-    required_supertype: Option<ManaSupertype>,
+    required_supertype: SupertypeDemand,
     output_projection: Option<&AutoTapOutput>,
     payment_context: Option<&PaymentContext<'_>>,
 ) -> usize {
@@ -21566,7 +21652,7 @@ fn option_satisfies(
     opt: &ManaSourceOption,
     acceptable: &[ManaType],
     requires_two_or_more_color_source: bool,
-    required_supertype: Option<ManaSupertype>,
+    required_supertype: SupertypeDemand,
     output_projection: Option<&AutoTapOutput>,
     payment_context: Option<&PaymentContext<'_>>,
 ) -> bool {
@@ -21587,8 +21673,9 @@ fn option_satisfies(
     }
     // CR 106.6: even a type-agnostic shard needs an actual unit permitted by
     // the activation's color rider. Only context-free rows can skip that gate.
+    let provenance_required = matches!(required_supertype, SupertypeDemand::Required(_));
     if acceptable.is_empty()
-        && required_supertype.is_none()
+        && !provenance_required
         && projected.is_none()
         && payment_context.is_none()
     {
@@ -21596,8 +21683,10 @@ fn option_satisfies(
     }
     // CR 106.3 + CR 106.6: an ordinary scalar row has one known unit.
     // Preserve its direct eligibility check without projecting a bundle.
+    // CR 609.4b: an unprojected row carries no provenance, so a
+    // provenance-only substitute cannot be proven from it.
     if opt.atomic_combination.is_none() && projected.is_none() {
-        return required_supertype.is_none()
+        return !provenance_required
             && (acceptable.is_empty() || acceptable.contains(&opt.mana_type))
             && payment_context.is_none_or(|ctx| ctx.permits_actual_mana_type(opt.mana_type));
     }
@@ -22533,8 +22622,11 @@ fn auto_tap_mana_sources_inner(
     });
     let available = filtered.as_deref().unwrap_or(available);
 
-    let required_supertype = matches!(cost, ManaCost::Cost { shards, .. }
+    // CR 107.4h + CR 609.4b: project snow provenance for an {S} pip, or for a
+    // concession that lets a snow source's mana pay as another color.
+    let required_supertype = (matches!(cost, ManaCost::Cost { shards, .. }
         if shards.contains(&crate::types::mana::ManaCostShard::Snow))
+        || mana_spend_permission.is_some_and(|policy| policy.reads_snow_provenance()))
     .then_some(ManaSupertype::Snow);
     let output = auto_tap_output_projection(state, available, required_supertype);
     let output_projection = output.as_ref();
@@ -23216,9 +23308,34 @@ fn settle_auto_tap_frame(
 /// One colored-shard requirement of an auto-tap plan: the acceptable mana
 /// types (empty = any), whether an unmet shard falls back to two generic
 /// (CR 107.4e), whether it needs a source that could produce two or more
-/// colors, whether it is Phyrexian (CR 107.4f), and any required mana
-/// supertype (CR 107.4h).
-type AutoTapNeed = (Vec<ManaType>, bool, bool, bool, Option<ManaSupertype>);
+/// colors, whether it is Phyrexian (CR 107.4f), and how it reads the
+/// producer's supertype (CR 107.4h + CR 609.4b).
+type AutoTapNeed = (Vec<ManaType>, bool, bool, bool, SupertypeDemand);
+
+/// CR 107.4h + CR 609.4b: How an auto-tap need reads the supertype of the
+/// source that produced a unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SupertypeDemand {
+    /// Only the unit's mana type matters.
+    Ignored,
+    /// CR 107.4h: `{S}` — the unit must come from a source with this
+    /// supertype, whatever its type.
+    Required(ManaSupertype),
+    /// CR 609.4b: an acceptable type pays as usual; a unit of one of these
+    /// types pays too when a source with this supertype produced it ("spend
+    /// mana from snow sources as though it were mana of any color").
+    OrFrom(ManaSupertype, ManaTypeSet),
+}
+
+impl SupertypeDemand {
+    /// The supertype whose provenance the planner must project, if any.
+    fn projected(self) -> Option<ManaSupertype> {
+        match self {
+            Self::Ignored => None,
+            Self::Required(supertype) | Self::OrFrom(supertype, _) => Some(supertype),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct AutoTapUnit {
@@ -23234,14 +23351,24 @@ impl AutoTapUnit {
         &self,
         acceptable: &[ManaType],
         requires_two_or_more_color_source: bool,
-        required_supertype: Option<ManaSupertype>,
+        supertype_demand: SupertypeDemand,
     ) -> bool {
-        (acceptable.is_empty() || acceptable.contains(&self.mana_type))
+        let type_accepted = acceptable.is_empty() || acceptable.contains(&self.mana_type);
+        let kind_accepted = match supertype_demand {
+            SupertypeDemand::Ignored => type_accepted,
+            SupertypeDemand::Required(required) => {
+                type_accepted && self.supertype == Some(required)
+            }
+            SupertypeDemand::OrFrom(supertype, types) => {
+                type_accepted
+                    || (self.supertype == Some(supertype) && types.contains(self.mana_type))
+            }
+        };
+        kind_accepted
             && match self.source_color_capability {
                 SourceColorCapability::OneOrFewer => !requires_two_or_more_color_source,
                 SourceColorCapability::TwoOrMore => true,
             }
-            && required_supertype.is_none_or(|required| self.supertype == Some(required))
     }
 }
 // Index the existing snapshot by source/ability. Preserve row order inside a
@@ -23327,20 +23454,37 @@ fn auto_tap_needs(
     // them after strict colored shards (MCV will sort them as least constrained).
     let mut deferred_generic: usize = 0;
     let mut needs: Vec<AutoTapNeed> = Vec::new();
+    let policy = mana_spend_permission.unwrap_or_default();
     let acceptable_types = |required: &[ManaType]| {
-        let substitutes = mana_spend_permission
-            .unwrap_or_default()
-            .substitutions_for(required);
+        // CR 609.4b: types that pay whatever source made them.
         let mut acceptable = required.to_vec();
-        acceptable.extend(
-            substitutes
-                .iter()
-                .filter(|actual| !required.contains(actual)),
-        );
+        acceptable.extend(ManaType::ALL.into_iter().filter(|&actual| {
+            !required.contains(&actual)
+                && required
+                    .iter()
+                    .any(|&required| policy.accepts(actual, required))
+        }));
         if acceptable.len() == ManaType::ALL.len() {
             Vec::new()
         } else {
             acceptable
+        }
+    };
+    // CR 107.4h + CR 609.4b: the further types a snow source's unit pays.
+    let supertype_demand = |required: &[ManaType]| {
+        let snow_types: ManaTypeSet = ManaType::ALL
+            .into_iter()
+            .filter(|&actual| {
+                required.iter().any(|&required| {
+                    policy.accepts_provenance(actual, true, required)
+                        && !policy.accepts(actual, required)
+                })
+            })
+            .collect();
+        if snow_types.is_empty() {
+            SupertypeDemand::Ignored
+        } else {
+            SupertypeDemand::OrFrom(ManaSupertype::Snow, snow_types)
         }
     };
     for shard in shards {
@@ -23348,27 +23492,27 @@ fn auto_tap_needs(
         match shard_to_mana_type(*shard) {
             ShardRequirement::Single(color) => {
                 let acceptable = acceptable_types(&[color]);
-                needs.push((acceptable, false, false, false, None));
+                needs.push((acceptable, false, false, false, supertype_demand(&[color])));
             }
             ShardRequirement::Phyrexian(color) => {
                 // CR 107.4f: Mark as phyrexian (4th field = true) so MCV deprioritizes it
                 // compared to strict Single color requirements. Phyrexian can be paid with
                 // life, so we should consume other mana sources for strict requirements first.
                 let acceptable = acceptable_types(&[color]);
-                needs.push((acceptable, false, false, true, None));
+                needs.push((acceptable, false, false, true, supertype_demand(&[color])));
             }
             ShardRequirement::Hybrid(a, b) => {
                 let acceptable = acceptable_types(&[a, b]);
-                needs.push((acceptable, false, false, false, None));
+                needs.push((acceptable, false, false, false, supertype_demand(&[a, b])));
             }
             ShardRequirement::HybridPhyrexian(a, b) => {
                 // CR 107.4f: Hybrid Phyrexian also allows life payment, so deprioritize.
                 let acceptable = acceptable_types(&[a, b]);
-                needs.push((acceptable, false, false, true, None));
+                needs.push((acceptable, false, false, true, supertype_demand(&[a, b])));
             }
             ShardRequirement::TwoGenericHybrid(color) => {
                 let acceptable = acceptable_types(&[color]);
-                needs.push((acceptable, true, false, false, None));
+                needs.push((acceptable, true, false, false, supertype_demand(&[color])));
             }
             // CR 107.4f: K'rrik promotion never reaches the auto-tap
             // planner (`shard_to_mana_type` never emits this variant),
@@ -23377,18 +23521,30 @@ fn auto_tap_needs(
             // with potential life payment, so deprioritize.
             ShardRequirement::TwoGenericHybridPhyrexian(color) => {
                 let acceptable = acceptable_types(&[color]);
-                needs.push((acceptable, true, false, true, None));
+                needs.push((acceptable, true, false, true, supertype_demand(&[color])));
             }
             ShardRequirement::ColorlessHybrid(color) => {
                 let acceptable = acceptable_types(&[ManaType::Colorless, color]);
-                needs.push((acceptable, false, false, false, None));
+                needs.push((
+                    acceptable,
+                    false,
+                    false,
+                    false,
+                    supertype_demand(&[ManaType::Colorless, color]),
+                ));
             }
             ShardRequirement::TwoOrMoreColorSource => {
-                needs.push((Vec::new(), false, true, false, None));
+                needs.push((Vec::new(), false, true, false, SupertypeDemand::Ignored));
             }
             // CR 107.4h: snow is a provenance requirement, never generic.
             ShardRequirement::Snow => {
-                needs.push((Vec::new(), false, false, false, Some(ManaSupertype::Snow)));
+                needs.push((
+                    Vec::new(),
+                    false,
+                    false,
+                    false,
+                    SupertypeDemand::Required(ManaSupertype::Snow),
+                ));
             }
             ShardRequirement::X => {
                 deferred_generic += 1;
@@ -23825,7 +23981,7 @@ fn plan_auto_tap_rows_with_bundle_order(
                 option,
                 &[ManaType::Colorless],
                 false,
-                None,
+                SupertypeDemand::Ignored,
                 output_projection,
                 payment_context,
             )
@@ -24038,7 +24194,7 @@ fn plan_auto_tap_rows_with_bundle_order(
                     option,
                     &[],
                     false,
-                    None,
+                    SupertypeDemand::Ignored,
                     output_projection,
                     payment_context,
                 ))
@@ -24530,7 +24686,10 @@ fn planned_mana_sub_costs_fundable(
         let Some(requirements) = AutoTapRequirements::new(sub_cost, permission) else {
             return false;
         };
-        let required_supertype = requirements.needs.iter().find_map(|need| need.4);
+        let required_supertype = requirements
+            .needs
+            .iter()
+            .find_map(|need| need.4.projected());
         let needs_projection = required_supertype.is_some()
             && remaining
                 .iter()
@@ -24638,24 +24797,19 @@ pub(crate) fn production_override_for_option(
         | crate::types::ability::ManaProduction::AnyInCommandersColorIdentity { .. } => Some(
             crate::types::game_state::ProductionOverride::SingleColor(option.mana_type),
         ),
-        // CR 605.3b + CR 106.1a-b: fixed-alternative chosen-color producers
-        // (Thriving lands / Gates) expose one concrete row per legal mana type
-        // during auto-tap; replay the selected row into immediate resolution.
-        crate::types::ability::ManaProduction::ChosenColor {
-            fixed_alternative: Some(_),
-            ..
-        } => Some(crate::types::game_state::ProductionOverride::SingleColor(
-            option.mana_type,
-        )),
+        // CR 605.3b + CR 106.1a-b: chosen-color producers with a fixed
+        // alternative (Thriving lands / Gates) or two chosen colors (Desert
+        // Cenote) expose one concrete row per legal mana type during auto-tap;
+        // replay the selected row into immediate resolution. CR 106.5: the
+        // override is honored only for one of the production's own options
+        // (`resolve_single_color_override`), so a preview row of a producer
+        // with nothing chosen still makes no mana.
+        crate::types::ability::ManaProduction::ChosenColor { .. } => Some(
+            crate::types::game_state::ProductionOverride::SingleColor(option.mana_type),
+        ),
         crate::types::ability::ManaProduction::Fixed { .. }
         | crate::types::ability::ManaProduction::Colorless { .. }
         | crate::types::ability::ManaProduction::Mixed { .. }
-        // CR 106.5: a pure chosen-color producer with no chosen value must
-        // still produce no mana, even if preview code enumerates colors.
-        | crate::types::ability::ManaProduction::ChosenColor {
-            fixed_alternative: None,
-            ..
-        }
         | crate::types::ability::ManaProduction::ChoiceAmongCombinations { .. }
         | crate::types::ability::ManaProduction::DistinctColorsAmongPermanents { .. }
         // CR 106.1b + CR 106.5: like `ChosenColor { fixed_alternative: None }`,
@@ -24713,7 +24867,14 @@ fn assign_combination_sources(
         if prepass_combination(opt)
             && !combo_objects.contains(&opt.object_id)
             && !used_sources.contains(&opt.object_id)
-            && option_satisfies(opt, &[], false, None, output_projection, payment_context)
+            && option_satisfies(
+                opt,
+                &[],
+                false,
+                SupertypeDemand::Ignored,
+                output_projection,
+                payment_context,
+            )
         {
             combo_objects.push(opt.object_id);
         }
@@ -24729,7 +24890,14 @@ fn assign_combination_sources(
             .filter(|o| {
                 o.object_id == oid
                     && prepass_combination(o)
-                    && option_satisfies(o, &[], false, None, output_projection, payment_context)
+                    && option_satisfies(
+                        o,
+                        &[],
+                        false,
+                        SupertypeDemand::Ignored,
+                        output_projection,
+                        payment_context,
+                    )
             })
             .collect();
         if candidates.is_empty() {
@@ -24801,8 +24969,10 @@ fn outstanding_combination_needs<'a>(
     needs.iter().enumerate().filter_map(
         move |(index, (acceptable, _, requires_multicolor, _, supertype))| {
             (!assigned[index]
-                && (!acceptable.is_empty() || *requires_multicolor || supertype.is_some()))
-            .then_some(index)
+                && (!acceptable.is_empty()
+                    || *requires_multicolor
+                    || *supertype != SupertypeDemand::Ignored))
+                .then_some(index)
         },
     )
 }
@@ -24894,7 +25064,49 @@ pub fn max_x_value(
     max_x_value_excluding(state, player, cost, object_id, &HashSet::new())
 }
 
+/// CR 601.2h: with "no more than one mana of each color may be spent" on {X} (Emblazoned
+/// Golem), X is at most the number of colors the player has or can make.
+fn colors_available_for_x(
+    state: &GameState,
+    player: PlayerId,
+    object_id: Option<ObjectId>,
+) -> Option<u32> {
+    let (allowed, _) = super::casting::spend_only_on_x_info(state, object_id?);
+    let allowed = allowed.filter(|allowed| allowed.one_of_each)?;
+    let pool = &state
+        .players
+        .iter()
+        .find(|seat| seat.id == player)?
+        .mana_pool;
+    let made: HashSet<ManaType> = state
+        .battlefield
+        .iter()
+        .flat_map(|source| mana_sources::activatable_mana_options(state, *source, player))
+        .flat_map(|option| {
+            std::iter::once(option.mana_type).chain(option.atomic_combination.unwrap_or_default())
+        })
+        .collect();
+    let colors = allowed
+        .colors
+        .iter()
+        .map(|color| ManaType::from(*color))
+        .filter(|color| pool.count_color(*color) > 0 || made.contains(color))
+        .count();
+    u32::try_from(colors).ok()
+}
+
 pub(super) fn max_x_value_excluding(
+    state: &GameState,
+    player: PlayerId,
+    cost: &ManaCost,
+    object_id: Option<ObjectId>,
+    excluded_sources: &HashSet<ObjectId>,
+) -> u32 {
+    let most = max_x_by_amount(state, player, cost, object_id, excluded_sources);
+    colors_available_for_x(state, player, object_id).map_or(most, |colors| most.min(colors))
+}
+
+fn max_x_by_amount(
     state: &GameState,
     player: PlayerId,
     cost: &ManaCost,
@@ -25332,6 +25544,17 @@ pub fn enter_payment_step(
     // individually pinnable in manual mode — self-heals the `ManaPipId(0)`
     // sentinel left by debug tooling / pre-stamping saves / any bypassing path.
     state.restamp_pool_pip_ids(player);
+    // CR 107.3a + CR 107.3c: an X already fixed before payment — defined by the spell's own
+    // text ("X is the number of … as you cast this spell" — Spoils of War) rather than
+    // announced at the prompt below — is the value of every {X} in its mana cost, so that
+    // cost is paid at that X, as a chosen X is (`GameAction::ChooseX`).
+    if let Some(pending) = state.pending_cast.as_mut() {
+        if let Some(x) = pending.ability.chosen_x {
+            if cost_has_x(&pending.cost) {
+                pending.cost.concretize_x(x);
+            }
+        }
+    }
     if let Some(pending) = state.pending_cast.as_ref() {
         let activation_counter_x_max = pending.activation_cost.as_ref().and_then(|cost| {
             activation_counter_cost_x_max(state, player, pending.object_id, &pending.ability, cost)
@@ -25724,6 +25947,9 @@ pub(super) fn apply_committed_assist(
     // cast's generic portion once. Persist that fact before any later caster
     // source can pause, so retrying finalization cannot charge the helper twice.
     pending.assist_state = AssistState::Paid { helper, generic };
+    if let Some(spell) = state.objects.get_mut(&pending.object_id) {
+        spell.history.get_or_insert_default().assisted_by = Some(helper);
+    }
     Ok(())
 }
 
@@ -27787,7 +28013,7 @@ mod tests {
             row,
             &[],
             false,
-            None,
+            SupertypeDemand::Ignored,
             Some(&output),
             Some(&context)
         ));
@@ -27832,7 +28058,7 @@ mod tests {
             stone_row,
             &[],
             false,
-            None,
+            SupertypeDemand::Ignored,
             Some(&output),
             Some(&context)
         ));
@@ -28026,7 +28252,7 @@ mod tests {
                 row,
                 &[],
                 false,
-                None,
+                SupertypeDemand::Ignored,
                 Some(&output),
                 Some(&context)
             ));

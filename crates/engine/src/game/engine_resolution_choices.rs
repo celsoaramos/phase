@@ -3139,7 +3139,7 @@ fn validate_exact_keep_on_top_selection(
 /// the validation boundary: a foreign id or a duplicate would corrupt the
 /// library `retain`+`insert` (relocating or duplicating a card), so reject both
 /// here. Mirrors the order-agnostic subset semantics of `selection_mismatch`.
-fn validate_keep_on_top_selection(
+pub(crate) fn validate_keep_on_top_selection(
     selection: &[ObjectId],
     looked_at: &[ObjectId],
 ) -> Result<(), EngineError> {
@@ -5530,9 +5530,34 @@ pub(super) fn handle_resolution_choice(
                 player,
                 object_id,
                 top_position,
+                delivery,
             },
             GameAction::ChooseTopOrBottom { top },
         ) => {
+            if let crate::types::game_state::TopOrBottomDelivery::Counter { ability } = delivery {
+                // CR 701.6a + CR 614.1a + CR 401.7: the held counter resolves now,
+                // putting the spell at the chosen end of its owner's library
+                // instead of into the graveyard (Hinder).
+                let position = if top {
+                    top_position
+                } else {
+                    LibraryPosition::Bottom
+                };
+                let ability = effects::counter::with_chosen_library_end(*ability, position);
+                set_priority(state, player);
+                effects::counter::resolve(state, &ability, events)
+                    .map_err(|err| EngineError::InvalidAction(err.to_string()))?;
+                // A zone-move replacement may have paused the counter's
+                // delivery; its completion resumes the continuation.
+                if !matches!(state.waiting_for, WaitingFor::Priority { .. }) {
+                    return Ok(ResolutionChoiceOutcome::WaitingFor(
+                        state.waiting_for.clone(),
+                    ));
+                }
+                return Ok(ResolutionChoiceOutcome::WaitingFor(
+                    finish_with_continuation(state, player, events),
+                ));
+            }
             // CR 614.1 + CR 616.1: The chosen object's Library delivery is
             // an effect-owned zone event, so a `Moved` replacement must settle
             // before its chained resolution tail drains. This legacy waiter does
@@ -14526,6 +14551,11 @@ pub(crate) fn run_batch_completion(
                 attack_target,
                 events,
             );
+            crate::game::zone_pipeline::BatchMoveResult::Done
+        }
+        // CR 702.49a + CR 903.9b: the returned commander went where its owner chose.
+        BatchCompletion::NinjutsuReturned { entry } => {
+            crate::game::keywords::enter_by_ninjutsu(state, entry, events);
             crate::game::zone_pipeline::BatchMoveResult::Done
         }
         // CR 701.51 + CR 616.1: the paused Attraction's entry resolved — finish

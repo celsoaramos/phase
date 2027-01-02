@@ -2637,7 +2637,9 @@ pub(super) fn parse_all_sacrifice<'a>(
     ctx: &mut ParseContext,
 ) -> Option<(QuantityExpr, TargetFilter, &'a str)> {
     let lower = text.to_lowercase();
-    let ((), rest) = nom_on_lower(text, &lower, |input| value((), tag("all ")).parse(input))?;
+    let ((), rest) = nom_on_lower(text, &lower, |input| {
+        value((), alt((tag("all "), tag("each ")))).parse(input)
+    })?;
     let (mut target, rem) = parse_target_with_ctx(rest.trim_start(), ctx);
     if matches!(target, TargetFilter::Any) {
         return None;
@@ -3350,6 +3352,8 @@ pub(super) fn parse_targeted_action_ast(
                             target,
                             multi_target,
                         },
+                        // Only a whole-sentence block builds this one.
+                        TapStateChange::Swap => return None,
                     });
                 }
             }
@@ -3366,6 +3370,7 @@ pub(super) fn parse_targeted_action_ast(
                 target,
                 multi_target,
             },
+            TapStateChange::Swap => return None,
         });
     }
     if let Some((_, rest)) = nom_on_lower(text, lower, |input| value((), tag("goad ")).parse(input))
@@ -6040,10 +6045,25 @@ pub(super) fn parse_search_and_creation_ast(
                     face_down: true,
                 });
             }
+            // CR 401.1 + CR 701.20e: "look at the top card of each player's library" and
+            // nothing more (Case the Joint) — one player looks at every library.
+            let every_library: OracleResult<'_, &str> = preceded(
+                take_until("each player's library"),
+                preceded(tag("each player's library"), nom::combinator::rest),
+            )
+            .parse(rest_lower);
+            let looks_at_every_library = !reveal
+                && player == TargetFilter::ScopedPlayer
+                && ctx.relative_player_scope != Some(ControllerRef::ScopedPlayer)
+                && every_library.is_ok_and(|(_, tail)| terminal_punctuation_only(tail));
             return Some(SearchCreationImperativeAst::Dig {
                 count,
                 reveal,
-                player,
+                player: if looks_at_every_library {
+                    TargetFilter::AllPlayers
+                } else {
+                    player
+                },
             });
         }
     }
@@ -6822,6 +6842,21 @@ pub(super) fn parse_hand_reveal_ast(
         }
         // CR 107.1c + CR 701.20a: an any-number reveal without a readable card
         // filter is an honest gap, not a reveal that can never select a card.
+        let whole_hand: OracleResult<'_, _> = all_consuming((
+            tag("any number of cards "),
+            alt((tag("in"), tag("from"))),
+            tag(" your hand"),
+            opt(tag(".")),
+        ))
+        .parse(after_reveal_lower.trim());
+        if cardinality == ObjectSelectionCardinality::AnyNumber && whole_hand.is_ok() {
+            // "Reveal any number of cards in your hand" (Phosphorescent Feast): every card.
+            return Some(HandRevealImperativeAst::RevealAll {
+                target: TargetFilter::Controller,
+                card_filter: TargetFilter::Typed(TypedFilter::card()),
+                cardinality,
+            });
+        }
         if cardinality == ObjectSelectionCardinality::AnyNumber
             && matches!(card_filter, TargetFilter::None)
         {
@@ -11837,6 +11872,7 @@ pub(super) fn parse_utility_imperative_ast(
             }),
             "regenerate" => Some(UtilityImperativeAst::Regenerate {
                 text: text.to_string(),
+                parent_target_available: ctx.parent_target_available,
             }),
             "copy" => {
                 // CR 707.9a + CR 707.10: peel a trailing "[,] except <body>"
@@ -12780,6 +12816,17 @@ fn parse_attach_recipient<'a>(text: &'a str, ctx: &mut ParseContext) -> (TargetF
             return (TargetFilter::ParentTarget, &trimmed[trimmed.len()..]);
         }
     }
+    // CR 303.4b + CR 608.2d: "attach it to a player" names a DESCRIBED player host,
+    // not a target: the controller chooses the player as the instruction resolves
+    // (Curse of Leeches, which can enchant a player with hexproof this way).
+    // `lower_described_player_attach_host_to_choice` turns it into that choice.
+    {
+        let trimmed = text.trim_start();
+        if parse_described_player_attach_recipient(trimmed.to_ascii_lowercase().trim()).is_ok() {
+            ctx.declared_target_choice_timing = Some(TargetChoiceTiming::Resolution);
+            return (TargetFilter::Player, &trimmed[trimmed.len()..]);
+        }
+    }
     let (target, rest) = parse_target_with_ctx(text, ctx);
     if matches!(target, TargetFilter::ParentTarget) {
         let trimmed = text.trim_start();
@@ -12854,6 +12901,18 @@ fn parse_gendered_attach_self_recipient(input: &str) -> OracleResult<'_, ()> {
 
 fn parse_neuter_attach_self_recipient(input: &str) -> OracleResult<'_, ()> {
     all_consuming(|i| parse_word_bounded(i, "it")).parse(input)
+}
+
+/// The whole-phrase described "a player" attach recipient (an optional
+/// sentence-final period is tolerated, as the recipient text may carry it).
+fn parse_described_player_attach_recipient(input: &str) -> OracleResult<'_, ()> {
+    all_consuming(terminated(
+        preceded(nom_primitives::parse_article, |i| {
+            parse_word_bounded(i, "player")
+        }),
+        opt(tag(".")),
+    ))
+    .parse(input)
 }
 
 /// The whole-phrase "that player" attach recipient (an optional sentence-final
@@ -13029,7 +13088,10 @@ pub(super) fn lower_utility_imperative_ast(ast: UtilityImperativeAst) -> Effect 
             parent_target_available,
             object_pronoun_ref,
         } => parse_prevent_effect_with_context(&text, parent_target_available, object_pronoun_ref),
-        UtilityImperativeAst::Regenerate { text } => {
+        UtilityImperativeAst::Regenerate {
+            text,
+            parent_target_available,
+        } => {
             let lower = text.to_lowercase();
             let rest = tag::<_, _, OracleError<'_>>("regenerate ")
                 .parse(&*lower)
@@ -13053,6 +13115,12 @@ pub(super) fn lower_utility_imperative_ast(ast: UtilityImperativeAst) -> Effect 
                 EffectScope::Single
             };
             let (target, _) = parse_target(rest);
+            // Fork (MagicFinder) — CR 608.2k: with no target chosen earlier in the
+            // ability, "it" is the permanent the ability is on.
+            let target = match target {
+                TargetFilter::ParentTarget if !parent_target_available => TargetFilter::SelfRef,
+                target => target,
+            };
             Effect::Regenerate { target, scope }
         }
         UtilityImperativeAst::Copy {
@@ -18564,7 +18632,11 @@ pub(super) fn parse_exile_ast(
     // sibling graveyard leg cannot leak Zone::Graveyard onto the battlefield
     // creature leg — while a non-"and" qualifier ("instead of putting it into
     // its owner's graveyard") still defines this leg's origin.
-    let origin = super::infer_origin_zone(&super::compound_exile_origin_scan(rest_text, rem));
+    // CR 601.2c: "from the battlefield or creature card from a graveyard" (Savior of
+    // Ollenbock) has no one origin: each alternative names its own zone.
+    let origin = (target.population_zones().len() < 2)
+        .then(|| super::infer_origin_zone(&super::compound_exile_origin_scan(rest_text, rem)))
+        .flatten();
     let (origin, target) = super::compose_exile_graveyard_origin_and_target(
         origin,
         target,
@@ -42395,11 +42467,11 @@ mod tests {
             // silently read the controller's library.
             (
                 "look at the top card of each player's library",
-                TargetFilter::ScopedPlayer,
+                TargetFilter::AllPlayers,
             ),
             (
                 "look at the top two cards of each player's library",
-                TargetFilter::ScopedPlayer,
+                TargetFilter::AllPlayers,
             ),
             (
                 "look at the top card of each opponent's library",

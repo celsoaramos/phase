@@ -3238,10 +3238,10 @@ fn try_parse_subject_restriction_clause(
         // your opponents control block this turn if able" (Brutal Hordechief):
         // a population requirement, never a target, mirroring the broadcast
         // `ForceAttack` form above and the "Each creature ... blocks" route.
-        if let Some(ImperativeFamilyAst::ForceBlock {
-            attacker: None,
-            duration,
-        }) = imperative::parse_force_block_ast(&predicate.to_lowercase(), ctx)
+        // With a named attacker it is the same population: "all creatures with magnet
+        // counters on them block that creature this turn if able" (Magnetic Web).
+        if let Some(ImperativeFamilyAst::ForceBlock { attacker, duration }) =
+            imperative::parse_force_block_ast(&predicate.to_lowercase(), ctx)
         {
             let broadcast =
                 parse_subject_application_for(subject, ctx, AnaphorConsumer::AffectedObject)
@@ -3262,7 +3262,7 @@ fn try_parse_subject_restriction_clause(
                     linked_exile_return: None,
                     effect: Effect::ForceBlock {
                         target: static_affected_for_application(&application),
-                        attacker: None,
+                        attacker,
                         duration,
                         scope: EffectScope::All,
                     },
@@ -4575,6 +4575,22 @@ fn parse_subject_application_for(
         return Some(SubjectApplication {
             affected: TargetFilter::AmassedArmy,
             target: Some(TargetFilter::AmassedArmy),
+            multi_target: None,
+            inherits_parent: false,
+            is_optional: false,
+            player_anaphor: None,
+        });
+    }
+
+    // CR 509.3b + CR 509.3d: "the blocking creature gets …" (Righteous Indignation) is the
+    // blocker of the block that triggered the ability.
+    if all_consuming(tag::<_, _, OracleError<'_>>("the blocking creature"))
+        .parse(lower.as_str())
+        .is_ok()
+    {
+        return Some(SubjectApplication {
+            affected: TargetFilter::TriggeringSource,
+            target: Some(TargetFilter::TriggeringSource),
             multi_target: None,
             inherits_parent: false,
             is_optional: false,
@@ -10978,12 +10994,19 @@ fn try_parse_copula_goaded_clause(
     // the one already given. With a stated duration the designation lasts
     // that long (installed as the plural copula installs it); without one it
     // is the plain goad, lasting until the goading player's next turn.
-    if let Ok((after, _)) = (
-        tag::<_, _, OracleError<'_>>("that creature is "),
-        opt(tag("also ")),
-        tag("goaded"),
+    // "The token is goaded <duration>" (Balefang the Unslayable) names the token the
+    // instruction before it created.
+    if let Ok((after, goaded)) = terminated(
+        alt((
+            value(
+                TargetFilter::ParentTarget,
+                tag::<_, _, OracleError<'_>>("that creature is "),
+            ),
+            value(TargetFilter::LastCreated, tag("the token is ")),
+        )),
+        (opt(tag("also ")), tag("goaded")),
     )
-        .parse(lower.as_str())
+    .parse(lower.as_str())
     {
         let remainder = after.trim_end_matches('.').trim();
         let inline_duration = if remainder.is_empty() {
@@ -10998,9 +11021,7 @@ fn try_parse_copula_goaded_clause(
         let clause = match inline_duration.or_else(|| ctx.stated_clause_duration.clone()) {
             Some(duration) => {
                 let mut clause = super::parsed_clause(Effect::GenericEffect {
-                    static_abilities: vec![goaded_designation_installer(
-                        TargetFilter::ParentTarget,
-                    )],
+                    static_abilities: vec![goaded_designation_installer(goaded)],
                     duration: Some(duration.clone()),
                     target: None,
                     end_cost: None,
@@ -11008,9 +11029,7 @@ fn try_parse_copula_goaded_clause(
                 clause.duration = Some(duration);
                 clause
             }
-            None => super::parsed_clause(Effect::Goad {
-                target: TargetFilter::ParentTarget,
-            }),
+            None => super::parsed_clause(Effect::Goad { target: goaded }),
         };
         return Some(clause);
     }

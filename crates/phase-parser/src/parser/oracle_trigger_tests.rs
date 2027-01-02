@@ -14000,7 +14000,8 @@ fn trigger_blocks_or_becomes_blocked_bare_no_combat_filter() {
 /// CR 509.1h + CR 509.3d: compound mode WITH a blocker/attacker qualifier
 /// (Mammoth Harness) — the "or becomes blocked by a creature" remainder must no
 /// longer be silently dropped, and "the other creature" must reach the subject
-/// parser as a `ParentTarget` grant.
+/// parser as a grant to the event's target: an Aura's `ParentTarget` binds to
+/// its host (`mf_relatos_20270101_14` plays both sides of the block).
 #[test]
 fn trigger_blocks_or_becomes_blocked_filtered_mammoth_harness() {
     let def = parse_trigger_line(
@@ -14020,7 +14021,7 @@ fn trigger_blocks_or_becomes_blocked_filtered_mammoth_harness() {
         .as_deref()
         .expect("Mammoth Harness body must lower to an execute ability");
     // "the other creature gains first strike" — the granted keyword targets the
-    // per-firing opposite creature (ParentTarget), never the enchanted host.
+    // per-firing opposite creature (EventTarget), never the enchanted host.
     // Reverting the subject.rs "the other <type>" arm degrades this to
     // Effect::Unimplemented (the fallback for an unrecognized subject phrase).
     assert!(
@@ -14031,8 +14032,8 @@ fn trigger_blocks_or_becomes_blocked_filtered_mammoth_harness() {
         Effect::GenericEffect { target, .. } => {
             assert_eq!(
                 *target,
-                Some(TargetFilter::ParentTarget),
-                "the keyword grant must apply to the OTHER creature (ParentTarget), not the host"
+                Some(TargetFilter::EventTarget),
+                "the keyword grant must apply to the OTHER creature of the pair, not the host"
             );
         }
         other => panic!("expected a targeted GenericEffect grant, got {other:?}"),
@@ -27151,34 +27152,45 @@ fn trigger_transforms_into_self() {
     assert_eq!(def.valid_source, Some(TargetFilter::SelfRef));
 }
 
-// ── Issue #4359: `As … transforms into …` (CR 701.27e) ────────
+// ── Issue #4359: `As … transforms into …` (CR 712.20) ────────
 
-/// CR 701.27e + CR 114.2 + CR 114.4: Sephiroth, One-Winged Angel's Super Nova
-/// line, verbatim (including the "Super Nova — " ability-word prefix the
-/// classifier must strip before `has_trigger_prefix` sees the remainder).
-/// The base defect is a MISPARSED STATIC (`StaticDefinition{Continuous,
-/// GrantTrigger}`), not a missing trigger — so the zero-`StaticDefinition`
-/// assertion is the discriminator, not the trigger's mere existence.
+/// The single "As ~ transforms into ~" replacement a line lowers to, read through
+/// the full `parse_oracle_text` production surface (the classifier's routing
+/// included), with no trigger or static beside it.
+fn as_transforms_replacement(
+    oracle: &str,
+    card_name: &str,
+) -> crate::types::ability::ReplacementDefinition {
+    let parsed = parse_oracle_text(oracle, card_name, &[], &["Creature".to_string()], &[]);
+    assert!(
+        parsed.triggers.is_empty(),
+        "CR 712.20: an `As … transforms into …` line is not a trigger, got {:?}",
+        parsed.triggers
+    );
+    assert!(parsed.statics.is_empty(), "got {:?}", parsed.statics);
+    assert_eq!(
+        parsed.replacements.len(),
+        1,
+        "got {:?}",
+        parsed.replacements
+    );
+    let def = parsed.replacements[0].clone();
+    assert_eq!(def.event, ReplacementEvent::Transform);
+    assert_eq!(def.valid_card, Some(TargetFilter::SelfRef));
+    def
+}
+
+/// CR 712.20 + CR 114.2 + CR 114.4: Sephiroth, One-Winged Angel's Super Nova
+/// line, verbatim (including the "Super Nova — " ability-word prefix). The
+/// emblem is created while Sephiroth transforms, and its granted trigger
+/// functions from the command zone.
 #[test]
-fn trigger_as_transforms_into_self_grants_emblem() {
-    let parsed = parse_oracle_text(
+fn as_transforms_into_self_grants_emblem() {
+    let def = as_transforms_replacement(
         "Super Nova — As this creature transforms into Sephiroth, One-Winged Angel, you get an emblem with \"Whenever a creature dies, target opponent loses 1 life and you gain 1 life.\"",
         "Sephiroth, One-Winged Angel",
-        &[],
-        &["Creature".to_string()],
-        &[],
     );
-    assert!(
-        parsed.statics.is_empty(),
-        "base defect: the Super Nova line must not lower to a StaticDefinition, got {:?}",
-        parsed.statics
-    );
-    assert_eq!(parsed.triggers.len(), 1, "got {:?}", parsed.triggers);
-    let t = &parsed.triggers[0];
-    assert_eq!(t.mode, TriggerMode::Transformed);
-    assert_eq!(t.valid_source, Some(TargetFilter::SelfRef));
-
-    let execute = t.execute.as_deref().expect("Super Nova execute body");
+    let execute = def.execute.as_deref().expect("Super Nova execute body");
     match execute.effect.as_ref() {
         Effect::CreateEmblem {
             statics, triggers, ..
@@ -27196,19 +27208,16 @@ fn trigger_as_transforms_into_self_grants_emblem() {
     }
 }
 
-/// CR 701.27e: Shinryu, Transcendent Rival — the `As … transforms into …`
-/// body lowers through the ordinary trigger-body path (`Effect::Choose`),
-/// not `Effect::Unimplemented`.
+/// CR 712.20: Shinryu, Transcendent Rival chooses its opponent while it
+/// transforms (`Effect::Choose`), not on the stack afterward.
 #[test]
-fn trigger_as_transforms_into_self_choose_opponent() {
+fn as_transforms_into_self_choose_opponent() {
     use crate::types::ability::ChoiceType;
 
-    let def = parse_trigger_line(
+    let def = as_transforms_replacement(
         "As this creature transforms into Shinryu, choose an opponent.",
         "Shinryu, Transcendent Rival",
     );
-    assert_eq!(def.mode, TriggerMode::Transformed);
-    assert_eq!(def.valid_source, Some(TargetFilter::SelfRef));
     let execute = def.execute.as_deref().expect("Shinryu execute body");
     assert!(
         matches!(
@@ -27223,100 +27232,119 @@ fn trigger_as_transforms_into_self_choose_opponent() {
     );
 }
 
-/// CR 701.27e: Curse of Leeches — the `As … transforms into …` body degrades
-/// honestly (review N2): `parse_target` cannot classify "a player" today, so
-/// the target stays `TargetFilter::Any` with a visible `TargetFallback`
-/// diagnostic rather than a silently wrong filter or a swallowed clause.
+/// CR 712.20 + CR 303.4b + CR 608.2d: Curse of Leeches is attached to a player
+/// while it transforms. The player is described, not targeted (it can enchant
+/// a player with hexproof this way), so its controller chooses a player and the
+/// Curse attaches itself to the chosen player.
 #[test]
-fn trigger_as_transforms_into_self_attach() {
-    let mut ctx = ParseContext::default();
-    let def = parse_trigger_line_with_index(
-        "As this permanent transforms into Curse of Leeches, attach it to a player.",
+fn as_transforms_into_self_attach_to_a_chosen_player() {
+    use crate::types::ability::{ChoiceType, PlayerChoiceDistinctness};
+
+    let def = as_transforms_replacement(
+        "Enchant player\nAs this permanent transforms into Curse of Leeches, attach it to a player.",
         "Curse of Leeches",
-        None,
-        &mut ctx,
     );
-    assert_eq!(def.mode, TriggerMode::Transformed);
-    assert_eq!(def.valid_source, Some(TargetFilter::SelfRef));
     let execute = def
         .execute
         .as_deref()
         .expect("Curse of Leeches execute body");
-    match execute.effect.as_ref() {
-        Effect::Attach { target, .. } => {
-            assert_eq!(*target, TargetFilter::Any, "got {:?}", execute.effect);
-        }
-        other => panic!("expected Attach, got {other:?}"),
-    }
     assert!(
-        ctx.diagnostics.iter().any(|d| matches!(
-            d,
-            OracleDiagnostic::TargetFallback { context, text, .. }
-                if context == "parse_target could not classify" && text == "a player"
-        )),
-        "expected a TargetFallback diagnostic for \"a player\", got {:?}",
-        ctx.diagnostics
+        matches!(
+            execute.effect.as_ref(),
+            Effect::Choose {
+                choice_type: ChoiceType::Player {
+                    restriction: None,
+                    distinctness: PlayerChoiceDistinctness::Independent,
+                },
+                chooser: ControllerRef::You,
+                ..
+            }
+        ),
+        "got {:?}",
+        execute.effect
+    );
+    let attach = execute
+        .sub_ability
+        .as_deref()
+        .expect("the attach reads the choice");
+    assert_eq!(
+        *attach.effect,
+        Effect::Attach {
+            attachment: TargetFilter::SelfRef,
+            target: TargetFilter::Typed(
+                TypedFilter::default().controller(ControllerRef::ChosenPlayer { index: 0 })
+            ),
+            selection: crate::types::ability::AttachSelection::AtResolution {
+                count: crate::types::ability::AttachCardinality::One,
+            },
+        },
+        "got {:?}",
+        attach.effect
+    );
+    assert!(attach.sub_ability.is_none());
+}
+
+/// CR 115.1 + CR 303.4b: a TARGETED player host keeps its announced slot; only
+/// the described "a player" host becomes a resolution-time choice.
+#[test]
+fn attach_to_target_player_is_not_a_described_player_choice() {
+    let def = crate::parser::oracle_effect::parse_effect_chain(
+        "attach this Aura to target player",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(
+            def.effect.as_ref(),
+            Effect::Attach {
+                target: TargetFilter::Player,
+                ..
+            }
+        ),
+        "got {:?}",
+        def.effect
     );
 }
 
-/// CR 701.27e + CR 707.9a/b/d: Olag, Ludevic's Hubris — the test that binds
-/// Unit 1 (the `As … transforms into …` trigger head) and Unit 2 (the
-/// copy-exception body shapes) together. Base: the whole line is
-/// `Effect::Unimplemented`.
+/// CR 712.20 + CR 707.9a: Olag, Ludevic's Hubris chooses the exiled card it copies
+/// while it transforms. That choice is not a target, and no resolution-time chooser
+/// for a card in exile exists yet, so the replacement parser declines the line: it
+/// stays a visible gap, neither a trigger that would target nor a static. (The
+/// copy-exception body shapes are pinned in `become_copy_except`'s Olag test.)
 #[test]
-fn trigger_as_transforms_into_self_become_copy() {
-    let def = parse_trigger_line(
-        "As this creature transforms into Olag, Ludevic's Hubris, it becomes a copy of a creature card exiled with it, except its name is Olag, Ludevic's Hubris, it's 4/4, and it's a legendary blue and black Zombie in addition to its other colors and types.",
+fn as_transforms_into_self_become_copy_of_an_exiled_card_stays_a_visible_gap() {
+    let text = "As this creature transforms into Olag, Ludevic's Hubris, it becomes a copy of a creature card exiled with it, except its name is Olag, Ludevic's Hubris, it's 4/4, and it's a legendary blue and black Zombie in addition to its other colors and types.";
+    assert!(crate::parser::oracle_replacement::parse_replacement_line(
+        text,
+        "Olag, Ludevic's Hubris"
+    )
+    .is_none());
+    let parsed = parse_oracle_text(
+        text,
         "Olag, Ludevic's Hubris",
+        &[],
+        &["Creature".to_string()],
+        &[],
     );
-    assert_eq!(def.mode, TriggerMode::Transformed);
-    assert_eq!(def.valid_source, Some(TargetFilter::SelfRef));
-    let execute = def.execute.as_deref().expect("Olag execute body");
-    assert_no_unimplemented(execute);
-    match execute.effect.as_ref() {
-        Effect::BecomeCopy {
-            additional_modifications,
-            ..
-        } => {
-            assert_eq!(
-                additional_modifications,
-                &vec![
-                    ContinuousModification::SetName {
-                        name: "Olag, Ludevic's Hubris".to_string()
-                    },
-                    ContinuousModification::SetPower { value: 4 },
-                    ContinuousModification::SetToughness { value: 4 },
-                    ContinuousModification::AddColor {
-                        color: ManaColor::Blue
-                    },
-                    ContinuousModification::AddColor {
-                        color: ManaColor::Black
-                    },
-                    ContinuousModification::AddSupertype {
-                        supertype: Supertype::Legendary
-                    },
-                    ContinuousModification::AddSubtype {
-                        subtype: "Zombie".to_string()
-                    },
-                ]
-            );
-        }
-        other => panic!("expected BecomeCopy, got {other:?}"),
-    }
+    assert!(parsed.triggers.is_empty(), "got {:?}", parsed.triggers);
+    assert!(parsed.statics.is_empty(), "got {:?}", parsed.statics);
+    assert!(
+        parsed.replacements.is_empty(),
+        "got {:?}",
+        parsed.replacements
+    );
+    assert!(
+        parsed.abilities.iter().any(has_unimplemented),
+        "got {:?}",
+        parsed.abilities
+    );
 }
 
-/// CR 614.1c: an `As [this permanent] enters …` replacement must NOT be
-/// claimed by the new trigger head — the `peek`'s `" transforms into "`
-/// element fails on `" enters,"`. Drives the full `parse_oracle_text`
-/// production surface (not just `parse_trigger_line`) so the assertion covers
-/// the actual classifier dispatch a real card goes through: zero triggers,
-/// and the as-enters clause still lowers to the ordinary `Moved` replacement
-/// chooser (mirrors `oracle_replacement::tests::as_enters_choose_a_color`,
-/// which pins the same verbatim body through `parse_replacement_line`).
-/// Paired positive: Shinryu's line still parses as a `Transformed` trigger
-/// with zero replacements, so the negative cannot pass vacuously.
+/// CR 614.1c: an `As [this permanent] enters …` replacement stays a `Moved`
+/// replacement chooser (mirrors `oracle_replacement::tests::as_enters_choose_a_color`),
+/// while Shinryu's line in the same test is the `Transform` replacement, so the
+/// negative cannot pass vacuously.
 #[test]
-fn as_enters_line_stays_a_replacement() {
+fn as_enters_line_stays_a_moved_replacement() {
     use crate::types::ability::ChoiceType;
 
     let parsed = parse_oracle_text(
@@ -27326,11 +27354,7 @@ fn as_enters_line_stays_a_replacement() {
         &["Creature".to_string()],
         &[],
     );
-    assert!(
-        parsed.triggers.is_empty(),
-        "CR 614.1c replacement must not become a Transformed trigger, got {:?}",
-        parsed.triggers
-    );
+    assert!(parsed.triggers.is_empty(), "got {:?}", parsed.triggers);
     assert_eq!(
         parsed.replacements.len(),
         1,
@@ -27354,81 +27378,43 @@ fn as_enters_line_stays_a_replacement() {
         execute.effect
     );
 
-    let shinryu = parse_oracle_text(
-        "As this creature transforms into Shinryu, choose an opponent.",
-        "Shinryu, Transcendent Rival",
-        &[],
-        &["Creature".to_string()],
-        &[],
-    );
-    assert!(
-        shinryu.replacements.is_empty(),
-        "got {:?}",
-        shinryu.replacements
-    );
-    assert_eq!(shinryu.triggers.len(), 1, "got {:?}", shinryu.triggers);
-    assert_eq!(shinryu.triggers[0].mode, TriggerMode::Transformed);
-}
-
-/// CR 603.1 + CR 701.27e: direct unit coverage on the dispatch primitive
-/// itself (`has_trigger_prefix`), so a regression in the classifier's
-/// `When`/`Whenever`/`At`/`As … transforms into …` alternation is caught at
-/// the combinator level, not only via a downstream mode assertion. Negatives
-/// mirror the three non-trigger `As` heads exercised elsewhere in this file
-/// (CR 614.1c's enters-replacement, the `as long as` static, and the `as an
-/// additional cost` cost); positives cover both the self-ref-token (`~`) and
-/// printed (`this creature`) spellings of the transforms-into head.
-#[test]
-fn has_trigger_prefix_recognizes_only_the_transforms_into_as_head() {
-    assert!(!has_trigger_prefix(
-        "as this creature enters, choose a color."
-    ));
-    assert!(!has_trigger_prefix(
-        "as long as you control a forest, ~ gets +1/+1."
-    ));
-    assert!(!has_trigger_prefix(
-        "as an additional cost to cast this spell, sacrifice a creature."
-    ));
-
-    assert!(has_trigger_prefix(
-        "as ~ transforms into ~, choose an opponent."
-    ));
-    assert!(has_trigger_prefix(
-        "as this creature transforms into shinryu, choose an opponent."
-    ));
-}
-
-/// `As long as …` (a static) and `As an additional cost …` (a cost) must not
-/// be claimed as `Transformed` triggers — the `peek`'s self-reference token
-/// `alt` fails on `long ` / `an `. Paired positive as above.
-#[test]
-fn as_long_as_and_as_additional_cost_are_not_triggers() {
-    let as_long_as = parse_trigger_line(
-        "As long as you control a Forest, this creature has trample.",
-        "Test",
-    );
-    assert_ne!(as_long_as.mode, TriggerMode::Transformed);
-
-    let as_additional_cost = parse_trigger_line(
-        "As an additional cost to cast this spell, sacrifice a creature.",
-        "Test",
-    );
-    assert_ne!(as_additional_cost.mode, TriggerMode::Transformed);
-
-    let shinryu = parse_trigger_line(
+    as_transforms_replacement(
         "As this creature transforms into Shinryu, choose an opponent.",
         "Shinryu, Transcendent Rival",
     );
-    assert_eq!(shinryu.mode, TriggerMode::Transformed);
 }
 
-/// CR 603.1: the widened lexicon is a strict superset — the printed
-/// `When`/`Whenever … transforms into …` forms must stay byte-identical,
-/// including a NON-self-reference subject (Cult of the Waxing Moon). Both the
-/// self-reference and non-self-reference forms bind the transforming
-/// permanent's filter into `valid_source` (`SimpleEvent::Transforms`'s single
-/// arm), so the non-self case is pinned by its VALUE — a `Typed` filter for
-/// "a permanent you control", not `SelfRef` — not by a different field.
+/// CR 603.1 + CR 712.20: no `As` head is a trigger prefix, and the replacement
+/// classifier claims only the `As ⟨this permanent⟩ transforms into …` head among
+/// the non-enters `As` heads (the `as long as` static and the `as an additional
+/// cost` cost stay out), in both the self-ref-token (`~`) and printed
+/// (`this creature`) spellings.
+#[test]
+fn the_transforms_into_as_head_is_a_replacement_head_not_a_trigger_prefix() {
+    use crate::parser::oracle_classifier::is_as_self_transforms_into_head;
+
+    for line in [
+        "as ~ transforms into ~, choose an opponent.",
+        "as this creature transforms into shinryu, choose an opponent.",
+    ] {
+        assert!(!has_trigger_prefix(line), "{line}");
+        assert!(is_as_self_transforms_into_head(line), "{line}");
+    }
+    for line in [
+        "as this creature enters, choose a color.",
+        "as long as you control a forest, ~ gets +1/+1.",
+        "as an additional cost to cast this spell, sacrifice a creature.",
+    ] {
+        assert!(!has_trigger_prefix(line), "{line}");
+        assert!(!is_as_self_transforms_into_head(line), "{line}");
+    }
+}
+
+/// CR 603.1: the printed `When`/`Whenever … transforms into …` forms stay
+/// triggers, including a NON-self-reference subject (Cult of the Waxing Moon).
+/// Both bind the transforming permanent's filter into `valid_source`, so the
+/// non-self case is pinned by its VALUE — a `Typed` filter for "a permanent you
+/// control", not `SelfRef`.
 #[test]
 fn when_transforms_into_forms_are_unchanged() {
     let avacyn = parse_trigger_line(
@@ -27454,31 +27440,21 @@ fn when_transforms_into_forms_are_unchanged() {
     );
 }
 
-/// CR 701.27e: an `As … transforms into …` body the effect parser cannot
-/// read still yields a `Transformed` trigger (the head classification is
-/// correct) whose body is honestly `Effect::Unimplemented` — coverage stays
-/// red rather than a false-green static. Paired positive: Shinryu's line
-/// parses fully in the same test.
+/// CR 712.20: an `As … transforms into …` body the effect parser cannot read
+/// still yields the `Transform` replacement (the head classification is right),
+/// whose body is honestly `Effect::Unimplemented`, so coverage stays red.
 #[test]
 fn as_transforms_into_with_unreadable_body_stays_coverage_red() {
-    let def = parse_trigger_line(
+    let def = as_transforms_replacement(
         "As this creature transforms into Testcard, this deliberately unparseable clause does not match any known effect grammar.",
         "Testcard",
     );
-    assert_eq!(def.mode, TriggerMode::Transformed);
     let execute = def.execute.as_deref().expect("Testcard execute body");
     assert!(
         matches!(execute.effect.as_ref(), Effect::Unimplemented { .. }),
         "got {:?}",
         execute.effect
     );
-
-    let shinryu = parse_trigger_line(
-        "As this creature transforms into Shinryu, choose an opponent.",
-        "Shinryu, Transcendent Rival",
-    );
-    assert_eq!(shinryu.mode, TriggerMode::Transformed);
-    assert!(shinryu.execute.is_some());
 }
 
 // ── Work Item 5: Tap Opponent's Creature ──────────────────────
@@ -36650,7 +36626,7 @@ fn as_enters_or_face_up_stays_replacement_not_trigger() {
         &[],
     );
     assert!(parsed.triggers.is_empty());
-    assert_eq!(parsed.replacements.len(), 1);
+    assert_eq!(parsed.replacements.len(), 2);
 
     let parsed = parse_oracle_text(
         "As this creature enters or is turned face up, put X +1/+1 counters on it, where X is the number of other creatures you control.",
@@ -45091,13 +45067,13 @@ fn later_sentence_unless_pay_is_not_hoisted_onto_the_trigger() {
 }
 
 /// CR 608.2c: Arming Gala's perpetual subject is a serial zone list ("…in your
-/// hand, library, and graveyard"). However the trigger splitter cuts it, the
-/// perpetual edit must not lower to a plain until-end-of-turn `Pump` that drops
-/// "perpetually"; it fails closed on the perpetual gap. The paired positive is the
-/// two-zone list of the same shape, which reaches the same gap intact.
+/// hand, library, and graveyard"). The trigger splitter must not cut the effect
+/// at the list's commas, and the perpetual edit must never lower to a plain
+/// until-end-of-turn `Pump` that drops "perpetually": the whole subject reaches
+/// the mass perpetual arm as one untargeted population edit per zone.
 #[test]
 fn a_perpetual_zone_list_subject_in_a_trigger_never_lowers_to_a_pump() {
-    for zones in ["hand, library, and graveyard", "hand and library"] {
+    for (zones, subs) in [("hand, library, and graveyard", 3), ("hand and library", 2)] {
         let def = parse_trigger_line(
             &format!(
                 "At the beginning of your end step, creatures you control and creature cards in your {zones} perpetually get +1/+1."
@@ -45109,11 +45085,28 @@ fn a_perpetual_zone_list_subject_in_a_trigger_never_lowers_to_a_pump() {
         assert!(
             matches!(
                 &*execute.effect,
-                Effect::Unimplemented { name, .. } if name == "perpetual_modify_pt"
+                Effect::ApplyPerpetual {
+                    selection: crate::types::ability::PerpetualSelection::All,
+                    ..
+                }
             ),
-            "{zones}: the perpetual edit must fail closed, got {:?}",
+            "{zones}: the perpetual edit must reach the mass arm, got {:?}",
             execute.effect
         );
+        // The last zone's edit ("graveyard" / "library") rides the chain: the
+        // list was not cut at its commas.
+        let mut depth = 0;
+        let mut node = execute.sub_ability.as_deref();
+        while let Some(sub) = node {
+            assert!(
+                matches!(&*sub.effect, Effect::ApplyPerpetual { .. }),
+                "{zones}: {:?}",
+                sub.effect
+            );
+            depth += 1;
+            node = sub.sub_ability.as_deref();
+        }
+        assert_eq!(depth, subs, "{zones}");
     }
 }
 
@@ -47747,10 +47740,9 @@ fn bill_potts_halves_share_one_once_each_turn_counter() {
 }
 
 /// Glava: the spell half gains its "{X} in its mana cost" qualifier (it fired on
-/// every permanent spell before); "Do this only once each turn" (CR 603.2h)
-/// keeps the activation half strict.
+/// every permanent spell before), and both halves change the X of what triggered them.
 #[test]
-fn glava_spell_half_keeps_its_x_qualifier_and_activation_half_is_strict() {
+fn glava_reads_x_on_both_halves() {
     let triggers = cast_or_activate_triggers(GLAVA, "Glava, Five-Advents Mage", "Creature");
     assert_eq!(triggers.len(), 2, "{triggers:#?}");
     assert_eq!(triggers[0].mode, TriggerMode::SpellCast);
@@ -47770,11 +47762,22 @@ fn glava_spell_half_keeps_its_x_qualifier_and_activation_half_is_strict() {
         })
     );
     assert!(triggers[0].optional);
-    assert!(
-        matches!(triggers[1].mode, TriggerMode::Unknown(_)),
-        "{:?}",
-        triggers[1].mode
+    assert_eq!(triggers[1].mode, TriggerMode::AbilityActivated);
+    assert_eq!(
+        triggers[1].condition,
+        Some(TriggerCondition::ActivatedAbilityIsNonMana)
     );
+    for trigger in &triggers {
+        assert!(
+            matches!(
+                &*trigger.execute.as_deref().expect("body").effect,
+                Effect::ModifyAnnouncedX {
+                    modification: crate::types::ability::XModification::SetTo { value: 5 }
+                }
+            ),
+            "{trigger:#?}"
+        );
+    }
 }
 
 /// Neerdiv: the "or activate an ability of a card in your graveyard" leg is a trigger of
@@ -48082,18 +48085,12 @@ fn two_streams_facility_event_level_limit_is_not_shared() {
     );
 }
 
-/// The cast-or-activate split is unchanged: Glava's activation half stays a strict
-/// failure and its spell half carries no leader offset.
+/// CR 603.2h: "Do this only once each turn" is one limit over both halves of Glava's ability.
 #[test]
-fn cast_or_activate_split_keeps_its_strict_activation_half_unmarked() {
+fn cast_or_activate_split_shares_the_indicated_action_limit() {
     let triggers = cast_or_activate_triggers(GLAVA, "Glava, Five-Advents Mage", "Creature");
     assert_eq!(triggers.len(), 2, "{triggers:#?}");
-    assert!(
-        matches!(triggers[1].mode, TriggerMode::Unknown(_)),
-        "{:?}",
-        triggers[1].mode
-    );
-    assert_eq!(leader_offsets(&triggers), vec![None, None]);
+    assert_eq!(leader_offsets(&triggers), vec![None, Some(1)]);
 }
 
 // CR 603.4 + CR 722.3a: Woodwork Prodigy (FRA) front face, verbatim Oracle —
@@ -53876,10 +53873,10 @@ fn crewed_by_exactly_n_creatures_hoists_to_event_amount_check() {
 
 /// CR 603.10a + CR 704.5n: an "equipped/enchanted creature dies" trigger whose
 /// body never reads the attachment relation (Hateful Eidolon, Stone Haven
-/// Outfitter) is parsed through; one whose body reads the live relation to the
-/// departed creature (Rhuk, Hexgold Nabber) stays an honest gap.
+/// Outfitter) is parsed through; one whose body names what was attached to the
+/// departed creature (Rhuk, Hexgold Nabber) reads the relation as it was.
 #[test]
-fn departure_attachment_trigger_gates_only_bodies_reading_the_live_relation() {
+fn departure_attachment_trigger_reads_the_relation_as_it_was() {
     for line in [
         "Whenever an enchanted creature dies, draw a card for each Aura you controlled that was attached to it.",
         "Whenever an equipped creature you control dies, draw a card.",
@@ -53897,10 +53894,14 @@ fn departure_attachment_trigger_gates_only_bodies_reading_the_live_relation() {
         "Whenever an equipped creature you control other than Rhuk dies, you may attach all Equipment attached to that creature to Rhuk.",
         "Rhuk, Hexgold Nabber",
     );
-    assert!(matches!(
-        rhuk.execute.as_deref().map(|e| e.effect.as_ref()),
-        Some(Effect::Unimplemented { name, .. }) if name == "departure_attachment_relation"
-    ));
+    let Some(Effect::Attach { attachment, .. }) = rhuk
+        .execute
+        .as_deref()
+        .map(|execute| execute.effect.as_ref())
+    else {
+        panic!("Rhuk attaches what the creature had: {:?}", rhuk.execute);
+    };
+    assert!(format!("{attachment:?}").contains("WasAttachedToEventObject"));
 }
 
 /// Fork (MagicFinder) — CR 603.2c + CR 608.2c + CR 205.2a: in a batched

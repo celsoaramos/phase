@@ -135,7 +135,7 @@ fn dies_lki_trigger_restoration_keeps_game_state_serializable() {
         for (index, record) in records.iter().enumerate() {
             assert_materialized(
                 &format!("{ledger}[{index}]"),
-                record.trigger_definitions.clone(),
+                record.trigger_definitions.iter().cloned(),
             );
         }
     }
@@ -288,7 +288,10 @@ fn legacy_zone_change_trigger_records_restore_before_client_serialization() {
         &restored.zone_changes_this_turn,
     ] {
         for record in records {
-            assert_materialized("restored ledger", record.trigger_definitions.clone());
+            assert_materialized(
+                "restored ledger",
+                record.trigger_definitions.iter().cloned(),
+            );
         }
     }
     let mut restored_live_zone_change_events = 0;
@@ -298,7 +301,10 @@ fn legacy_zone_change_trigger_records_restore_before_client_serialization() {
         .chain(restored.pending_trigger_event_batch.iter())
     {
         if let GameEvent::ZoneChanged { record, .. } = event {
-            assert_materialized("restored live event", record.trigger_definitions.clone());
+            assert_materialized(
+                "restored live event",
+                record.trigger_definitions.iter().cloned(),
+            );
             restored_live_zone_change_events += 1;
         }
     }

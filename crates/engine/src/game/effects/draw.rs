@@ -1354,10 +1354,39 @@ fn record_drawn_card(
         nth_in_turn,
         nth_in_step,
     });
+    reveal_each_draw(state, player_id, obj_id, events);
     if established_first_draw {
         reveal_first_draw(state, player_id, obj_id, events);
         enqueue_miracle_offer_for_first_draw(state, player_id, obj_id);
     }
+}
+
+/// CR 701.20a + CR 121.1: "The chosen player reveals each card they draw" (Booby Trap).
+fn reveal_each_draw(
+    state: &mut GameState,
+    player: crate::types::player::PlayerId,
+    object_id: crate::types::identifiers::ObjectId,
+    events: &mut Vec<GameEvent>,
+) {
+    let revealed = crate::game::functioning_abilities::battlefield_active_statics(state).any(
+        |(source, def)| {
+            def.mode == StaticMode::RevealEachDraw && source.chosen_player() == Some(player)
+        },
+    );
+    let Some(name) = state
+        .objects
+        .get(&object_id)
+        .filter(|_| revealed)
+        .map(|card| card.name.clone())
+    else {
+        return;
+    };
+    events.push(GameEvent::CardsRevealed {
+        player,
+        occurrences: state.disclosed_occurrences(&[object_id]),
+        card_ids: vec![object_id],
+        card_names: vec![name],
+    });
 }
 
 /// CR 701.20a + CR 121.1: each functioning first-draw reveal static

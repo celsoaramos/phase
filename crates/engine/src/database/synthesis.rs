@@ -6666,7 +6666,7 @@ fn build_mentor_trigger() -> TriggerDefinition {
         },
     ];
 
-    let execute = AbilityDefinition::new(
+    let mut execute = AbilityDefinition::new(
         AbilityKind::Spell,
         Effect::PutCounter {
             counter_type: CounterType::Plus1Plus1,
@@ -6675,6 +6675,8 @@ fn build_mentor_trigger() -> TriggerDefinition {
         },
     )
     .description("Mentor — put a +1/+1 counter on a lesser-power attacker".to_string());
+    // CR 702.134c: its resolution is the event "mentors a creature".
+    execute.ability_tag = Some(AbilityTag::Mentor);
 
     TriggerDefinition::new(TriggerMode::Attacks)
         .valid_card(TargetFilter::SelfRef)
@@ -6762,7 +6764,7 @@ fn training_higher_power_coattacker_filter() -> TargetFilter {
 /// existing co-attacker counter parameterized with the power filter, so no new
 /// condition variant is introduced.
 fn build_training_trigger() -> TriggerDefinition {
-    let execute = AbilityDefinition::new(
+    let mut execute = AbilityDefinition::new(
         AbilityKind::Spell,
         Effect::PutCounter {
             counter_type: CounterType::Plus1Plus1,
@@ -6771,6 +6773,8 @@ fn build_training_trigger() -> TriggerDefinition {
         },
     )
     .description("CR 702.149a: Training — put a +1/+1 counter on this creature".to_string());
+    // CR 702.149c: "trains" reads which ability put the counters there.
+    execute.ability_tag = Some(AbilityTag::Training);
 
     TriggerDefinition::new(TriggerMode::Attacks)
         .valid_card(TargetFilter::SelfRef)
@@ -8146,6 +8150,10 @@ pub fn synthesize_modular(face: &mut CardFace) {
     // twice on a face needs two `Fixed(2)` replacements; running synthesis
     // again must not add a third.
     for &n in &modular_values {
+        // "Modular—Sunburst" prints no number: sunburst puts the counters on.
+        if n == 0 {
+            continue;
+        }
         let needed = modular_values.iter().filter(|m| **m == n).count();
         let existing = face
             .replacements
@@ -25148,7 +25156,7 @@ mod bloodthirst_synthesis_tests {
             toughness: Some("0".to_string()),
             loyalty: None,
             defense: None,
-            text: Some("Craft with two that share a card type {6}".to_string()),
+            text: Some("Craft with two that share an artist {6}".to_string()),
             layout: "transform".to_string(),
             type_line: Some("Artifact Creature — Gnome".to_string()),
             types: vec!["Artifact".to_string(), "Creature".to_string()],

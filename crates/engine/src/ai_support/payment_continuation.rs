@@ -359,6 +359,7 @@ fn step_is_information_safe(
                     | GameEvent::HiddenSearchViewed { .. }
                     | GameEvent::Clash { .. }
                     | GameEvent::DieRolled { .. }
+                    | GameEvent::ActedAtRandom { .. }
                     | GameEvent::CoinFlipped { .. }
                     | GameEvent::PlanarDieRolled { .. }
             )
@@ -472,6 +473,7 @@ fn announced_spell_id(state: &GameState, action: &GameAction) -> Option<ObjectId
         | GameAction::ReorderHand { .. }
         | GameAction::TapLandForMana { .. }
         | GameAction::ActivateManaSource { .. }
+        | GameAction::ActivatePlayerManaAbility { .. }
         | GameAction::BackToManaPayment
         | GameAction::UntapLandForMana { .. }
         | GameAction::SpendPoolMana { .. }

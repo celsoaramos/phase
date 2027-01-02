@@ -71,11 +71,9 @@ pub(crate) fn is_one_time_boon_grant_line(lower: &str) -> bool {
 }
 
 /// CR 603.1: `When`/`Whenever`/`At` are the printed templating for triggered
-/// abilities. CR 701.27e adds one more head that is a triggered ability without
-/// using those words — `As ⟨this permanent⟩ transforms into ⟨name⟩, …` — and
-/// `parse_as_transforms_into_keyword` is narrow enough (it peeks the whole
-/// event head) that no CR 614.1c `As … enters …` replacement, `As long as …`
-/// static, or `As an additional cost …` line can reach this arm.
+/// abilities. `As ⟨this permanent⟩ transforms into ⟨name⟩, …` is not one of them:
+/// CR 712.20 applies it while the permanent transforms, so it routes to the
+/// replacement parser (`is_as_self_transforms_into_head`).
 pub(crate) fn has_trigger_prefix(lower: &str) -> bool {
     alt((
         value((), tag::<_, _, OracleError<'_>>("when ")),
@@ -86,10 +84,28 @@ pub(crate) fn has_trigger_prefix(lower: &str) -> bool {
         // Command); the trigger parser lowers it onto `SetInMotion` beside
         // the "When ..." sibling.
         value((), tag("as you set this scheme in motion")),
-        super::oracle_trigger::parse_as_transforms_into_keyword,
     ))
     .parse(lower)
     .is_ok()
+}
+
+/// CR 712.20: the `As ⟨this permanent⟩ transforms into …` head. The `peek` is the
+/// disambiguation: the keyword is admitted only when the very next tokens are a
+/// self-reference followed by `" transforms into "`, so no CR 614.1c
+/// `As … enters …` line, `As long as …` static or `As an additional cost …` line
+/// reaches this arm. The self-reference reuses [`parse_self_reference_subject`],
+/// the single authority for source self-references (`~` plus every
+/// `SELF_REF_TYPE_PHRASES` phrase).
+pub(crate) fn is_as_self_transforms_into_head(lower: &str) -> bool {
+    (
+        tag::<_, _, OracleError<'_>>("as "),
+        peek((
+            super::oracle_nom::duration::parse_self_reference_subject,
+            tag(" transforms into "),
+        )),
+    )
+        .parse(lower)
+        .is_ok()
 }
 
 pub(crate) fn lower_starts_with(lower: &str, prefix: &str) -> bool {
@@ -559,6 +575,11 @@ const STATIC_CONTAINS_PATTERNS: &[&str] = &[
     "power is equal to",
     "power and toughness are each equal to",
     "must be blocked",
+    // CR 510.1a + CR 510.1c: Loot, the Anomaly and Defensive Formation.
+    "assigns combat damage as though",
+    "you assign the combat damage of",
+    // CR 701.20a: Booby Trap.
+    "the chosen player reveals each card",
     "can't gain life",
     "can't pay life",
     "can't win the game",
@@ -747,7 +768,9 @@ pub(crate) fn is_static_pattern(lower: &str) -> bool {
         return true;
     }
 
-    if super::oracle_static::is_space_sculptor(lower) {
+    if super::oracle_static::is_space_sculptor(lower)
+        || super::oracle_static::is_every_color_word_static(lower)
+    {
         return true;
     }
 
@@ -1295,6 +1318,12 @@ fn is_replacement_pattern_head_scoped(lower: &str) -> bool {
         return true;
     }
 
+    // CR 712.20: "As ~ transforms into ~, [effect]" is applied while the permanent
+    // transforms, not afterward, so it is parsed as a replacement of the transform.
+    if is_as_self_transforms_into_head(lower) {
+        return true;
+    }
+
     is_replacement_compound_pattern(lower)
 }
 
@@ -1328,7 +1357,8 @@ fn is_replacement_compound_pattern(lower: &str) -> bool {
     // (`parse_as_enters_exile_action`). CR 702.33d: the mill may be gated on
     // "if it was kicked, " (Monstrous War-Leech).
     if (
-        tag::<_, _, OracleError<'_>>("as "),
+        opt(tag::<_, _, OracleError<'_>>("imprint — ")),
+        tag("as "),
         alt((
             tag("~ enters, "),
             tag("this creature enters, "),

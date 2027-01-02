@@ -490,6 +490,9 @@ pub enum ObjectSelectionEligibility {
     /// CR 301.5c + CR 701.3a: only an object the ability's source "could be attached
     /// to" (Grifter's Blade).
     CouldHostSource,
+    /// CR 509.1b + CR 101.2: only an attacking creature that the ability's target
+    /// could block.
+    BlockableByTarget,
 }
 
 #[cfg(test)]
@@ -1619,6 +1622,25 @@ pub enum PlayerChoiceDistinctness {
     DistinctFromPriorChoices,
 }
 
+/// CR 608.2d: how many colors a `ChoiceType::Colors` prompt selects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ColorChoiceCount {
+    /// "choose two colors".
+    Exactly(u8),
+    /// "choose up to two colors" — zero is a legal answer.
+    UpTo(u8),
+}
+
+/// CR 105.1 + CR 105.2: which colors a `ChoiceType::Colors` prompt offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ColorChoicePool {
+    /// Any of the five colors.
+    AllColors,
+    /// CR 105.2: the colors of the cards in the chooser's hand ("from among
+    /// cards in your hand").
+    CardsInChoosersHand,
+}
+
 /// How the players of a top-card contest show their cards, and what a tie does.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TopCardContest {
@@ -1681,6 +1703,9 @@ pub enum OriginalSpellAct {
 pub enum CreatureTypeSource {
     /// Every creature type.
     All,
+    /// Every creature type but Wall: "The new creature type can't be Wall" (Artificial
+    /// Evolution).
+    NonWall,
     /// "one of its creature types": those of the object that fired the trigger.
     TriggeringObject,
 }
@@ -1827,8 +1852,17 @@ pub enum ChoiceType {
         restriction: Option<Box<PlayerFilter>>,
         distinctness: PlayerChoiceDistinctness,
     },
-    /// "Choose two colors" — selects two distinct mana colors.
-    TwoColors,
+    /// CR 105.1 + CR 608.2d: a choice of distinct colors — "choose two colors"
+    /// (`Exactly(2)` from every color, serialized as the legacy unit
+    /// `"TwoColors"`) or "choose up to two colors from among cards in your
+    /// hand" (Desert Cenote: `UpTo(2)` from the colors of the chooser's hand).
+    /// Each option is one unordered set of colors, the empty set included for
+    /// an "up to" count. One chosen color persists as `ChoiceValue::Color`, two
+    /// as `ChoiceValue::TwoColors`, none as nothing.
+    Colors {
+        count: ColorChoiceCount,
+        among: ColorChoicePool,
+    },
     /// "Choose a word" — names any English word (Un-set and silver-border cards).
     Word,
     /// "Choose an artist" — selects a Magic card artist name.
@@ -1919,6 +1953,17 @@ impl ChoiceType {
     pub fn creature_type_from(options: Vec<String>) -> Self {
         Self::CreatureType { options }
     }
+
+    /// CR 105.1: "choose two colors" — exactly two distinct colors, any of the five.
+    pub fn two_colors() -> Self {
+        Self::Colors {
+            count: ColorChoiceCount::Exactly(2),
+            among: ColorChoicePool::AllColors,
+        }
+    }
+
+    /// The option label of the empty set in an "up to N colors" choice.
+    pub const NO_COLOR_LABEL: &'static str = "No color";
 
     pub fn color() -> Self {
         Self::Color {
@@ -2388,7 +2433,17 @@ impl Serialize for ChoiceType {
                     variant.end()
                 }
             }
-            Self::TwoColors => serializer.serialize_unit_variant("ChoiceType", 11, "TwoColors"),
+            Self::Colors { count, among } => {
+                if *self == Self::two_colors() {
+                    serializer.serialize_unit_variant("ChoiceType", 11, "TwoColors")
+                } else {
+                    let mut variant =
+                        serializer.serialize_struct_variant("ChoiceType", 21, "Colors", 2)?;
+                    variant.serialize_field("count", count)?;
+                    variant.serialize_field("among", among)?;
+                    variant.end()
+                }
+            }
             Self::Word => serializer.serialize_unit_variant("ChoiceType", 12, "Word"),
             Self::Artist => serializer.serialize_unit_variant("ChoiceType", 13, "Artist"),
             Self::DieResult => serializer.serialize_unit_variant("ChoiceType", 16, "DieResult"),
@@ -2507,6 +2562,10 @@ impl<'de> Deserialize<'de> for ChoiceType {
             CounterKind {
                 options: Vec<CounterKind>,
             },
+            Colors {
+                count: ColorChoiceCount,
+                among: ColorChoicePool,
+            },
         }
 
         fn default_keyword_choice_count() -> usize {
@@ -2527,7 +2586,7 @@ impl<'de> Deserialize<'de> for ChoiceType {
                 "RevealedNonlandCardName" => Ok(Self::RevealedNonlandCardName),
                 "Opponent" => Ok(Self::opponent()),
                 "Player" => Ok(Self::player()),
-                "TwoColors" => Ok(Self::TwoColors),
+                "TwoColors" => Ok(Self::two_colors()),
                 "Word" => Ok(Self::Word),
                 "Artist" => Ok(Self::Artist),
                 "DieResult" => Ok(Self::DieResult),
@@ -2555,6 +2614,7 @@ impl<'de> Deserialize<'de> for ChoiceType {
             },
             ChoiceTypeRepr::Data(data) => match data {
                 ChoiceTypeData::CreatureType { options } => Ok(Self::CreatureType { options }),
+                ChoiceTypeData::Colors { count, among } => Ok(Self::Colors { count, among }),
                 ChoiceTypeData::UnnotedCreatureType { among } => {
                     Ok(Self::UnnotedCreatureType { among })
                 }
@@ -2728,6 +2788,14 @@ pub enum TextSubstitutionSpec {
         domain: TextWordDomain,
         with: String,
     },
+    /// CR 612.2 + CR 608.2d: the controller names both creature types as the effect resolves,
+    /// one after the other: the source keeps the replaced one and the last answer replaces it
+    /// (Artificial Evolution).
+    ChosenCreatureTypes,
+    /// CR 612.2: every color word becomes the color word chosen for the static
+    /// ability's source (Swirl the Mists). Read from the source each time the text
+    /// layer applies, never latched.
+    EveryColorWordToSourceChoice,
 }
 
 impl TextSubstitution {
@@ -4101,11 +4169,19 @@ impl ChoiceValue {
                 .parse::<u8>()
                 .ok()
                 .map(|id| Self::Player(PlayerId(id))),
-            ChoiceType::TwoColors => {
-                let (a, b) = value.split_once(", ")?;
-                let c1 = a.parse::<ManaColor>().ok()?;
-                let c2 = b.parse::<ManaColor>().ok()?;
-                Some(Self::TwoColors([c1, c2]))
+            // CR 105.1: a set of distinct colors, comma-joined; one color is a
+            // `Color`, two a `TwoColors`, and the empty set names no value.
+            ChoiceType::Colors { .. } => {
+                let colors = value
+                    .split(", ")
+                    .filter(|part| !part.is_empty() && *part != ChoiceType::NO_COLOR_LABEL)
+                    .map(|part| part.parse::<ManaColor>().ok())
+                    .collect::<Option<Vec<_>>>()?;
+                match colors.as_slice() {
+                    [color] => Some(Self::Color(*color)),
+                    [c1, c2] if c1 != c2 => Some(Self::TwoColors([*c1, *c2])),
+                    _ => None,
+                }
             }
             ChoiceType::Word | ChoiceType::Artist => Some(Self::Label(value.to_string())),
             // CR 706.2: a die result is a number the dice showed.
@@ -4211,6 +4287,11 @@ pub enum CountScope {
     },
     All,
     Opponents,
+    /// CR 601.2b + CR 602.2b + CR 115.10a: the opponent the controller chose as the spell or
+    /// ability was announced, because its text defines X by that opponent's cards ("X is the
+    /// number of cards in an opponent's hand" — Bargaining Table; "in an opponent's graveyard
+    /// as you cast this spell" — Spoils of War). A choice, not a target.
+    AnnouncedOpponent,
 }
 
 fn default_count_scope_controller() -> CountScope {
@@ -4268,6 +4349,8 @@ pub enum XModification {
     /// `Times { factor: 2 }` (`XModification::DOUBLE`), matching
     /// `QuantityModification::Times` / `ManaModification::Multiply`.
     Times { factor: u32 },
+    /// "have the value of X become 5" (Glava, Five-Advents Mage).
+    SetTo { value: u32 },
 }
 
 impl XModification {
@@ -4277,6 +4360,7 @@ impl XModification {
     pub fn apply(&self, current: u32) -> u32 {
         match self {
             Self::Times { factor } => current.saturating_mul(*factor),
+            Self::SetTo { value } => *value,
         }
     }
 }
@@ -4476,6 +4560,10 @@ pub enum SpellStackToGraveyardReplacement {
     /// "put it on top/bottom of its owner's library" (Memory Lapse,
     /// Spell Crumple; Kylox's Voltstrider → bottom).
     Library { position: LibraryPosition },
+    /// CR 401.7 + CR 608.2d: "put it on your choice of the top or bottom of
+    /// its owner's library" (Hinder). The controller of the redirecting
+    /// instruction chooses the end when the redirect applies.
+    LibraryTopOrBottom,
     /// "return it to its owner's hand" / "put it into its owner's hand"
     /// (Remand).
     Hand,
@@ -5312,6 +5400,11 @@ pub enum ManaSpendRestriction {
     /// "Spend this mana only on costs that include {X}."
     /// Only permits spending on spells or abilities with {X} in their cost.
     XCostOnly,
+    /// CR 106.6 + CR 107.4c: "Spend this mana only to … pay a cost that
+    /// contains {C}" (Cultivator Drone) — the cost being paid, of a spell, an
+    /// activation or a cost paid while something resolves, has a `{C}` symbol.
+    /// Lowered to `ManaRestriction::OnlyForColorlessCosts`.
+    ColorlessCostOnly,
     /// CR 106.6 + CR 107.4b: "This mana can't be spent to pay generic mana
     /// costs" (Jegantha, the Wellspring).
     NotForGenericMana,
@@ -5448,6 +5541,9 @@ impl ManaSpendRestriction {
         match self {
             // LIVE — production coverage exists via `SpellMeta.has_x_in_cost`.
             ManaSpendRestriction::XCostOnly => true,
+            // LIVE — every payment context carries the cost's `{C}` symbol fact
+            // (`SpellMeta.cost_contains_colorless`, `CostSymbols`).
+            ManaSpendRestriction::ColorlessCostOnly => true,
             // LIVE — the payment allocator keeps the mana off generic symbols.
             ManaSpendRestriction::NotForGenericMana => true,
             // CR 708.4: gate is `meta.is_face_down`, which `build_spell_meta` now
@@ -5879,6 +5975,15 @@ pub enum GameRestriction {
         source: ObjectId,
         expiry: RestrictionExpiry,
         filter: TargetFilter,
+    },
+    /// CR 701.38: "You choose how each player votes this turn" (Illusion of Choice). The
+    /// players still vote in order; `chooser`, filled in as the effect resolves, makes each
+    /// of their votes for them.
+    VotesChosenBy {
+        source: ObjectId,
+        expiry: RestrictionExpiry,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chooser: Option<PlayerId>,
     },
 }
 
@@ -7155,10 +7260,32 @@ pub enum ManaSpendPermission {
     /// pays a colorless (`{C}`) requirement. Like `AnyColor`, it never changes
     /// the mana actually spent (CR 609.4b), and never pays `{S}`.
     AnyTypeOrColor,
-    /// CR 609.4b: `AnyColor` for one type of mana only — "spend colorless mana as
-    /// though it were mana of any color" (Abstruse Appropriation). Every other mana
-    /// pays only what it is.
-    AnyColorFrom(crate::types::mana::ManaType),
+    /// CR 609.4b: `AnyColor` for one kind of mana only — "spend colorless mana as
+    /// though it were mana of any color" (Abstruse Appropriation), "spend mana from
+    /// snow sources as though it were mana of any color" (Draugr Necromancer). Every
+    /// other mana pays only what it is.
+    AnyColorFrom(ManaSpendInput),
+}
+
+/// CR 609.4b: The one kind of mana a single-kind concession relaxes.
+///
+/// Untagged so `Type` keeps the bare mana-type spelling that card data already
+/// carries (`{"AnyColorFrom":"Colorless"}`); a supertype spells as its own name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ManaSpendInput {
+    /// CR 106.1: mana of one type ("spend colorless mana …").
+    Type(crate::types::mana::ManaType),
+    /// CR 107.4h + CR 205.4g: mana produced by a source with this supertype
+    /// ("spend mana from snow sources …"). Snow is neither a color nor a type
+    /// of mana, so the relaxed mana is identified by where it came from.
+    Supertype(crate::types::mana::ManaSupertype),
+}
+
+impl From<crate::types::mana::ManaType> for ManaSpendInput {
+    fn from(mana_type: crate::types::mana::ManaType) -> Self {
+        Self::Type(mana_type)
+    }
 }
 
 /// CR 609.4b: Physical input and allowed substitution for a payment.
@@ -7954,6 +8081,14 @@ impl DelayedTriggerPlayerBinding {
     }
 }
 
+/// CR 116.2c: a payment `payer` may make as a special action, any time they have
+/// priority until the delayed trigger fires, to stop it from triggering.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BeforehandPayment {
+    pub cost: ManaCost,
+    pub payer: TargetFilter,
+}
+
 /// When a delayed triggered ability fires (CR 603.7).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -7981,6 +8116,17 @@ pub enum DelayedTriggerCondition {
             skip_serializing_if = "DelayedTriggerPlayerBinding::is_controller"
         )]
         binding: DelayedTriggerPlayerBinding,
+    },
+    /// CR 603.7a: "at the beginning of their next upkeep" for a player named by
+    /// reference (Plague Reaver's target) — fires at `player`'s next `phase`.
+    /// Read at creation; `effects::delayed_trigger::resolve` installs an
+    /// `AtNextPhaseForPlayer` trigger for the player it names.
+    AtNextPhaseOf {
+        phase: Phase,
+        player: TargetFilter,
+        /// CR 116.2c: "… unless they pay {2} before that step" (Glass Asp).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unless_paid_before: Option<BeforehandPayment>,
     },
     /// CR 603.7a + CR 500.6: "at the beginning of that combat" — names the phase
     /// that the preceding instruction of the same resolution added (CR 500.8),
@@ -8112,6 +8258,7 @@ impl DelayedTriggerCondition {
             Self::AtNextPhase { .. }
             | Self::AtNextPhaseForPlayer { .. }
             | Self::AtBeginningOfAddedPhase { .. }
+            | Self::AtNextPhaseOf { .. }
             | Self::AtBeginningOfGrantedTurn { .. } => true,
             Self::WhenLeavesPlay { .. }
             | Self::WhenDies { .. }
@@ -8141,6 +8288,7 @@ impl DelayedTriggerCondition {
             Self::AtNextPhase { .. }
             | Self::AtNextPhaseForPlayer { .. }
             | Self::AtBeginningOfAddedPhase { .. }
+            | Self::AtNextPhaseOf { .. }
             | Self::AtBeginningOfGrantedTurn { .. }
             | Self::WheneverEvent { .. } => None,
         }
@@ -9268,6 +9416,40 @@ pub enum ObjectHistoryClaim {
     /// CR 105.2 + CR 608.2k: "that's exactly that many colors plus one" (Evolving Door)
     /// — exactly `more` colors above those of the object the ability's cost took.
     MoreColorsThanCostPaidObject { more: u32 },
+    /// CR 700.4 + CR 120.1: "a creature dealt damage by this creature this turn died"
+    /// (Krovikan Vampire) — a card whose last move was from the battlefield to the
+    /// graveyard it is in, this turn, as a permanent the ability's source had damaged.
+    DiedDamagedBySource,
+    /// CR 702.22c: "attacking creatures banded with ~" (Urza's Engine) — it attacks in
+    /// the same band as the ability's source.
+    BandedWithSource,
+    /// CR 603.10a: "all Equipment attached to that creature" once that creature has died
+    /// (Rhuk, Hexgold Nabber) — it was attached to the object of the trigger event as that
+    /// object left the battlefield, and hasn't left the battlefield since.
+    WasAttachedToEventObject,
+    /// CR 107.4h + CR 105.2: "{S} of any of that spell's colors was spent to cast it" (Boreal
+    /// Outrider) — mana from a snow source, of a color the spell is.
+    PaidWithSnowOfItsColors,
+    /// CR 608.2k: "those creature cards" (Sword of the Ages) — one of the objects the
+    /// ability's own cost took.
+    PaidForThisAbility,
+}
+
+/// CR 608.2h: when an attachment's host is read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AttachmentReading {
+    /// The permanent it is attached to now.
+    #[default]
+    Current,
+    /// Also the permanent it was attached to as it left the battlefield ("if that
+    /// Equipment was attached to a creature, … that creature", Unforge).
+    LastKnown,
+}
+
+impl AttachmentReading {
+    pub fn is_current(&self) -> bool {
+        matches!(self, Self::Current)
+    }
 }
 
 /// Individual filter properties that can be combined in a Typed filter.
@@ -9779,6 +9961,10 @@ pub enum FilterProp {
     /// (Artificer's Hex). [`Self::HasAttachment`] asks only for the kind of attachment.
     AttachmentMatches {
         filter: Box<TargetFilter>,
+        /// CR 608.2h: whether an attachment that has since left the battlefield
+        /// still counts for the permanent it was attached to as it left.
+        #[serde(default, skip_serializing_if = "AttachmentReading::is_current")]
+        reading: AttachmentReading,
     },
     /// CR 105.2: the object shares a color with the most common color among
     /// all permanents on the battlefield, or a color tied for most common
@@ -10926,6 +11112,10 @@ pub enum ThisTurnCardAction {
     /// it is the spell cast from that hand ("spells cast from among cards you
     /// drew this turn", Captain Eberhart).
     Drawn,
+    /// CR 121.1: the card is the last one its owner drew this turn, and still in
+    /// the hand it was drawn into ("the last card you drew this turn", Jandor's
+    /// Ring).
+    LastDrawn,
 }
 
 /// CR 608.2c: Producer-action provenance for a tracked-set member — the keyword
@@ -11699,6 +11889,12 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::PtComparison { value, .. } => {
             quantity_expr_contains_scope(value, ObjectScope::Target)
         }
+        // CR 601.2c: "target creature that target Wall blocked" (Glyph of Delusion) is legal
+        // only beside the Wall chosen before it.
+        FilterProp::CombatRelation {
+            subject: CombatRelationSubject::ParentTarget,
+            ..
+        } => true,
         FilterProp::SharesQuality { reference, .. } => {
             matches!(reference.as_deref(), Some(TargetFilter::ParentTarget))
         }
@@ -11999,7 +12195,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         FilterProp::Targets { filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::AbilitySourceMatches { filter }
-        | FilterProp::AttachmentMatches { filter } => recurse(filter),
+        | FilterProp::AttachmentMatches { filter, .. } => recurse(filter),
         // CR 608.2c: prop-level combinators.
         FilterProp::Not { prop } => filter_prop_contains(prop, leaf),
         FilterProp::AnyOf { props } => props.iter().any(|p| filter_prop_contains(p, leaf)),
@@ -12353,7 +12549,7 @@ pub fn filter_prop_grammar_any(
             FilterProp::Targets { filter }
             | FilterProp::TargetsOnly { filter }
             | FilterProp::AbilitySourceMatches { filter }
-            | FilterProp::AttachmentMatches { filter } => filter_grammar_any(filter, visit),
+            | FilterProp::AttachmentMatches { filter, .. } => filter_grammar_any(filter, visit),
             // The filter-matched host is part of the filter grammar: its inner
             // filter can itself name a target, event subject or typed quality.
             FilterProp::AttachedTo {
@@ -13086,7 +13282,7 @@ pub fn rewrite_filter_prop<C>(
         FilterProp::Targets { filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::AbilitySourceMatches { filter }
-        | FilterProp::AttachmentMatches { filter } => rewrite_filter_props(
+        | FilterProp::AttachmentMatches { filter, .. } => rewrite_filter_props(
             filter,
             rewrite_node,
             rewrite,
@@ -15151,6 +15347,10 @@ pub enum TapStateChange {
     Tap,
     /// CR 701.26b: Rotate the permanent upright (untap it).
     Untap,
+    /// CR 701.26a/b: "simultaneously untap all tapped creatures and tap all
+    /// untapped creatures" (Breaking Wave, Sands of Time) — each permanent goes
+    /// to the other state, read before any of them changed.
+    Swap,
 }
 
 /// CR 709.5f-g: Operation an [`Effect::SetRoomDoorLock`] performs on a door
@@ -16019,7 +16219,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         FilterProp::Targets { filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::AbilitySourceMatches { filter }
-        | FilterProp::AttachmentMatches { filter } => {
+        | FilterProp::AttachmentMatches { filter, .. } => {
             target_filter_has_unsupported_selected_ref(filter, true)
         }
         FilterProp::DifferentNameFrom { filter } => {
@@ -21629,6 +21829,20 @@ impl QuantityExpr {
     /// `game/effects/mod.rs::quantity_expr_any_ref` (verbatim move) so the
     /// parser layer can consult the same traversal without reaching into
     /// game internals (`game/effects/mod.rs` now delegates here).
+    /// CR 601.2b + CR 602.2b: whether this amount counts the cards of the opponent chosen on
+    /// announcement (`CountScope::AnnouncedOpponent`), so that choice precedes its value.
+    pub fn reads_announced_opponent(&self) -> bool {
+        self.any_ref(&mut |qty| {
+            matches!(
+                qty,
+                QuantityRef::ZoneCardCount {
+                    scope: CountScope::AnnouncedOpponent,
+                    ..
+                }
+            )
+        })
+    }
+
     pub fn any_ref(&self, pred: &mut dyn FnMut(&QuantityRef) -> bool) -> bool {
         match self {
             QuantityExpr::Ref { qty } => pred(qty),
@@ -23936,6 +24150,62 @@ pub enum RuntimeHandler {
         /// Sources of "as you cascade" actions not yet offered this cascade.
         pending_actions: Vec<ObjectId>,
     },
+    /// CR 506.4 + CR 509.1h: an instruction that changes who blocks whom after
+    /// blockers were declared (`combat::reblock`).
+    Reblock(BlockInstruction),
+    /// CR 702.26: "Simultaneously, all phased-out creatures phase in and all
+    /// creatures with phasing phase out" (Time and Tide), among the permanents
+    /// `filter` describes.
+    PhaseBothWays { filter: TargetFilter },
+    /// CR 508.1d: "Choose two target players. Until your next turn, each creature
+    /// they control attacks the other chosen player each combat if able." (The
+    /// Brothers' War) — for the two players the ability targets.
+    FeudUntilYourNextTurn,
+    /// CR 702.132a: "you and that player each draw a card", that player being the
+    /// one who helped pay for the spell that triggered the ability (Yume).
+    DrawWithSpellHelper,
+    /// CR 701.14a: "If two creatures are put onto the battlefield this way, those
+    /// creatures fight each other" (Guild Feud) — the two the chain's earlier
+    /// instructions put there.
+    ThoseTwoFight,
+    /// "Until end of turn, for as long as that card remains on top of your library, play with the
+    /// top card of your library revealed and you may play that card without paying its mana
+    /// cost." (Temporal Aperture) — CR 401.5, CR 118.9.
+    PlayRevealedTopCard,
+    /// "That player exiles a card from it, then you exile a card from it. Repeat this process
+    /// until all cards in that hand have been exiled. That player returns the cards they exiled
+    /// this way to their hand and puts the rest into their graveyard." (Struggle for Sanity) —
+    /// CR 608.2c. The fields are the running tally between one pick and the next.
+    ExileHandByTurns {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        hand_before: Vec<ObjectId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        theirs: Vec<ObjectId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        yours: Vec<ObjectId>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        you_pick: bool,
+    },
+}
+
+/// What an instruction does to the blocks already declared this combat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BlockInstruction {
+    /// CR 509.1h: "Creatures it was blocking that had become blocked by only that
+    /// creature this combat become unblocked" (False Orders, Ydwen Efreet), for a
+    /// `blocker` an earlier instruction removed from combat.
+    ReleaseBlocked { blocker: TargetFilter },
+    /// CR 509.3b: "it blocks an attacking creature of your choice" (Balduvian
+    /// Warlord) — `blocker` blocks the chosen `attacker`.
+    Block {
+        blocker: TargetFilter,
+        attacker: TargetFilter,
+    },
+    /// "If each of those creatures could be blocked by all creatures that the
+    /// other is blocked by, each creature that's blocking exactly one of those
+    /// attacking creatures stops blocking it and is blocking the other" (General
+    /// Jarkeld), for the two attacking creatures the ability targets.
+    TradeBlockers,
 }
 
 /// Which object a Host/Augment combine effect should merge onto a Host.
@@ -26018,16 +26288,33 @@ impl AbilityCost {
                 target: filter @ TargetFilter::Typed(_),
                 ..
             } if *value >= 1 => Some(filter),
+            // CR 118.3 + CR 607.2a: "put a card exiled with this artifact into its
+            // owner's graveyard" (Jester's Scepter, Void Maw).
+            Effect::ChangeZone {
+                origin: Some(Zone::Exile),
+                destination: Zone::Graveyard,
+                target: filter @ TargetFilter::And { .. },
+                ..
+            } if filter.references_exiled_by_source() => Some(filter),
             _ => None,
         }
     }
 
     /// The zone a chosen-object effect cost's object is chosen from: the zone
-    /// its description names, else the battlefield (a permanent).
+    /// its description names, else the one the effect moves it from, else the
+    /// battlefield (a permanent).
     pub fn chosen_object_effect_zone(&self) -> Option<crate::types::zones::Zone> {
+        let moved_from = match self {
+            AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
+                Effect::ChangeZone { origin, .. } => *origin,
+                _ => None,
+            },
+            _ => None,
+        };
         self.chosen_object_effect_filter().map(|filter| {
             filter
                 .extract_in_zone()
+                .or(moved_from)
                 .unwrap_or(crate::types::zones::Zone::Battlefield)
         })
     }
@@ -39340,6 +39627,7 @@ impl Effect {
             DelayedTriggerCondition::AtNextPhase { .. }
             | DelayedTriggerCondition::AtNextPhaseForPlayer { .. }
             | DelayedTriggerCondition::AtBeginningOfAddedPhase { .. }
+            | DelayedTriggerCondition::AtNextPhaseOf { .. }
             | DelayedTriggerCondition::AtBeginningOfGrantedTurn { .. }
             | DelayedTriggerCondition::WhenLeavesPlay { .. }
             | DelayedTriggerCondition::WhenNextEvent { .. }
@@ -39624,22 +39912,22 @@ impl Effect {
         ) && extract_target_filter_from_effect(self).is_none()
     }
 
-    /// CR 608.2c: true for the structural "repeat this process" directive
-    /// node (`RuntimeHandled { RepeatProcess }`).
     /// An instruction a resolving chain passes over: an unimplemented clause or
-    /// a runtime-handled marker the engine acts on elsewhere. A cascade's
-    /// `ResumeCascade` continuation (CR 702.85b) is the one runtime payload the
-    /// chain resolves itself.
+    /// a runtime-handled marker the engine acts on elsewhere. Every other runtime
+    /// payload is an instruction the chain resolves itself.
     pub fn is_inert_in_chain(&self) -> bool {
         match self {
             Effect::Unimplemented { .. } => true,
-            Effect::RuntimeHandled { handler } => {
-                !matches!(handler, RuntimeHandler::ResumeCascade { .. })
-            }
+            Effect::RuntimeHandled { handler } => matches!(
+                handler,
+                RuntimeHandler::NinjutsuFamily | RuntimeHandler::RepeatProcess
+            ),
             _ => false,
         }
     }
 
+    /// CR 608.2c: true for the structural "repeat this process" directive
+    /// node (`RuntimeHandled { RepeatProcess }`).
     pub fn is_repeat_directive(&self) -> bool {
         matches!(
             self,
@@ -40554,6 +40842,11 @@ impl Effect {
             Effect::ArrangeLibraryTop { holder, .. } => {
                 (!matches!(holder, TargetFilter::PlayerMatching { .. })).then_some(holder)
             }
+            // CR 701.20e: a look at every library (Case the Joint) chooses no player.
+            Effect::Dig {
+                player: TargetFilter::AllPlayers,
+                ..
+            } => None,
             Effect::Dig { player, .. }
             | Effect::ExileTop { player, .. }
             | Effect::ExileFaceDownPile { player, .. }
@@ -40611,6 +40904,10 @@ impl Effect {
             // surface their token-creation target as the `owner` filter — the
             // player who creates the token is its owner. The default
             // `TargetFilter::Controller` preserves "you create ..." semantics.
+            //
+            // CR 111.11: so does "target opponent creates a Baneslayer Angel token"
+            // (Balefang); `type_filter` names a card of the format pool, no target.
+            Effect::CreateTokenCopyFromPool { owner, .. } => Some(owner),
             Effect::Token { owner, attach_to, enters_blocking, .. } => enters_blocking
                 .as_ref()
                 .filter(|f| !f.is_context_ref())
@@ -40847,10 +41144,6 @@ impl Effect {
             // CR 311.7: the chaos anchor swap is a non-targeting per-player effect.
             | Effect::SwapChosenLabels { .. }
             | Effect::RevealChosenNumbers { .. }
-            // CR 109.4: owner/type_filter are non-targeting resolution-time
-            // filters; the copy source is chosen from the format pool, not
-            // declared as a target.
-            | Effect::CreateTokenCopyFromPool { .. }
             | Effect::Myriad
             // CR 702.141a: opponents and per-opponent attack binding are chosen
             // by the effect, not declared as targets.
@@ -41282,6 +41575,11 @@ impl Effect {
             Effect::ArrangeLibraryTop { holder, .. } => {
                 (!matches!(holder, TargetFilter::PlayerMatching { .. })).then_some(holder)
             }
+            // CR 701.20e: a look at every library (Case the Joint) chooses no player.
+            Effect::Dig {
+                player: TargetFilter::AllPlayers,
+                ..
+            } => None,
             Effect::Dig { player, .. }
             | Effect::ExileTop { player, .. }
             | Effect::ExileFaceDownPile { player, .. }
@@ -41307,6 +41605,9 @@ impl Effect {
                 }
             }
 
+            // CR 111.11: "target opponent creates a Baneslayer Angel token" (Balefang) names
+            // its creator in `owner`, as the shared accessor reads it.
+            Effect::CreateTokenCopyFromPool { owner, .. } => Some(owner),
             Effect::Token {
                 owner,
                 attach_to,
@@ -41477,7 +41778,6 @@ impl Effect {
             Effect::StartYourEngines { .. }
             | Effect::SwapChosenLabels { .. }
             | Effect::RevealChosenNumbers { .. }
-            | Effect::CreateTokenCopyFromPool { .. }
             | Effect::Myriad
             | Effect::Encore
             | Effect::Meld { .. }
@@ -41842,7 +42142,10 @@ impl Effect {
                 ..
             } => matches!(
                 countered_spell_zone,
-                Some(SpellStackToGraveyardReplacement::Library { .. })
+                Some(
+                    SpellStackToGraveyardReplacement::Library { .. }
+                        | SpellStackToGraveyardReplacement::LibraryTopOrBottom
+                )
             ),
 
             // Three legs, all required. `origin: None` means "derive the origin
@@ -43075,6 +43378,7 @@ macro_rules! define_effect_quantity_walk {
                 }
                 Some(
                     SpellStackToGraveyardReplacement::Exile
+                    | SpellStackToGraveyardReplacement::LibraryTopOrBottom
                     | SpellStackToGraveyardReplacement::Hand,
                 )
                 | None => {}
@@ -44457,9 +44761,9 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         // CR 701.26a/b: preserve the four legacy variant labels so diagnostic
         // and coverage tooling that keys on the name keeps reading the same set.
         Effect::SetTapState { scope, state, .. } => match (scope, state) {
-            (EffectScope::Single, TapStateChange::Tap) => "Tap",
+            (EffectScope::Single, TapStateChange::Tap | TapStateChange::Swap) => "Tap",
             (EffectScope::Single, TapStateChange::Untap) => "Untap",
-            (EffectScope::All, TapStateChange::Tap) => "TapAll",
+            (EffectScope::All, TapStateChange::Tap | TapStateChange::Swap) => "TapAll",
             (EffectScope::All, TapStateChange::Untap) => "UntapAll",
         },
         Effect::RemoveCounter { .. } => "RemoveCounter",
@@ -44685,6 +44989,13 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
             RuntimeHandler::NinjutsuFamily => "RuntimeHandled:NinjutsuFamily",
             RuntimeHandler::RepeatProcess => "RuntimeHandled:RepeatProcess",
             RuntimeHandler::ResumeCascade { .. } => "RuntimeHandled:ResumeCascade",
+            RuntimeHandler::Reblock(_) => "RuntimeHandled:Reblock",
+            RuntimeHandler::PhaseBothWays { .. } => "RuntimeHandled:PhaseBothWays",
+            RuntimeHandler::FeudUntilYourNextTurn => "RuntimeHandled:FeudUntilYourNextTurn",
+            RuntimeHandler::DrawWithSpellHelper => "RuntimeHandled:DrawWithSpellHelper",
+            RuntimeHandler::ThoseTwoFight => "RuntimeHandled:ThoseTwoFight",
+            RuntimeHandler::PlayRevealedTopCard => "RuntimeHandled:PlayRevealedTopCard",
+            RuntimeHandler::ExileHandByTurns { .. } => "RuntimeHandled:ExileHandByTurns",
         },
         Effect::Learn => "Learn",
         Effect::Forage => "Forage",
@@ -45045,9 +45356,13 @@ impl From<&Effect> for EffectKind {
             // CR 701.26a/b: map the parameterized effect back to the four
             // legacy `EffectKind` discriminants (EffectKind stays unchanged).
             Effect::SetTapState { scope, state, .. } => match (scope, state) {
-                (EffectScope::Single, TapStateChange::Tap) => EffectKind::Tap,
+                (EffectScope::Single, TapStateChange::Tap | TapStateChange::Swap) => {
+                    EffectKind::Tap
+                }
                 (EffectScope::Single, TapStateChange::Untap) => EffectKind::Untap,
-                (EffectScope::All, TapStateChange::Tap) => EffectKind::TapAll,
+                (EffectScope::All, TapStateChange::Tap | TapStateChange::Swap) => {
+                    EffectKind::TapAll
+                }
                 (EffectScope::All, TapStateChange::Untap) => EffectKind::UntapAll,
             },
             Effect::RemoveCounter { .. } => EffectKind::RemoveCounter,
@@ -45551,6 +45866,8 @@ pub enum AbilityTag {
     Boast,
     /// CR 702.100a: This ability originated from an Evolve keyword definition.
     Evolve,
+    /// CR 702.149a: This ability originated from a Training keyword definition.
+    Training,
     /// CR 702.177a: This ability originated from an Exhaust keyword definition.
     Exhaust,
     /// CR 702.107a: This ability originated from an Outlast keyword definition.
@@ -45588,6 +45905,13 @@ pub enum AbilityTag {
     /// context tells "if a modular triggered ability would put ..." (Zabaz, the Glimmerwasp)
     /// who is putting the counters.
     Modular,
+    /// CR 702.134a: This ability is a Mentor keyword's triggered ability, so its
+    /// resolution is reported as the event "[this] mentors [that creature]".
+    Mentor,
+    /// CR 702.128a: This ability originated from an Embalm keyword definition.
+    Embalm,
+    /// CR 702.129a: This ability originated from an Eternalize keyword definition.
+    Eternalize,
 }
 
 impl AbilityTag {
@@ -45599,6 +45923,7 @@ impl AbilityTag {
         match self {
             AbilityTag::Boast => "boast",
             AbilityTag::Evolve => "evolve",
+            AbilityTag::Training => "training",
             AbilityTag::Exhaust => "exhaust",
             AbilityTag::Outlast => "outlast",
             AbilityTag::Cycling => "cycling",
@@ -45610,6 +45935,9 @@ impl AbilityTag {
             AbilityTag::CumulativeUpkeep => "cumulative upkeep",
             AbilityTag::Echo => "echo",
             AbilityTag::Modular => "modular",
+            AbilityTag::Mentor => "mentor",
+            AbilityTag::Embalm => "embalm",
+            AbilityTag::Eternalize => "eternalize",
         }
     }
 
@@ -45619,6 +45947,7 @@ impl AbilityTag {
         match s {
             "boast" => Some(AbilityTag::Boast),
             "evolve" => Some(AbilityTag::Evolve),
+            "training" => Some(AbilityTag::Training),
             "exhaust" => Some(AbilityTag::Exhaust),
             "outlast" => Some(AbilityTag::Outlast),
             "cycling" => Some(AbilityTag::Cycling),
@@ -45630,6 +45959,9 @@ impl AbilityTag {
             "cumulative upkeep" => Some(AbilityTag::CumulativeUpkeep),
             "echo" => Some(AbilityTag::Echo),
             "modular" => Some(AbilityTag::Modular),
+            "mentor" => Some(AbilityTag::Mentor),
+            "embalm" => Some(AbilityTag::Embalm),
+            "eternalize" => Some(AbilityTag::Eternalize),
             _ => None,
         }
     }
@@ -45790,6 +46122,9 @@ pub enum CastingRestriction {
     SpendOnlyOnX {
         colors: Vec<ManaColor>,
     },
+    /// CR 601.2h: "No more than one mana of each color may be spent this way." (Emblazoned
+    /// Golem), beside [`Self::SpendOnlyOnX`]: each mana spent on {X} has a color of its own.
+    OneManaOfEachColorOnX,
     /// CR 106.3 + CR 601.2h: "Spend only mana produced by <permanents> to cast
     /// this spell." (Imperiosaur, Myr Superion). Restricts how the cost is paid,
     /// never when the spell may be cast.
@@ -45852,6 +46187,11 @@ pub struct CostReduction {
     pub mode: crate::types::statics::CostModifyMode,
     /// Generic mana adjusted per counted object (the {N} value).
     pub amount_per: u32,
+    /// CR 118.7c: the colored and colorless symbols a flat reduction names besides its
+    /// generic part — the {U} of "costs {1}{U} less to activate". Each one cancels a
+    /// matching symbol of the cost, or one generic mana when there is none (CR 118.7b).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub symbols: Vec<crate::types::mana::ManaCostShard>,
     /// How many objects to count (e.g., legendary creatures you control).
     /// For the conditional flat form this is `Fixed(1)`.
     pub count: QuantityExpr,
@@ -50173,6 +50513,14 @@ pub enum TriggerCondition {
     /// emerge" (Foul Emissary) — as the ability's controller cast a spell that has
     /// emerge, whatever the sacrifice paid for.
     SacrificedWhileCastingEmergeSpell,
+    /// CR 603.4 + CR 701.21a: the permanent whose move to the graveyard is the
+    /// trigger event was sacrificed — "if it wasn't sacrificed" (Urza's Miter)
+    /// is the `Not` of this.
+    EventObjectSacrificed,
+    /// CR 702.132a: "if another player spent mana to cast it" (Yume, Chronicler of
+    /// Valor) — the spell of the trigger event was paid for in part by a player its
+    /// caster chose for assist.
+    TriggeringSpellAssisted,
 
     /// CR 603.4: "if an opponent lost life this turn" / "if that player lost life this turn"
     /// — checks whether a specific player reference lost life (this turn or last turn).
@@ -50607,6 +50955,8 @@ impl TriggerCondition {
             | TriggerCondition::SourceIsFaceDown
             | TriggerCondition::SourceInZone { .. }
             | TriggerCondition::CounterAddedThisTurn
+            | TriggerCondition::EventObjectSacrificed
+            | TriggerCondition::TriggeringSpellAssisted
             | TriggerCondition::SacrificedWhileCastingEmergeSpell
             | TriggerCondition::LostLifeLastTurn
             | TriggerCondition::OpponentDealtNoncombatDamageLastTurn
@@ -50767,6 +51117,8 @@ impl TriggerCondition {
             | TriggerCondition::SourceIsFaceDown
             | TriggerCondition::SourceInZone { .. }
             | TriggerCondition::CounterAddedThisTurn
+            | TriggerCondition::EventObjectSacrificed
+            | TriggerCondition::TriggeringSpellAssisted
             | TriggerCondition::SacrificedWhileCastingEmergeSpell
             | TriggerCondition::LostLifeLastTurn
             | TriggerCondition::OpponentDealtNoncombatDamageLastTurn
@@ -51039,6 +51391,11 @@ pub enum ReplacementCondition {
     /// Used by Stranglehold ("If a player would begin an extra turn...").
     /// Evaluated by `begin_turn_matcher` against `ProposedEvent::BeginTurn`.
     OnlyExtraTurn,
+    /// CR 500.1 + CR 614.1b: Replacement applies only to the beginning of the
+    /// named step ("If you would begin your draw step, you may skip that step
+    /// instead" — Fasting). Read against `ProposedEvent::BeginPhase::phase`;
+    /// every other event fails it. Whose step it is stays on `valid_player`.
+    BeginsStep { step: Phase },
     /// CR 614.1a + CR 111.1: Gate a `CreateToken` replacement on whether the
     /// proposed event creates a token whose subtypes overlap a fixed set.
     /// Used by Xorn ("if you would create one or more Treasure tokens, …") and
@@ -51093,6 +51450,10 @@ pub enum ReplacementCondition {
     /// Halaster) — the drawing player has drawn nothing yet this turn. CR 614.5 keeps the
     /// draw inside the replacing instructions from being replaced again.
     FirstDrawEachTurn,
+    /// CR 702.29a + CR 614.1a: "if a cycling ability of another nonland card would cause you
+    /// to draw a card" (Unpredictable Cyclone) — the draw is made by a resolving cycling
+    /// ability whose card matches `card`.
+    DrawnByCycling { card: TargetFilter },
     /// CR 614.1d: "if you control [N or more] [filter]" — replacement applies only
     /// while the controller has at least `minimum` permanents matching `filter` on
     /// the battlefield. `minimum = 1` covers the singular "if you control a [type]"
@@ -51220,11 +51581,13 @@ impl ReplacementCondition {
             | Self::LifeLossFrom { .. }
             | Self::LifeWouldFallTo { .. }
             | Self::OnlyExtraTurn
+            | Self::BeginsStep { .. }
             | Self::TokenSubtypeMatches { .. }
             | Self::TokenCoreTypeMatches { .. }
             | Self::FirstTokenCreationEachTurn { .. }
             | Self::ExceptFirstDrawInDrawStep
             | Self::FirstDrawEachTurn
+            | Self::DrawnByCycling { .. }
             | Self::IfControlsMatching { .. }
             | Self::ClassLevelGE { .. }
             | Self::DuringUntapStep { .. }
@@ -53200,6 +53563,8 @@ pub enum CostModifierCasterScope {
     You,
     /// "Spells your opponents cast" — applies only when the caster does not.
     Opponent,
+    /// "Spells enchanted player casts" — applies to the player the source is attached to.
+    EnchantedPlayer,
     /// Unscoped — applies to every caster.
     Any,
 }
@@ -53210,6 +53575,7 @@ pub fn cost_modifier_caster_scope(affected: Option<&TargetFilter>) -> CostModifi
         Some(TargetFilter::Typed(typed)) => match typed.controller {
             Some(ControllerRef::You) => CostModifierCasterScope::You,
             Some(ControllerRef::Opponent) => CostModifierCasterScope::Opponent,
+            Some(ControllerRef::EnchantedPlayer) => CostModifierCasterScope::EnchantedPlayer,
             _ => CostModifierCasterScope::Any,
         },
         _ => CostModifierCasterScope::Any,
@@ -53333,10 +53699,17 @@ impl StaticDefinition {
 
 impl CostModifierCasterScope {
     /// CR 601.2f: does this scope admit `caster`, given who controls the source?
-    pub fn admits(self, caster: PlayerId, source_controller: PlayerId) -> bool {
+    /// `enchanted` is the player the source is attached to (CR 303.4m), if any.
+    pub fn admits(
+        self,
+        caster: PlayerId,
+        source_controller: PlayerId,
+        enchanted: Option<PlayerId>,
+    ) -> bool {
         match self {
             CostModifierCasterScope::You => caster == source_controller,
             CostModifierCasterScope::Opponent => caster != source_controller,
+            CostModifierCasterScope::EnchantedPlayer => enchanted == Some(caster),
             CostModifierCasterScope::Any => true,
         }
     }
@@ -53345,7 +53718,10 @@ impl CostModifierCasterScope {
     /// `PlayerId`-free question deck analysis asks — "would this discount the
     /// spells of the player who controls it?"
     pub fn admits_own_controller(self) -> bool {
-        !matches!(self, CostModifierCasterScope::Opponent)
+        !matches!(
+            self,
+            CostModifierCasterScope::Opponent | CostModifierCasterScope::EnchantedPlayer
+        )
     }
 }
 

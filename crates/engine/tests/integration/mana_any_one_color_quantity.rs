@@ -1174,14 +1174,14 @@ fn snow_hybrid_payment_preserves_a_quality_eligible_alternative() {
     assert!(!can_pay_for_spell(
         &pool,
         &cost,
-        Some(&PaymentContext::Effect),
+        Some(&PaymentContext::Effect(Default::default())),
         CostPermissionContext::default()
     ));
     assert!(pay_cost_with_demand_and_choices(
         &mut pool,
         &cost,
         None,
-        Some(&PaymentContext::Effect),
+        Some(&PaymentContext::Effect(Default::default())),
         None,
         None,
         LifePaymentColors::EMPTY,
@@ -4928,7 +4928,7 @@ fn snow_pool_payment_preserves_permitted_off_color_mana() {
         assert!(!can_pay_for_spell(
             &pool,
             &cost,
-            Some(&PaymentContext::Effect),
+            Some(&PaymentContext::Effect(Default::default())),
             CostPermissionContext {
                 mana_spend_permission: permission,
                 ..Default::default()
@@ -4938,7 +4938,7 @@ fn snow_pool_payment_preserves_permitted_off_color_mana() {
             &mut pool,
             &cost,
             None,
-            Some(&PaymentContext::Effect),
+            Some(&PaymentContext::Effect(Default::default())),
             permission,
             None,
             LifePaymentColors::EMPTY,
@@ -5055,7 +5055,7 @@ fn snow_pool_payment_preserves_later_z_mana() {
         &mut pool,
         &parse_mtgjson_mana_cost("{U}{Z}{S}"),
         None,
-        Some(&PaymentContext::Effect),
+        Some(&PaymentContext::Effect(Default::default())),
         None,
         None,
         LifePaymentColors::EMPTY,
@@ -5140,7 +5140,7 @@ fn snow_pool_z_fallback_preserves_snow_before_phyrexian_life() {
             ..snow_regression_unit(ManaType::Blue, 2)
         },
     ]);
-    for context in [None, Some(PaymentContext::Effect)] {
+    for context in [None, Some(PaymentContext::Effect(Default::default()))] {
         for (text, phyrexian_index) in [("{Z}{U/P}{S}", 1), ("{S}{Z}{U/P}", 2), ("{U/P}{S}{Z}", 0)]
         {
             let cost = parse_mtgjson_mana_cost(text);
@@ -5993,6 +5993,7 @@ fn snow_pool_z_hybrid_context_generic_and_quality_controls() {
             source_subtypes: &[],
             ability_tag: None,
             granted_mana_spending: None,
+            cost_symbols: Default::default(),
             mana_color_constraint: ActivationManaColorConstraint::Unrestricted,
         },
     ];
@@ -6052,7 +6053,10 @@ fn snow_pool_z_hybrid_context_generic_and_quality_controls() {
             }
             let original = ManaPool::from_units(units);
             let meta = SpellMeta {
-                spend_only_on_x_colors: restricted_x.then_some(vec![ManaColor::White]),
+                spend_only_on_x_colors: restricted_x.then(|| engine::types::mana::ManaForX {
+                    colors: vec![ManaColor::White],
+                    one_of_each: false,
+                }),
                 spend_only_on_x_generic_count: u32::from(restricted_x),
                 ..Default::default()
             };

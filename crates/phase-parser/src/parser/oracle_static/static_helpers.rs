@@ -591,7 +591,9 @@ pub(crate) fn try_parse_impose_additional_cost(
             Some(ControllerRef::TriggeringPlayer) => TargetFilter::Typed(TypedFilter::card()),
             // CR 303.4b: Enchanted-player scope is not supported for cost statics;
             // fall back to untyped filter (same as TriggeringPlayer).
-            Some(ControllerRef::EnchantedPlayer) => TargetFilter::Typed(TypedFilter::card()),
+            Some(ControllerRef::EnchantedPlayer) => {
+                TargetFilter::Typed(TypedFilter::card().controller(ControllerRef::EnchantedPlayer))
+            }
             // CR 102.1: active-player scope is not emitted for cost statics;
             // fall back to an untyped card filter (same as TriggeringPlayer).
             Some(ControllerRef::ActivePlayer) => TargetFilter::Typed(TypedFilter::card()),
@@ -871,6 +873,9 @@ pub(crate) fn try_parse_cost_modification(
         Some(ControllerRef::Opponent)
     } else if nom_primitives::scan_contains(lower, "you cast") {
         Some(ControllerRef::You)
+    } else if nom_primitives::scan_contains(lower, "enchanted player casts") {
+        // CR 303.4b: Curse of Silence.
+        Some(ControllerRef::EnchantedPlayer)
     } else {
         // Bare "spells cost more/less" — affects all players' spells.
         // For "Noncreature spells cost {1} more", both players are affected
@@ -1315,7 +1320,9 @@ pub(crate) fn try_parse_cost_modification(
             Some(ControllerRef::TriggeringPlayer) => TargetFilter::Typed(TypedFilter::card()),
             // CR 303.4b: Enchanted-player scope is not supported for cost statics;
             // fall back to untyped filter (same as TriggeringPlayer).
-            Some(ControllerRef::EnchantedPlayer) => TargetFilter::Typed(TypedFilter::card()),
+            Some(ControllerRef::EnchantedPlayer) => {
+                TargetFilter::Typed(TypedFilter::card().controller(ControllerRef::EnchantedPlayer))
+            }
             // CR 102.1: active-player scope is not emitted for cost statics;
             // fall back to an untyped card filter (same as TriggeringPlayer).
             Some(ControllerRef::ActivePlayer) => TargetFilter::Typed(TypedFilter::card()),

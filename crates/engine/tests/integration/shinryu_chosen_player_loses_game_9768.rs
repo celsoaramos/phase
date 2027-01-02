@@ -34,6 +34,7 @@ use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
+use engine::types::replacements::ReplacementEvent;
 use engine::types::triggers::TriggerMode;
 use engine::types::zones::Zone;
 
@@ -49,10 +50,18 @@ const SHINRYU: &str = "Flying\nAs this creature transforms into Shinryu, choose 
 #[test]
 fn shinryu_oracle_links_the_transform_choice_to_the_loss_trigger() {
     let parsed = parse_oracle_text(SHINRYU, SHINRYU_NAME, &[], &["Creature".to_string()], &[]);
-    assert_eq!(parsed.triggers.len(), 2, "got {:?}", parsed.triggers);
+    assert_eq!(parsed.triggers.len(), 1, "got {:?}", parsed.triggers);
 
-    let chooser = &parsed.triggers[0];
-    assert_eq!(chooser.mode, TriggerMode::Transformed);
+    // CR 712.20: the choice is made while the permanent transforms, so the line is a
+    // `Transform` replacement, not a trigger.
+    assert_eq!(
+        parsed.replacements.len(),
+        1,
+        "got {:?}",
+        parsed.replacements
+    );
+    let chooser = &parsed.replacements[0];
+    assert_eq!(chooser.event, ReplacementEvent::Transform);
     let execute = chooser.execute.as_deref().expect("choice body");
     assert!(
         matches!(
@@ -67,7 +76,7 @@ fn shinryu_oracle_links_the_transform_choice_to_the_loss_trigger() {
         execute.effect
     );
 
-    let loss = &parsed.triggers[1];
+    let loss = &parsed.triggers[0];
     assert_eq!(loss.mode, TriggerMode::LosesGame, "got {:?}", loss.mode);
     assert_eq!(loss.valid_target, Some(TargetFilter::SourceChosenPlayer));
     let execute = loss.execute.as_deref().expect("loss body");

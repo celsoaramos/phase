@@ -565,6 +565,18 @@ fn fixup_bare_noun_continuations(costs: &mut [AbilityCost]) {
                 }
                 let verb = last_verb.unwrap();
                 let lower = description.to_lowercase();
+                // CR 107.1c: "sacrifice this artifact and any number of creatures you
+                // control" (Sword of the Ages, Emrakul's Evangel) — the same verb, with
+                // its own count choice.
+                let any_number: OracleResult<'_, &str> =
+                    tag("any number of ").parse(lower.as_str());
+                if matches!(verb, PrecedingVerb::Sacrifice) && any_number.is_ok() {
+                    let cost = parse_single_cost(&format!("Sacrifice {description}"));
+                    if matches!(cost, AbilityCost::Sacrifice(_)) {
+                        costs[i] = cost;
+                    }
+                    continue;
+                }
                 // CR 601.2b + CR 701.9a: a discard continuation is terminal. Either
                 // the whole segment is one article-led "<article> [<type>] card"
                 // leg, or it stays an honest `Unimplemented` (never falling through
@@ -732,6 +744,35 @@ fn parse_discard_continuation(lower: &str) -> Option<AbilityCost> {
         selection: crate::types::ability::CardSelectionMode::Chosen,
         self_scope: crate::types::ability::DiscardSelfScope::FromHand,
     })
+}
+
+/// CR 116.2e: "You may discard this card any time you could cast an instant." (Circling
+/// Vultures) — the special action, written as a hand ability whose cost is the card and
+/// which does nothing more (`casting::is_discard_special_action`).
+pub(crate) fn parse_discard_special_action(
+    line: &str,
+) -> Option<crate::types::ability::AbilityDefinition> {
+    use crate::types::ability::{AbilityDefinition, AbilityKind, Effect};
+    let lower = line.trim().to_lowercase();
+    let parsed: super::oracle_nom::error::OracleResult<'_, _> = (
+        tag("you may discard "),
+        alt((tag("this card"), tag("~"))),
+        tag(" any time you could cast an instant"),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(lower.as_str());
+    parsed.ok()?;
+    let mut action = AbilityDefinition::new(AbilityKind::Activated, Effect::NoOp);
+    action.cost = Some(AbilityCost::Discard {
+        count: QuantityExpr::Fixed { value: 1 },
+        filter: None,
+        selection: crate::types::ability::CardSelectionMode::Chosen,
+        self_scope: crate::types::ability::DiscardSelfScope::SourceCard,
+    });
+    action.activation_zone = Some(crate::types::zones::Zone::Hand);
+    action.description = Some(line.trim().to_string());
+    Some(action)
 }
 
 /// CR 601.2b + CR 701.4a: Parse the pre-choice behold cost "choose a creature
@@ -2600,6 +2641,22 @@ pub(crate) fn parse_discard_cost_body(text: &str, body: &str) -> Option<AbilityC
             self_scope: crate::types::ability::DiscardSelfScope::FromHand,
         });
     }
+    // CR 121.1: "Discard the last card you drew this turn" (Jandor's Ring).
+    if all_consuming(tag::<_, _, E<'_>>("the last card you drew this turn"))
+        .parse(body)
+        .is_ok()
+    {
+        return Some(AbilityCost::Discard {
+            count: QuantityExpr::Fixed { value: 1 },
+            filter: Some(TargetFilter::Typed(TypedFilter::card().properties(vec![
+                FilterProp::CardActionThisTurn {
+                    action: crate::types::ability::ThisTurnCardAction::LastDrawn,
+                },
+            ]))),
+            selection: crate::types::ability::CardSelectionMode::Chosen,
+            self_scope: crate::types::ability::DiscardSelfScope::FromHand,
+        });
+    }
     if all_consuming(tag::<_, _, E<'_>>("your hand"))
         .parse(body)
         .is_ok()
@@ -2805,8 +2862,10 @@ pub fn try_parse_cost_reduction(text: &str) -> Option<CostReduction> {
     // Extract the {N} mana amount
     let rest_lower = rest.to_lowercase();
     let (mana_cost, after_mana) = parse_mana_symbols(&rest_lower)?;
-    let amount_per = match mana_cost {
-        crate::types::mana::ManaCost::Cost { generic, shards } if shards.is_empty() => generic,
+    let (amount_per, symbols) = match mana_cost {
+        crate::types::mana::ManaCost::Cost { generic, shards } if shards.is_empty() => {
+            (generic, shards)
+        }
         // CR 107.3c: When the cost modification is "{X}" and X is *defined by the
         // text* ("..., where X is <count>"), the amount is dynamic, not a
         // player-chosen one. Route to the where-X branch; any other shard
@@ -2818,7 +2877,20 @@ pub fn try_parse_cost_reduction(text: &str) -> Option<CostReduction> {
         {
             return try_parse_dynamic_x_cost_reduction(after_mana.trim_start());
         }
-        _ => return None, // Only generic mana modification supported
+        // CR 118.7c: "{1}{U} less" names plain colored symbols. Only the flat
+        // conditional form below carries them.
+        crate::types::mana::ManaCost::Cost { generic, shards }
+            if shards.iter().all(|shard| {
+                use crate::types::mana::ManaCostShard as S;
+                matches!(
+                    shard,
+                    S::White | S::Blue | S::Black | S::Red | S::Green | S::Colorless
+                )
+            }) =>
+        {
+            (generic, shards)
+        }
+        _ => return None,
     };
 
     let after_mana = after_mana.trim_start();
@@ -2840,11 +2912,13 @@ pub fn try_parse_cost_reduction(text: &str) -> Option<CostReduction> {
     if nom_on_lower(after_mode, after_mode, |i| {
         value((), (tag(" during your "), alt((tag("turns"), tag("turn"))))).parse(i)
     })
-    .is_some_and(|((), rest)| rest.trim().trim_end_matches('.').trim().is_empty())
-    {
+    .is_some_and(|((), rest)| {
+        symbols.is_empty() && rest.trim().trim_end_matches('.').trim().is_empty()
+    }) {
         return Some(CostReduction {
             mode,
             amount_per,
+            symbols: Vec::new(),
             count: QuantityExpr::Fixed { value: 1 },
             condition: Some(crate::types::ability::ParsedCondition::IsYourTurn),
         });
@@ -2861,12 +2935,20 @@ pub fn try_parse_cost_reduction(text: &str) -> Option<CostReduction> {
     {
         let cond_text = cond_text.trim().trim_end_matches('.').trim();
         let condition = super::oracle_condition::parse_restriction_condition(cond_text)?;
+        if !symbols.is_empty() && mode != crate::types::statics::CostModifyMode::Reduce {
+            return None;
+        }
         return Some(CostReduction {
             mode,
             amount_per,
+            symbols,
             count: QuantityExpr::Fixed { value: 1 },
             condition: Some(condition),
         });
+    }
+
+    if !symbols.is_empty() {
+        return None;
     }
 
     // Strip " for each " after the already-consumed less/more verb.
@@ -2880,6 +2962,7 @@ pub fn try_parse_cost_reduction(text: &str) -> Option<CostReduction> {
         return Some(CostReduction {
             mode,
             amount_per,
+            symbols: Vec::new(),
             count: QuantityExpr::Ref { qty },
             condition: None,
         });
@@ -2894,6 +2977,7 @@ pub fn try_parse_cost_reduction(text: &str) -> Option<CostReduction> {
     Some(CostReduction {
         mode,
         amount_per,
+        symbols: Vec::new(),
         count: QuantityExpr::Ref {
             qty: QuantityRef::ObjectCount { filter },
         },
@@ -2927,7 +3011,7 @@ fn parse_self_cost_modify_direction(
 ///
 /// CR 107.3c: because X is defined by the ability's own text ("where X is ..."),
 /// the controller does not choose it — the amount is dynamic. This
-/// maps to `CostReduction { amount_per: 1, count: Ref(<qty>), .. }` so the
+/// maps to `CostReduction { amount_per: 1, symbols: Vec::new(), count: Ref(<qty>), .. }` so the
 /// runtime `apply_cost_reduction` computes `delta = 1 * count` and resolves
 /// `count` from game state. CR 118.7a/CR 601.2f then adjust only the generic
 /// component (`Reduce` floors at {0}; `Raise` adds).
@@ -2945,6 +3029,7 @@ fn try_parse_dynamic_x_cost_reduction(input: &str) -> Option<CostReduction> {
     Some(CostReduction {
         mode,
         amount_per: 1,
+        symbols: Vec::new(),
         count: QuantityExpr::Ref { qty },
         condition: None,
     })

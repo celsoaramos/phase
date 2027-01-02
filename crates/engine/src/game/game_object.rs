@@ -939,6 +939,12 @@ pub struct ObjectHistory {
     /// CR 702.47c: the names of the cards spliced onto it as it was last cast.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spliced_names: Vec<String>,
+    /// CR 702.132a: the other player who spent mana to cast this spell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assisted_by: Option<PlayerId>,
+    /// CR 107.4h: the colors of the mana from snow sources spent to cast this spell.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub snow_colors_spent: Vec<ManaColor>,
     /// CR 508.1b: whether it was declared attacking a battle this turn.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub attacked_battle_this_turn: bool,
@@ -3647,7 +3653,7 @@ impl GameObject {
             subtypes: self.card_types.subtypes.clone(),
             supertypes: self.card_types.supertypes.clone(),
             keywords: self.keywords.clone(),
-            trigger_definitions: self.trigger_definitions.iter_all().cloned().collect(),
+            trigger_definitions: self.trigger_definitions.shared(),
             departure_copy: None,
             trigger_source_context: Some(TriggerSourceContext {
                 identity: ObjectIdentityBinding::new(
@@ -3675,7 +3681,7 @@ impl GameObject {
                 convoked_creatures: self.convoked_creatures.clone(),
                 case_state: self.case_state.clone(),
                 class_level: self.class_level,
-                trigger_entries: self.trigger_definitions.iter_all().cloned().collect(),
+                trigger_entries: self.trigger_definitions.shared(),
                 timestamp: self.timestamp,
                 entered_battlefield_turn: self.entered_battlefield_turn,
                 paired_with: self.paired_with,
@@ -5167,6 +5173,23 @@ impl GameObject {
         self.chosen_attributes.splice(0..0, seeded);
     }
 
+    /// CR 106.1 + CR 608.2d: the colors "one mana of a chosen color" may be —
+    /// the chosen color, or else the chosen pair (Desert Cenote's "choose up to
+    /// two colors"). Empty when no color was chosen (CR 106.5).
+    pub fn chosen_mana_colors(&self) -> Vec<ManaColor> {
+        if let Some(color) = self.chosen_color() {
+            return vec![color];
+        }
+        self.chosen_attributes
+            .iter()
+            .rev()
+            .find_map(|a| match a {
+                ChosenAttribute::TwoColors(colors) => Some(colors.to_vec()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
     pub fn chosen_color(&self) -> Option<ManaColor> {
         self.chosen_attributes.iter().find_map(|a| match a {
             ChosenAttribute::Color(c) => Some(*c),
@@ -5230,6 +5253,23 @@ impl GameObject {
             ChosenAttribute::BasicLandType(t) => Some(*t),
             _ => None,
         })
+    }
+
+    /// The land type chosen for this object, basic or not (CR 205.3i).
+    pub fn chosen_land_type(&self) -> Option<String> {
+        self.chosen_attributes
+            .iter()
+            .find_map(|chosen| match chosen {
+                ChosenAttribute::BasicLandType(land_type) => {
+                    Some(land_type.as_subtype_str().to_string())
+                }
+                ChosenAttribute::Label(label)
+                    if crate::game::effects::choose::LAND_TYPES.contains(&label.as_str()) =>
+                {
+                    Some(label.clone())
+                }
+                _ => None,
+            })
     }
 
     /// Look up a stored creature type choice.
@@ -6208,7 +6248,7 @@ mod tests {
             ObjectIncarnationRef::from_object(&object)
         );
         assert_eq!(source.card_id, CardId(100));
-        assert_eq!(source.trigger_entries, vec![entry]);
+        assert_eq!(*source.trigger_entries, vec![entry]);
 
         // Meld refreshes a record after snapshot construction. The source context
         // must follow those final record projections rather than retaining stale

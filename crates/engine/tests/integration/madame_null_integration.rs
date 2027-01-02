@@ -113,7 +113,7 @@ fn set_etb_event(state: &mut GameState, entering: ObjectId) {
             is_token: false,
             combat_status: Default::default(),
             block_pairs: Vec::new(),
-            trigger_definitions: Vec::new(),
+            trigger_definitions: Default::default(),
             trigger_source_context: None,
             departure_copy: None,
             co_departed: Vec::new(),

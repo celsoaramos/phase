@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 
-import type { GameAction, ManaCost, ManaType, SerializedAbilityCost } from "../../adapter/types.ts";
+import type { GameAction, ManaCost, ManaSpendInput, SerializedAbilityCost } from "../../adapter/types.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { manaCostToShards } from "../../viewmodel/costLabel.ts";
@@ -109,7 +109,7 @@ function CascadeChoiceContent({
   // variant — `AnyColor` relaxes colored requirements only, `AnyTypeOrColor`
   // also lets colored mana pay {C}. The plain paid offer (Ogre Battlecaster,
   // Helmut Zemo, Toshiro Umezawa) carries none and must not claim one.
-  manaSpendPermission?: "AnyTypeOrColor" | "AnyColor" | { AnyColorFrom: ManaType };
+  manaSpendPermission?: "AnyTypeOrColor" | "AnyColor" | { AnyColorFrom: ManaSpendInput };
   // CR 601.2b: an additional mana cost paid on top of the printed cost.
   additionalCost?: ManaCost;
   // CR 118.9: a non-mana alternative cost paid instead of the mana cost.

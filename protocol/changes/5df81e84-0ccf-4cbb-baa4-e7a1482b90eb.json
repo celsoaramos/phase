@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "New serialized static modes (negative power as positive, attacked player assigns damage, reveal each draw), game events (trained, acted at random), trigger modes, vote-choosing restriction, legend-rule exemption and cycling draw condition"
+}

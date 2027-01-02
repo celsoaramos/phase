@@ -235,6 +235,7 @@
     "blockWithNone": "Block with None",
     "blockWithNoneConfirm": "Tap Again: Block with None",
     "selectAttackerForBlocker": "Select the attacker this blocker should defend against",
+    "activatePlayerManaAbility": "Pay 1 life: add {C}",
     "companionToHand": "Companion to Hand",
     "endContinuousEffect": "End {{source}}'s effect —",
     "resolve": "Resolve",
@@ -703,6 +704,7 @@
     "onlyForFaceDownSpell": "Spend only to cast face-down spells",
     "onlyForActivation": "Spend only to activate abilities",
     "onlyForXCosts": "Spend only on costs that include {X}",
+    "onlyForColorlessCosts": "Spend only on costs that include {C}",
     "onlyForAny": "Spend only on one of the listed uses",
     "onlyForSpecialAction": "Spend only on a specific special action",
     "onlyForSpellProperty": "Spend only to cast spells with a specific property",
@@ -1343,6 +1345,7 @@
       "onlyForActivation": "Only for activating abilities.",
       "onlyForTaggedActivation": "Only for activating {{tag}} abilities.",
       "onlyForXCosts": "Only for costs containing X.",
+      "onlyForColorlessCosts": "Only for costs containing {C}.",
       "onlyForSpellWithKeywordKind": "Only for spells with {{keyword}}.",
       "onlyForSpellWithKeywordKindFromZone": "Only for spells with {{keyword}} cast from {{zone}}.",
       "onlyForSpellWithManaValue": "Only for spells with mana value {{comparator}} {{value}}.",
@@ -1362,7 +1365,8 @@
         "commander": "your commander",
         "notOwnedByCaster": "spells you don't own",
         "noAbilities": "spells with no abilities",
-        "withoutXInManaCost": "spells without {X} in their mana cost"
+        "withoutXInManaCost": "spells without {X} in their mana cost",
+        "kicked": "kicked spells"
       },
       "impossible": "This mana can't be spent.",
       "convokePayment": "Only for this convoke payment.",
@@ -2281,6 +2285,9 @@
     "title": "Choose an Opponent",
     "subtitle": "Choose the opponent for this cost: {{cost}}."
   },
+  "definedXRecipient": {
+    "subtitle": "X is counted from the cards of the opponent you choose."
+  },
   "entryController": {
     "title": "Choose Entry Controller",
     "subtitle": "Choose which opponent controls this permanent as it enters."
@@ -2569,6 +2576,7 @@
       "landType": "Choose a Land Type",
       "opponent": "Choose an Opponent",
       "player": "Choose a Player",
+      "colors": "Choose Colors",
       "twoColors": "Choose Two Colors",
       "numberRange": "Choose a Number",
       "labeled": "Make a Choice",

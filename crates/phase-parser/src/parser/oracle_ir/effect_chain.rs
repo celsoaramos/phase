@@ -1071,6 +1071,10 @@ pub(crate) struct ClauseIr {
     /// chunk loop after the clause is pushed, and propagated by `absorb_clause`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) declared_player_group: Option<ChosenGroupId>,
+    /// CR 608.2d: the player a block read as a whole names as the one its "may" asks
+    /// (Kudzu: "that land's controller may …").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) optional_actor: Option<TargetFilter>,
     /// CR 607.2d + CR 608.2d: which KIND of chosen-colour
     /// reference this clause's KEYWORD GRANT printed, DERIVED ONCE from this
     /// clause's own verbatim `source_text` at `ClauseDraft::push` — the sealed
@@ -1231,6 +1235,7 @@ impl ClauseIr {
             declared_target_choice_timing,
             printed_color_choice,
             declared_player_group,
+            optional_actor,
             chosen_color_grant,
             exile_concealment,
             placement,
@@ -1275,6 +1280,7 @@ impl ClauseIr {
         *declared_target_choice_timing = None;
         *printed_color_choice = None;
         *declared_player_group = None;
+        *optional_actor = None;
         *chosen_color_grant = None;
         *exile_concealment = ExileConcealment::Public;
         *placement = ClausePlacement::Sibling;
@@ -1468,6 +1474,7 @@ impl ClauseIrBuilder {
             declared_target_choice_timing: None,
             printed_color_choice: None,
             declared_player_group: None,
+            optional_actor: None,
             placement: ClausePlacement::Sibling,
             head_window: None,
         }
@@ -1564,6 +1571,7 @@ impl ClauseIrBuilder {
         .declared_target_choice_timing(c.declared_target_choice_timing)
         .printed_color_choice(c.printed_color_choice)
         .declared_player_group(c.declared_player_group)
+        .optional_actor(c.optional_actor)
         .head_window(c.head_window)
         .push();
         if let Some(absorbed) = self.clauses.last_mut() {
@@ -1666,6 +1674,7 @@ pub(crate) struct ClauseDraft<'a> {
     declared_target_choice_timing: Option<TargetChoiceTiming>,
     printed_color_choice: Option<ChoiceType>,
     declared_player_group: Option<ChosenGroupId>,
+    optional_actor: Option<TargetFilter>,
     placement: ClausePlacement,
     head_window: Option<Duration>,
 }
@@ -1874,6 +1883,10 @@ impl ClauseDraft<'_> {
     /// filter with no `Effect::Unimplemented` and no parse warning.
     pub(crate) fn printed_color_choice(mut self, v: Option<ChoiceType>) -> Self {
         self.printed_color_choice = v;
+        self
+    }
+    pub(crate) fn optional_actor(mut self, v: Option<TargetFilter>) -> Self {
+        self.optional_actor = v;
         self
     }
     pub(crate) fn declared_player_group(mut self, v: Option<ChosenGroupId>) -> Self {
@@ -2238,6 +2251,7 @@ impl ClauseDraft<'_> {
             ),
             exile_concealment,
             declared_player_group: self.declared_player_group,
+            optional_actor: self.optional_actor,
             placement: self.placement,
             head_window: self.head_window,
             _sealed: (),

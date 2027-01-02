@@ -8,13 +8,13 @@ use crate::game::zone_pipeline::{
 };
 use crate::types::ability::{
     counter_battlefield_rider, AbilityCondition, ControllerRef, CounterSourceRider, Duration,
-    Effect, EffectError, EffectKind, ResolvedAbility, SpellStackToGraveyardReplacement,
-    StaticDefinition, TargetFilter, TargetRef,
+    Effect, EffectError, EffectKind, LibraryPosition, ResolvedAbility,
+    SpellStackToGraveyardReplacement, StaticDefinition, TargetFilter, TargetRef,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
     BatchCompletion, CastingVariant, CounterPopulation, CounterSpellDelivery, GameState,
-    StackEntry, StackEntryKind,
+    StackEntry, StackEntryKind, TopOrBottomDelivery, WaitingFor,
 };
 use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use crate::types::statics::StaticMode;
@@ -102,6 +102,13 @@ pub fn resolve(
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
+    // CR 401.7 + CR 608.2d: a chosen-end library redirect (Hinder) asks its
+    // controller for the end before the counter moves the card; the counter
+    // resumes from that answer with the end fixed.
+    if let Some(prompt) = chosen_library_end_prompt(state, ability) {
+        state.waiting_for = prompt;
+        return Ok(());
+    }
     let source_rider = match &ability.effect {
         Effect::Counter { source_rider, .. } => source_rider.clone(),
         _ => None,
@@ -239,6 +246,67 @@ fn offer_exiled_cards(
         Some(offer) => super::resolve_ability_chain(state, &offer, events, 1),
         None => Ok(()),
     }
+}
+
+/// CR 401.7 + CR 608.2d: the top-or-bottom prompt a counter with the
+/// `LibraryTopOrBottom` redirect raises before it counters anything ("put that
+/// card on your choice of the top or bottom of its owner's library instead of
+/// into that player's graveyard"). `None` when the redirect is absent or no
+/// targeted spell would actually reach its owner's library this way: an
+/// uncounterable spell (CR 101.2), a countered ability, or a spell whose
+/// casting exiles it instead (the exile precedence in `counter_destination`).
+fn chosen_library_end_prompt(state: &GameState, ability: &ResolvedAbility) -> Option<WaitingFor> {
+    let Effect::Counter {
+        countered_spell_zone: Some(SpellStackToGraveyardReplacement::LibraryTopOrBottom),
+        ..
+    } = &ability.effect
+    else {
+        return None;
+    };
+    let spell = countered_targets(state, ability)
+        .into_iter()
+        .find_map(|target| {
+            let TargetRef::Object(referent) = target else {
+                return None;
+            };
+            let entry = &state.stack[countered_stack_index(state, ability, referent)?];
+            let StackEntryKind::Spell {
+                casting_variant, ..
+            } = entry.kind
+            else {
+                return None;
+            };
+            if spell_cant_be_countered(state, referent) {
+                return None;
+            }
+            let (request, _) = counter_destination(state, ability, entry.id, casting_variant);
+            (request.to == Zone::Library).then_some(entry.id)
+        })?;
+    // CR 608.2d: "your choice" — the counter's controller picks the end.
+    Some(WaitingFor::TopOrBottomChoice {
+        player: ability.controller,
+        object_id: spell,
+        top_position: LibraryPosition::Top,
+        delivery: TopOrBottomDelivery::Counter {
+            ability: Box::new(ability.clone()),
+        },
+    })
+}
+
+/// CR 701.6a + CR 614.1a + CR 401.7: the counter `ability` held by a settled
+/// chosen-end prompt, with its redirect fixed to the end the controller picked.
+pub(crate) fn with_chosen_library_end(
+    mut ability: ResolvedAbility,
+    position: LibraryPosition,
+) -> ResolvedAbility {
+    if let Effect::Counter {
+        countered_spell_zone,
+        ..
+    } = &mut ability.effect
+    {
+        *countered_spell_zone = Some(SpellStackToGraveyardReplacement::Library { position });
+    }
+    ability
 }
 
 /// CR 701.6a + CR 113.7a: the stack entry `resolve` removes for the countered
@@ -654,6 +722,11 @@ fn counter_destination(
                 library_position = Some(position.clone());
                 Zone::Library
             }
+            // CR 401.7 + CR 608.2d: the end is still unchosen here only when
+            // `chosen_library_end_prompt` asks which spell reaches the library;
+            // `resolve` fixes the end (`with_chosen_library_end`) before any
+            // card moves.
+            Some(SpellStackToGraveyardReplacement::LibraryTopOrBottom) => Zone::Library,
             // CR 614.1a: `Exile` is a member of the shared
             // destination type (cast-this-way rider), but the
             // COUNTER parser never emits it — exile-on-counter is

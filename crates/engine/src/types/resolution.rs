@@ -8861,6 +8861,7 @@ fn migrate_legacy_counter_removal_replacement_pause(state: &mut GameState) {
                 | ProposedEvent::Tap { .. }
                 | ProposedEvent::Untap { .. }
                 | ProposedEvent::TurnFaceUp { .. }
+                | ProposedEvent::Transform { .. }
                 | ProposedEvent::Destroy { .. }
                 | ProposedEvent::Sacrifice { .. }
                 | ProposedEvent::BeginTurn { .. }

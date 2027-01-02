@@ -183,7 +183,10 @@ pub(crate) fn leading_next_turn_window_possessor(input: &str) -> Option<NextTurn
 /// Alternatives after the shared "until " prefix.
 fn parse_until_body(input: &str) -> OracleResult<'_, Duration> {
     alt((
-        value(Duration::UntilEndOfTurn, tag("end of turn")),
+        value(
+            Duration::UntilEndOfTurn,
+            alt((tag("end of turn"), tag("the end of that turn"))),
+        ),
         value(
             Duration::UntilEndOfCombatOnNextTurn,
             tag("end of combat on your next turn"),
@@ -759,8 +762,8 @@ fn parse_remains_face_up(input: &str) -> OracleResult<'_, Duration> {
 /// slice, so the closed set is folded by iteration rather than a fixed `alt()`
 /// tuple; each candidate is still matched with the nom `tag()` combinator.)
 ///
-/// `pub(crate)` so other trigger-head combinators (`oracle_trigger::
-/// parse_as_transforms_into_keyword`) share this exact authority instead of
+/// `pub(crate)` so other head recognizers (`oracle_classifier::
+/// is_as_self_transforms_into_head`) share this exact authority instead of
 /// re-spelling the self-reference token as ad hoc grammar.
 pub(crate) fn parse_self_reference_subject(input: &str) -> OracleResult<'_, ()> {
     for phrase in std::iter::once(&"~").chain(crate::parser::oracle_util::SELF_REF_TYPE_PHRASES) {

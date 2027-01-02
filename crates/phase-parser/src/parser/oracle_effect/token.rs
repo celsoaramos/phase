@@ -221,16 +221,17 @@ pub fn try_parse_token(_lower: &str, text: &str, ctx: &mut ParseContext) -> Opti
 fn parse_token_named_after_a_card(text: &str) -> Option<Effect> {
     let text = text.trim().trim_end_matches('.');
     let lower = text.to_lowercase();
-    let ((count, name_start, name_end), _) = nom_on_lower(text, &lower, |i| {
+    let ((count, tapped, name_start, name_end), _) = nom_on_lower(text, &lower, |i| {
         let (rest, count) = alt((
             value(1, alt((tag("a "), tag("an ")))),
             terminated(nom_primitives::parse_number, tag(" ")),
         ))
         .parse(i)?;
+        let (rest, tapped) = opt(tag("tapped ")).parse(rest)?;
         let start = lower.len() - rest.len();
         let (rest, name) = take_until::<_, _, OracleError<'_>>(" token").parse(rest)?;
         let (rest, _) = all_consuming(alt((tag(" tokens"), tag(" token")))).parse(rest)?;
-        Ok((rest, (count, start, start + name.len())))
+        Ok((rest, (count, tapped.is_some(), start, start + name.len())))
     })?;
     let name = text.get(name_start..name_end)?;
     // CR 111.4: a lone word ("a Bear token", "a Heartwood token") is a subtype or
@@ -254,7 +255,7 @@ fn parse_token_named_after_a_card(text: &str) -> Option<Effect> {
         count: QuantityExpr::Fixed {
             value: count as i32,
         },
-        tapped: false,
+        tapped,
         enters_attacking: false,
     })
 }

@@ -16673,29 +16673,49 @@ fn static_cant_cause_forced_action_discard_or_sacrifice() {
     );
 }
 
+/// CR 704.5j + CR 604.1: the conditional form exempts exactly the permanents its condition
+/// counts, and only while the condition holds.
+#[test]
+fn static_legend_rule_keeps_the_condition_it_is_printed_with() {
+    let def = parse_static_line(
+        "If there are exactly two permanents named Brothers Yamazaki on the battlefield, the \"legend rule\" doesn't apply to them.",
+    )
+    .expect("conditional exemption");
+    assert_eq!(def.mode, StaticMode::LegendRuleDoesntApply);
+    let Some(StaticCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount { filter },
+        },
+        comparator: Comparator::EQ,
+        rhs: QuantityExpr::Fixed { value: 2 },
+    }) = &def.condition
+    else {
+        panic!("expected an exact count, got {:?}", def.condition);
+    };
+    assert_eq!(Some(filter), def.affected.as_ref());
+}
+
 #[test]
 fn static_legend_rule_defers_unparseable_scopes() {
     // CR 704.5j: scopes this parser cannot resolve precisely, and conditional
     // forms, must NOT be emitted as a LegendRuleDoesntApply static — they are
     // deferred (left Unimplemented), never misparsed into a no-op exemption.
     for text in [
-            // Bare pronoun scope with no concrete filter — must defer, not be
-            // emitted as a no-op exemption.
-            "The \"legend rule\" doesn't apply to them.",
-            // Conditional form that doesn't begin with the exemption clause.
-            "If there are exactly two permanents named Brothers Yamazaki on the battlefield, the \"legend rule\" doesn't apply to them.",
-        ] {
-            assert!(
-                !matches!(
-                    parse_static_line(text),
-                    Some(StaticDefinition {
-                        mode: StaticMode::LegendRuleDoesntApply,
-                        ..
-                    })
-                ),
-                "scope must be deferred, not misparsed: {text}"
-            );
-        }
+        // Bare pronoun scope with no concrete filter — must defer, not be
+        // emitted as a no-op exemption.
+        "The \"legend rule\" doesn't apply to them.",
+    ] {
+        assert!(
+            !matches!(
+                parse_static_line(text),
+                Some(StaticDefinition {
+                    mode: StaticMode::LegendRuleDoesntApply,
+                    ..
+                })
+            ),
+            "scope must be deferred, not misparsed: {text}"
+        );
+    }
 }
 
 #[test]
@@ -20084,6 +20104,63 @@ fn persistent_exile_cast_permission_azula_flash_and_any_mana() {
     );
 }
 
+/// CR 601.2a + CR 609.4b + CR 107.4h: Draugr Necromancer's cast-only long
+/// form ("cast spells from among cards in exile your opponents own with ice
+/// counters on them") keys the pool on ice counters, keeps the zone anchor out
+/// of the filter, and carries the snow-source concession as a single-kind
+/// `AnyColorFrom` input rather than widening it to every mana.
+#[test]
+fn counter_linked_exile_cast_permission_draugr_clause() {
+    use crate::types::ability::{ManaSpendInput, ManaSpendPermission};
+    let text = "You may cast spells from among cards in exile your opponents own with ice counters on them, and you may spend mana from snow sources as though it were mana of any color to cast those spells.";
+    let def = parse_static_line(text).expect("Draugr static must parse");
+    assert_eq!(
+        def.mode,
+        StaticMode::ExileCastPermission {
+            frequency: CastFrequency::Unlimited,
+            play_mode: CardPlayMode::Cast,
+            cost: ExileCastCost::PayNormalCost,
+            pool: ExileCardPool::CounterLinked {
+                matcher: CounterMatch::OfType(CounterType::Generic("ice".to_string())),
+            },
+            timing: ExileCastTiming::AnyTime,
+            mana_spend_permission: Some(ManaSpendPermission::AnyColorFrom(
+                ManaSpendInput::Supertype(crate::types::mana::ManaSupertype::Snow),
+            )),
+            grants_flash: false,
+            extra_cost: None,
+            enters_with_counter: None,
+            grantee: crate::types::statics::ExileCastGrantee::SourceController,
+        },
+        "got {:?}",
+        def.mode
+    );
+    let TargetFilter::Typed(typed) = def.affected.as_ref().expect("affected filter present") else {
+        panic!("expected a Typed affected filter, got {:?}", def.affected);
+    };
+    assert_eq!(typed.type_filters, vec![TypeFilter::Card]);
+    assert!(
+        typed.properties.contains(&FilterProp::Owned {
+            controller: ControllerRef::Opponent
+        }),
+        "affected must carry the opponents-own prop, got {:?}",
+        typed.properties
+    );
+
+    // A concession on mana of one type is not the snow-source input.
+    let colorless = "You may cast spells from among cards in exile your opponents own with ice counters on them, and you may spend colorless mana as though it were mana of any color to cast those spells.";
+    let colorless_def = parse_static_line(colorless).expect("colorless sibling must parse");
+    assert!(matches!(
+        colorless_def.mode,
+        StaticMode::ExileCastPermission {
+            mana_spend_permission: Some(ManaSpendPermission::AnyColorFrom(ManaSpendInput::Type(
+                crate::types::mana::ManaType::Colorless
+            ))),
+            ..
+        }
+    ));
+}
+
 /// CR 406.2 + CR 122.1 + CR 611.3a + CR 108.3 + CR 109.5 (V-parse-clause):
 /// Tinybones, Bauble Burglar's counter-linked static lowers to an unlimited
 /// your-turn-only Play permission over the stash-counter pool with the
@@ -20329,15 +20406,35 @@ fn emblem_inner_static_lowers_to_single_persistent_permission() {
     assert_eq!(defs[0].mode, persistent_play_any_color_permission());
 }
 
-/// CR 609.4b: a rider that relaxes mana by its source ("spend mana from snow
-/// sources as though …") has no `ManaSpendPermission` shape; the whole permission
-/// declines rather than widen to every mana.
+/// CR 609.4b: a rider that relaxes one kind of mana to every type ("spend white
+/// mana as though it were mana of any type") has no `ManaSpendPermission` shape;
+/// the whole permission declines rather than widen to every mana. A rider that
+/// relaxes mana by its source ("spend mana from snow sources as though …",
+/// CR 107.4h) carries that source kind and is accepted.
 #[test]
 fn persistent_exile_play_permission_declines_single_kind_rider() {
-    let text = "You may play cards exiled with ~, and you may spend mana from snow sources as though it were mana of any color to cast those spells.";
+    let text = "You may play cards exiled with ~, and you may spend white mana as though it were mana of any type to cast those spells.";
     assert!(
         try_parse_persistent_exile_play_permission(text, &text.to_lowercase()).is_none(),
         "a single-kind rider must decline the permission"
+    );
+    let snow = "You may play cards exiled with ~, and you may spend mana from snow sources as though it were mana of any color to cast those spells.";
+    let def = try_parse_persistent_exile_play_permission(snow, &snow.to_lowercase())
+        .expect("the snow-source rider composes");
+    let StaticMode::ExileCastPermission {
+        mana_spend_permission,
+        ..
+    } = def.mode
+    else {
+        panic!("expected ExileCastPermission, got {:?}", def.mode);
+    };
+    assert_eq!(
+        mana_spend_permission,
+        Some(crate::types::ability::ManaSpendPermission::AnyColorFrom(
+            crate::types::ability::ManaSpendInput::Supertype(
+                crate::types::mana::ManaSupertype::Snow
+            )
+        ))
     );
     // Positive twin: the same frame with the any-color rider is accepted, so the
     // decline above came from the rider leg, not an earlier clause.
@@ -31339,12 +31436,9 @@ fn static_current_curriculum_first_merfolk_spell_each_turn_has_convoke() {
 }
 
 #[test]
-fn static_tardis_bay_post_timing_mv_qualifier_declined_to_existing() {
-    // CR 601.2f: TARDIS Bay — "with mana value 2 or greater" sits AFTER the timing
-    // phrase ("during each of your turns"), which the shared first-spell parser
-    // discards. The keyword-grant trailing-residue guard therefore declines the
-    // gated form and falls through to the existing gateless static (no regression,
-    // no MV-blind gate). Tracked coverage gap.
+fn static_tardis_bay_gates_the_first_spell_of_two_or_more() {
+    // CR 601.2f: TARDIS Bay — "with mana value 2 or greater" sits AFTER the timing phrase and
+    // narrows both the granted spell and the spells the "first … each turn" gate counts.
     let def = parse_static_line(
         "The first spell you cast during each of your turns with mana value 2 or greater has cascade.",
     )
@@ -31355,9 +31449,18 @@ fn static_tardis_bay_post_timing_mv_qualifier_declined_to_existing() {
             keyword: Keyword::Cascade,
         }
     );
-    assert_eq!(
-        def.condition, None,
-        "post-timing MV residue must fall through to the gateless static, not emit an MV-blind gate"
+    let gate = format!(
+        "{:?}",
+        def.condition.as_ref().expect("the first-spell gate")
+    );
+    assert!(
+        gate.contains("Cmc"),
+        "the gate counts only those spells: {gate}"
+    );
+    assert!(
+        format!("{:?}", def.affected).contains("Cmc"),
+        "only those spells get it: {:?}",
+        def.affected
     );
 }
 

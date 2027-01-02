@@ -1723,6 +1723,11 @@ fn parse_target_with_referent<'a>(
             // amassed Army" (Goblin Plate Mail).
             value(TargetFilter::AmassedArmy, parse_amassed_army_phrase),
             parse_assimilated_with_source_reference,
+            // CR 509.3b + CR 509.3d: the two creatures of the block that triggered the
+            // ability, whichever its own source is ("destroy the blocking creature",
+            // No Quarter).
+            value(TargetFilter::TriggeringSource, tag("the blocking creature")),
+            value(TargetFilter::EventTarget, tag("the attacking creature")),
             value(
                 TargetFilter::TriggeringSource,
                 (
@@ -13210,6 +13215,16 @@ pub(crate) fn parse_shared_quality_reference<'a>(
     if let Ok((rest, filter)) = value(
         TargetFilter::TriggeringSource,
         tag::<_, _, OracleError<'_>>("one of the discarded cards"),
+    )
+    .parse(input)
+    {
+        return Ok((rest, filter));
+    }
+
+    // CR 702.29a: "the cycled card" (Unpredictable Cyclone) is the card discarded to cycle.
+    if let Ok((rest, filter)) = value(
+        TargetFilter::CostPaidObject,
+        tag::<_, _, OracleError<'_>>("the cycled card"),
     )
     .parse(input)
     {

@@ -29,7 +29,31 @@ use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use crate::types::keywords::Keyword;
 use crate::types::player::PlayerId;
 use crate::types::proposed_event::{AppliedReplacementKey, ProposedEvent, ReplacementId};
+use crate::types::statics::StaticMode;
 use std::collections::VecDeque;
+
+/// CR 510.1c: whether the player `attacker` is attacking assigns its combat damage in place of
+/// the attacking player (Defensive Formation). Only a creature attacking the player counts, not
+/// one attacking a planeswalker or a battle.
+fn attacked_player_assigns_damage(state: &GameState, attacker: &AttackerInfo) -> bool {
+    let AttackTarget::Player(attacked) = attacker.attack_target else {
+        return false;
+    };
+    crate::game::functioning_abilities::battlefield_active_statics(state).any(
+        |(source, definition)| {
+            definition.mode == StaticMode::AssignsDamageOfAttackersAtYou
+                && source.controller == attacked
+        },
+    )
+}
+
+/// CR 510.1a + CR 107.1b: whether a negative power is assigned as though it were positive
+/// (Loot, the Anomaly).
+fn assigns_negative_power_as_positive(obj: &GameObject) -> bool {
+    obj.static_definitions
+        .iter_all()
+        .any(|def| def.mode == StaticMode::AssignsNegativePowerAsPositive)
+}
 
 /// CR 510.1a + CR 613.11: Returns the amount of combat damage a creature assigns.
 /// Normally equal to power, but if `assigns_damage_from_toughness` is set (e.g. Doran),
@@ -44,7 +68,11 @@ fn combat_damage_amount(obj: &GameObject) -> u32 {
         obj.toughness.unwrap_or(0).max(0) as u32
     } else {
         // CR 510.1a: Assign combat damage equal to power.
-        obj.power.unwrap_or(0).max(0) as u32
+        let power = obj.power.unwrap_or(0);
+        if power < 0 && assigns_negative_power_as_positive(obj) {
+            return power.unsigned_abs();
+        }
+        power.max(0) as u32
     }
 }
 
@@ -1202,7 +1230,7 @@ fn collect_damage_assignments(
                     state,
                     &blocker_ids,
                 );
-            if blocked_by_banding {
+            if blocked_by_banding || attacked_player_assigns_damage(state, attacker_info) {
                 controller = attacker_info.defending_player;
             }
 

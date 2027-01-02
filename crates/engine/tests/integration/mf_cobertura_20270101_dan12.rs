@@ -1,14 +1,9 @@
 //! Cobertura de cartas, 01/01/2027: permissões com limite, substituições que olham a causa,
 //! o próximo feitiço e a próxima adaptação.
 
-use engine::game::combat::AttackTarget;
-use engine::game::deck_loading::DeckEntry;
-use engine::game::game_object::BackFaceData;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
-use engine::types::actions::{CastChoice, GameAction};
-use engine::types::card::CardFace;
-use engine::types::card_type::{CardType, CoreType};
+use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
 use engine::types::game_state::{CastPaymentMode, ExileLink, ExileLinkKind, WaitingFor};
 use engine::types::identifiers::ObjectId;
@@ -138,56 +133,6 @@ fn aim(target: TargetRef) -> Option<GameAction> {
     Some(GameAction::ChooseTarget {
         target: Some(target),
     })
-}
-
-fn to_attack(runner: &mut GameRunner, player: PlayerId) {
-    play_until(
-        runner,
-        |runner| matches!(runner.state().waiting_for, WaitingFor::DeclareAttackers { player: p, .. } if p == player),
-        |_| None,
-    );
-}
-
-fn attack(runner: &mut GameRunner, attacks: Vec<(ObjectId, AttackTarget)>) {
-    runner
-        .act(GameAction::DeclareAttackers {
-            attacks,
-            bands: vec![],
-        })
-        .expect("declares");
-}
-
-fn other_face(name: &str, core_types: Vec<CoreType>) -> BackFaceData {
-    BackFaceData {
-        is_swap_snapshot: false,
-        trigger_printed_origins: Vec::new(),
-        name: name.to_string(),
-        power: Some(4),
-        toughness: Some(4),
-        loyalty: None,
-        printed_loyalty: None,
-        defense: None,
-        card_types: CardType {
-            supertypes: vec![],
-            core_types,
-            subtypes: vec![],
-        },
-        mana_cost: ManaCost::default(),
-        keywords: vec![],
-        abilities: vec![],
-        trigger_definitions: Default::default(),
-        replacement_definitions: Default::default(),
-        static_definitions: Default::default(),
-        color: vec![],
-        printed_ref: None,
-        modal: None,
-        additional_cost: None,
-        strive_cost: None,
-        casting_restrictions: vec![],
-        casting_options: vec![],
-        layout_kind: None,
-        parse_warnings: vec![],
-    }
 }
 
 fn give(runner: &mut GameRunner, player: PlayerId, mana: Vec<ManaUnit>) {
@@ -637,8 +582,8 @@ fn hama_casts_the_exiled_card_on_your_turn_by_waterbending() {
 
 const BOARDING: &str = "Whenever you roll a die, you may reveal the top card of your library. Do this only once each turn. Whenever you reveal a card with mana value less than the result this way, you may exile it. If you do, you may play it this turn.";
 
-/// CR 706.2: só a carta de valor de mana menor que o resultado vai ao exílio; revelar conta uma
-/// vez por turno.
+/// CR 706.2 + CR 603.12: só a carta de valor de mana menor que o resultado vai ao exílio, por uma
+/// habilidade própria na pilha, que dá para responder; revelar conta uma vez por turno.
 #[test]
 fn priority_boarding_measures_the_card_against_the_roll() {
     for (value, leaves) in [(0, true), (20, false)] {
@@ -653,16 +598,21 @@ fn priority_boarding_measures_the_card_against_the_roll() {
             .with_mana_cost(mana(value, vec![]))
             .id();
         let mut runner = scenario.build();
-        let mut offers = 0;
+        let (mut offers, mut answerable) = (0, false);
         assert!(activate(&mut runner, die, 0));
         settle(&mut runner, |runner| match &runner.state().waiting_for {
             WaitingFor::OptionalEffectChoice { .. } => {
                 offers += 1;
                 accept()
             }
+            WaitingFor::Priority { .. } => {
+                answerable |= offers == 1 && !runner.state().stack.is_empty();
+                None
+            }
             _ => None,
         });
         assert_eq!(offers, if leaves { 2 } else { 1 });
+        assert_eq!(answerable, leaves);
         assert_eq!(
             zone(&runner, bear),
             if leaves { Zone::Exile } else { Zone::Library }

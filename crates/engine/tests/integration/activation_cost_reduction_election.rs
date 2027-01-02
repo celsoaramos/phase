@@ -168,6 +168,7 @@ impl Board {
                     ability.cost_reduction = Some(CostReduction {
                         mode: CostModifyMode::Reduce,
                         amount_per,
+                        symbols: Vec::new(),
                         count: QuantityExpr::Fixed { value: 1 },
                         condition: None,
                     });
