@@ -3602,6 +3602,24 @@ fn parse_filtered_among_those_cards(lower: &str) -> Option<QuantityRef> {
     })
 }
 
+/// CR 608.2c: "<type> chosen before it" (Starlight Spectacular: "Each of those
+/// creatures gets +1/+1 until end of turn for each creature chosen before it")
+/// — the members of the one-at-a-time choice made before the recipient. The
+/// noun restates the chosen objects' type; the chosen set is the population.
+fn parse_chosen_before_recipient(input: &str) -> OracleResult<'_, QuantityRef> {
+    value(
+        QuantityRef::TrackedSetMembersBeforeRecipient,
+        (
+            alt((
+                value((), nom_primitives::parse_core_type),
+                value((), tag::<_, _, OracleError<'_>>("permanent")),
+            )),
+            tag(" chosen before it"),
+        ),
+    )
+    .parse(input)
+}
+
 /// CR 400.7 + CR 608.2c: "of those cards that are still exiled" (Dragonhawk,
 /// Fate's Tempest) — the members of the set an earlier instruction exiled
 /// that are still in exile. A card played or cast from exile has left it and
@@ -5016,6 +5034,10 @@ fn parse_for_each_clause_with_they_controller(
         return Some(qty);
     }
 
+    if let Ok((_, qty)) = all_consuming(parse_chosen_before_recipient).parse(lower.as_str()) {
+        return Some(qty);
+    }
+
     if let Ok((_, qty)) =
         all_consuming(parse_those_cards_sharing_quality_with_another).parse(lower.as_str())
     {
@@ -5778,6 +5800,24 @@ mod tests {
         assert_ne!(
             parse_for_each_clause("other player you attacked"),
             parse_for_each_clause("other player")
+        );
+    }
+
+    /// CR 608.2c: "<type> chosen before it" counts the members of the chosen
+    /// set ahead of the recipient, for any core type or "permanent"; a
+    /// trailing qualifier is not this count.
+    #[test]
+    fn for_each_object_chosen_before_it_reads_the_recipients_place() {
+        for head in ["creature", "artifact", "permanent"] {
+            assert_eq!(
+                parse_for_each_clause(&format!("{head} chosen before it")),
+                Some(QuantityRef::TrackedSetMembersBeforeRecipient),
+                "{head}"
+            );
+        }
+        assert_ne!(
+            parse_for_each_clause("creature chosen before it this turn"),
+            Some(QuantityRef::TrackedSetMembersBeforeRecipient)
         );
     }
 

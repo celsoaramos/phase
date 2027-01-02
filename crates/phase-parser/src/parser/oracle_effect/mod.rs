@@ -23,7 +23,7 @@ mod split_targets;
 pub(crate) mod subject;
 mod text_change;
 pub mod token;
-mod top_card_contest;
+pub(crate) mod top_card_contest;
 mod zone_change_reflexive;
 
 pub(crate) use search::parse_distinct_qualities_budget;
@@ -168,7 +168,7 @@ use crate::types::ability::{
     UnloweredGuard, UntilCondition, VoteSubject, WheneverEventExpiry, ZoneChoiceCandidateSource,
     ZoneChoiceChooser, ZoneChoiceGatherRole, ZoneOwner,
 };
-use crate::types::ability::{TurnOrderAnchor, TurnWindow};
+use crate::types::ability::{RetargetPick, TurnOrderAnchor, TurnWindow};
 // Imported on its own line rather than folded into the block above: that block
 // is the busiest merge point in this file, and a one-name addition inside it
 // conflicts with every sibling branch that adds one too.
@@ -16590,6 +16590,15 @@ pub(crate) fn is_for_each_player_exile_controlled(lower: &str) -> bool {
     imperative::is_for_each_player_exile_controlled(lower)
 }
 
+/// CR 404.1 + CR 608.2c: Is this clause a per-player put from each graveyard
+/// ("for each opponent, put a creature card from that player's graveyard onto
+/// the battlefield under your control")? Like
+/// `is_for_each_player_exile_controlled`, the two `for each` repeat peels keep
+/// its population on the text.
+pub(crate) fn is_for_each_player_put_from_graveyard(lower: &str) -> bool {
+    imperative::is_for_each_player_put_from_graveyard(lower)
+}
+
 /// CR 608.2g + CR 108.3: Is this clause a per-owner free cast from a "this way"
 /// batch ("for each player, you may cast a card that player milled this way
 /// …")? The `for each` repeat peels keep its prefix, which is the per-owner
@@ -20518,6 +20527,13 @@ fn parse_effect_clause_inner_with_damage_context(
         return clause;
     }
 
+    // CR 404.1 + CR 110.2a + CR 608.2c: "for each opponent, put a <type> card
+    // from that player's graveyard … onto the battlefield under your control"
+    // (The Weaver King) — the same per-graveyard choose + mass move.
+    if let Some(clause) = imperative::parse_for_each_player_put_from_graveyard(tp.lower, ctx) {
+        return clause;
+    }
+
     // CR 101.4 + CR 608.2c: "For each player, choose a <filter> card in that
     // player's <zone>" — the controller picks one card from EVERY player's zone
     // (Breach the Multiverse). Lowers to `ChooseFromZone { zone_owner:
@@ -21333,6 +21349,20 @@ fn parse_effect_clause_fallback(
         };
     }
 
+    // Digital-only Alchemy: compound self + demonstrative subject, "this
+    // creature and that creature [each] perpetually get +N/+M" (Leaf-Leap
+    // Guide, Darigaaz's Whelp). Tried before the single-subject arm, whose
+    // gap fallback would otherwise claim the compound.
+    if let Some(clause) = try_parse_compound_perpetual_modify_pt(tp, ctx) {
+        return clause;
+    }
+    // Digital-only Alchemy: mass populations, "[other] creatures you control
+    // [and creature cards in your hand[, library, and graveyard]] perpetually
+    // get +N/+M" (Legion of Clay, Lae'zel, Arming Gala, Stalwart Speartail).
+    if let Some(clause) = try_parse_mass_perpetual_modify_pt(tp) {
+        return clause;
+    }
+
     // Digital-only Alchemy: "[~/that X] perpetually gets +N/+M" — persistent
     // base P/T modifier (Heir to Dragonfire, Tiana's Vehicle).
     if let Some(effect) = try_parse_perpetual_modify_pt(tp, ctx) {
@@ -21917,6 +21947,229 @@ fn perpetual_base_pt_verb(input: &str) -> OracleResult<'_, ContinuousEffectOnset
 /// [`TargetFilter::ParentTarget`] (the trigger/event object, e.g. Tiana's
 /// crewed Vehicle). The clause tail must be fully consumed so compound riders
 /// on other perpetual forms fall through to `Unimplemented`.
+/// Digital-only Alchemy (no CR entry for "perpetually"): "<self> and that
+/// <noun> [each] perpetually get(s) +N/+M" — two single-subject perpetual P/T
+/// edits sharing one delta (Leaf-Leap Guide: "this creature and that creature
+/// perpetually get +1/+1"; Darigaaz's Whelp: "This creature and that Dragon
+/// card each perpetually get +1/+1").
+///
+/// Narrow by design: exactly two conjuncts, the first a self form and the
+/// second a "that <noun>" demonstrative, each re-parsed through the
+/// single-subject arm (so the demonstrative keeps its own validation and its
+/// seek/trigger binding). Dynamic "+X/+X, where X is …" tails are declined —
+/// "its" would be ambiguous across the two subjects. Anything else falls
+/// through to the single-subject arm and its honest gap.
+///
+/// The self edit is the head: it has no propagated target, so its `Any`
+/// resolves to the source. The demonstrative edit rides as the sub-ability;
+/// its `ParentTarget` (the trigger's object) and `TrackedSet` (the seek's
+/// published card) are read before any propagated target. The other order
+/// edits the trigger's object twice: the head's object propagates into the
+/// sub-ability and a self filter there picks it up.
+#[inline(never)]
+fn try_parse_compound_perpetual_modify_pt(
+    tp: TextPair,
+    ctx: &ParseContext,
+) -> Option<ParsedEffectClause> {
+    let (subject, rest) = split_perpetual_get_clause(tp.lower)?;
+    if scan_contains_phrase(rest, "where") {
+        return None;
+    }
+    let subject = subject.strip_suffix(" each").unwrap_or(subject);
+    let (_, (first, second)) = nom_primitives::split_once_on(subject, " and ").ok()?;
+    let self_form = [
+        "~",
+        "this creature",
+        "this artifact",
+        "this enchantment",
+        "this permanent",
+    ]
+    .contains(&first);
+    if !self_form
+        || tag::<_, _, OracleError<'_>>("that ").parse(second).is_err()
+        || scan_contains_phrase(second, "and")
+        || second.contains(',')
+    {
+        return None;
+    }
+    let rest_at = tp.lower.len() - rest.len();
+    let second_at = second.as_ptr() as usize - tp.lower.as_ptr() as usize;
+    let half = |at: usize, len: usize| -> (String, String) {
+        let tail = " perpetually gets ";
+        (
+            format!(
+                "{}{tail}{}",
+                &tp.original[at..at + len],
+                &tp.original[rest_at..]
+            ),
+            format!("{}{tail}{}", &tp.lower[at..at + len], &tp.lower[rest_at..]),
+        )
+    };
+    let (self_orig, self_lower) = half(0, first.len());
+    let (that_orig, that_lower) = half(second_at, second.len());
+    let head = try_parse_perpetual_modify_pt_single(TextPair::new(&self_orig, &self_lower), ctx)?;
+    let sub = try_parse_perpetual_modify_pt_single(TextPair::new(&that_orig, &that_lower), ctx)?;
+    if !matches!(head, Effect::ApplyPerpetual { .. })
+        || !matches!(
+            sub,
+            Effect::ApplyPerpetual {
+                target: TargetFilter::ParentTarget | TargetFilter::TrackedSet { .. },
+                ..
+            }
+        )
+    {
+        return None;
+    }
+    Some(ParsedEffectClause {
+        sub_ability: Some(Box::new(AbilityDefinition::new(AbilityKind::Spell, sub))),
+        ..parsed_clause(head)
+    })
+}
+
+/// Digital-only Alchemy (no CR entry for "perpetually"): a mass subject made
+/// of a battlefield population and/or a card population spread over zones of
+/// "your" —
+/// - "creatures you control perpetually get +1/+1" (Legion of Clay);
+/// - "other creatures you control and creature cards in your hand …" (Lae'zel,
+///   Primal Warrior);
+/// - "creatures you control and creature cards in your hand, library, and
+///   graveyard …" (Arming Gala);
+/// - "other Dinosaurs you control and Dinosaur cards in your hand and library
+///   …" (Stalwart Speartail).
+///
+/// Each population lowers to its own [`Effect::ApplyPerpetual`] with
+/// [`PerpetualSelection::All`] (no target word, CR 115.10a) over a filter
+/// pinned to one zone, chained as sub-abilities: the resolver enumerates one
+/// zone per edit. Fixed deltas only; any population the type-phrase reader
+/// does not consume whole (e.g. "of the chosen type") declines, leaving the
+/// honest gap.
+#[inline(never)]
+fn try_parse_mass_perpetual_modify_pt(tp: TextPair) -> Option<ParsedEffectClause> {
+    use crate::types::ability::PerpetualModification;
+    let (subject, rest) = split_perpetual_get_clause(tp.lower)?;
+    let (rest, (power, toughness)) = nom_primitives::parse_pt_modifier(rest).ok()?;
+    if !(rest.is_empty() || rest == ".") {
+        return None;
+    }
+    let modification = PerpetualModification::ModifyPowerToughness {
+        power: QuantityExpr::Fixed { value: power },
+        toughness: QuantityExpr::Fixed { value: toughness },
+        keywords: Vec::new(),
+    };
+    if subject.contains('"') {
+        return None;
+    }
+    // Split off the card population: "<type> card(s) in your <zones>".
+    let (battlefield, cards) = match nom_primitives::split_once_on(subject, " in your ") {
+        Ok((_, (left, zones))) => {
+            let (bf, card_type) = match nom_primitives::split_once_on(left, " and ") {
+                Ok((_, (bf, card_type))) => (Some(bf), card_type),
+                Err(_) => (None, left),
+            };
+            let card_type = card_type
+                .strip_suffix(" cards")
+                .or_else(|| card_type.strip_suffix(" card"))?;
+            (bf, Some((card_type, zones)))
+        }
+        Err(_) => (Some(subject), None),
+    };
+    let mut filters: Vec<TargetFilter> = Vec::new();
+    if let Some(bf) = battlefield {
+        if !bf.ends_with(" you control") || scan_contains_phrase(bf, "and") || bf.contains(',') {
+            return None;
+        }
+        let (filter, left) = parse_type_phrase_folding(bf);
+        let TargetFilter::Typed(typed) = &filter else {
+            return None;
+        };
+        if !left.trim().is_empty()
+            || typed.controller != Some(ControllerRef::You)
+            || typed.type_filters.is_empty()
+            || typed
+                .properties
+                .iter()
+                .any(|p| matches!(p, FilterProp::InZone { .. }))
+        {
+            return None;
+        }
+        filters.push(filter);
+    }
+    if let Some((card_type, zones)) = cards {
+        if card_type.contains(' ') {
+            return None;
+        }
+        let zones = parse_your_zone_list(zones)?;
+        // A lone one-zone card population is the zone-cards arm's shape.
+        if battlefield.is_none() && zones.len() == 1 {
+            return None;
+        }
+        let (filter, left) = parse_type_phrase_folding(card_type);
+        let TargetFilter::Typed(base) = filter else {
+            return None;
+        };
+        if !left.trim().is_empty() || base.type_filters.is_empty() || base.controller.is_some() {
+            return None;
+        }
+        for zone in zones {
+            let mut typed = base.clone();
+            typed.properties.push(FilterProp::InZone { zone });
+            typed.controller = Some(ControllerRef::You);
+            filters.push(TargetFilter::Typed(typed));
+        }
+    }
+    let edit = |target: TargetFilter| Effect::ApplyPerpetual {
+        target,
+        modification: modification.clone(),
+        selection: crate::types::ability::PerpetualSelection::All,
+    };
+    let mut filters = filters.into_iter().rev();
+    let mut sub: Option<Box<AbilityDefinition>> = None;
+    let mut head = edit(filters.next()?);
+    for filter in filters {
+        let mut def = AbilityDefinition::new(AbilityKind::Spell, head);
+        def.sub_ability = sub;
+        sub = Some(Box::new(def));
+        head = edit(filter);
+    }
+    Some(ParsedEffectClause {
+        sub_ability: sub,
+        ..parsed_clause(head)
+    })
+}
+
+/// Parser-as-detector for the trigger condition/effect boundary: true when
+/// `lower` (up to its sentence end) is a whole mass perpetual clause
+/// ("creatures you control and creature cards in your hand, library, and
+/// graveyard perpetually get +1/+1"). Its zone-list commas are not the
+/// boundary, and its type-word head is not a continuation of the condition.
+pub(crate) fn is_mass_perpetual_clause(lower: &str) -> bool {
+    let sentence = take_until::<_, _, OracleError<'_>>(". ")
+        .parse(lower)
+        .map_or(lower, |(_, sentence)| sentence);
+    try_parse_mass_perpetual_modify_pt(TextPair::new(sentence, sentence)).is_some()
+}
+
+/// "hand", "hand and library", "hand, library, and graveyard" — the zones of
+/// "your" a mass perpetual edit names, in printed order, each at most once.
+fn parse_your_zone_list(input: &str) -> Option<Vec<Zone>> {
+    let zone = |i| {
+        alt((
+            value(Zone::Hand, tag::<_, _, OracleError<'_>>("hand")),
+            value(Zone::Library, tag("library")),
+            value(Zone::Graveyard, tag("graveyard")),
+        ))
+        .parse(i)
+    };
+    let (rest, zones) = separated_list1(alt((tag(", and "), tag(", "), tag(" and "))), zone)
+        .parse(input)
+        .ok()?;
+    let distinct = zones
+        .iter()
+        .enumerate()
+        .all(|(i, zone)| !zones[..i].contains(zone));
+    (rest.is_empty() && distinct).then_some(zones)
+}
+
 fn try_parse_perpetual_modify_pt(tp: TextPair, ctx: &ParseContext) -> Option<Effect> {
     try_parse_perpetual_modify_pt_single(tp, ctx)
         .or_else(|| try_parse_zone_cards_perpetual_modify_pt(tp))
@@ -22824,12 +23077,19 @@ fn prior_clause_is_seek(ctx: &ParseContext) -> bool {
 /// `ParentTarget` never reaches at resolution (Hardened Bonds: "seek a
 /// creature card. That card perpetually gets +1/+1."). Every other noun, and
 /// every other antecedent, keeps the parent target.
+/// "card …" or "<one type word> card …" ("that Dragon card", Darigaaz's
+/// Whelp) — the demonstrative that names the card a seek just published.
+fn names_sought_card(after_that: &str) -> bool {
+    alt((
+        tag::<_, _, OracleError<'_>>("card "),
+        preceded(alpha1, tag(" card ")),
+    ))
+    .parse(after_that)
+    .is_ok()
+}
+
 fn that_card_after_seek(after_that: &str, ctx: &ParseContext) -> TargetFilter {
-    if prior_clause_is_seek(ctx)
-        && tag::<_, _, OracleError<'_>>("card ")
-            .parse(after_that)
-            .is_ok()
-    {
+    if prior_clause_is_seek(ctx) && names_sought_card(after_that) {
         TargetFilter::TrackedSet {
             id: crate::types::identifiers::TrackedSetId(0),
         }
@@ -25193,6 +25453,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::AntecedentExcessDamage
         | QuantityRef::TriggeringDamageAmount
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. } => true,
         QuantityRef::PropertyAggregate(aggregate) => source_reads_chain_set(aggregate.source()),
         QuantityRef::DistinctCardTypes { source }
@@ -28621,6 +28882,129 @@ fn parse_sequential_distinct_object_choice_ir(
         repeat_until: None,
         injected_color_choice: InjectedColorChoice::Permitted,
     })
+}
+
+/// CR 608.2c + CR 608.2d: "Choose <objects> one at a time until each <object>
+/// has been chosen." (Starlight Spectacular). No object is targeted: while the
+/// ability resolves, its controller chooses every object of the population,
+/// one after another. Lowered as one `ChooseObjectsIntoTrackedSet` with
+/// `ObjectSelectionCardinality::EachInOrder`: the chosen set holds every object
+/// in the order it was chosen, and a trailing "<those objects> ..." sentence
+/// acts on that set once every object has been chosen.
+///
+/// Grammar:
+/// ```text
+/// "choose " OBJECTS " one at a time until each " OBJECT
+///   " has been chosen" ["."] [" " SENTENCE]
+/// ```
+fn parse_one_at_a_time_full_choice_ir(
+    text: &str,
+    kind: AbilityKind,
+    ctx: &mut ParseContext,
+) -> Option<EffectChainIr> {
+    let lower = text.to_lowercase();
+    let ((plural_len, single_at, single_len), rest) = nom_on_lower(text, &lower, |input| {
+        let (input, _) = tag("choose ").parse(input)?;
+        let (input, plural) = take_until(" one at a time until each ").parse(input)?;
+        let (input, _) = tag(" one at a time until each ").parse(input)?;
+        let single_at = input.len();
+        let (input, single) = take_until(" has been chosen").parse(input)?;
+        let (input, _) = (tag(" has been chosen"), opt(tag("."))).parse(input)?;
+        Ok((input, (plural.len(), single_at, single.len())))
+    })?;
+    let plural_start = "choose ".len();
+    let plural_text = text.get(plural_start..plural_start + plural_len)?;
+    let single_start = lower.len() - single_at;
+    let single_text = text.get(single_start..single_start + single_len)?;
+    let population = parse_choose_all_population(plural_text, ctx)?;
+    // The population chosen from and the one exhausted must be the same.
+    if parse_choose_all_population(single_text, ctx)? != population {
+        return None;
+    }
+    let remainder = rest.trim();
+    let remainder_source = if remainder.is_empty() {
+        None
+    } else {
+        let (after, _) = terminated(
+            nom::bytes::complete::take_till1::<_, _, OracleError<'_>>(|c: char| c == '.'),
+            opt(tag(".")),
+        )
+        .parse(remainder)
+        .ok()?;
+        if !after.trim().is_empty() {
+            return None;
+        }
+        Some(remainder.trim_end_matches('.').trim_end())
+    };
+    let choice_source = text.get(..text.len() - rest.len())?.trim_end();
+    let mut builder = ClauseIrBuilder::new(text);
+    builder
+        .clause(
+            choice_source,
+            parsed_clause(Effect::ChooseObjectsIntoTrackedSet {
+                chooser: TargetFilter::Controller,
+                filter: population,
+                min: 0,
+                max: None,
+                cardinality: Some(crate::types::ability::ObjectSelectionCardinality::EachInOrder),
+                eligibility: None,
+                constraint: None,
+            }),
+            remainder_source.map(|_| ClauseBoundary::Sentence),
+            ClauseDisposition::Emit {
+                followup: None,
+                intrinsic: None,
+            },
+        )
+        .push();
+    if let Some(remainder_text) = remainder_source {
+        let mut parsed = parse_effect_clause(remainder_text, ctx);
+        // CR 608.2c: "those <objects>" names the objects chosen this way.
+        if !effect_subject_is_parent_target(&parsed.effect) {
+            return None;
+        }
+        rebind_parent_target_subject_to_tracked_set(&mut parsed.effect);
+        builder
+            .clause(
+                remainder_text,
+                parsed,
+                None,
+                ClauseDisposition::Emit {
+                    followup: None,
+                    intrinsic: None,
+                },
+            )
+            .push();
+    }
+    Some(EffectChainIr {
+        clauses: builder.finish(),
+        kind,
+        continuation_kind: Some(kind),
+        player_scope_rewrite: PlayerScopeRewrite::Preserve,
+        chain_rounding: None,
+        actor: ctx.actor.clone(),
+        in_trigger: ctx.in_trigger,
+        repeat_until: None,
+        injected_color_choice: InjectedColorChoice::Permitted,
+    })
+}
+
+/// CR 608.2d: a battlefield population named without an article, singular or
+/// plural ("creatures you control", "creature you control"), fully consumed.
+fn parse_choose_all_population(text: &str, ctx: &mut ParseContext) -> Option<TargetFilter> {
+    let lower = text.to_lowercase();
+    if nom_primitives::scan_contains(&lower, "target") {
+        return None;
+    }
+    let (filter, rem) = parse_target_with_ctx(text, ctx);
+    if !rem.trim().is_empty() || !matches!(filter, TargetFilter::Typed(_)) {
+        return None;
+    }
+    filter
+        .extract_zones()
+        .iter()
+        .all(|zone| *zone == Zone::Battlefield)
+        .then_some(filter)
 }
 
 /// CR 109.4 + CR 608.2c: the object a per-player subject chooses, where "they"
@@ -37368,6 +37752,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::BasicLandTypeCount { .. }
             | QuantityRef::UnlockedDoorCount { .. }
             | QuantityRef::TrackedSetSize
+            | QuantityRef::TrackedSetMembersBeforeRecipient
             | QuantityRef::FilteredTrackedSetSize { .. }
             | QuantityRef::RepeatedProcessSetSize { .. }
             | QuantityRef::ExiledFromHandThisResolution
@@ -58730,6 +59115,12 @@ fn try_parse_guess_clause(text: &str, ctx: &ParseContext) -> Option<ParsedEffect
         // Fork (MagicFinder) — CR 603.2: "That player guesses" after a
         // combat-damage-to-a-player trigger (Master of Predicaments).
         value(ControllerRef::TriggeringPlayer, tag("that player guesses ")),
+        // CR 115.1: "Target opponent guesses" (Liar's Pendulum) — the guesser
+        // is the opponent the ability targets.
+        value(
+            ControllerRef::TargetOpponent,
+            tag("target opponent guesses "),
+        ),
     ))
     .parse(lower.as_str())
     .ok()?;
@@ -58785,6 +59176,21 @@ fn try_parse_guess_clause(text: &str, ctx: &ParseContext) -> Option<ParsedEffect
 }
 
 fn opponent_guess_clause(guesser: ControllerRef, subject: GuessSubject) -> ParsedEffectClause {
+    if guesser == ControllerRef::TargetOpponent {
+        // CR 115.1 + CR 601.2c: the targeted guesser is chosen as the ability
+        // is put on the stack; the guess reads that declared target.
+        let mut clause = parsed_clause(Effect::TargetOnly {
+            target: crate::parser::oracle_target::parse_target("target opponent").0,
+        });
+        clause.sub_ability = Some(Box::new(AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::OpponentGuess {
+                guesser,
+                subject: Box::new(subject),
+            },
+        )));
+        return clause;
+    }
     if guesser != ControllerRef::Opponent {
         return parsed_clause(Effect::OpponentGuess {
             guesser,
@@ -58834,6 +59240,35 @@ fn parse_guess_proposition(body: &str) -> Option<GuessSubject> {
             lhs,
             comparator,
             rhs,
+        });
+    }
+
+    // CR 201.2 + CR 608.2c: "a card with that name is in your hand" (Liar's
+    // Pendulum) — whether the controller's hand holds a card with the name
+    // chosen just before.
+    if let Ok((_, owner)) = preceded(
+        tag::<_, _, OracleError<'_>>("a card with that name is in "),
+        all_consuming(value(ControllerRef::You, tag("your hand"))),
+    )
+    .parse(body)
+    {
+        return Some(GuessSubject::Proposition {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::And {
+                        filters: vec![
+                            TargetFilter::Typed(
+                                TypedFilter::card()
+                                    .controller(owner)
+                                    .properties(vec![FilterProp::InZone { zone: Zone::Hand }]),
+                            ),
+                            TargetFilter::HasChosenName,
+                        ],
+                    },
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
         });
     }
 
@@ -59023,6 +59458,33 @@ pub(crate) fn parse_card_name_choice_characteristic(lower: &str) -> Option<TypeF
 /// one "choose" ("choose a creature card name and a creature type" — Psychic
 /// Paper) can re-dispatch each conjunct through this same phrase table instead
 /// of duplicating it or reconstructing a "choose "-prefixed string.
+/// CR 105.1 + CR 608.2d: "[up to ]N colors[ from among cards in your hand]" —
+/// "choose two colors" (Seal of the Guildpact) or "choose up to two colors from
+/// among cards in your hand" (Desert Cenote).
+#[inline(never)]
+fn parse_color_set_choice(input: &str) -> OracleResult<'_, ChoiceType> {
+    use crate::types::ability::{ColorChoiceCount, ColorChoicePool};
+    let (rest, up_to) = opt(tag("up to ")).parse(input)?;
+    let (rest, count) = terminated(nom_primitives::parse_number, tag(" colors")).parse(rest)?;
+    let count = u8::try_from(count).map_err(|_| oracle_err(input))?;
+    let (rest, among) = opt(value(
+        ColorChoicePool::CardsInChoosersHand,
+        tag(" from among cards in your hand"),
+    ))
+    .parse(rest)?;
+    Ok((
+        rest,
+        ChoiceType::Colors {
+            count: if up_to.is_some() {
+                ColorChoiceCount::UpTo(count)
+            } else {
+                ColorChoiceCount::Exactly(count)
+            },
+            among: among.unwrap_or(ColorChoicePool::AllColors),
+        },
+    ))
+}
+
 pub(crate) fn parse_named_choice_object(rest: &str) -> Option<ChoiceType> {
     parse_named_choice_object_with_provenance(rest, false)
 }
@@ -59224,8 +59686,8 @@ pub(crate) fn parse_named_choice_object_with_text(
         }
     } else if tag::<_, _, E>("a player").parse(rest).is_ok() {
         Some(ChoiceType::player())
-    } else if tag::<_, _, E>("two colors").parse(rest).is_ok() {
-        Some(ChoiceType::TwoColors)
+    } else if let Ok((_, choice)) = parse_color_set_choice(rest) {
+        Some(choice)
     } else if tag::<_, _, E>("a word").parse(rest).is_ok() {
         Some(ChoiceType::Word)
     } else if tag::<_, _, E>("an artist").parse(rest).is_ok() {
@@ -71637,6 +72099,9 @@ fn parse_effect_chain_ir_body(
     if let Some(ir) = parse_sequential_distinct_object_choice_ir(text, kind, ctx) {
         return ir;
     }
+    if let Some(ir) = parse_one_at_a_time_full_choice_ir(text, kind, ctx) {
+        return ir;
+    }
     if let Some(ir) = parse_balance_equalization_ir(text, kind, ctx) {
         return ir;
     }
@@ -75174,6 +75639,7 @@ fn parse_effect_chain_ir_body(
             // the prefix would lose the population "that player" refers to.
             || is_for_each_opponent_choose_controlled(&text.to_lowercase())
             || is_for_each_player_exile_controlled(&text.to_lowercase())
+            || is_for_each_player_put_from_graveyard(&text.to_lowercase())
             || is_for_each_player_cast_this_way(&text.to_lowercase())
             // CR 608.2c: "for each card exiled this way, the player who
             // exiled it may play it" is one per-card grant.
@@ -80766,6 +81232,8 @@ fn tracked_anaphor_cause(before_lower: &str, is_dig_anaphor: bool) -> Option<Opt
             value(Some(ThisWayCause::Discarded), tag("discarded this way")),
             value(Some(ThisWayCause::Returned), tag("returned this way")),
             value(None, tag("revealed this way")),
+            // CR 608.2c: the cards a player chose from a selection set.
+            value(None, tag("chosen this way")),
         ))
         .parse(input)
     })
@@ -83454,6 +83922,29 @@ fn starts_with_you_may_choose_new_targets(text: &str) -> bool {
 fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effect> {
     type E<'a> = OracleError<'a>;
 
+    // CR 115.7 + CR 608.2c: "reselect its target(s) at random" (Grip of Chaos)
+    // — "its" is the spell or ability the trigger named; the game, not a
+    // player, picks each new target among its legal targets.
+    if (
+        tag::<_, _, E>("reselect its target"),
+        opt(tag("s")),
+        tag(" at random"),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(lower)
+        .is_ok()
+    {
+        return Some(Effect::ChangeTargets {
+            target: TargetFilter::TriggeringSource,
+            subjects: EffectScope::Single,
+            scope: RetargetScope::All,
+            forced_to: None,
+            new_target: None,
+            pick: RetargetPick::AtRandom,
+        });
+    }
+
     // CR 115.7a + CR 608.2c: "change the target to [target] [if able]" names
     // no spell: on a spell-cast trigger it is the triggering spell ("Whenever
     // an opponent casts a spell, if it has a single target, change the target
@@ -83484,6 +83975,7 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
             scope: RetargetScope::Single,
             forced_to: Some(forced_to),
             new_target: None,
+            pick: RetargetPick::Chosen,
         });
     }
 
@@ -83527,6 +84019,7 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
             scope,
             forced_to: None,
             new_target: None,
+            pick: RetargetPick::Chosen,
         });
     }
 
@@ -83597,6 +84090,7 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
         scope,
         forced_to,
         new_target: None,
+        pick: RetargetPick::Chosen,
     })
 }
 

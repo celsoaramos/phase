@@ -176,9 +176,10 @@ fn companion_restricted_mana_routes_only_to_the_matching_special_action() {
         source_subtypes: &[],
         ability_tag: None,
         granted_mana_spending: None,
+        cost_symbols: Default::default(),
         mana_color_constraint: engine::types::mana::ActivationManaColorConstraint::Unrestricted,
     }));
-    assert!(!restriction.allows(&PaymentContext::Effect));
+    assert!(!restriction.allows(&PaymentContext::Effect(Default::default())));
 }
 
 /// CR 118.7a + CR 116.2g: The same reduced cost drives both availability and

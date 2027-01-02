@@ -24949,6 +24949,39 @@ fn mana_spend_restriction_instant_or_sorcery() {
     );
 }
 
+// CR 106.6 + CR 107.4c: "pay a cost that contains {C}" is its own clause of a
+// disjunction, beside a colorless-spell cast clause and a colorless-permanent
+// activation clause (Cultivator Drone). A lone "pay" clause with another symbol
+// stays unparsed.
+#[test]
+fn mana_spend_restriction_cost_that_contains_colorless() {
+    use crate::parser::oracle_effect::mana::parse_mana_spend_restriction;
+    use crate::types::ability::ManaSpendRestriction;
+    use crate::types::mana::AbilityActivationScope;
+    let (restrictions, _) = parse_mana_spend_restriction(
+        "spend this mana only to cast a colorless spell, activate an ability of a colorless permanent, or pay a cost that contains {c}.",
+    )
+    .expect("the Drone's restriction parses");
+    let [ManaSpendRestriction::Any(branches)] = restrictions.as_slice() else {
+        panic!("one disjunction: {restrictions:?}");
+    };
+    assert_eq!(branches.len(), 3, "{branches:?}");
+    assert_eq!(
+        branches[1],
+        ManaSpendRestriction::SpellTypeOrAbilityActivation {
+            spell_type: "Colorless".to_string(),
+            ability: AbilityActivationScope::OfSpellType,
+        }
+    );
+    assert_eq!(branches[2], ManaSpendRestriction::ColorlessCostOnly);
+    assert!(parse_mana_spend_restriction(
+        "spend this mana only to cast a colorless spell or pay a cost that contains {u}"
+    )
+    .is_none_or(|(restrictions, _)| !restrictions
+        .iter()
+        .any(|r| matches!(r, ManaSpendRestriction::Any(_)))));
+}
+
 // CR 106.6: Tablet of Discovery (issue #1975) phrases its restricted mana as
 // "instant and sorcery spells". This must parse to the same two-type union
 // the " or " phrasing yields so the runtime matcher accepts either type.
@@ -25504,13 +25537,14 @@ fn mana_spend_restriction_disjunction_three_way_heterogeneous() {
 }
 
 #[test]
-fn mana_spend_restriction_disjunction_with_xcost_clause_gaps() {
+fn mana_spend_restriction_disjunction_with_unknown_cost_symbol_clause_gaps() {
     use crate::parser::oracle_effect::mana::parse_mana_spend_restriction;
-    // Cultivator Drone: the "pay a cost that contains {c}" clause has no
-    // self-evaluable restriction, so the whole disjunction is left as a gap.
+    // Only "{C}" has a cost-symbol restriction (Cultivator Drone); a clause
+    // naming any other symbol is unrecognized, so the whole disjunction stays
+    // a gap instead of dropping the clause.
     assert_eq!(
             parse_mana_spend_restriction(
-                "spend this mana only to cast a colorless spell, activate an ability of a colorless permanent, or pay a cost that contains {c}"
+                "spend this mana only to cast a colorless spell, activate an ability of a colorless permanent, or pay a cost that contains {u}"
             ),
             None
         );
@@ -47963,5 +47997,66 @@ fn halls_of_mist_subject_reads_attacked_during_controllers_last_turn() {
             .any(|s| s.mode == StaticMode::CantAttack && s.affected == expected),
         "{:?}",
         singular.statics
+    );
+}
+
+/// CR 113.1b + CR 605.1a + CR 605.3a: Channel grants its controller, until end
+/// of turn, the activated mana ability "Pay 1 life: Add {C}." — a player-held
+/// ability carried by a player-scoped continuous effect. A body that is not a
+/// payment followed by mana production (here: drawing a card) is not a mana
+/// ability and is not granted.
+#[test]
+fn channel_grants_its_controller_a_mana_ability_until_end_of_turn() {
+    let parsed = parse_oracle_text(
+        "Until end of turn, any time you could activate a mana ability, you may pay 1 life. If you do, add {C}.",
+        "Channel",
+        &[],
+        &["Sorcery".to_string()],
+        &[],
+    );
+    assert_eq!(parsed.abilities.len(), 1, "{:#?}", parsed.abilities);
+    let spell = &parsed.abilities[0];
+    let Effect::GenericEffect {
+        static_abilities,
+        duration,
+        ..
+    } = spell.effect.as_ref()
+    else {
+        panic!("expected a continuous grant, got {spell:#?}");
+    };
+    assert_eq!(duration, &Some(Duration::UntilEndOfTurn));
+    assert_eq!(static_abilities.len(), 1);
+    assert_eq!(static_abilities[0].affected, Some(TargetFilter::Controller));
+    let [ContinuousModification::GrantAbility { definition }] =
+        static_abilities[0].modifications.as_slice()
+    else {
+        panic!("expected one granted ability: {static_abilities:#?}");
+    };
+    assert_eq!(definition.kind, AbilityKind::Activated);
+    assert!(crate::types::ability::is_mana_ability(definition));
+    assert!(
+        matches!(definition.cost, Some(AbilityCost::PayLife { .. })),
+        "the payment is the cost: {definition:#?}"
+    );
+    assert!(matches!(definition.effect.as_ref(), Effect::Mana { .. }));
+    assert!(definition.sub_ability.is_none());
+
+    let control = parse_oracle_text(
+        "Until end of turn, any time you could activate a mana ability, you may pay 1 life. If you do, draw a card.",
+        "Test Sorcery",
+        &[],
+        &["Sorcery".to_string()],
+        &[],
+    );
+    assert!(
+        !control.abilities.iter().any(|def| matches!(
+            def.effect.as_ref(),
+            Effect::GenericEffect { static_abilities, .. }
+                if static_abilities.iter().any(|st| st
+                    .modifications
+                    .iter()
+                    .any(|m| matches!(m, ContinuousModification::GrantAbility { .. })))
+        )),
+        "no mana production, no mana ability: {control:#?}"
     );
 }

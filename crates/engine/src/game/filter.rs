@@ -4247,6 +4247,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::BasicLandTypeCount { .. }
         | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
@@ -5878,6 +5879,18 @@ fn matches_stack_entry_filter(
                 FilterProp::AbilitySourceMatches { filter } => {
                     stack_entry_source_matches(state, entry, filter, ctx)
                 }
+                // CR 115.9a: "with a single target" counts the targets the
+                // stack object was put on the stack with — a spell's or an
+                // ability's alike.
+                FilterProp::ChosenTargetCount { .. } => chosen_target_requirement(filter)
+                    .is_none_or(|count| {
+                        count.admits(
+                            &entry
+                                .ability()
+                                .map(crate::game::ability_utils::declared_targets_in_chain)
+                                .unwrap_or_default(),
+                        )
+                    }),
                 _ => {
                     state.objects.contains_key(&stack_obj_id)
                         && matches_target_filter(state, stack_obj_id, filter, ctx)
@@ -13135,6 +13148,25 @@ fn parent_target_name_or_recipient(
     })
 }
 
+/// Fork (MagicFinder) — CR 201.2a: whether the all-names marker makes the live
+/// referent of "that creature" share a name with `object` (Spy Kit and Bile
+/// Blight). A referent that already left is read by its own name only: its last
+/// known information does not carry the marker.
+fn live_parent_target_covers_name(
+    state: &GameState,
+    source: &SourceContext<'_>,
+    object: &GameObject,
+) -> bool {
+    let referent = match source.ability {
+        Some(ability) => first_object_target(ability),
+        None => source.recipient_id,
+    };
+    referent
+        .and_then(|id| state.objects.get(&id))
+        .filter(|referent| referent.zone == Zone::Battlefield)
+        .is_some_and(|referent| all_names_cover(state, referent, object))
+}
+
 fn first_object_target(ability: &ResolvedAbility) -> Option<ObjectId> {
     ability.targets.iter().find_map(|target| match target {
         TargetRef::Object(id) => Some(*id),
@@ -14780,6 +14812,9 @@ fn matches_filter_prop(
                         false
                     }
                 })
+                || (has_all_nonlegendary_creature_names(obj)
+                    && super::printed_cards::printed_card_type_for_name(state, name)
+                        .is_some_and(is_nonlegendary_creature))
         }
         // SameName: matches objects with the same name as the tracked card from context.
         // At runtime, this checks against the source object's name (the event context card).
@@ -14795,14 +14830,17 @@ fn matches_filter_prop(
         // (Maelstrom Pulse, Deputy of Detention) from sweeping every nameless
         // permanent. Names are compared through `names_shared`, the single
         // CR 201.2a name-equality rule.
-        FilterProp::SameNameAsParentTarget => parent_target_name_or_recipient(state, source)
-            .is_some_and(|name| names_shared(&obj.name, &name)),
+        FilterProp::SameNameAsParentTarget => {
+            parent_target_name_or_recipient(state, source)
+                .is_some_and(|name| names_shared(&obj.name, &name))
+                || live_parent_target_covers_name(state, source, obj)
+        }
         FilterProp::SameNameAsExiledBySource => {
             crate::game::exile_links::live_links_for_source(state, source.id).any(|link| {
                 state
                     .objects
                     .get(&link.exiled_id)
-                    .is_some_and(|exiled| names_shared(&obj.name, &exiled.name))
+                    .is_some_and(|exiled| objects_share_a_name(state, obj, exiled))
             })
         }
         // CR 607.2a + CR 400.7: the candidate is in exile NOW and in this
@@ -14885,7 +14923,7 @@ fn matches_filter_prop(
                     (Some(_), None) => false,
                     (None, _) => true,
                 };
-                controller_ok && names_shared(&perm.name, &obj.name)
+                controller_ok && objects_share_a_name(state, perm, obj)
             })
         }
         FilterProp::InZone { zone } => obj.zone == *zone,
@@ -15334,7 +15372,7 @@ fn matches_filter_prop(
                         &SharedQuality::Name,
                         &candidate_names,
                         &state.all_creature_types,
-                    )
+                    ) || all_names_cover(state, obj, bobj)
                 })
         }
         // CR 109.1 + CR 120.3: Match objects that are NOT the same object as any
@@ -16932,6 +16970,55 @@ fn names_shared(left: &str, right: &str) -> bool {
     }
 }
 
+/// Fork (MagicFinder) — CR 201.2a: whether `object` "has all names of
+/// nonlegendary creature cards in addition to its name" (Spy Kit). The layer
+/// pass puts the marker on the permanent itself, so only its own statics are read.
+fn has_all_nonlegendary_creature_names(object: &GameObject) -> bool {
+    object.static_definitions.iter_all().any(|definition| {
+        matches!(&definition.mode, StaticMode::Other(name)
+            if name == crate::types::statics::ALL_NONLEGENDARY_CREATURE_NAMES)
+    })
+}
+
+/// Fork (MagicFinder) — whether `name`, read from `object`, is the name of a
+/// nonlegendary creature card. The game's own card faces answer first; an object
+/// whose name is not among them answers with its printed card types. A token that
+/// only has a name of its own ("Gnome") is not a card.
+fn is_nonlegendary_creature_card_name(state: &GameState, name: &str, object: &GameObject) -> bool {
+    if name_value(name).is_none() {
+        return false;
+    }
+    match super::printed_cards::printed_card_type_for_name(state, name) {
+        Some(card_type) => is_nonlegendary_creature(card_type),
+        None => !object.is_token && is_nonlegendary_creature(&object.base_card_types),
+    }
+}
+
+fn is_nonlegendary_creature(card_type: &crate::types::card_type::CardType) -> bool {
+    card_type.core_types.contains(&CoreType::Creature)
+        && !card_type.supertypes.contains(&Supertype::Legendary)
+}
+
+/// Fork (MagicFinder) — CR 201.2a: two live objects have a name in common. One
+/// that has every nonlegendary creature card's name shares it with each object
+/// bearing such a name, and with any other object that has them all.
+fn objects_share_a_name(state: &GameState, left: &GameObject, right: &GameObject) -> bool {
+    names_shared(&left.name, &right.name) || all_names_cover(state, left, right)
+}
+
+/// The half of [`objects_share_a_name`] that only the all-names marker answers.
+fn all_names_cover(state: &GameState, left: &GameObject, right: &GameObject) -> bool {
+    match (
+        has_all_nonlegendary_creature_names(left),
+        has_all_nonlegendary_creature_names(right),
+    ) {
+        (false, false) => false,
+        (true, true) => true,
+        (true, false) => is_nonlegendary_creature_card_name(state, &right.name, right),
+        (false, true) => is_nonlegendary_creature_card_name(state, &left.name, left),
+    }
+}
+
 fn shared_quality_values(
     source: SharedQualitySource<'_>,
     quality: &SharedQuality,
@@ -17450,7 +17537,8 @@ fn object_shares_quality_with_reference_filter(
     if matches!(reference_filter, TargetFilter::ParentTarget) {
         return parent_target_shared_quality_values(state, source, quality).is_some_and(|values| {
             object_shares_quality_values(obj, quality, &values, &state.all_creature_types)
-        });
+        }) || (matches!(quality, SharedQuality::Name)
+            && live_parent_target_covers_name(state, source, obj));
     }
 
     // CR 608.2h + CR 608.2k: a cost-paid referent that has left its zone (the
@@ -17617,7 +17705,8 @@ fn object_shares_quality_with_reference_filter(
                             quality,
                             &values,
                             &state.all_creature_types,
-                        )
+                        ) || (matches!(quality, SharedQuality::Name)
+                            && all_names_cover(state, obj, reference_obj))
                     }
             })
     })

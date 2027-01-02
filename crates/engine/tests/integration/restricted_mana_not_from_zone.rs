@@ -173,6 +173,7 @@ fn karolina_restriction_is_a_narrow_cast_prohibition() {
         source_subtypes: &source_subtypes,
         ability_tag: None,
         granted_mana_spending: None,
+        cost_symbols: Default::default(),
         mana_color_constraint: ActivationManaColorConstraint::Unrestricted,
     };
     let mut activation_pool = make_pool();
@@ -182,7 +183,7 @@ fn karolina_restriction_is_a_narrow_cast_prohibition() {
 
     let mut effect_pool = make_pool();
     assert!(effect_pool
-        .spend_for(ManaType::White, &PaymentContext::Effect)
+        .spend_for(ManaType::White, &PaymentContext::Effect(Default::default()))
         .is_some());
 
     for action in [

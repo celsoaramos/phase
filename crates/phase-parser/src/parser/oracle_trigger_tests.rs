@@ -45092,13 +45092,13 @@ fn later_sentence_unless_pay_is_not_hoisted_onto_the_trigger() {
 }
 
 /// CR 608.2c: Arming Gala's perpetual subject is a serial zone list ("…in your
-/// hand, library, and graveyard"). However the trigger splitter cuts it, the
-/// perpetual edit must not lower to a plain until-end-of-turn `Pump` that drops
-/// "perpetually"; it fails closed on the perpetual gap. The paired positive is the
-/// two-zone list of the same shape, which reaches the same gap intact.
+/// hand, library, and graveyard"). The trigger splitter must not cut the effect
+/// at the list's commas, and the perpetual edit must never lower to a plain
+/// until-end-of-turn `Pump` that drops "perpetually": the whole subject reaches
+/// the mass perpetual arm as one untargeted population edit per zone.
 #[test]
 fn a_perpetual_zone_list_subject_in_a_trigger_never_lowers_to_a_pump() {
-    for zones in ["hand, library, and graveyard", "hand and library"] {
+    for (zones, subs) in [("hand, library, and graveyard", 3), ("hand and library", 2)] {
         let def = parse_trigger_line(
             &format!(
                 "At the beginning of your end step, creatures you control and creature cards in your {zones} perpetually get +1/+1."
@@ -45110,11 +45110,28 @@ fn a_perpetual_zone_list_subject_in_a_trigger_never_lowers_to_a_pump() {
         assert!(
             matches!(
                 &*execute.effect,
-                Effect::Unimplemented { name, .. } if name == "perpetual_modify_pt"
+                Effect::ApplyPerpetual {
+                    selection: crate::types::ability::PerpetualSelection::All,
+                    ..
+                }
             ),
-            "{zones}: the perpetual edit must fail closed, got {:?}",
+            "{zones}: the perpetual edit must reach the mass arm, got {:?}",
             execute.effect
         );
+        // The last zone's edit ("graveyard" / "library") rides the chain: the
+        // list was not cut at its commas.
+        let mut depth = 0;
+        let mut node = execute.sub_ability.as_deref();
+        while let Some(sub) = node {
+            assert!(
+                matches!(&*sub.effect, Effect::ApplyPerpetual { .. }),
+                "{zones}: {:?}",
+                sub.effect
+            );
+            depth += 1;
+            node = sub.sub_ability.as_deref();
+        }
+        assert_eq!(depth, subs, "{zones}");
     }
 }
 
@@ -50900,13 +50917,14 @@ fn non_self_trigger_bare_its_attachment_state_is_not_rebound_to_the_source() {
     ));
 }
 
-/// CR 608.2c: "Then for each opponent, … that player's graveyard …"
+/// CR 608.2c + CR 404.1: "Then for each opponent, … that player's graveyard …"
 /// binds its anaphor to each iterated opponent. A count-only `PlayerCount`
-/// repeat cannot carry that binding, so The Weaver King's clause must keep
-/// failing closed, while Rottenmouth Viper's blight-counter repeat (a count
-/// that is not a player set) stays fully supported.
+/// repeat cannot carry that binding; The Weaver King's clause lowers to one
+/// choice from each opponent's graveyard instead, with no count repeat, while
+/// Rottenmouth Viper's blight-counter repeat (a count that is not a player
+/// set) stays fully supported.
 #[test]
-fn then_for_each_opponent_with_that_player_anaphor_fails_closed() {
+fn then_for_each_opponent_with_that_player_anaphor_chooses_from_each_graveyard() {
     let owned = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     let weaver = parse_oracle_text(
         "Shadow (This creature can block or be blocked by only creatures with shadow.)\nWhenever The Weaver King deals combat damage to a player, they mill that many cards. Then for each opponent, put a creature card from that player's graveyard that was put there from their library this turn onto the battlefield under your control.",
@@ -50917,16 +50935,26 @@ fn then_for_each_opponent_with_that_player_anaphor_fails_closed() {
     );
     assert_eq!(weaver.triggers.len(), 1, "{:?}", weaver.triggers);
     let execute = weaver.triggers[0].execute.as_deref().expect("execute");
+    assert!(!has_unimplemented(execute), "{execute:#?}");
     assert!(
-        has_unimplemented(execute),
-        "the per-opponent graveyard clause must stay an honest gap: {execute:#?}"
+        collect_definitions(execute).iter().any(|node| matches!(
+            node.effect.as_ref(),
+            Effect::ChooseFromZone {
+                zone: Zone::Graveyard,
+                zone_owner: crate::types::ability::ZoneOwner::Each(
+                    crate::types::ability::PerPlayerScope::Opponents
+                ),
+                ..
+            }
+        )),
+        "one choice from each opponent's graveyard: {execute:#?}"
     );
-    // The fail-closed gap tree carries no for-each stamp anywhere.
+    // The per-opponent population is the choice's, not a count repeat.
     assert!(
         collect_definitions(execute)
             .iter()
             .all(|node| node.repeat_timing == RepeatForTiming::Sequential),
-        "no SimultaneousInstances in the gap tree: {execute:#?}"
+        "no SimultaneousInstances in the tree: {execute:#?}"
     );
     assert_repeat_timing_invariant(execute);
 

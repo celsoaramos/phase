@@ -370,6 +370,14 @@ fn parse_replacement_line_inner(
         return Some(def);
     }
 
+    // --- "If <game-state condition>, ~ enters tapped" (static-condition gate) ---
+    // CR 614.1d + CR 103.1: Potential Horizon / Rising Chicane / Desert Cenote
+    // ("If you were the starting player, this land enters tapped."). After the
+    // count and X-comparison gates, before the unconditional guard below.
+    if let Some(def) = parse_enters_tapped_if_static_condition(&norm_lower, &text) {
+        return Some(def);
+    }
+
     // --- "You may have ~ enter tapped. If you do, <effect>." (Mariposa Military Base) ---
     // CR 614.1c + CR 614.12: an optional self-entry replacement whose accepting
     // branch also carries the "if you do" consequence.
@@ -5853,6 +5861,51 @@ fn parse_x_comparison_enters_tapped(input: &str) -> OracleResult<'_, (u32, Compa
     Ok((input, (n, comparator)))
 }
 
+/// "if <condition>, [~|it] enters tapped[.]" anchored at the sentence start.
+/// The condition is read by `parse_inner_condition`, the single authority for
+/// game-state conditions, so the gate covers every condition it recognizes.
+fn parse_static_condition_enters_tapped(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (input, _) = tag("if ").parse(input)?;
+    let (input, condition) = parse_inner_condition(input)?;
+    let (input, _) = tag(", ").parse(input)?;
+    let (input, _) = alt((tag("~ "), tag("it "))).parse(input)?;
+    let (input, _) =
+        alt((tag("enters tapped"), tag("enters the battlefield tapped"))).parse(input)?;
+    let (input, _) = opt(char('.')).parse(input)?;
+    let (input, _) = eof(input)?;
+    Ok((input, condition))
+}
+
+/// CR 614.1d: "If <condition>, ~ enters tapped." — the tap replacement applies
+/// only while the condition holds as the permanent enters (Potential Horizon,
+/// Rising Chicane, Desert Cenote: "If you were the starting player", CR 103.1).
+/// The condition lowers through `replacement_condition_from_static`, so a
+/// condition with no replacement carrier declines the whole line instead of
+/// the permanent always entering tapped.
+fn parse_enters_tapped_if_static_condition(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (_, condition) = parse_static_condition_enters_tapped(norm_lower).ok()?;
+    let condition = replacement_condition_from_static(condition, GatePolarity::OnlyIf)?;
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(AbilityDefinition::new(
+                AbilityKind::Spell,
+                Effect::SetTapState {
+                    target: TargetFilter::SelfRef,
+                    scope: EffectScope::Single,
+                    state: TapStateChange::Tap,
+                },
+            ))
+            .valid_card(TargetFilter::SelfRef)
+            // CR 614.1c: battlefield-entry-scoped (see destination-gate note above).
+            .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string())
+            .condition(condition),
+    )
+}
+
 /// CR 107.3 + CR 614.1d: "If X is N or less/greater, [it] enters tapped" — a
 /// cast-X-comparison ETB tap gate (Slumbering Trudge: "If X is 2 or less, it
 /// enters tapped"). The tap replacement applies only when the cast value of X
@@ -10190,6 +10243,20 @@ fn replacement_condition_from_static(
             GatePolarity::Unless => None,
         },
         // CR 725.1 + CR 301.5a: read live by the static-condition authority.
+        // CR 103.1: starting-player status is fixed for the game, so both
+        // polarities have an exact carrier ("if you weren't the starting player"
+        // is the inverted gate).
+        condition @ StaticCondition::WasStartingPlayer { .. } => {
+            let gate = ReplacementCondition::OnlyIfStatic {
+                condition: Box::new(condition),
+            };
+            Some(match polarity {
+                GatePolarity::OnlyIf => gate,
+                GatePolarity::Unless => ReplacementCondition::Not {
+                    condition: Box::new(gate),
+                },
+            })
+        }
         condition @ (StaticCondition::IsMonarch { .. } | StaticCondition::SourceIsEquipped) => {
             match polarity {
                 GatePolarity::OnlyIf => Some(ReplacementCondition::OnlyIfStatic {
@@ -21779,6 +21846,12 @@ fn parse_event_substitution_replacement(
         return Some(def);
     }
 
+    // CR 614.1b + CR 614.10: "If you would begin your [step], you may skip that
+    // step instead. If you do, [effect]." (Fasting).
+    if let Some(def) = parse_begin_step_skip_replacement(norm_lower, original_text) {
+        return Some(def);
+    }
+
     // CR 104.3 + CR 614.1a: "If you would lose the game, instead [effect]"
     // (Exquisite Archangel, The Golden Throne) — the loss is replaced by the
     // effect after "instead".
@@ -21814,6 +21887,60 @@ fn parse_event_substitution_replacement(
     }
 
     None
+}
+
+/// CR 614.1b + CR 614.10 + CR 500.11: "If you would begin your [step], you may
+/// skip that step instead. If you do, [effect]." (Fasting). The beginning of
+/// the controller's named step is replaced with nothing — the step is skipped —
+/// and accepting the "you may" runs the "if you do" effect, which happens only
+/// when the skip does. Without "you may" the skip is mandatory. A body the
+/// effect parser can't read in full declines the line, so a skip never stands
+/// without what it promises.
+#[inline(never)]
+fn parse_begin_step_skip_replacement(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (rest, (step, optional)) = (
+        tag::<_, _, OracleError<'_>>("if you would begin your "),
+        super::oracle_static::parse_step_name_nom,
+        tag(", "),
+        opt(tag("you may ")),
+        tag("skip that step instead"),
+        opt(char('.')),
+        multispace0,
+    )
+        .map(|(_, step, _, may, _, _, _)| (step, may.is_some()))
+        .parse(norm_lower)
+        .ok()?;
+    let mut def = ReplacementDefinition::new(ReplacementEvent::BeginPhase)
+        .condition(ReplacementCondition::BeginsStep { step })
+        .description(original_text.to_string());
+    def.valid_player = Some(ReplacementPlayerScope::You);
+    if optional {
+        def = def.mode(ReplacementMode::Optional { decline: None });
+    }
+    if rest.is_empty() {
+        return Some(def);
+    }
+    let (body_lower, _) = tag::<_, _, OracleError<'_>>("if you do, ")
+        .parse(rest)
+        .ok()?;
+    if !optional {
+        return None;
+    }
+    let body = original_text
+        .get(original_text.len().checked_sub(body_lower.len())?..)?
+        .trim()
+        .trim_end_matches('.');
+    if body.is_empty() {
+        return None;
+    }
+    let execute = super::oracle_effect::parse_effect_chain(body, AbilityKind::Spell);
+    if super::oracle::has_unimplemented(&execute) {
+        return None;
+    }
+    Some(def.execute(execute))
 }
 
 /// CR 104.3 + CR 614.1a: "If you would lose the game, instead [effect]." The
@@ -28181,13 +28308,41 @@ mod tests {
         .unwrap();
         let execute = def.execute.as_ref().unwrap();
         assert!(matches!(
-            *execute.effect,
+            &*execute.effect,
             Effect::Choose {
-                choice_type: ChoiceType::TwoColors,
+                choice_type,
                 persist: true,
                 ..
-            }
+            } if *choice_type == ChoiceType::two_colors()
         ));
+    }
+
+    /// CR 105.2 + CR 608.2d: "choose up to two colors from among cards in your
+    /// hand" (Desert Cenote) — an up-to count over the chooser's hand colors.
+    #[test]
+    fn as_enters_choose_up_to_two_colors_from_among_cards_in_hand() {
+        use crate::types::ability::{ColorChoiceCount, ColorChoicePool};
+        let def = parse_replacement_line(
+            "As this land enters, choose up to two colors from among cards in your hand.",
+            "Desert Cenote",
+        )
+        .unwrap();
+        let execute = def.execute.as_ref().unwrap();
+        let Effect::Choose {
+            choice_type,
+            persist: true,
+            ..
+        } = &*execute.effect
+        else {
+            panic!("expected a persisted choice, got {:?}", execute.effect);
+        };
+        assert_eq!(
+            *choice_type,
+            ChoiceType::Colors {
+                count: ColorChoiceCount::UpTo(2),
+                among: ColorChoicePool::CardsInChoosersHand,
+            }
+        );
     }
 
     #[test]
@@ -33447,6 +33602,83 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             }
             other => panic!("Expected UnlessControlsCountMatching, got {other:?}"),
         }
+    }
+
+    /// CR 614.1d + CR 103.1: "If you were the starting player, this land enters
+    /// tapped." (Potential Horizon, Rising Chicane, Desert Cenote) keeps its
+    /// condition: the tap applies only for the starting player. The negated form
+    /// lowers the same gate with the opposite polarity.
+    #[test]
+    fn begin_step_skip_replacement_keeps_step_mode_and_rider() {
+        let def = parse_replacement_line(
+            "If you would begin your draw step, you may skip that step instead. If you do, you gain 2 life.",
+            "Fasting",
+        )
+        .expect("the optional draw-step skip must parse");
+        assert_eq!(def.event, ReplacementEvent::BeginPhase);
+        assert_eq!(
+            def.condition,
+            Some(ReplacementCondition::BeginsStep {
+                step: crate::types::phase::Phase::Draw
+            })
+        );
+        assert_eq!(def.valid_player, Some(ReplacementPlayerScope::You));
+        assert!(matches!(
+            def.mode,
+            ReplacementMode::Optional { decline: None }
+        ));
+        assert!(matches!(
+            *def.execute.as_ref().expect("the if-you-do rider").effect,
+            Effect::GainLife { .. }
+        ));
+        // Control: a mandatory skip of another step carries no rider.
+        let upkeep = parse_replacement_line(
+            "If you would begin your upkeep step, skip that step instead.",
+            "Test Card",
+        )
+        .expect("a mandatory skip parses");
+        assert_eq!(
+            upkeep.condition,
+            Some(ReplacementCondition::BeginsStep {
+                step: crate::types::phase::Phase::Upkeep
+            })
+        );
+        assert!(upkeep.mode.is_mandatory() && upkeep.execute.is_none());
+    }
+
+    #[test]
+    fn if_static_condition_enters_tapped_keeps_the_condition() {
+        let def = parse_replacement_line(
+            "If you were the starting player, this land enters tapped.",
+            "Potential Horizon",
+        )
+        .expect("the starting-player gate must parse");
+        assert_eq!(def.valid_card, Some(TargetFilter::SelfRef));
+        assert!(matches!(
+            *def.execute.as_ref().unwrap().effect,
+            Effect::SetTapState {
+                state: TapStateChange::Tap,
+                ..
+            }
+        ));
+        assert_eq!(
+            def.condition,
+            Some(ReplacementCondition::OnlyIfStatic {
+                condition: Box::new(StaticCondition::WasStartingPlayer {
+                    controller: ControllerRef::You,
+                }),
+            })
+        );
+        let negated = parse_replacement_line(
+            "If you weren't the starting player, this land enters tapped.",
+            "Test Land",
+        )
+        .expect("the negated gate must parse");
+        assert!(
+            negated.condition.is_some() && negated.condition != def.condition,
+            "the negated gate is a different condition: {:?}",
+            negated.condition
+        );
     }
 
     /// CR 614.1d: "If you control N or more other lands, this land enters tapped."
