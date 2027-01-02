@@ -552,12 +552,10 @@ fn ob_nixilis_counters_depend_on_its_target_being_able_to_lose_life() {
     }
 }
 
-/// The number-election head currently carries no declared target on the imported
-/// card. Exercise its printed continuation with the opponent and elected number
-/// supplied by its parent, including the actual sacrifice on "if you don't".
+/// The opponent's number, then the printed continuation: the optional life loss and,
+/// including the actual sacrifice, "if you don't".
 #[test]
 fn choice_of_damnations_zero_loss_and_negative_rider() {
-    use engine::types::ability::{Effect, QuantityExpr, QuantityRef, TargetFilter};
     let db = cards();
     for (number, accept, prompts, permanents) in
         [(0, true, 1, 1), (0, false, 1, 0), (1, true, 0, 1)]
@@ -568,25 +566,24 @@ fn choice_of_damnations_zero_loss_and_negative_rider() {
         let forest = (number == 1).then(|| s.add_real_card(P1, "Forest", Zone::Battlefield, &db));
         let mut r = s.build();
         let head = &r.state().objects[&source].abilities[0];
-        let definition = head.sub_ability.as_ref().unwrap();
-        let mut loss = engine::game::ability_utils::build_resolved_from_def(definition, source, P0);
+        let mut spell = engine::game::ability_utils::build_resolved_from_def(head, source, P0);
+        assert!(spell.sub_ability.as_ref().unwrap().optional);
+        // Every clause refers to the same opponent, as casting the spell would announce it.
+        let mut clause = Some(&mut spell);
+        while let Some(step) = clause {
+            step.targets = vec![TargetRef::Player(P1)];
+            clause = step.sub_ability.as_deref_mut();
+        }
+        engine::game::effects::resolve_ability_chain(r.state_mut(), &spell, &mut vec![], 0)
+            .unwrap();
         assert!(matches!(
-            &loss.effect,
-            Effect::LoseLife {
-                amount: QuantityExpr::Ref {
-                    qty: QuantityRef::EventContextAmount
-                },
-                target: Some(TargetFilter::ParentTargetController)
-            }
+            r.state().waiting_for,
+            WaitingFor::NamedChoice { player: P1, .. }
         ));
-        assert!(loss.optional);
-        // The printed clauses both refer to the same opponent. Supply the
-        // missing upstream announcement to each reader; the sacrifice still
-        // selects its own permanent at resolution.
-        loss.targets = vec![TargetRef::Player(P1)];
-        loss.sub_ability.as_mut().unwrap().targets = vec![TargetRef::Player(P1)];
-        r.state_mut().last_effect_amount = Some(number);
-        engine::game::effects::resolve_ability_chain(r.state_mut(), &loss, &mut vec![], 1).unwrap();
+        r.act(GameAction::ChooseOption {
+            choice: number.to_string(),
+        })
+        .unwrap();
         let mut choices = 0;
         for _ in 0..12 {
             let a = match prompt(&r.state().waiting_for) {
