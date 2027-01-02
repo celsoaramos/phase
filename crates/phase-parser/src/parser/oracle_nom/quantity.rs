@@ -8567,8 +8567,21 @@ pub(crate) fn parse_for_each_clause_ref_with_antecedents<'a>(
 
 /// CR 608.2c: Read the Runes — "for each card[s] drawn this way". The "this way"
 /// anaphor reads the count the preceding draw in the same effect established.
+/// The active form names the drawer ("the number of cards they drew this way" —
+/// Malignant Growth): the same count of the same preceding draw.
 fn parse_for_each_card_drawn_this_way(input: &str) -> OracleResult<'_, QuantityRef> {
-    let (rest, _) = alt((tag("card drawn this way"), tag("cards drawn this way"))).parse(input)?;
+    let (rest, _) = (
+        alt((tag("cards"), tag("card"))),
+        alt((
+            tag(" drawn"),
+            preceded(
+                alt((tag(" they"), tag(" that player"), tag(" you"))),
+                tag(" drew"),
+            ),
+        )),
+        tag(" this way"),
+    )
+        .parse(input)?;
     Ok((rest, QuantityRef::EventContextAmount))
 }
 
@@ -17350,6 +17363,22 @@ mod tests {
         let (rest, q) = parse_for_each_clause_ref("card drawn this way").unwrap();
         assert_eq!(q, QuantityRef::EventContextAmount);
         assert_eq!(rest, "");
+    }
+
+    /// CR 608.2c: the active form names the drawer (Malignant Growth: "the
+    /// number of cards they drew this way") and reads the same draw count; a
+    /// different verb is not this population.
+    #[test]
+    fn test_parse_cards_a_player_drew_this_way() {
+        for phrase in [
+            "the number of cards they drew this way",
+            "the number of cards that player drew this way",
+        ] {
+            let (rest, q) = parse_quantity_ref(phrase).unwrap();
+            assert_eq!(q, QuantityRef::EventContextAmount, "{phrase:?}");
+            assert_eq!(rest, "", "{phrase:?}");
+        }
+        assert!(parse_for_each_card_drawn_this_way("cards they discarded this way").is_err());
     }
 
     #[test]
