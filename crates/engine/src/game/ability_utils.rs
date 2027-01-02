@@ -5278,6 +5278,24 @@ fn slot_legal_targets(
 /// CR 608.2b: recheck an actually announced, sole derived role using the same
 /// authority as announcement. Mixed principal/derived layouts retain their own
 /// paths; pruning those positional lists here could silently exchange roles.
+/// CR 115.1 + CR 601.2c + CR 608.2b: a player-typed quantity slot announced
+/// ahead of an object primary ("deals damage to target creature equal to the
+/// number of creatures you control in excess of the number of creatures target
+/// opponent controls" — Superior Numbers; construction order quantity →
+/// primary) is rechecked against its own derived filter, never the primary's.
+/// `None` when the node has no such leading player occurrence.
+fn leading_player_quantity_slot_filter(ability: &ResolvedAbility) -> Option<TargetFilter> {
+    if ability.targets.len() < 2
+        || !matches!(ability.targets.first(), Some(TargetRef::Player(_)))
+        || !effect_needs_target_creature_quantity_slot(&ability.effect)
+        || one_sided_fight_source_supplies_quantity_creature(&ability.effect)
+    {
+        return None;
+    }
+    let derived = effect_target_slot_filter(&ability.effect)?;
+    quantity_slot_filter_selects_players(&derived.filter).then_some(derived.filter)
+}
+
 fn validate_single_derived_role(
     view: Option<&[Option<targeting::DeclaredSlotBinding>]>,
     state: &GameState,
@@ -6310,7 +6328,16 @@ fn validate_targets_in_chain_inner(
                             .collect(),
                     )
                 };
-                ancestor_bound().unwrap_or_else(|| against_filter(filter))
+                match leading_player_quantity_slot_filter(&validated) {
+                    Some(derived) => {
+                        let mut verdicts = against_filter(filter);
+                        verdicts[0] = legal_or_dropped(occurrence_is_legal(
+                            view, state, 0, &derived, &validated,
+                        ));
+                        verdicts
+                    }
+                    None => ancestor_bound().unwrap_or_else(|| against_filter(filter)),
+                }
             }
             // CR 608.2b: A context-ref filter (`ParentTarget`,
             // `TriggeringSource`, etc.) carries a resolution-time *snapshot*,

@@ -1413,8 +1413,15 @@ pub(crate) fn parse_cda_quantity_with_context(
     // and before the single-ref delegate; it only fires when the LEFT operand is
     // itself a dynamic quantity, so single refs and unparseable tails fall
     // through untouched. The runtime clamps a negative total to 0 (CR 107.1b),
-    // matching the existing "N minus inner" handling.
-    for (separator, negate) in [(" plus ", false), (" minus ", true)] {
+    // matching the existing "N minus inner" handling. "A in excess of B"
+    // (Superior Numbers: "the number of creatures you control in excess of the
+    // number of creatures target opponent controls") is the same subtraction:
+    // the excess is A minus B, and none when B is at least A (CR 107.1b).
+    for (separator, negate) in [
+        (" plus ", false),
+        (" minus ", true),
+        (" in excess of ", true),
+    ] {
         let Ok((_, (left_text, right_text))) = nom_primitives::split_once_on(text, separator)
         else {
             continue;
