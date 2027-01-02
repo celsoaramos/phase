@@ -12,8 +12,10 @@ use crate::types::mana::ManaCost;
 use crate::types::statics::{CastCostMode, CastExtraCost, CastFrequency, StaticMode};
 use crate::types::zones::Zone;
 
-/// Both statics name the revealed card itself, so a card that covers it is neither revealed
-/// nor playable. They sit on the source: the effect ends early if the source leaves play.
+/// CR 611.2a + CR 611.2b: the effect is the resolved ability's, so it is held by its
+/// controller and lasts until end of turn whether or not the source stays on the
+/// battlefield; it ends as soon as the revealed card is no longer on top of the library.
+/// The permission names the revealed card itself, so a card that covers it is not playable.
 pub(super) fn resolve(
     state: &mut GameState,
     ability: &ResolvedAbility,
@@ -49,20 +51,20 @@ pub(super) fn resolve(
                 ])),
             ],
         };
-        let reveal = StaticDefinition::new(StaticMode::RevealTopOfLibrary { all_players: false })
-            .condition(StaticCondition::QuantityComparison {
-                lhs: QuantityExpr::Ref {
-                    qty: QuantityRef::ObjectCount { filter: on_top },
-                },
-                comparator: Comparator::GE,
-                rhs: QuantityExpr::Fixed { value: 1 },
-            });
+        let reveal = StaticDefinition::new(StaticMode::RevealTopOfLibrary { all_players: false });
+        let remains_on_top = StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount { filter: on_top },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        };
         state.add_transient_continuous_effect(
             ability.source_id,
             ability.controller,
             Duration::UntilEndOfTurn,
-            TargetFilter::SpecificObject {
-                id: ability.source_id,
+            TargetFilter::SpecificPlayer {
+                id: ability.controller,
             },
             [play, reveal]
                 .into_iter()
@@ -70,7 +72,7 @@ pub(super) fn resolve(
                     definition: Box::new(definition),
                 })
                 .collect(),
-            None,
+            Some(remains_on_top),
         );
     }
     events.push(GameEvent::EffectResolved {

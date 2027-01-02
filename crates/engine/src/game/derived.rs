@@ -368,6 +368,23 @@ pub fn continuously_revealed_cards(state: &GameState) -> HashSet<ObjectId> {
         }
     }
 
+    // CR 611.2a: "play with the top card of your library revealed" given to a player by a
+    // resolved effect (Temporal Aperture) holds whether or not its source stays.
+    for player in &state.players {
+        for (_, _, definition) in super::static_abilities::player_scoped_transient_grant_definitions(
+            state,
+            Some(player.id),
+        ) {
+            if let StaticMode::RevealTopOfLibrary { all_players } = definition.mode {
+                if all_players {
+                    reveal_top_all = true;
+                } else {
+                    reveal_top_controllers.insert(player.id);
+                }
+            }
+        }
+    }
+
     let mut revealed = HashSet::new();
 
     // Library-top reveals.

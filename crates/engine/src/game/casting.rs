@@ -8935,9 +8935,19 @@ fn top_of_library_grants(
         })
         .map(|(source, mode)| (source, mode, &TargetFilter::Any));
 
+    // CR 611.2a + CR 611.2c: a permission a resolved effect gives the player ("you may
+    // play that card without paying its mana cost" — Temporal Aperture) lasts for its
+    // duration whether or not its source stays on the battlefield.
+    let granted =
+        super::static_abilities::player_scoped_transient_grant_definitions(state, Some(player))
+            .filter_map(|(source, _, definition)| {
+                Some((source, &definition.mode, definition.affected.as_ref()?))
+            });
+
     // CR 401.5: Read the current top of each library the grant names.
     printed
         .chain(transient)
+        .chain(granted)
         .filter_map(move |(source, mode, affected)| {
             let StaticMode::TopOfLibraryCastPermission {
                 library,
