@@ -3204,24 +3204,22 @@ fn named_step_gate_with_attacking_opponents_leg_commits_both_restrictions() {
 }
 
 /// CR 602.1b + CR 509.1: Balduvian Warlord and General Jarkeld gain the typed
-/// declare-blockers step restriction but stay red for their other, unrelated
-/// clauses (combat-rearrangement effects the engine can't express).
+/// declare-blockers step restriction, and their combat rearrangements are read
+/// with it.
 #[test]
-fn named_step_restriction_on_otherwise_red_cards_keeps_other_gaps() {
+fn named_step_restriction_sits_beside_the_combat_rearrangement() {
     const BALDUVIAN_WARLORD: &str = "{T}: Remove target blocking creature from combat. Creatures it was blocking that hadn't become blocked by another creature this combat become unblocked, then it blocks an attacking creature of your choice. Activate only during the declare blockers step.";
     const GENERAL_JARKELD: &str = "{T}: Choose two target blocked attacking creatures. If each of those creatures could be blocked by all creatures that the other is blocked by, each creature that's blocking exactly one of those attacking creatures stops blocking it and is blocking the other attacking creature. Activate only during the declare blockers step.";
-    for (name, text, subtypes, remaining_gap) in [
+    for (name, text, subtypes) in [
         (
             "Balduvian Warlord",
             BALDUVIAN_WARLORD,
             &["Human", "Barbarian"][..],
-            "Creatures it was blocking",
         ),
         (
             "General Jarkeld",
             GENERAL_JARKELD,
             &["Human", "Soldier"][..],
-            "each creature that's blocking exactly one",
         ),
     ] {
         let r = parse(text, name, &[], &["Creature"], subtypes);
@@ -3235,10 +3233,8 @@ fn named_step_restriction_on_otherwise_red_cards_keeps_other_gaps() {
             ability.activation_restrictions
         );
         assert!(
-            def_chain_unimplemented_descriptions(ability)
-                .iter()
-                .any(|d| d.contains(remaining_gap)),
-            "{name}: its unrelated clause must stay Unimplemented: {ability:#?}"
+            def_chain_unimplemented_descriptions(ability).is_empty(),
+            "{name}: no leg may stay red: {ability:#?}"
         );
     }
 }

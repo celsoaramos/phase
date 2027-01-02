@@ -31359,12 +31359,9 @@ fn static_current_curriculum_first_merfolk_spell_each_turn_has_convoke() {
 }
 
 #[test]
-fn static_tardis_bay_post_timing_mv_qualifier_declined_to_existing() {
-    // CR 601.2f: TARDIS Bay — "with mana value 2 or greater" sits AFTER the timing
-    // phrase ("during each of your turns"), which the shared first-spell parser
-    // discards. The keyword-grant trailing-residue guard therefore declines the
-    // gated form and falls through to the existing gateless static (no regression,
-    // no MV-blind gate). Tracked coverage gap.
+fn static_tardis_bay_gates_the_first_spell_of_two_or_more() {
+    // CR 601.2f: TARDIS Bay — "with mana value 2 or greater" sits AFTER the timing phrase and
+    // narrows both the granted spell and the spells the "first … each turn" gate counts.
     let def = parse_static_line(
         "The first spell you cast during each of your turns with mana value 2 or greater has cascade.",
     )
@@ -31375,9 +31372,18 @@ fn static_tardis_bay_post_timing_mv_qualifier_declined_to_existing() {
             keyword: Keyword::Cascade,
         }
     );
-    assert_eq!(
-        def.condition, None,
-        "post-timing MV residue must fall through to the gateless static, not emit an MV-blind gate"
+    let gate = format!(
+        "{:?}",
+        def.condition.as_ref().expect("the first-spell gate")
+    );
+    assert!(
+        gate.contains("Cmc"),
+        "the gate counts only those spells: {gate}"
+    );
+    assert!(
+        format!("{:?}", def.affected).contains("Cmc"),
+        "only those spells get it: {:?}",
+        def.affected
     );
 }
 

@@ -38843,9 +38843,6 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
              graveyard. That planeswalker enters with an additional loyalty counter on it.",
             "When you cast a Bolas planeswalker spell, exile this card from your graveyard. \
              That planeswalker gains hexproof until end of turn.",
-            "Whenever you cast a Bolas planeswalker spell, if {S} of any of that spell's \
-             colors was spent to cast it, that planeswalker enters with an additional \
-             loyalty counter on it.",
         ] {
             assert_self_exile_cast_shape(DARK_INTIMATIONS_CAST_LINE, CounterType::Loyalty, 1);
             assert!(
@@ -38871,6 +38868,21 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                 "{line}: no counter carrier anywhere, got {parsed:?}"
             );
         }
+        // Boreal Outrider's wording is its own shape: the entry counter waits on how the
+        // spell was paid for, and nothing exiles the card that says it.
+        let paid = "Whenever you cast a Bolas planeswalker spell, if {S} of any of that spell's \
+             colors was spent to cast it, that planeswalker enters with an additional \
+             loyalty counter on it.";
+        let parsed = parse_oracle_text(paid, "Filler", &[], &["Artifact".to_string()], &[]);
+        assert!(parsed.replacements.is_empty(), "{parsed:?}");
+        assert!(
+            parsed
+                .triggers
+                .iter()
+                .all(|trigger| trigger.condition.is_some())
+                && !parsed.triggers.is_empty(),
+            "{parsed:?}"
+        );
     }
 
     /// The cast-trigger rider class: Wildgrowth Archaic, Runadi and Communal
