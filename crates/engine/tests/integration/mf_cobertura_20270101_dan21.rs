@@ -104,3 +104,69 @@ fn temporal_aperture_offers_only_the_card_still_on_top() {
         assert!(!castable(&runner, next));
     }
 }
+
+const STRUGGLE: &str = "Target opponent reveals their hand. That player exiles a card from it, then you exile a card from it. Repeat this process until all cards in that hand have been exiled. That player returns the cards they exiled this way to their hand and puts the rest into their graveyard.";
+
+/// CR 608.2c: o oponente escolhe primeiro e os dois se alternam até a mão acabar; ele recupera
+/// as que escolheu e o resto vai para o cemitério. A mão do terceiro jogador não entra.
+#[test]
+fn struggle_for_sanity_splits_the_hand_in_turns() {
+    for size in [0usize, 1, 4, 5] {
+        let mut scenario = GameScenario::new_n_player(3, 7);
+        scenario.at_phase(Phase::PreCombatMain);
+        libraries(&mut scenario, &[P0, P1, P2]);
+        let struggle = scenario
+            .add_spell_to_hand_from_oracle(P0, "Struggle for Sanity", false, STRUGGLE)
+            .id();
+        let held: Vec<_> = (0..size)
+            .map(|index| {
+                scenario
+                    .add_creature_to_hand(P1, &format!("Held Bear {index}"), 2, 2)
+                    .id()
+            })
+            .collect();
+        let bystander = scenario.add_creature_to_hand(P2, "Bystander", 2, 2).id();
+        let mut runner = scenario.build();
+        cast(&mut runner, struggle);
+        let mut picks = Vec::new();
+        settle(&mut runner, |runner| match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => Some(GameAction::SelectTargets {
+                targets: vec![engine::types::ability::TargetRef::Player(P1)],
+            }),
+            WaitingFor::EffectZoneChoice { player, cards, .. } => {
+                let seen = engine::game::filter_state_for_viewer(runner.state(), *player);
+                for card in cards {
+                    assert_eq!(seen.objects[card].name, runner.state().objects[card].name);
+                }
+                let card = cards[0];
+                picks.push((*player, card));
+                Some(GameAction::SelectCards { cards: vec![card] })
+            }
+            _ => None,
+        });
+        // A última carta não tem escolha: sai sozinha na vez de quem a exilaria.
+        assert_eq!(picks.len(), size.saturating_sub(1), "mão de {size}");
+        for (turn, (player, _)) in picks.iter().enumerate() {
+            assert_eq!(*player, if turn % 2 == 0 { P1 } else { P0 });
+        }
+        let kept = held
+            .iter()
+            .filter(|card| zone(&runner, **card) == Zone::Hand)
+            .count();
+        let lost = held
+            .iter()
+            .filter(|card| zone(&runner, **card) == Zone::Graveyard)
+            .count();
+        assert_eq!((kept, lost), (size.div_ceil(2), size / 2), "mão de {size}");
+        for (player, card) in picks {
+            let expected = if player == P1 {
+                Zone::Hand
+            } else {
+                Zone::Graveyard
+            };
+            assert_eq!(zone(&runner, card), expected);
+        }
+        assert_eq!(zone(&runner, bystander), Zone::Hand);
+        assert_eq!(zone(&runner, struggle), Zone::Graveyard);
+    }
+}

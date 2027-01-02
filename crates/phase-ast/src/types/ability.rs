@@ -23982,6 +23982,20 @@ pub enum RuntimeHandler {
     /// top card of your library revealed and you may play that card without paying its mana
     /// cost." (Temporal Aperture) — CR 401.5, CR 118.9.
     PlayRevealedTopCard,
+    /// "That player exiles a card from it, then you exile a card from it. Repeat this process
+    /// until all cards in that hand have been exiled. That player returns the cards they exiled
+    /// this way to their hand and puts the rest into their graveyard." (Struggle for Sanity) —
+    /// CR 608.2c. The fields are the running tally between one pick and the next.
+    ExileHandByTurns {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        hand_before: Vec<ObjectId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        theirs: Vec<ObjectId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        yours: Vec<ObjectId>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        you_pick: bool,
+    },
 }
 
 /// What an instruction does to the blocks already declared this combat.
@@ -44757,6 +44771,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
             RuntimeHandler::DrawWithSpellHelper => "RuntimeHandled:DrawWithSpellHelper",
             RuntimeHandler::ThoseTwoFight => "RuntimeHandled:ThoseTwoFight",
             RuntimeHandler::PlayRevealedTopCard => "RuntimeHandled:PlayRevealedTopCard",
+            RuntimeHandler::ExileHandByTurns { .. } => "RuntimeHandled:ExileHandByTurns",
         },
         Effect::Learn => "Learn",
         Effect::Forage => "Forage",

@@ -176,6 +176,7 @@ pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefiniti
         .or_else(|| countered_for_the_paid_name(&lower, kind))
         .or_else(|| thrown_with_its_creatures(&lower, kind))
         .or_else(|| auras_swept_by_owner(&lower, kind))
+        .or_else(|| hand_exiled_by_turns(&lower, kind))
         .or_else(|| one_manifested_of_two(&lower, kind))
         .or_else(|| copy_of_the_imprinted_card(text, &lower, kind))
         .or_else(|| first_strike_unless_paid(&lower, kind))
@@ -6254,4 +6255,55 @@ fn played_while_it_stays_on_top(lower: &str, kind: AbilityKind) -> Option<Abilit
     )));
     shuffle.sub_ability = Some(Box::new(reveal));
     Some(shuffle)
+}
+
+// ---------------------------------------------------------------------------
+// A hand two players take apart in turns
+// ---------------------------------------------------------------------------
+
+/// "Target opponent reveals their hand. That player exiles a card from it, then you exile a card
+/// from it. Repeat this process until all cards in that hand have been exiled. That player
+/// returns the cards they exiled this way to their hand and puts the rest into their graveyard."
+/// (Struggle for Sanity) — CR 608.2c.
+fn hand_exiled_by_turns(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let revealed = [
+        "target opponent reveals their hand",
+        "target player reveals their hand",
+    ]
+    .into_iter()
+    .find(|revealed| {
+        says_in_turn(
+            lower,
+            &[
+                revealed,
+                "that player exiles a card from it",
+                "you exile a card from it",
+                "repeat this process until all cards in that hand have been exiled",
+                "that player returns the cards they exiled this way to their hand",
+                "puts the rest into their graveyard",
+            ],
+        )
+    })?;
+    let mut reveal = parse_effect_chain(revealed, kind);
+    if reveal.sub_ability.is_some() {
+        return None;
+    }
+    // The whole hand is shown and nobody picks from it yet.
+    let Effect::RevealHand { card_filter, .. } = reveal.effect.as_mut() else {
+        return None;
+    };
+    *card_filter = TargetFilter::None;
+    reveal.sub_ability = Some(Box::new(step(
+        kind,
+        Effect::RuntimeHandled {
+            handler: RuntimeHandler::ExileHandByTurns {
+                hand_before: Vec::new(),
+                theirs: Vec::new(),
+                yours: Vec::new(),
+                you_pick: false,
+            },
+        },
+        None,
+    )));
+    Some(reveal)
 }

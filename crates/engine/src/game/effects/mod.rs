@@ -176,6 +176,7 @@ pub mod exchange_stat;
 pub mod exchange_zones;
 pub mod exile_face_down_pile;
 pub mod exile_from_top_until;
+mod exile_hand_by_turns;
 pub mod exile_top;
 pub mod exile_top_card_contest;
 pub mod exploit;
@@ -19368,6 +19369,9 @@ fn resolve_legacy_effect(
         Effect::RuntimeHandled {
             handler: crate::types::ability::RuntimeHandler::PlayRevealedTopCard,
         } => play_revealed_top_card::resolve(state, ability, events),
+        Effect::RuntimeHandled {
+            handler: crate::types::ability::RuntimeHandler::ExileHandByTurns { .. },
+        } => exile_hand_by_turns::resolve(state, ability, events),
         Effect::RuntimeHandled { .. } => Ok(()), // Handled by dedicated engine path
         Effect::Learn => learn::resolve(state, ability, events),
         Effect::BlightEffect { .. } => blight::resolve(state, ability, events),
