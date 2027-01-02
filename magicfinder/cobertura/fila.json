@@ -11153,9 +11153,9 @@
   },
   {
    "carta": "Grip of Chaos",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog21",
-   "motivo": "\"Whenever a spell or ability is put onto the stack, if it has a single target, reselect its target at random\": o gatilho \"spell or ability is put onto the stack\" não é lido e a troca de alvo não tem modo aleatório (só alvo único, todos ou imposto)"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270101-jog42",
+   "motivo": "Novo gatilho \"sempre que uma mágica ou habilidade for posta na pilha\" (mágica ao ser conjurada, habilidade ativada ou disparada ao entrar na pilha, cópias); a condição \"se tiver um único alvo\" lê a entrada da pilha; \"reescolha o alvo aleatoriamente\" sorteia entre os alvos legais sem perguntar."
   },
   {
    "carta": "Retraced Image",
@@ -11177,9 +11177,9 @@
   },
   {
    "carta": "Starlight Spectacular",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog21",
-   "motivo": "\"choose creatures you control one at a time ... Each of those creatures gets +1/+1 until end of turn for each creature chosen before it\": a escolha em ordem com bônus pela posição não existe"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270101-jog42",
+   "motivo": "lido e jogado: você escolhe suas criaturas uma a uma até escolher todas, e cada uma ganha +1/+1 por criatura escolhida antes dela; a ordem da escolha fica guardada; teste com 3 jogadores, as criaturas dos oponentes intocadas"
   },
   {
    "carta": "Haldan, Avid Arcanist",
@@ -11288,9 +11288,9 @@
   },
   {
    "carta": "Timesifter",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog21",
-   "motivo": "\"each player exiles the top card of their library. The player who exiled the card with the greatest mana value takes an extra turn after this one. If two or more players' cards are tied for greatest, the tied players repeat this process\": comparar as cartas exiladas por jogador e repetir só entre os empatados não existe"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270101-jog42",
+   "motivo": "a regra de empate (\"os jogadores empatados repetem o processo\") já era o laço do próprio duelo de topo do grimório; o aviso de condição perdida deixa de disparar; testes de jogo com 3 jogadores já existiam"
   },
   {
    "carta": "Boreal Outrider",
@@ -11320,15 +11320,15 @@
   },
   {
    "carta": "Hew the Entwood",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog20",
-   "motivo": "\"Choose any number of artifact and/or land cards revealed this way. Put all nonland cards chosen this way onto the battlefield, then … land cards … tapped\": falta escolher entre as reveladas e dividir as escolhidas por tipo em dois destinos"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270101-jog42",
+   "motivo": "lido e jogado: sacrifica terrenos, revela X, você escolhe quaisquer artefatos e/ou terrenos revelados; os não terrenos escolhidos entram no campo, os terrenos escolhidos entram virados, o resto vai para o fundo em ordem aleatória; teste com 3 jogadores e controle sem escolher nada"
   },
   {
    "carta": "Malik, Grim Manipulator",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog21",
-   "motivo": "\"you and target opponent each secretly choose a creature that player controls. Then those choices are revealed\": a escolha secreta só existe para número, tipo de criatura ou nome, não para criatura"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270101-jog42",
+   "motivo": "lido e jogado: você e o oponente-alvo escolhem em segredo uma criatura daquele jogador; reveladas, ele sacrifica as escolhidas (a mesma escolhida duas vezes é sacrificada uma vez) e cada sacrifício dá um Tesouro; teste com 3 jogadores, alvo no outro oponente como controle"
   },
   {
    "carta": "Abandoned Sarcophagus",
@@ -11403,9 +11403,9 @@
   },
   {
    "carta": "Liar's Pendulum",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog21",
-   "motivo": "\"Target opponent guesses whether a card with that name is in your hand. You may reveal your hand. If you do and your opponent guessed wrong, draw a card\": o palpite do oponente e a comparação com a mão revelada não existem"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270101-jog42",
+   "motivo": "lido e jogado: escolhe um nome, o oponente-alvo adivinha se há carta com esse nome na sua mão; se você revelar e ele errar, compra; acerto ou sem revelar não compra; teste com 3 jogadores, só o alvo adivinha"
   },
   {
    "carta": "Portal Manipulator",
@@ -11449,9 +11449,9 @@
   },
   {
    "carta": "Messenger Jays",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog20",
-   "motivo": "\"For each card drawn this way, discard a card\": a votação só é lida quando todo o texto são cláusulas por escolha; a frase final depois do voto (descartar pelas cartas compradas nos votos quill) não tem onde se encadear nem como contar as compras feitas dentro do voto"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270101-jog42",
+   "motivo": "lido e jogado: votação pena/pluma; marcador +1/+1 por voto pena, compra por voto pluma e, para cada carta comprada assim, descarta uma; sem voto pluma não compra nem descarta; teste com 3 jogadores"
   },
   {
    "carta": "Vazi, Keen Negotiator",
@@ -11766,15 +11766,15 @@
   },
   {
    "carta": "The Weaver King",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog21",
-   "motivo": "\"Then for each opponent, put a creature card from that player's graveyard that was put there from their library this turn onto the battlefield under your control\": a repetição por oponente é só uma contagem e não liga \"that player\" ao oponente da vez (recusado como player_iteration_anaphor); sem isso a escolha seria no cemitério errado"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270101-jog42",
+   "motivo": "lido e jogado: dano de combate faz o jogador moer essa quantidade; depois, para cada oponente, você põe do cemitério dele uma criatura que foi para lá da biblioteca neste turno, sob seu controle; teste com 3 jogadores, cartas antigas no cemitério não são oferecidas"
   },
   {
    "carta": "Captain Rex Nebula",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog21",
-   "motivo": "a habilidade concedida \"Crash Land — Whenever this Vehicle deals damage, roll a six-sided die. If the result is equal to this Vehicle's mana value, sacrifice this Vehicle, then it deals that much damage to any target\" não é lida dentro da concessão entre aspas"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270101-jog42",
+   "motivo": "lido e jogado: a permanente escolhida vira Veículo artefato com P/R base iguais ao valor de mana, ganha tripular 2 e o gatilho \"Crash Land\" (a flavor word não tem efeito de regra); quando causa dano rola um d6 e, se der o valor de mana, é sacrificada e causa esse dano a qualquer alvo; teste com 3 jogadores e vários sorteios"
   },
   {
    "carta": "The Madcap Jester",
