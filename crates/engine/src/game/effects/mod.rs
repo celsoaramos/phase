@@ -10720,8 +10720,13 @@ pub(crate) fn optional_decline_branch<'a>(
     }
     // CR 603.12 + CR 118.12a: the declined action creates no "when you do" ability, and the
     // printed alternative to the action ("sacrifice ~ unless you discard a card") may stand
-    // behind it.
-    while sub_ability_is_reflexive(sub) && !should_resolve_subability_on_optional_decline(sub) {
+    // behind it. CR 608.2c: a gate that is itself optional ("If you do, each opponent may
+    // sacrifice …", Braids, Arisen Nightmare) owns the "if they don't" written under it, so the
+    // walk stops there.
+    while sub_ability_is_reflexive(sub)
+        && !sub.optional
+        && !should_resolve_subability_on_optional_decline(sub)
+    {
         match sub.sub_ability.as_deref() {
             Some(next) if should_resolve_subability_on_optional_decline(next) => sub = next,
             _ => break,

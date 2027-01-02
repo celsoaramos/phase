@@ -112,11 +112,12 @@ fn cast_creature_and_count(name: &str, oracle: &str, cost: ManaCost, pool: Vec<M
 }
 
 /// Boreal Outrider's rider names the creature spell its trigger watches, not
-/// Boreal Outrider. It is an honest gap (the snow-colour payment metric does
-/// not exist), and Boreal Outrider itself enters with no counter: the line is
-/// never a `Moved`/`SelfRef` replacement on Boreal Outrider.
+/// Boreal Outrider. The trigger installs a one-shot enters-with replacement on
+/// that spell (CR 603.4: only if snow mana of its colors paid for it), and
+/// Boreal Outrider itself enters with no counter: the line is never a printed
+/// replacement on Boreal Outrider.
 #[test]
-fn boreal_outrider_is_an_honest_gap() {
+fn boreal_outrider_counter_goes_to_the_watched_spell() {
     let parsed = parse_oracle_text(
         BOREAL_OUTRIDER,
         "Boreal Outrider",
@@ -128,14 +129,23 @@ fn boreal_outrider_is_an_honest_gap() {
     let trigger = &parsed.triggers[0];
     assert_eq!(trigger.mode, TriggerMode::SpellCast);
     assert!(
-        matches!(
-            trigger.execute.as_deref().map(|e| e.effect.as_ref()),
-            Some(Effect::Unimplemented { .. })
-        ),
-        "the body is one explicit gap leaf, got {:?}",
-        trigger.execute
+        trigger.condition.is_some(),
+        "the snow-payment intervening if"
     );
-    assert_no_counter_carrier("Boreal Outrider", &parsed);
+    let Some(Effect::AddTargetReplacement { replacement, .. }) =
+        trigger.execute.as_deref().map(|e| e.effect.as_ref())
+    else {
+        panic!("the body installs a replacement, got {:?}", trigger.execute);
+    };
+    assert!(
+        !matches!(replacement.valid_card, Some(TargetFilter::SelfRef)),
+        "the replacement watches the cast spell, not Boreal Outrider: {replacement:?}"
+    );
+    assert!(
+        parsed.replacements.is_empty(),
+        "no printed replacement on Boreal Outrider, got {:?}",
+        parsed.replacements
+    );
 
     let green_and_two = || {
         let mut pool = colorless(2);

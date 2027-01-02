@@ -11,8 +11,8 @@ use engine::game::game_object::AttachTarget;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::parser::oracle::parse_oracle_text;
 use engine::types::ability::{
-    BlockerCountThreshold, Comparator, ControllerRef, FilterProp, TargetFilter, TriggerDefinition,
-    TypeFilter,
+    BlockerCountThreshold, Comparator, ControllerRef, FilterProp, TargetFilter, TriggerCondition,
+    TriggerDefinition, TypeFilter,
 };
 use engine::types::actions::GameAction;
 use engine::types::events::GameEvent;
@@ -397,11 +397,11 @@ fn unmodelled_threshold_shapes_stay_unparsed() {
     }
 }
 
-/// CR 509.3d: No Quarter's "by a creature with lesser power" needs a
-/// blocker-vs-attacker comparison; it is unparsed rather than firing on any
-/// blocker. Its second line is a `Blocks` trigger and is untouched.
+/// CR 509.3b + CR 509.3d: both of No Quarter's lines name one block pair, so both are
+/// `Blocks` triggers read from the blocker's side, each gated by the powers compared as the
+/// block happens. The runtime behavior is pinned by `no_quarter_destroys_the_weaker_of_each_pair`.
 #[test]
-fn no_quarter_first_line_is_unparsed_second_untouched() {
+fn no_quarter_reads_both_lines_as_block_pair_triggers() {
     let parsed = parse_oracle_text(
         NO_QUARTER,
         "No Quarter",
@@ -410,8 +410,13 @@ fn no_quarter_first_line_is_unparsed_second_untouched() {
         &[],
     );
     assert_eq!(parsed.triggers.len(), 2, "{:?}", parsed.triggers);
-    assert!(matches!(parsed.triggers[0].mode, TriggerMode::Unknown(_)));
-    assert_eq!(parsed.triggers[1].mode, TriggerMode::Blocks);
+    for trigger in &parsed.triggers {
+        assert_eq!(trigger.mode, TriggerMode::Blocks, "{trigger:?}");
+        assert!(
+            matches!(trigger.condition, Some(TriggerCondition::EventTime { .. })),
+            "{trigger:?}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

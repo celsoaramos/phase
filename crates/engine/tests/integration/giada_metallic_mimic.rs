@@ -1320,6 +1320,7 @@ fn entry_projection_coverage_over_the_export() {
             "Shifting Sky",
             "Shimmer",
             "Steely Resolve",
+            "Swirl the Mists",
             "True-Name Nemesis",
             "Voice of All",
             "Ward Sliver",
