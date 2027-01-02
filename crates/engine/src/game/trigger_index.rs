@@ -1298,6 +1298,9 @@ impl TriggerIndex {
                 has_synthetic_keyword_trigger_for(object),
             );
         }
+        // It stands in for one rebuild, so it counts as one: the number of passes must not
+        // depend on which side of `FULL_SCAN_BOARD` the board is.
+        crate::game::perf_counters::record_trigger_index_rebuild();
         state.trigger_index = index;
     }
 
