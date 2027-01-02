@@ -189,12 +189,13 @@ fn pronoun_subject_binds_its_continuation() {
 
 /// "That player exiles a card from it, then you exile a card from it." An
 /// explicit "you" keeps its own move on the controller inside the same chain.
+/// (Struggle for Sanity repeats this, and is read whole as one process.)
 #[test]
 fn an_explicit_you_continuation_keeps_the_controller() {
     let actors = zone_move_actors(
-        "Struggle for Sanity",
+        "One Card Each",
         &["Sorcery"],
-        "Target opponent reveals their hand. That player exiles a card from it, then you exile a card from it. Repeat this process until all cards in that hand have been exiled. That player returns the cards they exiled this way to their hand and puts the rest into their graveyard.",
+        "Target opponent reveals their hand. That player exiles a card from it, then you exile a card from it.",
     );
     assert!(declared_subject_at(1)(&actors[0]), "{actors:?}");
     assert_eq!(
