@@ -6619,6 +6619,25 @@ pub(super) fn player_mana_spend_permission_for_optional_spell(
     player: PlayerId,
     source_id: Option<ObjectId>,
 ) -> Option<crate::types::ability::ManaSpendPermission> {
+    let printed = printed_mana_spend_permission_for_optional_spell(state, player, source_id);
+    // CR 609.4b: "For one spell this turn …" (North Star) covers spells only.
+    let granted = source_id
+        .and_then(|spell_id| {
+            pending_next_spell_modifier_index(state, player, spell_id, |modifier| {
+                matches!(modifier, NextSpellModifier::SpendManaAsAnyType)
+            })
+        })
+        .map(|_| crate::types::ability::ManaSpendPermission::AnyTypeOrColor);
+    crate::types::ability::ManaSpendPermission::union_optional(printed, granted)
+}
+
+/// [`player_mana_spend_permission_for_optional_spell`] without the one-spell grants a player
+/// holds.
+fn printed_mana_spend_permission_for_optional_spell(
+    state: &GameState,
+    player: PlayerId,
+    source_id: Option<ObjectId>,
+) -> Option<crate::types::ability::ManaSpendPermission> {
     // CR 609.4b: When a spell object is in context, consult both the board-wide
     // (`spell_filter: None`) and spell-class-filtered (`Some`) statics; the
     // filtered form (Vizier of the Menagerie: "creature spells") is matched
@@ -10147,6 +10166,7 @@ fn apply_pending_next_spell_keyword_grants(
             | NextSpellModifier::WithoutPayingManaCost
             | NextSpellModifier::EntersWithCounter { .. }
             | NextSpellModifier::ReturnsToHandAsItResolves
+            | NextSpellModifier::SpendManaAsAnyType
             | NextSpellModifier::AlternativeCost { .. } => {}
         }
     }
@@ -10194,6 +10214,7 @@ pub(super) fn apply_pending_next_spell_stack_grants(
             | NextSpellModifier::CastAsThoughFlash
             | NextSpellModifier::WithoutPayingManaCost
             | NextSpellModifier::ReturnsToHandAsItResolves
+            | NextSpellModifier::SpendManaAsAnyType
             | NextSpellModifier::AlternativeCost { .. } => None,
         })
         .collect();
@@ -10214,12 +10235,47 @@ pub(super) fn apply_pending_next_spell_stack_grants(
     }
 }
 
+/// CR 609.4b: whether the mana that paid `cost` for `spell_id` could not have paid it without a
+/// "spend mana as though it were mana of any type" grant — the one spell such a grant is for.
+fn payment_needed_any_type(state: &GameState, spell_id: ObjectId, cost: &ManaCost) -> bool {
+    let Some(spell) = state.objects.get(&spell_id) else {
+        return false;
+    };
+    let unit = |color| crate::types::mana::ManaUnit::new(color, spell_id, false, Vec::new());
+    let mut spent: Vec<crate::types::mana::ManaUnit> = Vec::new();
+    for color in crate::types::mana::ManaColor::ALL {
+        for _ in 0..spell.colors_spent_to_cast.get(color) {
+            spent.push(unit(ManaType::from(color)));
+        }
+    }
+    let amount = usize::try_from(spell.mana_spent_to_cast_amount).unwrap_or(usize::MAX);
+    while spent.len() < amount {
+        spent.push(unit(ManaType::Colorless));
+    }
+    !spent.is_empty()
+        && !mana_payment::can_pay_for_spell(
+            &crate::types::mana::ManaPool::from_units(spent),
+            cost,
+            None,
+            crate::types::mana::CostPermissionContext::default(),
+        )
+}
+
 /// CR 601.2f: Remove pending next-spell modifiers whose filter matched this cast.
 pub(super) fn consume_pending_next_spell_modifiers(
     state: &mut GameState,
     caster: PlayerId,
     spell_id: ObjectId,
+    cost: &ManaCost,
 ) {
+    // Several one-spell grants are for as many spells: a payment uses one of them.
+    let mut needed =
+        state.pending_next_spell_modifiers.iter().any(|entry| {
+            entry.player == caster
+                && matches!(entry.modifier, NextSpellModifier::SpendManaAsAnyType)
+        }) && printed_mana_spend_permission_for_optional_spell(state, caster, Some(spell_id))
+            .is_none()
+            && payment_needed_any_type(state, spell_id, cost);
     let remove: Vec<usize> = state
         .pending_next_spell_modifiers
         .iter()
@@ -10228,7 +10284,9 @@ pub(super) fn consume_pending_next_spell_modifiers(
             (entry.player == caster
                 // CR 702.102b: consumption runs post-finalization (marker set) —
                 // the OR-gate covers fusion, so `false` here is byte-identical.
-                && spell_matches_pending_next_spell_filter(state, caster, spell_id, entry, false))
+                && spell_matches_pending_next_spell_filter(state, caster, spell_id, entry, false)
+                && (!matches!(entry.modifier, NextSpellModifier::SpendManaAsAnyType)
+                    || std::mem::take(&mut needed)))
             .then_some(idx)
         })
         .collect();

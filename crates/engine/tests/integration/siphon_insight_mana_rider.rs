@@ -1423,15 +1423,10 @@ const NORTH_STAR: &str = "{4}, {T}: For one spell this turn, you may spend mana 
 mana of any type to pay that spell's mana cost. (Additional costs are still paid normally.)";
 
 /// North Star's concession covers ONE spell's mana cost; by CR 118.14 Swamps
-/// could pay that spell's `{C}`. The clause is now the standalone concession
-/// gap and grants nothing, so even the first `{C}` spell is refused, as are a
-/// second one and a `{C}` activation — each checked through the legal-action
-/// offer and the real action. Flip the first spell once North Star is
-/// supported. This also held before the clause became a gap: the board-wide
-/// static it used to lower to never reached a payment. The discriminating pin
-/// is `standalone_mana_spend_concession_is_a_gap`.
+/// pay that spell's `{C}`. A second `{C}` spell and a `{C}` activation are
+/// refused — each checked through the legal-action offer and the real action.
 #[test]
-fn north_star_gap_grants_no_payment() {
+fn north_star_pays_for_one_spell_only() {
     let mut scenario = GameScenario::new_n_player(2, 42);
     scenario.at_phase(Phase::PreCombatMain);
     let swamps: Vec<_> = (0..7)
@@ -1468,7 +1463,7 @@ fn north_star_gap_grants_no_payment() {
     assert_eq!(tapped, 4, "North Star's {{4}} was paid");
     assert!(runner.state().stack.is_empty());
 
-    for &spell in &colorless_spells {
+    for (spell, paid) in colorless_spells.into_iter().zip([true, false]) {
         let offered = legal_actions(runner.state()).iter().any(
             |action| matches!(action, GameAction::CastSpell { object_id, .. } if *object_id == spell),
         );
@@ -1479,9 +1474,11 @@ fn north_star_gap_grants_no_payment() {
             targets: vec![],
             payment_mode: CastPaymentMode::Auto,
         });
-        assert!(!offered, "a {{C}} spell is not offered");
-        assert!(cast.is_err(), "a {{C}} spell is refused");
-        assert_eq!(runner.state().objects[&spell].zone, Zone::Hand);
+        assert_eq!(offered, paid, "one {{C}} spell is offered");
+        assert_eq!(cast.is_ok(), paid, "one {{C}} spell is cast");
+        let zone = if paid { Zone::Stack } else { Zone::Hand };
+        assert_eq!(runner.state().objects[&spell].zone, zone);
+        runner.advance_until_stack_empty();
     }
     let offered = legal_actions(runner.state()).iter().any(|action| {
         matches!(action, GameAction::ActivateAbility { source_id, .. } if *source_id == engine_artifact)

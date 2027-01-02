@@ -159,6 +159,7 @@ pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefiniti
         .or_else(|| later_unless_paid_before(&lower, kind))
         .or_else(|| mana_of_a_hybrid_symbol(&lower, kind))
         .or_else(|| spared_by_tapping(&lower, kind))
+        .or_else(|| one_spell_paid_with_any_mana(&lower, kind))
         .or_else(|| reborn_for_the_blocked(&lower, kind))
         .or_else(|| each_arranges_the_others_library(&lower, kind))
         .or_else(|| struck_through_its_equipment(text, &lower, kind))
@@ -4543,6 +4544,33 @@ fn later_unless_paid_before(lower: &str, kind: AbilityKind) -> Option<AbilityDef
         ),
         None,
     ))
+}
+
+// ---------------------------------------------------------------------------
+// One spell paid with any mana
+// ---------------------------------------------------------------------------
+
+/// "For one spell this turn, you may spend mana as though it were mana of any type to pay that
+/// spell's mana cost." (North Star) — CR 609.4b.
+fn one_spell_paid_with_any_mana(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    says_in_turn(
+        lower,
+        &[
+            "for one spell this turn",
+            "you may spend mana as though it were mana of any type to pay that spell's mana cost",
+        ],
+    )
+    .then(|| {
+        step(
+            kind,
+            Effect::GrantNextSpellAbility {
+                modifier: crate::types::game_state_kinds::NextSpellModifier::SpendManaAsAnyType,
+                player: PlayerScope::Controller,
+                spell_filter: None,
+            },
+            None,
+        )
+    })
 }
 
 // ---------------------------------------------------------------------------

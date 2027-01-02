@@ -3752,7 +3752,12 @@ fn pending_next_spell_cant_be_countered_stamped_on_stack() {
         .static_definitions
         .iter_all()
         .any(|sd| sd.mode == StaticMode::CantBeCountered));
-    super::consume_pending_next_spell_modifiers(&mut state, PlayerId(0), spell_id);
+    super::consume_pending_next_spell_modifiers(
+        &mut state,
+        PlayerId(0),
+        spell_id,
+        &ManaCost::zero(),
+    );
     assert!(state.pending_next_spell_modifiers.is_empty());
 }
 

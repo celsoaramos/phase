@@ -20839,7 +20839,7 @@ fn finalize_cast_with_phyrexian_choices_inner(
 
     // CR 601.2f: Stamp and consume one-shot "the next spell …" modifiers.
     super::casting::apply_pending_next_spell_stack_grants(state, player, object_id);
-    super::casting::consume_pending_next_spell_modifiers(state, player, object_id);
+    super::casting::consume_pending_next_spell_modifiers(state, player, object_id, cost);
 
     // CR 700.14: Track cumulative mana spent on spells this turn for Expend triggers.
     // Uses actual mana deducted from pool (accounts for cost reduction, convoke, etc.).

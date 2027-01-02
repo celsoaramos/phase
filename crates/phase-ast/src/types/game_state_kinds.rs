@@ -76,6 +76,10 @@ pub enum NextSpellModifier {
     /// this turn, put that card into your hand instead of into your graveyard as it resolves"
     /// (Soulfire Grand Master). Nothing but the resolution's own last step is replaced.
     ReturnsToHandAsItResolves,
+    /// CR 609.4b: "For one spell this turn, you may spend mana as though it were mana of any type
+    /// to pay that spell's mana cost" (North Star). It is for one spell of the player's choice
+    /// rather than the next one: a spell whose payment doesn't need it leaves it unused.
+    SpendManaAsAnyType,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

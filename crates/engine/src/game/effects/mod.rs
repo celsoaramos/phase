@@ -14202,6 +14202,7 @@ fn effect_fields_read_filter_population(
                     | crate::types::game_state::NextSpellModifier::WithoutPayingManaCost
                     | crate::types::game_state::NextSpellModifier::EntersWithCounter { .. }
                     | crate::types::game_state::NextSpellModifier::ReturnsToHandAsItResolves
+                    | crate::types::game_state::NextSpellModifier::SpendManaAsAnyType
                     | crate::types::game_state::NextSpellModifier::AlternativeCost { .. } => {
                         false
                     }

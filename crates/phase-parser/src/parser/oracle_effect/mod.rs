@@ -10422,6 +10422,7 @@ pub(crate) fn parse_next_spell_entry_counter_sentence(lower: &str) -> Option<Cou
         | NextSpellModifier::CastAsThoughFlash
         | NextSpellModifier::WithoutPayingManaCost
         | NextSpellModifier::ReturnsToHandAsItResolves
+        | NextSpellModifier::SpendManaAsAnyType
         | NextSpellModifier::AlternativeCost { .. } => None,
     }
 }

@@ -100036,8 +100036,6 @@ fn standalone_mana_spend_concession_is_a_gap() {
     for text in [
         "Until end of turn, you may spend mana as though it were mana of any type.",
         "Until end of turn, you may spend mana as though it were mana of any color.",
-        "For one spell this turn, you may spend mana as though it were mana of any type to pay \
-         that spell's mana cost.",
         "You may spend mana as though it were mana of any color to cast Case spells.",
         "You may spend mana as though it were mana of any color the next time you cast that \
          card.",
