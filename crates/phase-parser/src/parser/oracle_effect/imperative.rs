@@ -2380,6 +2380,49 @@ pub(crate) fn parse_discard_card_filter(tail: &str) -> Option<TargetFilter> {
     Some(filter)
 }
 
+/// CR 701.9a + CR 701.20a + CR 608.2c: the pool of "each <card> revealed this
+/// way" / "all <cards> revealed this way" — the noun's filter narrowed to the
+/// cards the preceding reveal published as the chain's tracked set.
+fn parse_discard_revealed_this_way(after_discard: &str) -> Option<TargetFilter> {
+    type E<'a> = OracleError<'a>;
+    fn revealed_noun(input: &str) -> OracleResult<'_, &str> {
+        terminated(
+            take_until(" revealed this way"),
+            (tag(" revealed this way"), opt(tag(".")), eof),
+        )
+        .parse(input)
+    }
+    let (_, noun_filter) = alt((
+        preceded(
+            tag::<_, _, E>("each "),
+            map_opt(revealed_noun, parse_discard_card_filter),
+        ),
+        preceded(
+            tag("all "),
+            map_opt(revealed_noun, |noun| {
+                parse_discard_all_filter(noun)
+                    .map(|filter| filter.unwrap_or(TargetFilter::Typed(TypedFilter::card())))
+            }),
+        ),
+    ))
+    .parse(after_discard)
+    .ok()?;
+    if !discard_all_filter_is_representable(&noun_filter) {
+        return None;
+    }
+    Some(TargetFilter::And {
+        filters: vec![
+            noun_filter,
+            TargetFilter::Typed(TypedFilter {
+                properties: vec![FilterProp::InTrackedSet {
+                    id: crate::types::identifiers::TrackedSetId(0),
+                }],
+                ..TypedFilter::default()
+            }),
+        ],
+    })
+}
+
 /// CR 701.9a + CR 608.2c: the noun of "discard all <noun>": "cards", a typed
 /// card phrase ("land cards", "nonland cards"), optionally followed by "with
 /// that name" (CR 201.2a, the name chosen earlier in the resolution) or "of
@@ -3475,6 +3518,30 @@ pub(super) fn parse_targeted_action_ast(
                     claim: crate::types::ability::ObjectHistoryClaim::SharesNameWithCardSplicedOntoTarget,
                 },
             ]));
+            return Some(TargetedImperativeAst::Discard {
+                count: QuantityExpr::Ref {
+                    qty: QuantityRef::ZoneCardCount {
+                        zone: ZoneRef::Hand,
+                        card_types: vec![],
+                        filter: Some(filter.clone()),
+                        scope: CountScope::ScopedPlayer,
+                    },
+                },
+                random: false,
+                up_to: false,
+                unless_filter: None,
+                filter: Some(filter),
+            });
+        }
+        // CR 701.9a + CR 701.20a + CR 608.2c: "discards each nonland card revealed
+        // this way" (Fall) discards exactly the revealed cards that match: the
+        // reveal published them as the chain's tracked set, so the pool is the
+        // matching cards of that set still in the discarding player's hand, and
+        // the count is their census (a hand with none requires zero).
+        if let Some(filter) = parse_discard_revealed_this_way(after_discard) {
+            if random || up_to {
+                return None;
+            }
             return Some(TargetedImperativeAst::Discard {
                 count: QuantityExpr::Ref {
                     qty: QuantityRef::ZoneCardCount {
