@@ -8156,6 +8156,11 @@ fn detect_condition_as_long_as(
     if any_replacement_functions_from_graveyard_gate(parsed) {
         return;
     }
+    // CR 113.6b: "As long as ~ is on the stack, <static>" (Torrent of Lava) is likewise the
+    // zone the static functions from.
+    if any_static_functions_from_stack_gate(parsed) {
+        return;
+    }
     diagnostics.push(OracleDiagnostic::swallowed_clause(
         OracleSemanticFeature::ConditionAsLongAs.detector_label(),
         truncate(original, 140),
@@ -8195,6 +8200,16 @@ fn any_replacement_functions_from_graveyard_gate(parsed: &ParsedAbilities) -> bo
             && def.description.as_ref().is_some_and(|description| {
                 let lower = description.to_ascii_lowercase(); // allow-noncombinator: swallow detector marker scan on parsed replacement description
                 lower.starts_with("as long as ") && lower.contains(" is in your graveyard, ")
+            })
+    })
+}
+
+fn any_static_functions_from_stack_gate(parsed: &ParsedAbilities) -> bool {
+    parsed.statics.iter().any(|def| {
+        def.active_zones == [crate::types::zones::Zone::Stack]
+            && def.description.as_ref().is_some_and(|description| {
+                let lower = description.to_ascii_lowercase(); // allow-noncombinator: swallow detector marker scan on parsed static description
+                lower.starts_with("as long as ") && lower.contains(" is on the stack, ")
             })
     })
 }
@@ -20853,14 +20868,18 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             "Glyph of Reincarnation",
             &["Instant"],
         );
+        // Its Wall is a target of its own, and the destroy reads that target: bound.
         assert!(
-            unbound(&reincarnation),
+            !unbound(&reincarnation) && !any_ability_has_unimplemented(&reincarnation),
             "Glyph of Reincarnation: {:?}",
             reincarnation.abilities
         );
         assert!(
-            !UnitEvidence::of(&reincarnation)
-                .any_effect(|effect| matches!(effect, Effect::DestroyAll { .. })),
+            UnitEvidence::of(&reincarnation).any_effect(|effect| matches!(
+                effect,
+                Effect::DestroyAll { target, .. }
+                    if format!("{target:?}").contains("BlockPairing")
+            )),
             "Glyph of Reincarnation: no widened destroy may remain"
         );
 

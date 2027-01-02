@@ -108476,13 +108476,24 @@ fn prevent_unsupported_target_placements_fail_closed() {
         "{:?}",
         named_source.effect
     );
-    for text in [
-        "Prevent all damage that would be dealt to this creature by target creature this turn.",
+    let text =
+        "Prevent all damage that would be dealt to this creature by target creature this turn.";
+    let ability = parse_effect_chain(text, AbilityKind::Spell);
+    assert!(
+        matches!(*ability.effect, Effect::Unimplemented { .. }),
+        "{text}: {:?}",
+        ability.effect
+    );
+    // CR 615.1a: the radiance shield (Wojek Apothecary) announces its one target, then covers it
+    // and the creatures that share a color with it, never that target alone.
+    let radiance = parse_effect_chain(
         "Prevent the next 1 damage that would be dealt to target creature and each other creature that shares a color with it this turn.",
-    ] {
-        let ability = parse_effect_chain(text, AbilityKind::Spell);
-        assert!(matches!(*ability.effect, Effect::Unimplemented { .. }), "{text}: {:?}", ability.effect);
-    }
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(*radiance.effect, Effect::TargetOnly { .. }) && radiance.sub_ability.is_some(),
+        "{radiance:?}"
+    );
     for text in [
         "Prevent all damage that would be dealt to target creature this turn.",
         "Prevent all damage that would be dealt this turn to up to two target creatures.",
