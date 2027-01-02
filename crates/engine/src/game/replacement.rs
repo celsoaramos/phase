@@ -2761,6 +2761,7 @@ pub(crate) fn replacement_event_survives(state: &GameState, proposed: &ProposedE
         | ProposedEvent::Tap { object_id, .. }
         | ProposedEvent::Untap { object_id, .. }
         | ProposedEvent::TurnFaceUp { object_id, .. }
+        | ProposedEvent::Transform { object_id, .. }
         | ProposedEvent::Explore { object_id, .. } => permanent_survives(*object_id),
         // CR 701.50b: a connive whose permanent has already left still resolves
         // from that object's last known information, so survival is judged on
@@ -8281,46 +8282,97 @@ fn turn_face_up_applier(
     let ProposedEvent::TurnFaceUp { object_id, applied } = event else {
         return ApplyResult::Modified(event);
     };
+    apply_face_change_replacement(state, rid, object_id, FaceChange::TurnedFaceUp, events);
+    ApplyResult::Modified(ProposedEvent::TurnFaceUp { object_id, applied })
+}
 
+// --- 13b. Transform ---
+
+fn transform_matcher(event: &ProposedEvent, _source: ObjectId, _state: &GameState) -> bool {
+    matches!(event, ProposedEvent::Transform { .. })
+}
+
+// CR 712.20: an "As [this permanent] transforms into …" ability is applied while the
+// permanent transforms, not afterward. The transform still happens, so the applier
+// performs the replacement's actions bound to the transforming permanent and returns
+// the event unchanged (Curse of Leeches "attach it to a player", Shinryu "choose an
+// opponent").
+fn transform_applier(
+    event: ProposedEvent,
+    rid: ReplacementId,
+    state: &mut GameState,
+    events: &mut Vec<GameEvent>,
+) -> ApplyResult {
+    let ProposedEvent::Transform { object_id, applied } = event else {
+        return ApplyResult::Modified(event);
+    };
+    apply_face_change_replacement(state, rid, object_id, FaceChange::Transformed, events);
+    ApplyResult::Modified(ProposedEvent::Transform { object_id, applied })
+}
+
+/// The change of face a face-change replacement's actions are performed during.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FaceChange {
+    /// CR 708.11: turned face up.
+    TurnedFaceUp,
+    /// CR 712.20: transformed.
+    Transformed,
+}
+
+/// CR 614.1e + CR 708.11 + CR 712.20: perform a face-change replacement's actions,
+/// bound to the permanent changing face.
+fn apply_face_change_replacement(
+    state: &mut GameState,
+    rid: ReplacementId,
+    object_id: ObjectId,
+    face_change: FaceChange,
+    events: &mut Vec<GameEvent>,
+) {
     let Some(source) = state.objects.get(&rid.source) else {
-        return ApplyResult::Modified(ProposedEvent::TurnFaceUp { object_id, applied });
+        return;
     };
     let controller = source.controller;
-    let execute = source
+    let Some(execute) = source
         .replacement_definitions
         .get_by_rid(rid)
-        .and_then(|def| def.execute.clone());
-
-    if let Some(execute) = execute {
-        // Bind only the anaphoric self-reference: the execute is resolved with the
-        // turned-up permanent as its `source_id`, so "it"/`SelfRef` references the
-        // permanent ("put five +1/+1 counters on it"). The permanent is NOT stuffed
-        // into ordinary target slots — effects with their own host/target (e.g.
-        // Gift of Doom's `Effect::Attach` "attach it to a creature") must resolve
-        // that target/host themselves rather than consuming the permanent as the
-        // host. `resolve_ability_chain` walks the typed `sub_ability` chain itself,
-        // so the root execute is resolved exactly once — iterating the chain here
-        // too would run each sub-ability a second time.
-        let ability = build_resolved_from_def(execute.as_ref(), object_id, controller);
-        // CR 708.11: a choice made "as it enters or is turned face up" (Aquamorph Entity) is
-        // made anew, so the answer given the last time it was face up is gone.
-        if matches!(
+        .and_then(|def| def.execute.clone())
+    else {
+        return;
+    };
+    // Bind only the anaphoric self-reference: the execute is resolved with the
+    // permanent changing face as its `source_id`, so "it"/`SelfRef` references the
+    // permanent ("put five +1/+1 counters on it"). The permanent is NOT stuffed
+    // into ordinary target slots — effects with their own host/target (e.g.
+    // Gift of Doom's `Effect::Attach` "attach it to a creature") must resolve
+    // that target/host themselves rather than consuming the permanent as the
+    // host. `resolve_ability_chain` walks the typed `sub_ability` chain itself,
+    // so the root execute is resolved exactly once — iterating the chain here
+    // too would run each sub-ability a second time.
+    let ability = build_resolved_from_def(execute.as_ref(), object_id, controller);
+    // CR 708.11: a choice made "as it enters or is turned face up" (Aquamorph Entity) is
+    // made anew, so the answer given the last time it was face up is gone.
+    if face_change == FaceChange::TurnedFaceUp
+        && matches!(
             &ability.effect,
             Effect::Choose {
                 choice_type: crate::types::ability::ChoiceType::Labeled { .. },
                 ..
             }
-        ) {
-            if let Some(object) = state.objects.get_mut(&object_id) {
-                object.chosen_attributes.retain(|attribute| {
-                    !matches!(attribute, crate::types::ability::ChosenAttribute::Label(_))
-                });
-            }
+        )
+    {
+        if let Some(object) = state.objects.get_mut(&object_id) {
+            object.chosen_attributes.retain(|attribute| {
+                !matches!(attribute, crate::types::ability::ChosenAttribute::Label(_))
+            });
         }
-        let _ = crate::game::effects::resolve_ability_chain(state, &ability, events, 1);
     }
-
-    ApplyResult::Modified(ProposedEvent::TurnFaceUp { object_id, applied })
+    // CR 614.6 + CR 608.2c: the execute is the replacement's own action. A choice it asks
+    // (Shinryu's opponent, Curse of Leeches' player) parks its work in this scope, so the
+    // rest of a spell resolving around the face change (Moonmist's prevention) waits
+    // beneath it instead of running first.
+    let _ = crate::game::quantity::with_replacement_action_scope(None, || {
+        crate::game::effects::resolve_ability_chain(state, &ability, events, 1)
+    });
 }
 
 // --- 14. Counter (spell countering) ---
@@ -9143,6 +9195,13 @@ pub fn build_replacement_registry() -> IndexMap<ReplacementEvent, ReplacementHan
         ReplacementHandlerEntry {
             matcher: turn_face_up_matcher,
             applier: turn_face_up_applier,
+        },
+    );
+    registry.insert(
+        ReplacementEvent::Transform,
+        ReplacementHandlerEntry {
+            matcher: transform_matcher,
+            applier: transform_applier,
         },
     );
 
@@ -11015,6 +11074,9 @@ fn replacement_event_keys_for_event(event: &ProposedEvent) -> Vec<ReplacementEve
         }
         ProposedEvent::TurnFaceUp { .. } => {
             push_replacement_event_key(&mut keys, ReplacementEvent::TurnFaceUp);
+        }
+        ProposedEvent::Transform { .. } => {
+            push_replacement_event_key(&mut keys, ReplacementEvent::Transform);
         }
         ProposedEvent::Destroy { .. } => {
             push_replacement_event_key(&mut keys, ReplacementEvent::Destroy);
@@ -13966,6 +14028,7 @@ pub(crate) fn event_is_accounted(event: &ProposedEvent) -> bool {
         | ProposedEvent::Tap { .. }
         | ProposedEvent::Untap { .. }
         | ProposedEvent::TurnFaceUp { .. }
+        | ProposedEvent::Transform { .. }
         | ProposedEvent::Destroy { .. }
         | ProposedEvent::Sacrifice { .. }
         | ProposedEvent::BeginTurn { .. }
@@ -15015,6 +15078,7 @@ fn entry_group_payment_entrant(proposed: &ProposedEvent) -> Option<ObjectId> {
         | ProposedEvent::Tap { .. }
         | ProposedEvent::Untap { .. }
         | ProposedEvent::TurnFaceUp { .. }
+        | ProposedEvent::Transform { .. }
         | ProposedEvent::Destroy { .. }
         | ProposedEvent::Sacrifice { .. }
         | ProposedEvent::BeginTurn { .. }
@@ -15778,6 +15842,17 @@ fn apply_single_replacement(
                 // sub_ability chain or a non-event-substituting effect like Choose /
                 // WinTheGame) belongs in the continuation slot.
                 let post_effect = post_effect.filter(|_| {
+                    // CR 708.11 + CR 712.20: a face-change applier performs the whole
+                    // execute chain while the permanent changes face
+                    // (`apply_face_change_replacement`). A parked copy would run the
+                    // same actions a second time, after the work around the face
+                    // change (Shinryu choosing twice under Moonmist).
+                    if matches!(
+                        proposed,
+                        ProposedEvent::TurnFaceUp { .. } | ProposedEvent::Transform { .. }
+                    ) {
+                        return false;
+                    }
                     let Some(def) = ability else {
                         return true;
                     };
@@ -19242,6 +19317,7 @@ fn as_enters_payment_for_entry<'a>(
         | ProposedEvent::Tap { .. }
         | ProposedEvent::Untap { .. }
         | ProposedEvent::TurnFaceUp { .. }
+        | ProposedEvent::Transform { .. }
         | ProposedEvent::Destroy { .. }
         | ProposedEvent::Sacrifice { .. }
         | ProposedEvent::BeginTurn { .. }
@@ -19323,6 +19399,7 @@ fn as_enters_pay_terms_on_entry_board(
         | ProposedEvent::Tap { .. }
         | ProposedEvent::Untap { .. }
         | ProposedEvent::TurnFaceUp { .. }
+        | ProposedEvent::Transform { .. }
         | ProposedEvent::Destroy { .. }
         | ProposedEvent::Sacrifice { .. }
         | ProposedEvent::BeginTurn { .. }
@@ -19365,6 +19442,7 @@ fn as_enters_pay_terms_on_entry_board(
         | ProposedEvent::Tap { .. }
         | ProposedEvent::Untap { .. }
         | ProposedEvent::TurnFaceUp { .. }
+        | ProposedEvent::Transform { .. }
         | ProposedEvent::Destroy { .. }
         | ProposedEvent::Sacrifice { .. }
         | ProposedEvent::BeginTurn { .. }
@@ -19406,6 +19484,7 @@ fn as_enters_pay_terms_on_entry_board(
         | ProposedEvent::Tap { .. }
         | ProposedEvent::Untap { .. }
         | ProposedEvent::TurnFaceUp { .. }
+        | ProposedEvent::Transform { .. }
         | ProposedEvent::Destroy { .. }
         | ProposedEvent::Sacrifice { .. }
         | ProposedEvent::BeginTurn { .. }
@@ -24887,6 +24966,13 @@ mod tests {
                     applied: HashSet::new(),
                 },
                 vec![ReplacementEvent::TurnFaceUp],
+            ),
+            (
+                ProposedEvent::Transform {
+                    object_id: ObjectId(1),
+                    applied: HashSet::new(),
+                },
+                vec![ReplacementEvent::Transform],
             ),
             (
                 ProposedEvent::Destroy {

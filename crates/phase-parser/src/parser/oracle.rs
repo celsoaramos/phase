@@ -68,12 +68,13 @@ use super::oracle_class::parse_class_oracle_text;
 use super::oracle_classifier::{
     has_roll_die_pattern, has_trigger_prefix, is_ability_activate_cost_static,
     is_alternative_keyword_cost_pattern, is_as_enters_becomes_choice_pattern,
-    is_cant_win_lose_compound, is_cast_spells_alternative_cost_pattern,
-    is_collect_evidence_alt_cost_pattern, is_compound_turn_limit, is_defiler_cost_pattern,
-    is_enters_tapped_cant_untap_compound, is_enters_with_counter_replacement_line,
-    is_enters_with_counter_trigger, is_flashback_equal_mana_cost, is_granted_static_line,
-    is_instead_replacement_line, is_instruction_led_replacement_rider, is_one_time_boon_grant_line,
-    is_opening_hand_begin_game, is_pay_life_as_colored_mana_pattern, is_replacement_pattern,
+    is_as_self_transforms_into_head, is_cant_win_lose_compound,
+    is_cast_spells_alternative_cost_pattern, is_collect_evidence_alt_cost_pattern,
+    is_compound_turn_limit, is_defiler_cost_pattern, is_enters_tapped_cant_untap_compound,
+    is_enters_with_counter_replacement_line, is_enters_with_counter_trigger,
+    is_flashback_equal_mana_cost, is_granted_static_line, is_instead_replacement_line,
+    is_instruction_led_replacement_rider, is_one_time_boon_grant_line, is_opening_hand_begin_game,
+    is_pay_life_as_colored_mana_pattern, is_replacement_pattern,
     is_spells_alternative_cost_pattern, is_static_pattern, is_vehicle_tier_line, lower_starts_with,
     should_defer_spell_to_effect, split_flashback_trailing_self_spell_cost_reduction,
     strip_entry_this_way_riders,
@@ -4647,6 +4648,14 @@ fn detect_linked_choice_persisted_player(
                         .as_deref()
                         .is_some_and(ability_chain_has_player_choice)
                 })
+                // CR 712.20: "As this creature transforms into Shinryu, choose an
+                // opponent" chooses while the permanent transforms (a replacement).
+                || item_replacement(item).is_some_and(|replacement| {
+                    replacement
+                        .execute
+                        .as_deref()
+                        .is_some_and(ability_chain_has_player_choice)
+                })
         })
         .map(|item| item.id)
         .collect();
@@ -4664,6 +4673,7 @@ fn apply_linked_choice_persisted_player(
     relations: &[DocumentRelationIr],
     ability_ids: &[OracleItemId],
     trigger_ids: &[OracleItemId],
+    replacement_ids: &[OracleItemId],
 ) {
     for relation in relations {
         let DocumentRelationIr::LinkedChoice(LinkedChoiceKind::PersistedPlayer { choosers }) =
@@ -4676,6 +4686,10 @@ fn apply_linked_choice_persisted_player(
                 persist_player_choice_in_ability(&mut result.abilities[pos]);
             } else if let Some(pos) = position_of(trigger_ids, *id) {
                 if let Some(execute) = result.triggers[pos].execute.as_mut() {
+                    persist_player_choice_in_ability(execute);
+                }
+            } else if let Some(pos) = position_of(replacement_ids, *id) {
+                if let Some(execute) = result.replacements[pos].execute.as_mut() {
                     persist_player_choice_in_ability(execute);
                 }
             }
@@ -6696,7 +6710,13 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
     // from your graveyard" grant through the permission channel the runtime
     // actually reads.
     deliver_coordinated_graveyard_permission(&mut result);
-    apply_linked_choice_persisted_player(&mut result, &ir.relations, &ability_ids, &trigger_ids);
+    apply_linked_choice_persisted_player(
+        &mut result,
+        &ir.relations,
+        &ability_ids,
+        &trigger_ids,
+        &replacement_ids,
+    );
     apply_linked_chosen_object_readers(&mut result, &ir.relations, &ability_ids, &trigger_ids);
     apply_linked_choice_persisted_parity(
         &mut result,
@@ -10493,6 +10513,20 @@ fn parse_normalized_oracle_ir(
                     emitter.trigger_ir_at(item_line, TriggerNodeIr::Parsed(Box::new(__item)));
                 }
                 continue;
+            }
+            // CR 207.2c + CR 712.20: an ability word before an "As ~ transforms into ~"
+            // replacement (Sephiroth, One-Winged Angel's "Super Nova —") is a flavor
+            // marker; the body is the replacement, not a static granting what it creates.
+            if is_as_self_transforms_into_head(&effect_lower) {
+                if let Some(replacement_ir) = parse_replacement_line_ir(&effect_text, card_name) {
+                    emitter.emit_at(
+                        item_line,
+                        OracleNodeIr::Replacement(replacement_ir),
+                        OuterRoute::Replacement,
+                    );
+                    i += 1;
+                    continue;
+                }
             }
         }
 

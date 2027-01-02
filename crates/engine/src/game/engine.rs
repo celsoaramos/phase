@@ -14957,7 +14957,9 @@ fn untap_completion_waiting_for(
         }
     };
     match completion {
-        turns::UntapCompletion::Determination(prompt) => *prompt,
+        turns::UntapCompletion::Determination(prompt) | turns::UntapCompletion::Paused(prompt) => {
+            *prompt
+        }
         // CR 500.8 + CR 500.9: a later step the interpreter reaches without
         // priority (another added untap step, or the cleanup step after a
         // step added after the end step) can defer its own transition. The

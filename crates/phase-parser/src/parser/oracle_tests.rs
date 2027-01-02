@@ -759,15 +759,11 @@ fn diagnostic_provenance_printed_cards() {
             vec![],
             vec!["Creature".into()],
             vec![],
-            vec![diagnostic_fallback("search-filter-suffix unmatched", "combine it with that host", 1)],
-        ),
-        (
-            "Curse of Leeches",
-            "Enchant player\nAs this permanent transforms into Curse of Leeches, attach it to a player.\nAt the beginning of enchanted player's upkeep, they lose 1 life and you gain 1 life.\nDaybound (If a player casts no spells during their own turn, it becomes night next turn.)",
-            vec!["Daybound".into(), "Enchant".into(), "Lifelink".into(), "Nightbound".into(), "Transform".into()],
-            vec!["Enchantment".into()],
-            vec!["Aura".into(), "Curse".into()],
-            vec![diagnostic_fallback("parse_target could not classify", "a player", 1)],
+            vec![diagnostic_fallback(
+                "search-filter-suffix unmatched",
+                "combine it with that host",
+                1,
+            )],
         ),
         (
             "Jermane, Pride of the Circus",

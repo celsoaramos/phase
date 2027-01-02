@@ -821,7 +821,9 @@ fn run_post_action_pipeline_core(
         // token that dies has ceased to exist when the SBA batch is collected). They are
         // placed with this iteration's SBA batch below (CR 603.3b + CR 117.5). This
         // iteration's SBA check sees the face it turned to.
-        super::day_night::keep_faces_in_agreement(state, events);
+        // CR 712.20: a transform whose "As … transforms into …" ability asks a choice
+        // stops the pass there; the non-Priority guard below parks this batch behind it.
+        let _ = super::day_night::keep_faces_in_agreement(state, events);
         let mut iteration_contexts = Vec::new();
         if events.len() > events_before {
             consumed_trigger_events.extend(std::mem::take(

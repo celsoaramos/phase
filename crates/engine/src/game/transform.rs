@@ -272,9 +272,34 @@ pub fn transform_permanent_with_cause(
     obj.transformation_count = obj.transformation_count.wrapping_add(1);
 
     swap_displayed_face(state, object_id);
+    apply_as_transforms_replacements(state, object_id, events);
     events.push(GameEvent::Transformed { object_id });
 
     Ok(())
+}
+
+/// CR 712.20: an "As [this permanent] transforms into …" ability of the face the
+/// permanent turned to is applied while the permanent transforms, not afterward, so it
+/// runs through the replacement pipeline here, with the new face's abilities in place.
+/// The transform itself is never prevented. CR 616.1: an optional one ("you may"), or an
+/// order among several, asks a player before it applies; that choice, or one the
+/// replacement's own actions ask (Curse of Leeches' player, Shinryu's opponent), owns
+/// the waiting state when this returns.
+fn apply_as_transforms_replacements(
+    state: &mut GameState,
+    object_id: ObjectId,
+    events: &mut Vec<GameEvent>,
+) {
+    let proposed = crate::types::proposed_event::ProposedEvent::Transform {
+        object_id,
+        applied: std::collections::HashSet::new(),
+    };
+    if let crate::game::replacement::ReplacementResult::NeedsChoice(choice_player) =
+        crate::game::replacement::replace_event(state, proposed, events)
+    {
+        state.waiting_for =
+            crate::game::replacement::replacement_choice_waiting_for(choice_player, state);
+    }
 }
 
 /// CR 712.14a + CR 702.145b: Turn a permanent that is entering the battlefield

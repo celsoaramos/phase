@@ -2858,6 +2858,12 @@ pub enum UntapCompletion {
     /// [`advance_phase_once`]). The step is still in progress; its untap must
     /// not run again, and the leave is retried once the resolution settles.
     LeaveDeferred,
+    /// CR 502.1 + CR 502.2 + CR 712.20: a permanent the step transformed asked a choice
+    /// from its "As [this permanent] transforms into …" ability (Curse of Leeches'
+    /// player). The answer's priority boundary re-enters the step at
+    /// `StepEntryResume::UntapStepFaces`; phasing does not run again and the untap has
+    /// not run.
+    Paused(Box<WaitingFor>),
 }
 
 /// CR 502.3 + CR 805.4: find the first active-turn player (optionally strictly
@@ -2892,7 +2898,36 @@ pub(crate) fn next_untap_choice_after(
 /// not repeat them.
 /// Both determinations it can raise record `UntapStepProgress::AfterTurnBasedActions`.
 pub fn begin_untap_step(state: &mut GameState, events: &mut Vec<GameEvent>) -> UntapCompletion {
-    perform_untap_step_turn_based_actions(state, events);
+    let faces = perform_untap_step_turn_based_actions(state, events);
+    untap_step_after_faces(state, events, faces)
+}
+
+/// CR 502.2 + CR 712.20: re-enter an untap step that paused on a choice a transform asked
+/// (`UntapCompletion::Paused`). The permanents still disagreeing with day or night
+/// transform, and the day/night check runs if it had not yet; both are idempotent once
+/// done. Then the step goes on to its CR 502.3 determinations and untap.
+pub(crate) fn resume_untap_step_after_faces(
+    state: &mut GameState,
+    events: &mut Vec<GameEvent>,
+) -> UntapCompletion {
+    let faces = reconcile_untap_step_faces(state, events);
+    untap_step_after_faces(state, events, faces)
+}
+
+/// CR 502.3: the untap step once its face reconciliation and day/night check have run,
+/// or the pause a transform's choice left standing in them.
+fn untap_step_after_faces(
+    state: &mut GameState,
+    events: &mut Vec<GameEvent>,
+    faces: super::day_night::FaceReconciliation,
+) -> UntapCompletion {
+    if faces == super::day_night::FaceReconciliation::Paused {
+        // CR 117.3a + CR 502.4: no player gets priority in the untap step; the answer's
+        // boundary resumes the turn interpreter here (`resume_deferred_step_triggers`).
+        state.step_entry_resume = Some(StepEntryResume::UntapStepFaces);
+        state.deferred_step_trigger_resume = Some(Phase::Untap);
+        return UntapCompletion::Paused(Box::new(state.waiting_for.clone()));
+    }
     // CR 502.3 + CR 805.4: on a shared team turn every living member of the
     // active team determines which permanents they control will untap.
     if let Some((player, candidates)) = next_untap_choice_after(state, None) {
@@ -2952,7 +2987,7 @@ pub fn execute_untap_with_choices(
     events: &mut Vec<GameEvent>,
     chosen_not_to_untap: &HashSet<ObjectId>,
 ) {
-    perform_untap_step_turn_based_actions(state, events);
+    let _ = perform_untap_step_turn_based_actions(state, events);
     untap_permanents(state, events, chosen_not_to_untap);
 }
 
@@ -2988,7 +3023,7 @@ fn hold_turn_based_action_triggers(
 pub(crate) fn perform_untap_step_turn_based_actions(
     state: &mut GameState,
     events: &mut Vec<GameEvent>,
-) {
+) -> super::day_night::FaceReconciliation {
     let phasing_start = events.len();
     // CR 500.8 + CR 500.9 + CR 500.10: an untap step an effect added — in an
     // added beginning phase, directly after an untap step, or in a phase
@@ -3020,31 +3055,49 @@ pub(crate) fn perform_untap_step_turn_based_actions(
     // CR 502.1 + CR 702.26a: phasing is the first turn-based action; its triggers
     // wait with the rest of the untap step's triggers until priority.
     hold_turn_based_action_triggers(state, events, phasing_start);
+    reconcile_untap_step_faces(state, events)
+}
 
+/// CR 502.1 + CR 502.2: the untap step's face reconciliation after phasing, then its
+/// day/night check. CR 712.20: a transform whose "As [this permanent] transforms into …"
+/// ability asks a choice stops it there (`FaceReconciliation::Paused`); it runs again
+/// after the answer, and finishes the transforms still owed.
+fn reconcile_untap_step_faces(
+    state: &mut GameState,
+    events: &mut Vec<GameEvent>,
+) -> super::day_night::FaceReconciliation {
+    use super::day_night::FaceReconciliation;
     // CR 502.1 + CR 702.26c + CR 702.145c + CR 702.145f: a permanent that just phased in
     // with a face that disagrees with day or night transforms immediately, not as a
     // state-based action, against the designation phasing found.
     let reconcile_start = events.len();
-    super::day_night::keep_faces_in_agreement(state, events);
+    let reconciled = super::day_night::keep_faces_in_agreement(state, events);
     // CR 603.10 + CR 701.27e: those transforms' triggers are checked against the objects
     // immediately after them, before CR 502.2 below can turn a permanent back over (Brutal
     // Cathar's "transforms into Brutal Cathar" exists only on the face it turned to).
     // CR 502.4 + CR 503.1a: they wait for the upkeep in the deferred queue; CR 603.2c: the
     // claimed occurrences aren't collected again by this action's post-action scan.
     hold_turn_based_action_triggers(state, events, reconcile_start);
+    if reconciled == FaceReconciliation::Paused {
+        return reconciled;
+    }
     // CR 502.2 + CR 731.2: second, check the previous turn in every untap step,
     // an added one included (`begins_turn == false`). CR 603.10 + CR 701.27e:
     // collect its transform and CR 731.1a designation triggers before CR 502.3
     // or the upkeep's SBA check can remove their source; CR 502.4 holds them.
     let transition_start = events.len();
-    super::day_night::check_day_night_transition(state, events);
+    let transitioned = super::day_night::check_day_night_transition(state, events);
     hold_turn_based_action_triggers(state, events, transition_start);
+    if transitioned == FaceReconciliation::Paused {
+        return transitioned;
+    }
     // CR 613.1 + CR 613.4c + CR 122.1a: a transform writes the new face's printed values and
     // marks layers dirty, so settle them before CR 502.3 reads power, color or type: a
     // Brutal Cathar with a +1/+1 counter is 3/3 when Meekstone decides.
     if state.layers_dirty.is_dirty() {
         super::layers::flush_layers(state);
     }
+    FaceReconciliation::Complete
 }
 
 /// CR 502.3 + CR 805.4: the untap step's third turn-based action.
@@ -6013,8 +6066,19 @@ fn auto_advance_once(state: &mut GameState, events: &mut Vec<GameEvent>) -> Auto
                 }
                 // CR 502.3: begin performs the earlier actions, then raises a determination
                 // or untaps and leaves. A deferred leave stops with the untap done.
-                return match begin_untap_step(state, events) {
-                    UntapCompletion::Determination(prompt) => AutoAdvanceStep::Waiting(prompt),
+                // CR 712.20: a step that paused on a transform's choice re-enters after
+                // phasing (`StepEntryResume::UntapStepFaces`).
+                let completion = if state.step_entry_resume == Some(StepEntryResume::UntapStepFaces)
+                {
+                    state.step_entry_resume = None;
+                    resume_untap_step_after_faces(state, events)
+                } else {
+                    begin_untap_step(state, events)
+                };
+                return match completion {
+                    UntapCompletion::Determination(prompt) | UntapCompletion::Paused(prompt) => {
+                        AutoAdvanceStep::Waiting(prompt)
+                    }
                     UntapCompletion::Advanced => AutoAdvanceStep::Continue,
                     UntapCompletion::LeaveDeferred => AutoAdvanceStep::Deferred,
                 };
@@ -6164,6 +6228,9 @@ fn auto_advance_once(state: &mut GameState, events: &mut Vec<GameEvent>) -> Auto
                         }
                     }
                     Some(StepEntryResume::AfterSchemeAction) => {}
+                    // CR 703.4: the untap step's resume point; `finish_enter_phase` ends it
+                    // before any later step begins.
+                    Some(StepEntryResume::UntapStepFaces) => {}
                 }
                 // CR 703.4f + CR 714.3c: the lore counters come next; their chapter triggers
                 // (CR 714.2b) wait the same way. At a CR 616.1 pause the phase's own triggers

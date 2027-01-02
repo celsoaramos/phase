@@ -68242,6 +68242,7 @@ pub(crate) fn finalize_effect_chain(def: &mut AbilityDefinition) {
     assembly::exile_whole_shown_hand(def);
     assembly::return_only_what_is_still_exiled(def);
     lower_random_player_recipient_to_choice(def);
+    lower_described_player_attach_host_to_choice(def);
     offer_player_or_their_planeswalker_as_damage_recipient(def);
     fold_additional_combat_attacker_restriction(def);
     normalize_each_player_search_shuffle(def);
@@ -68302,6 +68303,66 @@ fn lower_random_player_recipient_to_choice(def: &mut AbilityDefinition) {
         sub.sub_ability = Some(Box::new(reader));
         chosen_players = chosen_players.saturating_add(1);
         node = sub
+            .sub_ability
+            .as_deref_mut()
+            .and_then(|reader| reader.sub_ability.as_deref_mut());
+    }
+}
+
+/// CR 303.4b + CR 608.2d: "attach it to a player" (Curse of Leeches) names no
+/// target; its controller chooses the player as the instruction resolves. The
+/// instruction becomes an `Effect::Choose` of a player followed by the Attach
+/// reading that chosen player, the same reader a random player recipient gets
+/// (`lower_random_player_recipient_to_choice`). A targeted host ("attach it to
+/// target player") keeps its announced slot: only the resolution-timed host that
+/// `parse_attach_recipient` marks is rewritten.
+fn lower_described_player_attach_host_to_choice(def: &mut AbilityDefinition) {
+    let chooses_player = |node: &AbilityDefinition| match &*node.effect {
+        Effect::Choose { choice_type, .. } => choice_type.chooses_player(),
+        _ => false,
+    };
+    let mut chosen_players = 0u8;
+    let mut node = Some(def);
+    while let Some(current) = node {
+        let described_player_host = current.target_choice_timing == TargetChoiceTiming::Resolution
+            && current.condition.is_none()
+            && current.player_scope.is_none()
+            && matches!(
+                &*current.effect,
+                Effect::Attach {
+                    target: TargetFilter::Player,
+                    ..
+                }
+            );
+        if !described_player_host {
+            if chooses_player(current) {
+                chosen_players = chosen_players.saturating_add(1);
+            }
+            node = current.sub_ability.as_deref_mut();
+            continue;
+        }
+        let mut reader = current.clone();
+        reader.optional = false;
+        reader.sub_link = SubAbilityLink::ContinuationStep;
+        if let Effect::Attach { target, .. } = reader.effect.as_mut() {
+            *target = TargetFilter::Typed(TypedFilter::default().controller(
+                ControllerRef::ChosenPlayer {
+                    index: chosen_players,
+                },
+            ));
+        }
+        *current.effect = Effect::Choose {
+            choice_type: ChoiceType::Player {
+                restriction: None,
+                distinctness: PlayerChoiceDistinctness::Independent,
+            },
+            chooser: ControllerRef::You,
+            persist: false,
+            selection: TargetSelectionMode::Chosen,
+        };
+        current.sub_ability = Some(Box::new(reader));
+        chosen_players = chosen_players.saturating_add(1);
+        node = current
             .sub_ability
             .as_deref_mut()
             .and_then(|reader| reader.sub_ability.as_deref_mut());

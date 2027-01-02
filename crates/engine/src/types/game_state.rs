@@ -27043,6 +27043,11 @@ pub enum StepEntryResume {
     /// motion" choices included (Bow to My Command), is done; the precombat main phase resumes at its lore
     /// counters.
     AfterSchemeAction,
+    /// CR 502.1 + CR 502.2 + CR 712.20: phasing is done, and a permanent the untap step transformed
+    /// asked a choice from its "As [this permanent] transforms into …" ability (Curse of Leeches'
+    /// player); the untap step resumes at its face reconciliation and day/night check
+    /// (`turns::resume_untap_step_after_faces`).
+    UntapStepFaces,
 }
 
 /// CR 502.1 + CR 502.2 + CR 502.3: how far the untap step had run when one of its CR 502.3

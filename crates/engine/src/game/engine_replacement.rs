@@ -2949,6 +2949,9 @@ fn handle_replacement_choice_inner(
                 // does not prevent the turn-up), so there is nothing to apply on
                 // the post-replacement Execute path here.
                 ProposedEvent::TurnFaceUp { .. } => {}
+                // CR 712.20: likewise, a transform is performed inline in
+                // `transform::transform_permanent_with_cause`.
+                ProposedEvent::Transform { .. } => {}
                 // CR 701.3a + CR 616.1: the replay delivers the original
                 // member. Its operation owns the verdict even though the
                 // EffectResolved event uses the attachment as its source.
