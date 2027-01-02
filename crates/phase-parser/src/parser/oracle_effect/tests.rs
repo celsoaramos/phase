@@ -100508,6 +100508,11 @@ fn mana_spend_rider_grammar() {
                 ),
             ))),
         ),
+        // One kind of mana relaxed to every type: no permission shape.
+        (
+            "you may spend white mana as though it were mana of any type to cast those spells",
+            Some(SingleKind),
+        ),
         // Not a cast rider at all.
         (
             "you may spend mana as though it were mana of any color to activate those abilities",
