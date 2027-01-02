@@ -132133,3 +132133,76 @@ fn guard_inside_a_delayed_instruction_gates_its_payload() {
     }
     assert!(found, "the delayed return is present");
 }
+
+/// CR 601.2i + CR 608.2c + CR 120.1: "choose a player who cast one or more
+/// <spells> this turn" restricts the pick to that journal; an amount read off
+/// "one of those <spells>" is preceded by the choice of that spell, over the
+/// chosen player's spells of the same kind.
+#[test]
+fn damage_of_one_of_those_spells_chooses_the_spell_first() {
+    let text = "Choose a player who cast one or more sorcery spells this turn. ~ deals damage to that player equal to half the damage dealt by one of those sorcery spells this turn, rounded down.";
+    let def = parse_effect_chain(text, AbilityKind::Spell);
+    let sorcery = TargetFilter::Typed(TypedFilter::new(TypeFilter::Sorcery));
+    let Effect::Choose {
+        choice_type: ChoiceType::Player { restriction, .. },
+        ..
+    } = &*def.effect
+    else {
+        panic!("expected a player choice, got {:?}", def.effect);
+    };
+    assert_eq!(
+        restriction.as_deref(),
+        Some(&PlayerFilter::PlayerAttribute {
+            relation: PlayerRelation::All,
+            attr: Box::new(QuantityRef::SpellsCast {
+                scope: CountScope::ScopedPlayer,
+                filter: Some(sorcery.clone()),
+                window: TurnWindow::ThisTurn,
+            }),
+            comparator: Comparator::GE,
+            value: Box::new(QuantityExpr::Fixed { value: 1 }),
+        })
+    );
+    let spell_choice = def.sub_ability.as_deref().expect("spell choice");
+    let caster = ControllerRef::ChosenPlayer { index: 0 };
+    assert_eq!(
+        *spell_choice.effect,
+        Effect::Choose {
+            chooser: ControllerRef::You,
+            choice_type: ChoiceType::CastSpellThisTurn {
+                caster: caster.clone(),
+                filter: sorcery.clone(),
+            },
+            persist: false,
+            selection: TargetSelectionMode::Chosen,
+        }
+    );
+    let damage = spell_choice.sub_ability.as_deref().expect("damage");
+    let Effect::DealDamage { amount, .. } = &*damage.effect else {
+        panic!("expected DealDamage, got {:?}", damage.effect);
+    };
+    assert_eq!(
+        amount,
+        &QuantityExpr::DivideRounded {
+            inner: Box::new(QuantityExpr::Ref {
+                qty: QuantityRef::DamageDealtByChosenSpellThisTurn {
+                    caster,
+                    filter: sorcery,
+                },
+            }),
+            divisor: 2,
+            rounding: RoundingMode::Down,
+        }
+    );
+
+    // Control: without a player in the chain "those" has no antecedent.
+    let bare = parse_effect_chain(
+        "~ deals damage to any target equal to the damage dealt by one of those sorcery spells this turn.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        !matches!(&*bare.effect, Effect::Choose { .. }),
+        "no chosen player, no spell choice: {:?}",
+        bare.effect
+    );
+}

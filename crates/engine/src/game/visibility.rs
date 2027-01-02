@@ -6545,6 +6545,8 @@ fn redact_damage_record_source(record: &mut crate::types::game_state::DamageReco
         source_zone: _,
         excess: _,
         absorbed: _,
+        // CR 601.2i: which cast dealt the damage is public, as the cast was.
+        source_cast: _,
     } = record;
     *source_name = HIDDEN_CARD_NAME.to_string();
     source_core_types.clear();

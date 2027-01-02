@@ -3338,6 +3338,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
+        | QuantityRef::DamageDealtByChosenSpellThisTurn { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::NotedCreatureTypes

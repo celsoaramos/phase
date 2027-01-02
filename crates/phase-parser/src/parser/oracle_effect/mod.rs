@@ -16734,7 +16734,53 @@ fn parse_effect_clause_with_damage_context(
 ) -> ParsedEffectClause {
     let mut clause = parse_effect_clause_with_damage_context_inner(text, ctx, damage_context);
     crate::parser::oracle_ir::history_provenance::capture_own_history(&mut clause, text, ctx);
+    hoist_chosen_spell_choice(&mut clause);
     clause
+}
+
+/// CR 608.2c + CR 601.2i: an amount read off "one of those <spells>"
+/// (`QuantityRef::DamageDealtByChosenSpellThisTurn`) names a spell the
+/// controller picks as the instruction resolves, so the instruction is preceded
+/// by that `Choose(CastSpellThisTurn)` over the same caster and spells (Backdraft:
+/// "~ deals damage to that player equal to half the damage dealt by one of
+/// those sorcery spells this turn, rounded down"). A clause whose head carries
+/// targeting, distribution or a condition is left alone: moving its effect
+/// under the choice would strand those slots on the chooser.
+fn hoist_chosen_spell_choice(clause: &mut ParsedEffectClause) {
+    let Effect::DealDamage { amount, .. } = &clause.effect else {
+        return;
+    };
+    let mut chosen = None;
+    amount.any_ref(&mut |qty| match qty {
+        QuantityRef::DamageDealtByChosenSpellThisTurn { caster, filter } => {
+            chosen = Some((caster.clone(), filter.clone()));
+            true
+        }
+        _ => false,
+    });
+    let Some((caster, filter)) = chosen else {
+        return;
+    };
+    if clause.multi_target.is_some()
+        || clause.distribute.is_some()
+        || clause.condition.is_some()
+        || clause.optional_targeting
+    {
+        return;
+    }
+    let instruction = std::mem::replace(
+        &mut clause.effect,
+        Effect::Choose {
+            chooser: ControllerRef::You,
+            choice_type: ChoiceType::CastSpellThisTurn { caster, filter },
+            persist: false,
+            selection: TargetSelectionMode::Chosen,
+        },
+    );
+    let mut sub = AbilityDefinition::new(AbilityKind::Spell, instruction);
+    sub.sub_ability = clause.sub_ability.take();
+    sub.duration = clause.duration.take();
+    clause.sub_ability = Some(Box::new(sub));
 }
 
 /// CR 613.1b + CR 608.2e: the coordinated body "gain control of all <type> the
@@ -18178,6 +18224,45 @@ fn parse_player_most_property_restriction(input: &str) -> OracleResult<'_, Playe
     Ok((rest, filter))
 }
 
+/// CR 102.1 + CR 601.2i + CR 608.2d: " who cast one or more <spells> this turn"
+/// after "a player" / "an opponent" — each player of `relation` whose cast
+/// journal this turn holds at least one matching spell (Backdraft: "choose a
+/// player who cast one or more sorcery spells this turn").
+fn parse_player_cast_spells_restriction(
+    input: &str,
+    relation: PlayerRelation,
+) -> OracleResult<'_, PlayerFilter> {
+    let (rest, _) = tag(" who cast ").parse(input)?;
+    let (rest, _) = alt((tag("one or more "), tag("a "), tag("an "))).parse(rest)?;
+    // The clause's "this turn" may already have been lifted off as its
+    // stated duration; the journal read is this turn's either way.
+    let (rest, noun) = alt((
+        terminated(take_until(" this turn"), tag(" this turn")),
+        nom::combinator::rest,
+    ))
+    .parse(rest)?;
+    let filter = match noun {
+        "spell" | "spells" => None,
+        _ => Some(
+            crate::parser::oracle_nom::condition::parse_spell_history_filter(noun)
+                .ok_or_else(|| oracle_err(input))?,
+        ),
+    };
+    Ok((
+        rest,
+        PlayerFilter::PlayerAttribute {
+            relation,
+            attr: Box::new(QuantityRef::SpellsCast {
+                scope: crate::types::ability::CountScope::ScopedPlayer,
+                filter,
+                window: TurnWindow::ThisTurn,
+            }),
+            comparator: Comparator::GE,
+            value: Box::new(QuantityExpr::Fixed { value: 1 }),
+        },
+    ))
+}
+
 /// CR 506.1 + CR 508.6 + CR 608.2d: "that ~ didn't attack during your last
 /// combat" (Territorial Hellkite) — narrows an opponent choice to the opponents
 /// the source creature was NOT declared attacking during its controller's last
@@ -19125,6 +19210,9 @@ fn try_parse_choose_player_to_verb(
         match parse_opponent_most_life_restriction(after_player)
             .or_else(|_| parse_opponent_not_attacked_by_source_last_combat(after_player))
             .or_else(|_| {
+                parse_player_cast_spells_restriction(after_player, PlayerRelation::Opponent)
+            })
+            .or_else(|_| {
                 preceded(tag(" "), |i| parse_controls_more_than_anchor(i, ctx)).parse(after_player)
             }) {
             Ok((rest, filter)) => {
@@ -19168,7 +19256,9 @@ fn try_parse_choose_player_to_verb(
     } else if let ChoiceType::Player { restriction, .. } = &mut choice_type {
         // CR 102.1 + CR 608.2d: "choose a player with the most life or tied for
         // most life" (The Black Gate) ranges over the players at the maximum.
-        match parse_player_most_property_restriction(after_player) {
+        match parse_player_most_property_restriction(after_player)
+            .or_else(|_| parse_player_cast_spells_restriction(after_player, PlayerRelation::All))
+        {
             Ok((rest, filter)) => {
                 *restriction = Some(Box::new(filter));
                 rest
@@ -25725,6 +25815,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::ZoneChangeAggregateThisTurn { .. }
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::ChosenNumber
+        | QuantityRef::DamageDealtByChosenSpellThisTurn { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::NotedCreatureTypes
@@ -38021,6 +38112,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::ZoneChangeCountThisTurn { .. }
             | QuantityRef::ZoneChangeAggregateThisTurn { .. }
             | QuantityRef::DamageDealtThisTurn { .. }
+            | QuantityRef::DamageDealtByChosenSpellThisTurn { .. }
             | QuantityRef::NotedNumber
             | QuantityRef::NotedCreatureTypes
             | QuantityRef::ChosenNumber

@@ -1902,6 +1902,15 @@ pub enum ChoiceType {
     /// the preceding roll instruction. The answer is a `ChoiceValue::Number`,
     /// read back as "that result"; "the other result" is the roll total minus it.
     DieResult,
+    /// CR 608.2c + CR 601.2i: "one of those [spells]" — a spell `caster` cast this
+    /// turn matching `filter`, chosen from that player's cast journal. Each option
+    /// is one journal entry (`#<index> <name>`), so two casts of one card are two
+    /// spells. The answer is a `ChoiceValue::CastSpell`, read back by
+    /// `QuantityRef::DamageDealtByChosenSpellThisTurn` (Backdraft).
+    CastSpellThisTurn {
+        caster: ControllerRef,
+        filter: TargetFilter,
+    },
 }
 
 /// A predicate option that can be chosen or guessed for a card revealed during
@@ -1964,6 +1973,24 @@ impl ChoiceType {
 
     /// The option label of the empty set in an "up to N colors" choice.
     pub const NO_COLOR_LABEL: &'static str = "No color";
+
+    /// CR 608.2c: the option label of one cast-journal entry in a
+    /// `CastSpellThisTurn` choice — `#<index> <name>`.
+    pub fn cast_spell_label(index: u32, name: &str) -> String {
+        format!("#{index} {name}")
+    }
+
+    /// The journal index a `cast_spell_label` option names.
+    pub fn cast_spell_label_index(label: &str) -> Option<u32> {
+        use nom::Parser;
+        let (_, index) = nom::sequence::preceded(
+            nom::bytes::complete::tag::<_, _, nom::error::Error<&str>>("#"),
+            nom::character::complete::u32,
+        )
+        .parse(label)
+        .ok()?;
+        Some(index)
+    }
 
     pub fn color() -> Self {
         Self::Color {
@@ -2475,6 +2502,17 @@ impl Serialize for ChoiceType {
                 variant.serialize_field("options", options)?;
                 variant.end()
             }
+            Self::CastSpellThisTurn { caster, filter } => {
+                let mut variant = serializer.serialize_struct_variant(
+                    "ChoiceType",
+                    22,
+                    "CastSpellThisTurn",
+                    2,
+                )?;
+                variant.serialize_field("caster", caster)?;
+                variant.serialize_field("filter", filter)?;
+                variant.end()
+            }
         }
     }
 }
@@ -2565,6 +2603,10 @@ impl<'de> Deserialize<'de> for ChoiceType {
             Colors {
                 count: ColorChoiceCount,
                 among: ColorChoicePool,
+            },
+            CastSpellThisTurn {
+                caster: ControllerRef,
+                filter: TargetFilter,
             },
         }
 
@@ -2680,6 +2722,9 @@ impl<'de> Deserialize<'de> for ChoiceType {
                 }),
                 ChoiceTypeData::Keyword { options, count } => Ok(Self::Keyword { options, count }),
                 ChoiceTypeData::CounterKind { options } => Ok(Self::CounterKind { options }),
+                ChoiceTypeData::CastSpellThisTurn { caster, filter } => {
+                    Ok(Self::CastSpellThisTurn { caster, filter })
+                }
             },
         }
     }
@@ -4126,6 +4171,12 @@ pub enum ChoiceValue {
     /// `ChoiceType::CounterKind` option list (The Caves of Androzani). Retained
     /// only for the current resolution for later `PutChosenCounter` resolution.
     Counter(CounterKind),
+    /// CR 608.2c + CR 601.2i: the cast-journal entry a `ChoiceType::CastSpellThisTurn`
+    /// answer names — the index of the chosen spell in its caster's journal for
+    /// this turn.
+    CastSpell {
+        index: u32,
+    },
 }
 
 impl ChoiceValue {
@@ -4186,6 +4237,9 @@ impl ChoiceValue {
             ChoiceType::Word | ChoiceType::Artist => Some(Self::Label(value.to_string())),
             // CR 706.2: a die result is a number the dice showed.
             ChoiceType::DieResult => value.parse::<u32>().ok().map(Self::Number),
+            ChoiceType::CastSpellThisTurn { .. } => {
+                ChoiceType::cast_spell_label_index(value).map(|index| Self::CastSpell { index })
+            }
             // CR 608.2d: match the player's response against the typed option
             // list by display string. Comparison is case-insensitive so the
             // frontend can render canonical capitalization while the engine
@@ -12940,6 +12994,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::ManaLostThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
+        | QuantityRef::DamageDealtByChosenSpellThisTurn { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::NotedCreatureTypes
         | QuantityRef::DescendedThisTurn
@@ -13933,6 +13988,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::ManaLostThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
+        | QuantityRef::DamageDealtByChosenSpellThisTurn { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::NotedCreatureTypes
         | QuantityRef::DescendedThisTurn
@@ -16761,6 +16817,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::DieRollResults { .. }
         | QuantityRef::CoinFlips { .. }
         | QuantityRef::UnspentMana { .. }
+        | QuantityRef::DamageDealtByChosenSpellThisTurn { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::NotedCreatureTypes
         | QuantityRef::ChosenNumber
@@ -18649,6 +18706,17 @@ pub enum QuantityRef {
         )]
         channel: DamageChannel,
     },
+    /// CR 120.1 + CR 608.2c: the damage dealt this turn by the spell a
+    /// `ChoiceType::CastSpellThisTurn` answer named earlier in this resolution
+    /// ("half the damage dealt by one of those sorcery spells this turn" —
+    /// Backdraft). `caster` is the player whose cast journal the choice indexed
+    /// and `filter` the spells it offered, so the parser can emit that choice
+    /// and the resolver can check the answer against it; the damage is every
+    /// record stamped with that journal entry. 0 with no such answer.
+    DamageDealtByChosenSpellThisTurn {
+        caster: ControllerRef,
+        filter: TargetFilter,
+    },
     /// Digital-only Alchemy (no CR entry): the resolving player's noted
     /// number (`Player::noted_number`) — "where X is the noted number"
     /// (Dragonborn Immolator / Mephit's Enthusiasm / Molten Impact). Reads
@@ -19153,6 +19221,7 @@ impl QuantityRef {
             | QuantityRef::ZoneChangeAggregateThisTurn { .. }
             | QuantityRef::DamageDealtThisTurn { .. }
             | QuantityRef::ChosenNumber
+            | QuantityRef::DamageDealtByChosenSpellThisTurn { .. }
             | QuantityRef::NotedNumber
             | QuantityRef::NotedCreatureTypes
             | QuantityRef::AttackedThisTurn { .. }
@@ -19343,6 +19412,7 @@ impl QuantityRef {
             | QuantityRef::LifePaidThisWay { .. }
             | QuantityRef::ManaLostThisWay { .. }
             | QuantityRef::PlayerChosenNumber { .. }
+            | QuantityRef::DamageDealtByChosenSpellThisTurn { .. }
             | QuantityRef::NotedNumber
             | QuantityRef::NotedCreatureTypes
             | QuantityRef::DescendedThisTurn
@@ -19490,6 +19560,7 @@ impl QuantityRef {
             | QuantityRef::ZoneChangeAggregateThisTurn { .. }
             | QuantityRef::DamageDealtThisTurn { .. }
             | QuantityRef::ChosenNumber
+            | QuantityRef::DamageDealtByChosenSpellThisTurn { .. }
             | QuantityRef::NotedNumber
             | QuantityRef::NotedCreatureTypes
             | QuantityRef::AttackedThisTurn { .. }
@@ -20793,6 +20864,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::EnergyPaidOrLostThisTurn
         | QuantityRef::ControllerEnergy
         | QuantityRef::BendTypesThisTurn | QuantityRef::TurnsTaken | QuantityRef::NotedNumber | QuantityRef::NotedCreatureTypes
+        | QuantityRef::DamageDealtByChosenSpellThisTurn { .. }
         | QuantityRef::ChosenNumber | QuantityRef::DescendedThisTurn
         | QuantityRef::DungeonsCompleted | QuantityRef::CostXPaid | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount | QuantityRef::AdditionalCostPaymentCountFor { .. }
@@ -36315,6 +36387,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::BendTypesThisTurn
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
+        | QuantityRef::DamageDealtByChosenSpellThisTurn { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::NotedCreatureTypes
         | QuantityRef::DescendedThisTurn

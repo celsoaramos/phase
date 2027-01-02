@@ -1258,6 +1258,10 @@ pub(crate) fn parse_cda_quantity_with_context(
         }
     }
 
+    if let Some(qty) = parse_chosen_spell_damage_clause(text, ctx) {
+        return Some(QuantityExpr::Ref { qty });
+    }
+
     // Multiplicative quantity prefixes share the nom authority used by effect
     // count positions, so `N times <quantity>` has one grammar across CDA and
     // imperative consumers.
@@ -4529,6 +4533,30 @@ fn parse_characteristic_head(input: &str) -> OracleResult<'_, ()> {
 /// other arms). `default_controller` supplies the scope for the `you`/`you've`
 /// forms; `they`/`that player` forms resolve to `CountScope::ScopedPlayer`, which
 /// binds to the player named by the surrounding event or iteration context.
+/// CR 120.1 + CR 608.2c: "the damage dealt by one of those <spells> this turn" —
+/// the damage dealt by a spell the declared player cast this turn, the spell
+/// chosen as the instruction resolves (Backdraft: "a player who cast one or more
+/// sorcery spells this turn … half the damage dealt by one of those sorcery
+/// spells this turn"). "those" names that player's spells, so the caster is the
+/// player the chain declared or chose; with no such player the phrase has no
+/// antecedent and declines.
+fn parse_chosen_spell_damage_clause(text: &str, ctx: &ParseContext) -> Option<QuantityRef> {
+    let caster = ctx
+        .declared_player_scope
+        .clone()
+        .or_else(|| ctx.relative_player_scope.clone())?;
+    let lower = text.to_lowercase();
+    let (_, noun) = all_consuming(delimited(
+        tag::<_, _, OracleError<'_>>("the damage dealt by one of those "),
+        take_until(" this turn"),
+        tag(" this turn"),
+    ))
+    .parse(lower.as_str())
+    .ok()?;
+    let filter = parse_spell_history_filter(noun)?;
+    Some(QuantityRef::DamageDealtByChosenSpellThisTurn { caster, filter })
+}
+
 fn parse_spell_history_clause(
     clause: &str,
     default_controller: CountScope,

@@ -143,6 +143,8 @@ pub fn resolve(
     // display mirror and is never offered, CR 706.6).
     let options = if matches!(choice_type, ChoiceType::DieResult) {
         die_result_options(events)
+    } else if let ChoiceType::CastSpellThisTurn { caster, filter } = &choice_type {
+        cast_spell_options(state, ability, caster, filter)
     } else {
         compute_options(
             state,
@@ -256,6 +258,45 @@ pub(crate) fn card_name_has_characteristic(
 /// to the `EffectResolved { kind: RollDie }` that closed the instruction, and
 /// collects the `DieRolled` events emitted before it until the previous
 /// instruction boundary.
+/// CR 608.2c + CR 601.2i: "one of those [spells]" offers each spell `caster`
+/// cast this turn that matches `filter`, one option per cast-journal entry, so
+/// two casts of one card are two spells.
+fn cast_spell_options(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    caster: &crate::types::ability::ControllerRef,
+    filter: &crate::types::ability::TargetFilter,
+) -> Vec<String> {
+    let Some(caster) = crate::game::filter::controller_ref_player(
+        state,
+        ability.source_id,
+        Some(ability.controller),
+        Some(ability),
+        caster,
+    ) else {
+        return Vec::new();
+    };
+    let Some(journal) = state.spells_cast_this_turn_by_player.get(&caster) else {
+        return Vec::new();
+    };
+    journal
+        .iter()
+        .enumerate()
+        .filter(|(_, record)| {
+            crate::game::filter::spell_record_matches_filter(
+                record,
+                filter,
+                ability.controller,
+                &state.all_creature_types,
+            )
+        })
+        .filter_map(|(index, record)| {
+            let index = u32::try_from(index).ok()?;
+            Some(ChoiceType::cast_spell_label(index, &record.name))
+        })
+        .collect()
+}
+
 pub(crate) fn die_result_options(events: &[GameEvent]) -> Vec<String> {
     let Some(end) = events.iter().rposition(|e| {
         matches!(
@@ -1505,6 +1546,9 @@ pub(crate) fn compute_options(
         ChoiceType::Word | ChoiceType::Artist => Vec::new(),
         // Enumerated from the roll events in `resolve` (see `die_result_options`).
         ChoiceType::DieResult => Vec::new(),
+        // Enumerated against the resolving ability in `resolve` (see
+        // `cast_spell_options`): its caster is a player chosen earlier in it.
+        ChoiceType::CastSpellThisTurn { .. } => Vec::new(),
         // CR 608.2d: "Choose an ability the target has, then remove it" —
         // option labels come from the typed `Keyword` list emitted by the
         // converter. Empty option lists are legal (the choice resolves with

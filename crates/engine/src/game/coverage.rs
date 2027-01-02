@@ -2755,6 +2755,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::TurnsTaken => "turns taken".into(),
         QuantityRef::ChosenNumber => "chosen number".into(),
         QuantityRef::NotedNumber => "noted number".into(),
+        QuantityRef::DamageDealtByChosenSpellThisTurn { .. } => {
+            "damage dealt this turn by the chosen spell".into()
+        }
         QuantityRef::NotedCreatureTypes => "creature types noted for the target".into(),
         QuantityRef::PlayerChosenNumber { player } => {
             format!("secretly chosen number ({})", fmt_player_scope(player))
@@ -3409,6 +3412,7 @@ fn fmt_choice_type(ct: &ChoiceType) -> String {
         ChoiceType::RevealedNonlandCardName => "name of a nonland card revealed this way",
         ChoiceType::UnnotedCreatureType { .. } => "creature type not yet noted",
         ChoiceType::DieResult => "result",
+        ChoiceType::CastSpellThisTurn { .. } => "spell cast this turn",
         ChoiceType::CardPredicate { .. } => "card predicate",
         ChoiceType::CardPredicateGuess { .. } => "card predicate guess",
         ChoiceType::Opponent { .. } => "opponent",
@@ -13722,8 +13726,9 @@ fn extract_quantity_features(qty: &QuantityExpr, features: &mut HashMap<String, 
 
 /// Coverage for the windowed history families read by
 /// `effects::candidate_player_scalar`. Both life-loss windows are readable.
-/// A this-turn spell attr or a filtered last-turn spell attr fails closed in
-/// that reader and must remain `Unhandled`. Other attrs are unchanged.
+/// A filtered last-turn spell attr fails closed in that reader and must remain
+/// `Unhandled`; a this-turn spell attr reads the cast journal. Other attrs are
+/// unchanged.
 fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
     use FeatureSupport::*;
     match attr {
@@ -13836,6 +13841,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::TurnsTaken
         | QuantityRef::ZoneChangeCountThisTurn { .. }
         | QuantityRef::ZoneChangeAggregateThisTurn { .. }
+        | QuantityRef::DamageDealtByChosenSpellThisTurn { .. }
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::NotedCreatureTypes
@@ -14567,6 +14573,9 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         // Digital-only Alchemy (no CR entry): resolved live in
         // `quantity::resolve_ref` over `Player::noted_number`.
         QuantityRef::NotedNumber => ("NotedNumber", Handled),
+        QuantityRef::DamageDealtByChosenSpellThisTurn { .. } => {
+            ("DamageDealtByChosenSpellThisTurn", Handled)
+        }
         QuantityRef::NotedCreatureTypes => ("NotedCreatureTypes", Handled),
         // CR 101.4 + CR 608.2d: resolved live in `quantity::resolve_quantity`
         // over `Player::chosen_attributes` (per-candidate and aggregate scopes).
@@ -25099,7 +25108,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 vec![CastingRestriction::SpendOnlyOnX {
                     colors: vec![ManaColor::Black],
                 }],
-                None,
+                None::<&str>,
             ),
             (
                 "Drain Life",
@@ -29170,6 +29179,8 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             })
         };
         assert!(supported_with(spell_attr(None, TurnWindow::LastTurn)));
+        // CR 601.2i: a this-turn count reads the candidate's cast journal.
+        assert!(supported_with(spell_attr(None, TurnWindow::ThisTurn)));
         for window in [TurnWindow::ThisTurn, TurnWindow::LastTurn] {
             assert!(supported_with(existential_over_attr(
                 QuantityRef::LifeLost {
@@ -29193,7 +29204,6 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             Some(TargetFilter::Typed(TypedFilter::creature())),
             TurnWindow::LastTurn
         )));
-        assert!(!supported_with(spell_attr(None, TurnWindow::ThisTurn)));
         // Top-level filtered last-turn spell count: no per-spell data survives.
         assert!(!supported_with(TriggerCondition::QuantityComparison {
             lhs: QuantityExpr::Ref {

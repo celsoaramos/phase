@@ -623,6 +623,7 @@ mod mf_cobertura_20270102_jog46a;
 mod mf_cobertura_20270102_jog46b;
 mod mf_cobertura_20270102_jog46c;
 mod mf_cobertura_20270102_jog46d;
+mod mf_cobertura_20270102_jog46e;
 mod mf_cobertura_20270102_mec60;
 mod mf_dice_rolls;
 mod mf_field_reports_alt_costs;

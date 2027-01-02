@@ -990,6 +990,9 @@ pub(crate) fn candidate_scalar_reads_spell_attr(attr: &QuantityRef) -> bool {
             filter: None,
             window: TurnWindow::LastTurn,
             ..
+        } | QuantityRef::SpellsCast {
+            window: TurnWindow::ThisTurn,
+            ..
         }
     )
 }
@@ -1084,6 +1087,33 @@ pub(crate) fn candidate_player_scalar_with_state(
     }
     match attr {
         QuantityRef::CardsCycled { .. } => None,
+        // CR 601.2i: the spells the candidate cast this turn, read from that
+        // player's cast journal and narrowed by the spell filter ("a player who
+        // cast one or more sorcery spells this turn" — Backdraft).
+        QuantityRef::SpellsCast {
+            filter,
+            window: TurnWindow::ThisTurn,
+            ..
+        } => Some(crate::game::arithmetic::usize_to_i32_saturating(
+            state
+                .spells_cast_this_turn_by_player
+                .get(&candidate.id)
+                .map_or(0, |journal| {
+                    journal
+                        .iter()
+                        .filter(|record| {
+                            filter.as_ref().is_none_or(|filter| {
+                                crate::game::filter::spell_record_matches_filter(
+                                    record,
+                                    filter,
+                                    controller,
+                                    &state.all_creature_types,
+                                )
+                            })
+                        })
+                        .count()
+                }),
+        )),
         // CR 608.2c: the candidate's own count of a player action this turn
         // ("each player who tapped a land for mana this turn", Desolation).
         QuantityRef::PlayerActionsThisTurn { action, .. } => {
@@ -14569,6 +14599,7 @@ fn choice_type_reads_filter_population(
         | ChoiceType::Word
         | ChoiceType::Artist
         | ChoiceType::CounterKind { .. }
+        | ChoiceType::CastSpellThisTurn { .. }
         | ChoiceType::DieResult => false,
     }
 }
@@ -90118,8 +90149,9 @@ mod last_turn_candidate_scalar_tests {
     /// CR 601.2i + CR 603.4: the per-candidate reader behind
     /// `PlayerFilter::PlayerAttribute` answers the unfiltered last-turn spell count off each
     /// candidate's own snapshot (Gatstaf Howler: "a player cast two or more spells last turn")
-    /// and fails closed (`None`) for every spell attr it cannot answer: a last-turn count with a
-    /// spell filter (no per-spell data survives the turn boundary) and any this-turn count.
+    /// and fails closed (`None`) for every spell attr it cannot answer off the `Player` alone: a
+    /// last-turn count with a spell filter (no per-spell data survives the turn boundary) and any
+    /// this-turn count, which the stateful reader answers from the cast journal.
     #[test]
     fn candidate_reads_each_players_last_turn_spell_snapshot_and_fails_closed_otherwise() {
         let mut state = GameState::new_two_player(3);
@@ -90129,19 +90161,19 @@ mod last_turn_candidate_scalar_tests {
         assert_eq!(candidate_player_scalar(&state.players[0], &attr), Some(2));
         assert_eq!(candidate_player_scalar(&state.players[1], &attr), Some(0));
         assert!(candidate_scalar_reads_spell_attr(&attr));
-        for unreadable in [
-            spells(
-                Some(TargetFilter::Typed(TypedFilter::creature())),
-                TurnWindow::LastTurn,
-            ),
-            spells(None, TurnWindow::ThisTurn),
-        ] {
+        for unreadable in [spells(
+            Some(TargetFilter::Typed(TypedFilter::creature())),
+            TurnWindow::LastTurn,
+        )] {
             assert_eq!(
                 candidate_player_scalar(&state.players[0], &unreadable),
                 None
             );
             assert!(!candidate_scalar_reads_spell_attr(&unreadable));
         }
+        let this_turn = spells(None, TurnWindow::ThisTurn);
+        assert_eq!(candidate_player_scalar(&state.players[0], &this_turn), None);
+        assert!(candidate_scalar_reads_spell_attr(&this_turn));
     }
 
     /// CR 500 + CR 119.3: a last-turn life attr reads the snapshot latched at the turn boundary,

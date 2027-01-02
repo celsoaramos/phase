@@ -389,6 +389,34 @@ fn target_damage_source(state: &GameState, ability: &ResolvedAbility) -> Option<
 /// still on the battlefield, still a creature, still phased in. A phased-out
 /// permanent is treated as though it does not exist. Same predicate as
 /// `fight::fight_eligible`, asked on the one-sided form.
+/// CR 601.2i + CR 400.7: the cast-journal entry of the spell `source_id` names
+/// on the stack — the LAST same-id entry, since a pending spell cannot be cast
+/// again. Looked up in `controller`'s journal first (its caster unless control
+/// of the spell changed), then in any other player's. `None` for an uncast copy.
+fn stack_spell_cast_entry(
+    state: &GameState,
+    source_id: ObjectId,
+    controller: PlayerId,
+) -> Option<crate::types::game_state::CastJournalRef> {
+    let last_entry = |caster: PlayerId| {
+        let journal = state.spells_cast_this_turn_by_player.get(&caster)?;
+        let index = journal
+            .iter()
+            .rposition(|record| record.spell_object_id == Some(source_id))?;
+        Some(crate::types::game_state::CastJournalRef {
+            caster,
+            index: u32::try_from(index).ok()?,
+        })
+    };
+    last_entry(controller).or_else(|| {
+        state
+            .seat_order
+            .iter()
+            .filter(|&&player| player != controller)
+            .find_map(|&player| last_entry(player))
+    })
+}
+
 fn damage_source_eligible(state: &GameState, source_id: ObjectId) -> bool {
     state.objects.get(&source_id).is_some_and(|obj| {
         obj.zone == crate::types::zones::Zone::Battlefield
@@ -1907,6 +1935,13 @@ fn emit_damage_dealt_at_recipient(
                     record.source_zone = crate::types::zones::Zone::Stack;
                 }
             }
+        }
+        // CR 601.2i + CR 400.7: a spell dealing damage from the stack is its
+        // object's most recent cast (a spell still on the stack can't be cast
+        // again), so the record names that cast-journal entry.
+        if record.source_zone == crate::types::zones::Zone::Stack {
+            record.source_cast =
+                stack_spell_cast_entry(state, source_id, record.source_controller_snapshot);
         }
         // CR 120.9 + CR 500.1: damage dealt to a player is also kept for the
         // whole game ("each opponent dealt combat damage this game by …").

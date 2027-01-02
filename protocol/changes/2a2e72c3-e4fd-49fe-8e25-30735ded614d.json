@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "Backdraft: a choice of a spell cast this turn, its answer, the damage dealt by the chosen spell, and the cast that dealt each damage record"
+}

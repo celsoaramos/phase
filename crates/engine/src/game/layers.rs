@@ -5550,6 +5550,7 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::CostXPaid
         | QuantityRef::CounterAddedThisTurn { .. }
+        | QuantityRef::DamageDealtByChosenSpellThisTurn { .. }
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::DescendedThisTurn
         | QuantityRef::DungeonsCompleted
@@ -5976,6 +5977,7 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
         | QuantityRef::LifePaidThisWay { .. }
         | QuantityRef::ManaLostThisWay { .. }
         | QuantityRef::PlayerChosenNumber { .. }
+        | QuantityRef::DamageDealtByChosenSpellThisTurn { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::NotedCreatureTypes
         | QuantityRef::DescendedThisTurn

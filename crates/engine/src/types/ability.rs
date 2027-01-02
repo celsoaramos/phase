@@ -345,6 +345,8 @@ impl ChosenAttribute {
             // `Effect::PutChosenCounter` can read it.
             ChoiceValue::Counter(counter_type) => Some(Self::Counter(counter_type)),
             ChoiceValue::CardPredicate(_) => None,
+            // CR 608.2c: a chosen spell names a journal entry of this resolution only.
+            ChoiceValue::CastSpell { .. } => None,
             // CR 205.3i: a basic land type is the same choice whichever list offered it.
             ChoiceValue::LandType(land_type) => Some(
                 land_type

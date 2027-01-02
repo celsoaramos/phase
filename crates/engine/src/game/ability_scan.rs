@@ -3418,6 +3418,10 @@ fn scan_choice_type(choice: &ChoiceType, mode: ScanMode) -> Axes<'_> {
         | ChoiceType::Word
         | ChoiceType::Artist
         | ChoiceType::CounterKind { options: _ } => Axes::NONE,
+        // CR 601.2i: the options are cast-journal entries matching `filter`.
+        ChoiceType::CastSpellThisTurn { caster: _, filter } => {
+            scan_target_filter(filter, FilterReadContext::SnapshotOrEvent, mode)
+        }
     }
 }
 
@@ -4372,6 +4376,21 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc
         }
         QuantityRef::ChosenNumber | QuantityRef::NotedNumber => Axes::NONE,
+        // CR 120.1 + CR 608.2c: the damage journal, keyed by a choice of the
+        // same resolution — a projected history read with no filter of its own.
+        QuantityRef::DamageDealtByChosenSpellThisTurn { caster: _, filter } => Axes {
+            event: false,
+            sibling: SiblingReads::None,
+            projected: true,
+            source_counters: false,
+            history: HistoryReads::NONE,
+            that_player: false,
+        }
+        .or(scan_target_filter(
+            filter,
+            FilterReadContext::SnapshotOrEvent,
+            mode,
+        )),
         // CR 607.2d: read off the object targeted by the same ability.
         QuantityRef::NotedCreatureTypes => Axes::NONE,
         // CR 101.4 + CR 608.2d: the number a player chose this resolution. Like

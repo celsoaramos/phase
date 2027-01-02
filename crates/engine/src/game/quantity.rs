@@ -2916,6 +2916,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::TurnsTaken
         | QuantityRef::ZoneChangeCountThisTurn { .. }
         | QuantityRef::ZoneChangeAggregateThisTurn { .. }
+        | QuantityRef::DamageDealtByChosenSpellThisTurn { .. }
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
@@ -3366,6 +3367,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::TurnsTaken
         | QuantityRef::ZoneChangeCountThisTurn { .. }
         | QuantityRef::ZoneChangeAggregateThisTurn { .. }
+        | QuantityRef::DamageDealtByChosenSpellThisTurn { .. }
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
@@ -3746,6 +3748,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::ZoneChangeCountThisTurn { .. }
         | QuantityRef::ZoneChangeAggregateThisTurn { .. }
         // CR 120.1: damage records store the amount actually dealt.
+        | QuantityRef::DamageDealtByChosenSpellThisTurn { .. }
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
@@ -4087,6 +4090,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::TurnsTaken
         | QuantityRef::ZoneChangeCountThisTurn { .. }
         | QuantityRef::ZoneChangeAggregateThisTurn { .. }
+        | QuantityRef::DamageDealtByChosenSpellThisTurn { .. }
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::ChosenNumber
         | QuantityRef::NotedNumber
@@ -8675,6 +8679,48 @@ fn resolve_ref(
             *damage_kind,
             *channel,
         ),
+        // CR 120.1 + CR 608.2c: the damage dealt this turn by the spell an earlier
+        // `CastSpellThisTurn` choice of this resolution named — every record
+        // stamped with that cast-journal entry.
+        QuantityRef::DamageDealtByChosenSpellThisTurn { caster, filter } => {
+            let caster = crate::game::filter::controller_ref_player(
+                state,
+                ctx.source,
+                Some(controller),
+                ability,
+                caster,
+            );
+            match (caster, state.last_named_choice.as_ref()) {
+                (Some(caster), Some(crate::types::ability::ChoiceValue::CastSpell { index }))
+                    if state
+                        .spells_cast_this_turn_by_player
+                        .get(&caster)
+                        .and_then(|journal| journal.get(*index as usize))
+                        .is_some_and(|record| {
+                            crate::game::filter::spell_record_matches_filter(
+                                record,
+                                filter,
+                                controller,
+                                &state.all_creature_types,
+                            )
+                        }) =>
+                {
+                    let entry = crate::types::game_state::CastJournalRef {
+                        caster,
+                        index: *index,
+                    };
+                    u32_to_i32_saturating(
+                        state
+                            .damage_dealt_this_turn
+                            .iter()
+                            .filter(|record| record.source_cast == Some(entry))
+                            .map(|record| record.amount)
+                            .sum(),
+                    )
+                }
+                _ => 0,
+            }
+        }
         // CR 500: Cumulative turns taken by this player.
         QuantityRef::TurnsTaken => player.map_or(0, |p| u32_to_i32_saturating(p.turns_taken)),
         // Chosen number stored on the source object via ChosenAttribute::Number.

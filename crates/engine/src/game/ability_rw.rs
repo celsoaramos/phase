@@ -2496,6 +2496,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         | QuantityRef::CounterAddedThisTurn { .. }
         | QuantityRef::LifeLost { .. }
         | QuantityRef::LifeGainedThisTurn { .. }
+        | QuantityRef::DamageDealtByChosenSpellThisTurn { .. }
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::CardsDrawnThisTurn { .. }
         | QuantityRef::CardsDrawnLastTurn { .. }
@@ -4352,6 +4353,7 @@ fn legacy_choice_type(choice_type: &crate::types::ability::ChoiceType) -> bool {
         | crate::types::ability::ChoiceType::Artist
         | crate::types::ability::ChoiceType::Keyword { .. }
         | crate::types::ability::ChoiceType::CounterKind { .. }
+        | crate::types::ability::ChoiceType::CastSpellThisTurn { .. }
         | crate::types::ability::ChoiceType::DieResult => false,
     }
 }
@@ -7681,6 +7683,7 @@ fn rw_choice_type(choice_type: &crate::types::ability::ChoiceType) -> RwProfile 
         | crate::types::ability::ChoiceType::Artist
         | crate::types::ability::ChoiceType::Keyword { .. }
         | crate::types::ability::ChoiceType::CounterKind { .. }
+        | crate::types::ability::ChoiceType::CastSpellThisTurn { .. }
         | crate::types::ability::ChoiceType::DieResult => RwProfile::empty(),
     }
 }
@@ -8016,6 +8019,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
             window: _,
         }
         | QuantityRef::LifeGainedThisTurn { player: _ }
+        | QuantityRef::DamageDealtByChosenSpellThisTurn { .. }
         | QuantityRef::DamageDealtThisTurn { .. } => reads_player_of(StateKind::JournalLife),
         QuantityRef::CardsDrawnThisTurn { player: _ }
         | QuantityRef::CardsDrawnLastTurn { player: _ }

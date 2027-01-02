@@ -4146,6 +4146,21 @@ pub struct DamageRecord {
     /// toughness. `None` in a record written before this was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub absorbed: Option<u32>,
+    /// CR 601.2i + CR 120.1: the cast-journal entry of the spell that dealt this
+    /// damage from the stack — "the damage dealt by one of those sorcery spells
+    /// this turn". `None` for a permanent, an ability, an uncast copy, or a
+    /// record written before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_cast: Option<CastJournalRef>,
+}
+
+/// CR 601.2i: one spell a player cast this turn, named by its position in that
+/// player's cast journal (`GameState::spells_cast_this_turn_by_player`). Two
+/// casts of one card are two entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CastJournalRef {
+    pub caster: PlayerId,
+    pub index: u32,
 }
 
 /// The five-field damage event/journal join (CR 400.7 + CR 608.2k).
@@ -4245,6 +4260,7 @@ impl Default for DamageRecord {
             source_zone: Zone::Battlefield,
             excess: 0,
             absorbed: None,
+            source_cast: None,
         }
     }
 }
@@ -86056,6 +86072,7 @@ mod legacy_damage_each_player_source_restore_tests {
             target_controller: PlayerId(0),
             target_incarnation: Some(first_inc),
             source_incarnation: None,
+            source_cast: None,
             amount: 2,
             is_combat: false,
             source_name: "Shock".to_string(),
@@ -86087,6 +86104,7 @@ mod legacy_damage_each_player_source_restore_tests {
             target_controller: PlayerId(0),
             target_incarnation: Some(second_inc),
             source_incarnation: None,
+            source_cast: None,
             amount: 2,
             is_combat: false,
             source_name: "Shock".to_string(),
