@@ -692,6 +692,9 @@ fn parse_state_presence_conditions(input: &str) -> OracleResult<'_, StaticCondit
         // <hand-size predicate>" OR "a player has more <property> than each
         // other player" (the unique-leader tail).
         parse_a_player_has_property_condition,
+        // CR 102.1 + CR 603.4: "a player controls more <type> than each other
+        // player" — an existential unique leader in a controlled count.
+        parse_a_player_controls_unique_lead,
         // CR 608.2c + CR 202.3: "you discarded the card with the greatest mana
         // value among those cards or tied for greatest" — before the "you have"
         // family, which shares no prefix with it.
@@ -15010,6 +15013,35 @@ fn controls_unique_lead_tail<'a>(
     ))
 }
 
+/// CR 102.1 + CR 603.4: "a player controls more `<type>` than each other player"
+/// (Wild Mammoth, Thoughtbound Primoc) — the EXISTENTIAL sibling of
+/// [`parse_scoped_player_controls_lead`]. Some player strictly exceeds every
+/// other exactly when one player alone reaches the maximum count, so the
+/// players who control at least the maximum number of `<type>` number exactly
+/// one.
+fn parse_a_player_controls_unique_lead(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = tag("a player controls more ").parse(input)?;
+    let (rest, type_text) = take_until(" than each other player").parse(rest)?;
+    let (rest, _) = tag(" than each other player").parse(rest)?;
+    let (TargetFilter::Typed(typed), remainder) = parse_type_phrase_folding(type_text.trim())
+    else {
+        return Err(oracle_err(input));
+    };
+    if !remainder.trim().is_empty() || typed.type_filters.is_empty() {
+        return Err(oracle_err(input));
+    }
+    Ok((
+        rest,
+        make_quantity_comparison(
+            QuantityRef::PlayerCount {
+                filter: nom_quantity::controls_most_leader_filter(TargetFilter::Typed(typed)),
+            },
+            Comparator::EQ,
+            1,
+        ),
+    ))
+}
+
 fn parse_scoped_player_controls_lead(input: &str) -> OracleResult<'_, StaticCondition> {
     let (rest, _) = tag("controls more ").parse(input)?;
     controls_unique_lead_tail(input, rest, ControllerRef::ScopedPlayer)
@@ -17768,24 +17800,38 @@ mod tests {
     }
 
     /// Negative with a PAIRED positive reach-guard in the SAME test
-    /// (`/card-test` foot-gun 6): the subfamily-B object-count noun
-    /// "controls more lands" must NOT parse via this production, and the
+    /// (`/card-test` foot-gun 6): the object-count noun "lands" must NOT
+    /// parse through the "a player has more <property>" production, and the
     /// positive sibling in the same test proves the dispatcher is actually
     /// live (so the negative cannot pass through a dead dispatcher).
+    /// Fork: "a player controls more lands than each other player" is read
+    /// by its own production (`parse_a_player_controls_unique_lead`, CR 102.1
+    /// + CR 603.4): the players at the maximum land count number exactly one.
     #[test]
-    fn parse_a_player_controls_more_lands_declines_with_positive_reach_guard() {
+    fn parse_a_player_more_lands_reads_the_controls_lead_and_declines_has() {
         assert!(
             parse_inner_condition("a player has more life than each other player").is_ok(),
             "positive reach-guard: the dispatcher must be live"
         );
+        let (rest, lead) =
+            parse_inner_condition("a player controls more lands than each other player")
+                .expect("the controlled-count leader reads through its own production");
+        assert_eq!(rest, "");
         assert!(
-            parse_inner_condition("a player controls more lands than each other player").is_err(),
-            "the object-count noun 'lands' must decline — subfamily B stays honestly red"
+            matches!(
+                lead,
+                StaticCondition::QuantityComparison {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::PlayerCount { .. }
+                    },
+                    comparator: Comparator::EQ,
+                    rhs: QuantityExpr::Fixed { value: 1 },
+                }
+            ),
+            "exactly one player is at the maximum land count: {lead:?}"
         );
-        // The assertion above declines at the "a player has " prefix (its verb
-        // is "controls"), so on its own it never reaches the property
-        // selector. This one shares the prefix and therefore exercises the
-        // unsupported-PROPERTY rejection itself.
+        // This one shares the "a player has " prefix and therefore exercises
+        // the unsupported-PROPERTY rejection itself.
         assert!(
             parse_inner_condition("a player has more lands than each other player").is_err(),
             "'lands' must decline at the property selector, not only at the verb"

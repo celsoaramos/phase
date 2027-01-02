@@ -5148,6 +5148,26 @@ fn parse_subject_application_for(
                 );
             }
         }
+        // CR 102.1 + CR 109.4: "the player who controls the most <type>" (Wild
+        // Mammoth, Thoughtbound Primoc) — the controlled-count sibling of the
+        // player-property superlative above. The whole type phrase must be
+        // consumed.
+        if let Ok((type_text, _)) =
+            tag::<_, _, OracleError<'_>>("the player who controls the most ").parse(lower.as_str())
+        {
+            if let (TargetFilter::Typed(typed), "") = parse_type_phrase_folding(type_text) {
+                if !typed.type_filters.is_empty() {
+                    return subject_filter_application(
+                        TargetFilter::PlayerMatching {
+                            player: Box::new(nom_quantity::controls_most_leader_filter(
+                                TargetFilter::Typed(typed),
+                            )),
+                        },
+                        false,
+                    );
+                }
+            }
+        }
     }
     // CR 608.2c + CR 117.3a: "that player" / "the player" as subject,
     // optionally carrying a "may" modal ("that player may pay {2}").

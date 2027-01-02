@@ -258,6 +258,25 @@ pub(in crate::parser) fn player_property_quantity(
 /// never-matching filter is worse than a declined parse, so this fails at
 /// the constructor. Adding a `Speed` arm to `candidate_player_scalar` is the
 /// one edit that flips this on.
+/// CR 102.1 + CR 109.4: the players who control the most `<type>` — each player
+/// whose count of `<type>` they control reaches the table's maximum ("the player
+/// who controls the most creatures" — Wild Mammoth). Several players when tied;
+/// an intervening-if that demands a unique leader pairs with it.
+pub(in crate::parser) fn controls_most_leader_filter(filter: TargetFilter) -> PlayerFilter {
+    PlayerFilter::ControlsCount {
+        relation: PlayerRelation::All,
+        filter: filter.clone(),
+        comparator: Comparator::GE,
+        count: Box::new(QuantityExpr::Ref {
+            qty: QuantityRef::ControlledByEachPlayer {
+                filter,
+                aggregate: AggregateFunction::Max,
+                relation: PlayerRelation::All,
+            },
+        }),
+    }
+}
+
 pub(in crate::parser) fn player_property_leader_filter(
     property: PlayerProperty,
     relation: PlayerRelation,
