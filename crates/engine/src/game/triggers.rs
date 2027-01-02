@@ -6264,6 +6264,16 @@ fn storm_copy_count_before_cast(state: &GameState) -> i32 {
 /// Static "enters with" / "enters tapped" / "as X enters" effects (CR 603.6d) are
 /// also unaffected because they are static abilities, not triggered ones.
 fn active_suppress_trigger_statics(state: &GameState) -> Vec<ActiveSuppressTriggerStatic> {
+    // Most boards have none, and a large settled board needn't be read to know it.
+    if state.battlefield.len() > 64
+        && !state.layers_dirty.is_dirty()
+        && !super::functioning_abilities::static_kind_present(
+            state,
+            crate::types::statics::StaticModeKind::SuppressTriggers,
+        )
+    {
+        return Vec::new();
+    }
     // CR 702.26b + CR 604.1: `battlefield_active_statics` owns the phased-out /
     // command-zone / condition gate so Torpor Orb phased out no longer silently
     // suppresses ETB triggers.
