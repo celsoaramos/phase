@@ -91195,14 +91195,15 @@ mod token_population_walk_tests {
         assert_eq!(admitted_population_producer(&ir.clauses), None);
     }
 
-    /// CR 111.1: only "tokens" restates a token creation's population; a reveal
-    /// keeps cards, never tokens.
+    /// CR 111.1: "tokens", or the bare pronoun whose nearest antecedent is the
+    /// tokens just created, restates a token creation's population; a type
+    /// restatement does not, and a reveal keeps cards, never tokens.
     #[test]
-    fn token_population_is_restated_only_by_tokens() {
+    fn token_population_is_restated_by_tokens_and_the_pronoun() {
         use nom_quantity::PopulationAnaphor;
         let tokens = AdmittedPopulationProducer::CreatedTokens;
         assert!(tokens.is_restated_by(&PopulationAnaphor::Tokens));
-        assert!(!tokens.is_restated_by(&PopulationAnaphor::Pronoun));
+        assert!(tokens.is_restated_by(&PopulationAnaphor::Pronoun));
         assert!(!tokens.is_restated_by(&PopulationAnaphor::Restated(TypeFilter::Creature)));
         assert!(!tokens.is_restated_by(&PopulationAnaphor::Restated(TypeFilter::Permanent)));
         let reveal = AdmittedPopulationProducer::RevealUntilKeptOnBattlefield {
@@ -91405,12 +91406,12 @@ mod token_population_walk_tests {
         }
     }
 
-    /// CR 608.2c: "For each of them" after a token creation is not the
-    /// token population (only "those tokens" restates it): Invoke the
-    /// Ancients claims no published-population repeat. Reach guard: its token
-    /// instruction and its counter choice still parse.
+    /// CR 608.2c: "For each of them" after a token creation names the tokens
+    /// just created: Invoke the Ancients repeats its counter choice over that
+    /// published population. Reach guard: its token instruction and its
+    /// counter choice still parse.
     #[test]
-    fn invoke_the_ancients_pronoun_population_is_not_claimed() {
+    fn invoke_the_ancients_pronoun_population_is_claimed() {
         let parsed = crate::parser::oracle::parse_oracle_text(
             "Create two 4/5 green Spirit creature tokens. For each of them, put your choice of a reach counter, a vigilance counter, or a trample counter on it.",
             "Invoke the Ancients",
@@ -91437,11 +91438,14 @@ mod token_population_walk_tests {
             "reach guard: the counter choice parses: {nodes:?}"
         );
         assert!(
-            !nodes.iter().any(|node| node
-                .repeat_for
-                .as_ref()
-                .is_some_and(QuantityExpr::iterates_published_population)),
-            "{nodes:?}"
+            nodes
+                .iter()
+                .any(|node| matches!(&*node.effect, Effect::ChooseOneOf { .. })
+                    && node
+                        .repeat_for
+                        .as_ref()
+                        .is_some_and(QuantityExpr::iterates_published_population)),
+            "the counter choice repeats once per created token: {nodes:?}"
         );
     }
 

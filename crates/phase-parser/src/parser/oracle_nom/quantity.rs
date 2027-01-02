@@ -17460,10 +17460,10 @@ mod tests {
     #[test]
     fn test_parse_cards_a_player_drew_this_way() {
         for phrase in [
-            "the number of cards they drew this way",
-            "the number of cards that player drew this way",
+            "cards they drew this way",
+            "cards that player drew this way",
         ] {
-            let (rest, q) = parse_quantity_ref(phrase).unwrap();
+            let (rest, q) = parse_for_each_clause_ref(phrase).unwrap();
             assert_eq!(q, QuantityRef::EventContextAmount, "{phrase:?}");
             assert_eq!(rest, "", "{phrase:?}");
         }

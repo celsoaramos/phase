@@ -102176,10 +102176,18 @@ fn revealed_this_way_arm_ignores_mass_and_from_it_forms() {
         "{:?}",
         fall_root.effect
     );
-    assert_json_eq(
-        &*fall_root.sub_ability.as_deref().expect("discard").effect,
-        r#"{"type":"Unimplemented","name":"unparsed_verb_arguments","description":"discard each nonland card revealed this way"}"#,
-        "Fall's mass discard",
+    // CR 701.9a + CR 608.2c: the mass discard is read by its own arm, not by
+    // the single-choice arm: it discards every revealed nonland card.
+    assert!(
+        matches!(
+            &*fall_root.sub_ability.as_deref().expect("discard").effect,
+            Effect::Discard {
+                filter: Some(TargetFilter::And { .. }),
+                ..
+            }
+        ),
+        "Fall's mass discard: {:?}",
+        fall_root.sub_ability
     );
 
     let bat = parse_named_face(
@@ -118933,53 +118941,60 @@ fn card_name_characteristic_record_gates_the_all_discard() {
     );
 }
 
-/// P2 (SHAPE). CR 701.9a + CR 608.2c: "all <noun>" discards whose noun this unit
-/// cannot represent stay explicit gaps with their base description.
-/// Nebuchadnezzar's revealed subset fails in the noun grammar. Semantics remain unsupported. (Khorvath's Fury's "all cards from their
-/// hand" is the whole-hand discard, read before this arm.)
+/// CR 701.9a + CR 608.2c: "all <noun> revealed this way" discards exactly the
+/// revealed cards the noun admits. Nebuchadnezzar's revealed subset reads the
+/// chosen name and the revealed population together, discarded by the
+/// revealing player. (Khorvath's Fury's "all cards from their hand" is the
+/// whole-hand discard, read before this arm.)
 #[test]
-fn discard_all_unrepresentable_nouns_stay_gaps() {
-    type RevealGapCase<'a> = (&'a str, &'a str, &'a [&'a str], &'a str);
-    let reveal_cases: &[RevealGapCase] = &[
-        // Hint of Insanity's hand-relative pairing left this list: "another
-        // card in their hand" is now the name relation's reference
-        // (`discard_all_with_the_same_name_as_another_card_in_their_hand`).
-        (
-            "Nebuchadnezzar",
-            "{X}, {T}: Choose a card name. Target opponent reveals X cards at random from their hand. Then that player discards all cards with that name revealed this way. Activate only during your turn.",
-            &["Creature"],
-            "discard all cards with that name revealed this way",
-        ),
-        // Noxious Vapors' "discards all other nonland cards" left this list: the
-        // "other" now names the cards chosen earlier in the resolution
-        // (`noxious_vapors_scoped_player_choice_is_not_bound_to_controller`).
-    ];
-    for (name, text, types, expected) in reveal_cases {
-        let types: Vec<String> = types.iter().map(|t| t.to_string()).collect();
-        let parsed = parse_oracle_text(text, name, &[], &types, &[]);
-        let nodes = all_card_defs(&parsed);
-        // REACH-GUARD: the reveal parsed, so the discard clause reached the discard
-        // grammar rather than failing upstream.
-        assert!(
-            nodes
-                .iter()
-                .any(|d| matches!(&*d.effect, Effect::RevealHand { .. })),
-            "{name}: {nodes:#?}"
-        );
-        assert!(
-            nodes
-                .iter()
-                .any(|d| d.effect.unimplemented_description() == Some(*expected)),
-            "{name}: the discard clause stays a gap: {nodes:#?}"
-        );
-        assert!(
-            !nodes
-                .iter()
-                .any(|d| matches!(&*d.effect, Effect::Discard { .. })),
-            "{name}: {nodes:#?}"
-        );
-    }
+fn discard_all_revealed_this_way_reads_the_noun_and_the_revealed_cards() {
+    let parsed = parse_oracle_text(
+        "{X}, {T}: Choose a card name. Target opponent reveals X cards at random from their hand. Then that player discards all cards with that name revealed this way. Activate only during your turn.",
+        "Nebuchadnezzar",
+        &[],
+        &["Creature".to_string()],
+        &[],
+    );
+    let nodes = all_card_defs(&parsed);
+    assert!(
+        nodes
+            .iter()
+            .any(|d| matches!(&*d.effect, Effect::RevealHand { .. })),
+        "reach guard: the reveal parses: {nodes:#?}"
+    );
+    assert!(
+        !nodes
+            .iter()
+            .any(|d| matches!(&*d.effect, Effect::Unimplemented { .. })),
+        "no clause stays a gap: {nodes:#?}"
+    );
+    let discard = nodes
+        .iter()
+        .find_map(|d| match &*d.effect {
+            Effect::Discard {
+                filter: Some(filter),
+                ..
+            } => Some(filter),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("the discard names its cards: {nodes:#?}"));
+    assert!(
+        crate::types::ability::filter_contains_filter_prop(discard, &|prop| matches!(
+            prop,
+            FilterProp::InTrackedSet { .. }
+        )),
+        "only the cards revealed this way: {discard:?}"
+    );
+    assert!(
+        matches!(discard, TargetFilter::And { filters }
+            if filters.iter().any(|f| matches!(f, TargetFilter::HasChosenName))),
+        "only the cards with the chosen name: {discard:?}"
+    );
+}
 
+/// CR 701.9a: Khorvath's Fury's whole-hand discard is read before the noun arm.
+#[test]
+fn khorvaths_fury_whole_hand_discard_is_read_before_the_noun_arm() {
     // Khorvath's Fury (verbatim): "discards all cards from their hand" is the
     // whole-hand instruction (CR 701.9a), read before the noun arm, so the friend
     // branch discards the labeled player's hand.
