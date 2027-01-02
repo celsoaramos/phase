@@ -4387,6 +4387,8 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
         .or_else(|| super::cost_mod::parse_space_sculptor(&stripped, &lower))
         .or_else(|| super::cost_mod::parse_negative_power_as_positive(&stripped, &lower))
         .or_else(|| super::cost_mod::parse_assigns_attackers_damage(&stripped, &lower))
+        .or_else(|| super::cost_mod::parse_unblocked_may_hit_creature(&stripped, &lower))
+        .or_else(|| super::cost_mod::parse_damage_bookkeeping(&stripped, &lower))
         .or_else(|| super::cost_mod::parse_chosen_player_reveals_draws(&stripped, &lower))
         .or_else(|| super::cost_mod::parse_play_from_outside_or_graveyard(&stripped, &lower))
         .or_else(|| super::cost_mod::parse_exiles_instead_of_countering(&stripped, &lower))

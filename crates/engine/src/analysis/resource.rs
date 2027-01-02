@@ -3889,6 +3889,9 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::ExilesInsteadOfCountering
         | StaticMode::AssignsNegativePowerAsPositive
         | StaticMode::AssignsDamageOfAttackersAtYou
+        | StaticMode::UnblockedMayDamageDefendersCreature
+        | StaticMode::ItsVictimsCantRegenerate
+        | StaticMode::OnlyOneSourceDealsLethal
         | StaticMode::RevealEachDraw
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
@@ -8106,7 +8109,7 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::GrantsExtraVillainousChoice
         | StaticMode::ReduceActionCost { .. }
         | StaticMode::SpecialActionAnyTurn { .. }
-        | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor | StaticMode::AttackAsThoughHaste | StaticMode::ExilesInsteadOfCountering | StaticMode::AssignsNegativePowerAsPositive | StaticMode::AssignsDamageOfAttackersAtYou | StaticMode::RevealEachDraw
+        | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor | StaticMode::AttackAsThoughHaste | StaticMode::ExilesInsteadOfCountering | StaticMode::AssignsNegativePowerAsPositive | StaticMode::AssignsDamageOfAttackersAtYou | StaticMode::UnblockedMayDamageDefendersCreature | StaticMode::ItsVictimsCantRegenerate | StaticMode::OnlyOneSourceDealsLethal | StaticMode::RevealEachDraw
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantPayCost { .. }

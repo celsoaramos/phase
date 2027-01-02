@@ -47,6 +47,39 @@ fn attacked_player_assigns_damage(state: &GameState, attacker: &AttackerInfo) ->
     )
 }
 
+/// CR 510.1c: the creatures an unblocked attacker may assign all its combat damage to instead
+/// of what it is attacking, when an ability offers that (Cunning Giant). Empty otherwise.
+pub(crate) fn unblocked_damage_creatures(
+    state: &GameState,
+    attacker: &AttackerInfo,
+) -> Vec<ObjectId> {
+    let offered = !attacker.blocked
+        && crate::game::functioning_abilities::battlefield_active_statics(state).any(
+            |(source, definition)| {
+                source.id == attacker.object_id
+                    && definition.mode == StaticMode::UnblockedMayDamageDefendersCreature
+            },
+        );
+    if !offered {
+        return Vec::new();
+    }
+    state
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| {
+            state.objects.get(id).is_some_and(|object| {
+                object.controller == attacker.defending_player
+                    && object.is_phased_in()
+                    && object
+                        .card_types
+                        .core_types
+                        .contains(&crate::types::card_type::CoreType::Creature)
+            })
+        })
+        .collect()
+}
+
 /// CR 510.1a + CR 107.1b: whether a negative power is assigned as though it were positive
 /// (Loot, the Anomaly).
 fn assigns_negative_power_as_positive(obj: &GameObject) -> bool {
@@ -1241,6 +1274,33 @@ fn collect_damage_assignments(
                 (None, None)
             };
 
+            // The whole assignment goes to what it attacks or to one of those creatures; no
+            // trample excess is involved, so each slot takes all of it.
+            let instead = unblocked_damage_creatures(state, attacker_info);
+            if !instead.is_empty() {
+                return Some(WaitingFor::AssignCombatDamage {
+                    player: controller,
+                    attacker_id: attacker_info.object_id,
+                    total_damage: power,
+                    blockers: instead
+                        .into_iter()
+                        .map(|blocker_id| DamageSlot {
+                            blocker_id,
+                            lethal_minimum: power,
+                        })
+                        .collect(),
+                    assignment_modes: vec![
+                        CombatDamageAssignmentMode::Normal,
+                        CombatDamageAssignmentMode::AsThoughUnblocked,
+                    ],
+                    trample: None,
+                    defending_player: attacker_info.defending_player,
+                    attack_target: attacker_info.attack_target,
+                    pw_loyalty: None,
+                    pw_controller: None,
+                });
+            }
+
             return Some(WaitingFor::AssignCombatDamage {
                 player: controller,
                 attacker_id: attacker_info.object_id,
@@ -1442,6 +1502,10 @@ pub(crate) fn needs_interactive_assignment(
         .blocker_assignments
         .get(&attacker_info.object_id)
         .map_or(0, Vec::len);
+
+    if !unblocked_damage_creatures(state, attacker_info).is_empty() {
+        return true;
+    }
 
     // CR 702.19c + CR 702.19d: with no creature blocking it, a trample-over-planeswalkers
     // attacker's damage beyond the attacked planeswalker's loyalty (counting damage other

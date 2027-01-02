@@ -1703,6 +1703,10 @@ pub(crate) fn parse_static_line_inner(
         }
     }
 
+    if let Some(def) = super::static_helpers::try_parse_quoted_activation_cost(&text, &lower) {
+        return Some(def);
+    }
+
     // CR 903.8: a commander replacing its own commander tax with life.
     if let Some(def) = try_parse_commander_tax_life_replacement(&text, &lower) {
         return Some(def);
@@ -4955,6 +4959,7 @@ pub(crate) fn parse_static_line_inner(
     // would wrongly let "activated abilities cost less" reduce plot costs.
     if let Some(def) = parse_action_cost_reduction(&text, &lower)
         .or_else(|| super::cost_mod::parse_exhaust_as_unactivated(&text, &lower))
+        .or_else(|| super::cost_mod::parse_morph_cost_increase(&text))
     {
         return Some(def);
     }

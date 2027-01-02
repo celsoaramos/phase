@@ -279,6 +279,7 @@ pub mod separate_piles;
 pub mod set_class_level;
 pub mod set_room_door_lock;
 pub mod set_scheme_in_motion;
+mod shield_objects;
 pub mod shuffle;
 pub(crate) mod simultaneous_unless;
 pub mod skip_next_step;
@@ -15317,6 +15318,7 @@ fn replacement_condition_reads_filter_population(
         | ReplacementCondition::LifeLossFrom { .. }
         | ReplacementCondition::LifeWouldFallTo { .. }
         | ReplacementCondition::OnlyExtraTurn
+        | ReplacementCondition::CausedByTargetingRecipient
         | ReplacementCondition::BeginsStep { .. }
         | ReplacementCondition::TokenSubtypeMatches { .. }
         | ReplacementCondition::TokenCoreTypeMatches { .. }
@@ -15469,6 +15471,9 @@ fn static_mode_reads_filter_population(
         | StaticMode::ExilesInsteadOfCountering
         | StaticMode::AssignsNegativePowerAsPositive
         | StaticMode::AssignsDamageOfAttackersAtYou
+        | StaticMode::UnblockedMayDamageDefendersCreature
+        | StaticMode::ItsVictimsCantRegenerate
+        | StaticMode::OnlyOneSourceDealsLethal
         | StaticMode::RevealEachDraw
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
@@ -19394,6 +19399,9 @@ fn resolve_legacy_effect(
         Effect::RuntimeHandled {
             handler: crate::types::ability::RuntimeHandler::ExileHandByTurns { .. },
         } => exile_hand_by_turns::resolve(state, ability, events),
+        Effect::RuntimeHandled {
+            handler: crate::types::ability::RuntimeHandler::ShieldObjects { .. },
+        } => shield_objects::resolve(state, ability, events),
         Effect::RuntimeHandled { .. } => Ok(()), // Handled by dedicated engine path
         Effect::Learn => learn::resolve(state, ability, events),
         Effect::BlightEffect { .. } => blight::resolve(state, ability, events),

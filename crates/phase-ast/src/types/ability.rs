@@ -24186,6 +24186,15 @@ pub enum RuntimeHandler {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         you_pick: bool,
     },
+    /// CR 615.1: a shield until end of turn on each permanent `shielded` describes as this
+    /// resolves, each with its own `amount` (Wojek Apothecary), and applying only to the damage
+    /// `condition` allows (Silhouette).
+    ShieldObjects {
+        amount: PreventionAmount,
+        shielded: TargetFilter,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        condition: Option<ReplacementCondition>,
+    },
 }
 
 /// What an instruction does to the blocks already declared this combat.
@@ -34237,6 +34246,16 @@ pub fn generic_effect_population_filter<'a>(
         .find_map(|static_def| {
             generic_effect_application_filter(target_filter, static_def.affected.as_ref())
         })
+}
+
+/// CR 702.37a + CR 702.37b: the permanents whose turn-face-up cost is a morph cost, as a static
+/// that changes every morph cost names them in `affected` (Exiled Doomsayer).
+pub fn morph_cost_bearers() -> TargetFilter {
+    TargetFilter::Typed(
+        TypedFilter::permanent().properties(vec![FilterProp::HasKeywordKind {
+            value: KeywordKind::Morph,
+        }]),
+    )
 }
 
 /// CR 608.2d + CR 701.20a: whether a hand reveal with this card filter and
@@ -44996,6 +45015,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
             RuntimeHandler::ThoseTwoFight => "RuntimeHandled:ThoseTwoFight",
             RuntimeHandler::PlayRevealedTopCard => "RuntimeHandled:PlayRevealedTopCard",
             RuntimeHandler::ExileHandByTurns { .. } => "RuntimeHandled:ExileHandByTurns",
+            RuntimeHandler::ShieldObjects { .. } => "RuntimeHandled:ShieldObjects",
         },
         Effect::Learn => "Learn",
         Effect::Forage => "Forage",
@@ -51391,6 +51411,10 @@ pub enum ReplacementCondition {
     /// Used by Stranglehold ("If a player would begin an extra turn...").
     /// Evaluated by `begin_turn_matcher` against `ProposedEvent::BeginTurn`.
     OnlyExtraTurn,
+    /// CR 609.7 + CR 115.1: the damage comes from a resolving spell or ability that targets the
+    /// object it would be dealt to ("if a spell or ability that targets that creature would
+    /// cause a source to deal damage to that creature" — Silhouette).
+    CausedByTargetingRecipient,
     /// CR 500.1 + CR 614.1b: Replacement applies only to the beginning of the
     /// named step ("If you would begin your draw step, you may skip that step
     /// instead" — Fasting). Read against `ProposedEvent::BeginPhase::phase`;
@@ -51581,6 +51605,7 @@ impl ReplacementCondition {
             | Self::LifeLossFrom { .. }
             | Self::LifeWouldFallTo { .. }
             | Self::OnlyExtraTurn
+            | Self::CausedByTargetingRecipient
             | Self::BeginsStep { .. }
             | Self::TokenSubtypeMatches { .. }
             | Self::TokenCoreTypeMatches { .. }
@@ -54070,6 +54095,8 @@ pub enum ReplacedMana {
     AnyType,
     /// "instead of any other color" — the five colors of mana (CR 106.1a).
     AnyColor,
+    /// "instead of white mana" — one type of mana (Quarum Trench Gnomes).
+    OneType { mana_type: ManaType },
 }
 
 impl ReplacedMana {
@@ -54082,6 +54109,7 @@ impl ReplacedMana {
         match self {
             Self::AnyType => true,
             Self::AnyColor => mana_type != ManaType::Colorless,
+            Self::OneType { mana_type: one } => mana_type == one,
         }
     }
 }

@@ -138,8 +138,43 @@ pub fn is_destroyed_by_lethal_damage(
     departed: &[ObjectId],
 ) -> bool {
     obj.toughness.is_some_and(|toughness| toughness > 0)
-        && (dealt_deathtouch_damage || is_lethal_damage_after(state, obj, marked, departed))
+        && (dealt_deathtouch_damage
+            || is_lethal_damage_after(
+                state,
+                obj,
+                most_from_one_source(state, obj).map_or(marked, |most| most.min(marked)),
+                departed,
+            ))
         && !obj.has_keyword(&Keyword::Indestructible)
+}
+
+/// CR 704.5g: the most damage any one source has dealt `obj` this turn, when only a single
+/// source's damage can destroy it (Ogre Enforcer). `None` for every other creature.
+fn most_from_one_source(state: &GameState, obj: &GameObject) -> Option<u32> {
+    super::functioning_abilities::active_static_definitions(state, obj)
+        .any(|definition| definition.mode == StaticMode::OnlyOneSourceDealsLethal)
+        .then(|| {
+            let mut dealt = std::collections::HashMap::<_, u32>::new();
+            for record in damage_dealt_to(state, obj) {
+                *dealt
+                    .entry((record.source_id, record.source_incarnation))
+                    .or_default() += record.amount;
+            }
+            dealt.into_values().max().unwrap_or(0)
+        })
+}
+
+/// CR 120.1 + CR 400.7: this turn's damage to `obj` as the object it is now.
+pub(crate) fn damage_dealt_to<'a>(
+    state: &'a GameState,
+    obj: &'a GameObject,
+) -> impl Iterator<Item = &'a crate::types::game_state::DamageRecord> {
+    state.damage_dealt_this_turn.iter().filter(move |record| {
+        record.target == crate::types::ability::TargetRef::Object(obj.id)
+            && record
+                .target_incarnation
+                .is_none_or(|incarnation| incarnation == obj.incarnation)
+    })
 }
 
 /// CR 702.19b: combat damage other attackers have already committed to a creature earlier in

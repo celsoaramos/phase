@@ -145,6 +145,28 @@ pub(crate) fn parse_action_cost_reduction(text: &str, lower: &str) -> Option<Sta
     Some(def)
 }
 
+/// "All morph costs cost {2} more." (Exiled Doomsayer) — CR 118.7 + CR 702.37b: whoever pays
+/// them, and only them.
+pub(crate) fn parse_morph_cost_increase(text: &str) -> Option<StaticDefinition> {
+    let lower = text.to_lowercase();
+    let (_, amount) = all_consuming(nom::sequence::delimited(
+        tag::<_, _, OracleError<'_>>("all morph costs cost {"),
+        nom_primitives::parse_number,
+        (tag("} more"), opt(nom::character::complete::char('.'))),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::ReduceActionCost {
+            action: SpecialAction::TurnFaceUp,
+            mode: CostModifyMode::Raise,
+            amount,
+        })
+        .affected(crate::types::ability::morph_cost_bearers())
+        .description(text.to_string()),
+    )
+}
+
 /// "Foretelling cards from your hand costs {1} less and can be done on any player's turn."
 /// (Cosmos Charger) — CR 116.2h + CR 118.7a: two facts about the special action.
 pub(crate) fn parse_foretelling_permission(text: &str) -> Option<Vec<StaticDefinition>> {
@@ -500,6 +522,63 @@ pub(crate) fn parse_assigns_attackers_damage(text: &str, lower: &str) -> Option<
     parsed.ok()?;
     Some(
         StaticDefinition::new(StaticMode::AssignsDamageOfAttackersAtYou)
+            .description(text.to_string()),
+    )
+}
+
+/// "If ~ is unblocked, you may have it assign its combat damage to a creature defending player
+/// controls." (Cunning Giant) — CR 510.1c.
+pub(crate) fn parse_unblocked_may_hit_creature(
+    text: &str,
+    lower: &str,
+) -> Option<StaticDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("if ~ is unblocked, you may have it assign its combat damage to a creature "),
+        tag("defending player controls"),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim());
+    parsed.ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::UnblockedMayDamageDefendersCreature)
+            .affected(TargetFilter::SelfRef)
+            .description(text.to_string()),
+    )
+}
+
+/// Two facts a creature states about damage: "~ can't be destroyed by lethal damage unless
+/// lethal damage dealt by a single source is marked on it." (Ogre Enforcer, CR 704.5g) and
+/// "Creatures dealt damage by ~ this turn can't be regenerated this turn." (Bone Shaman,
+/// CR 701.19c).
+pub(crate) fn parse_damage_bookkeeping(text: &str, lower: &str) -> Option<StaticDefinition> {
+    let this = || alt((tag("~"), tag("this creature")));
+    let parsed: OracleResult<'_, _> = all_consuming(nom::sequence::terminated(
+        alt((
+            value(
+                StaticMode::OnlyOneSourceDealsLethal,
+                (
+                    this(),
+                    tag(" can't be destroyed by lethal damage unless lethal damage dealt by a "),
+                    tag("single source is marked on it"),
+                ),
+            ),
+            value(
+                StaticMode::ItsVictimsCantRegenerate,
+                (
+                    tag("creatures dealt damage by "),
+                    this(),
+                    tag(" this turn can't be regenerated"),
+                    opt(tag(" this turn")),
+                ),
+            ),
+        )),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim());
+    let (_, mode) = parsed.ok()?;
+    Some(
+        StaticDefinition::new(mode)
+            .affected(TargetFilter::SelfRef)
             .description(text.to_string()),
     )
 }

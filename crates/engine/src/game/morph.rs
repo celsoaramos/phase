@@ -611,9 +611,43 @@ pub(crate) fn turn_face_up_prepare(
                 None
             }
         })
+        .map(|(source, cost)| (source, with_morph_cost_increases(state, source, cost)))
         .ok_or_else(|| {
             EngineError::InvalidAction("Card cannot be turned face up (no morph cost)".to_string())
         })
+}
+
+/// CR 118.7 + CR 702.37b: "All morph costs cost {2} more" (Exiled Doomsayer) — every player's
+/// morph and megamorph costs, and neither a disguise cost nor a manifested card's mana cost.
+/// Such a static names the costs it raises in `affected`. A morph cost with no mana in it is
+/// left as printed: the action pays a single non-mana cost.
+fn with_morph_cost_increases(
+    state: &GameState,
+    source: TurnUpCostSource,
+    cost: TurnFaceUpCost,
+) -> TurnFaceUpCost {
+    let TurnFaceUpCost::Mana(mut mana) = cost else {
+        return cost;
+    };
+    if let (TurnUpCostSource::Morph | TurnUpCostSource::Megamorph, ManaCost::Cost { generic, .. }) =
+        (source, &mut mana)
+    {
+        for (_, definition) in super::functioning_abilities::battlefield_active_statics(state) {
+            if let crate::types::statics::StaticMode::ReduceActionCost {
+                action: crate::types::mana::SpecialAction::TurnFaceUp,
+                mode: crate::types::statics::CostModifyMode::Raise,
+                amount,
+            } = &definition.mode
+            {
+                if definition.affected.as_ref()
+                    == Some(&crate::types::ability::morph_cost_bearers())
+                {
+                    *generic = generic.saturating_add(*amount);
+                }
+            }
+        }
+    }
+    TurnFaceUpCost::Mana(mana)
 }
 
 /// CR 116.2b + CR 702.37e / CR 702.168d / CR 701.40b: take the turn-face-up

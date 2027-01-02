@@ -5122,14 +5122,30 @@ fn destroy_matcher(event: &ProposedEvent, _source: ObjectId, _state: &GameState)
 /// transient until-end-of-turn continuous effect (CR 514.2 auto-expiry at
 /// cleanup), so the mark is observed directly on the object through the
 /// CR-gated `active_static_definitions` iterator.
+///
+/// A permanent can also say it of the creatures it dealt damage to this turn (Bone Shaman).
 fn object_has_active_cant_be_regenerated(state: &GameState, object_id: ObjectId) -> bool {
+    use crate::types::statics::StaticMode;
     state.objects.get(&object_id).is_some_and(|obj| {
-        super::functioning_abilities::active_static_definitions(state, obj).any(|def| {
-            matches!(
-                def.mode,
-                crate::types::statics::StaticMode::CantBeRegenerated
-            )
-        })
+        let hurt_by_a_denier = || {
+            obj.card_types
+                .core_types
+                .contains(&crate::types::card_type::CoreType::Creature)
+                && super::lethal_damage::damage_dealt_to(state, obj).any(|record| {
+                    super::functioning_abilities::battlefield_active_statics(state).any(
+                        |(source, definition)| {
+                            definition.mode == StaticMode::ItsVictimsCantRegenerate
+                                && source.id == record.source_id
+                                && record
+                                    .source_incarnation
+                                    .is_none_or(|incarnation| incarnation == source.incarnation)
+                        },
+                    )
+                })
+        };
+        super::functioning_abilities::active_static_definitions(state, obj)
+            .any(|def| matches!(def.mode, StaticMode::CantBeRegenerated))
+            || hurt_by_a_denier()
     })
 }
 
@@ -7779,6 +7795,14 @@ fn produced_mana_types_applying_all(
                 mana_type: rewritten,
                 replaces: ReplacedMana::AnyColor,
             }) => color_rewrites = color_rewrites.with(rewritten),
+            Some(ManaModification::ReplaceWith {
+                mana_type: rewritten,
+                replaces: ReplacedMana::OneType { mana_type: one },
+            }) => {
+                if one == mana_type {
+                    every_type_rewrites = every_type_rewrites.with(rewritten);
+                }
+            }
             Some(ManaModification::Multiply { factor }) => {
                 amount = amount.saturating_mul(factor);
             }
@@ -10687,6 +10711,21 @@ fn evaluate_replacement_condition(
         // Checks the event's `is_extra_turn` flag directly; returns `false` for
         // any non-`BeginTurn` event so a misattached `OnlyExtraTurn` doesn't
         // silently fire on unrelated replacements.
+        ReplacementCondition::CausedByTargetingRecipient => {
+            let ProposedEvent::Damage {
+                target: recipient, ..
+            } = event
+            else {
+                return false;
+            };
+            state
+                .resolving_stack_entry
+                .as_ref()
+                .and_then(|entry| entry.ability())
+                .is_some_and(|ability| {
+                    super::ability_utils::flatten_targets_in_chain(ability).contains(recipient)
+                })
+        }
         ReplacementCondition::OnlyExtraTurn => matches!(
             event,
             ProposedEvent::BeginTurn {

@@ -7725,7 +7725,9 @@ fn scan_replacement_condition(x: &ReplacementCondition, mode: ScanMode) -> Axes<
         // CR 728.1: reads only the life-loss event's own cause.
         ReplacementCondition::LifeLossFrom { .. } => Axes::NONE,
         ReplacementCondition::LifeWouldFallTo { .. } => Axes::NONE,
-        ReplacementCondition::OnlyExtraTurn => Axes::NONE,
+        ReplacementCondition::OnlyExtraTurn | ReplacementCondition::CausedByTargetingRecipient => {
+            Axes::NONE
+        }
         // CR 614.1b: reads only the proposed step-begin event's phase.
         ReplacementCondition::BeginsStep { .. } => Axes::NONE,
         ReplacementCondition::TokenSubtypeMatches { subtypes: _ } => Axes::NONE,
@@ -9956,6 +9958,9 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::ExilesInsteadOfCountering
         | StaticMode::AssignsNegativePowerAsPositive
         | StaticMode::AssignsDamageOfAttackersAtYou
+        | StaticMode::UnblockedMayDamageDefendersCreature
+        | StaticMode::ItsVictimsCantRegenerate
+        | StaticMode::OnlyOneSourceDealsLethal
         | StaticMode::RevealEachDraw
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
