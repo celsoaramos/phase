@@ -131,6 +131,17 @@ jobs:
         run: |
           set -o pipefail
           cargo test -p phase-engine --no-fail-fast 2>&1 | tee ../engine-tests.log
+      # Cada binário de teste leva o motor inteiro dentro, e a phase-ai tem mais de 100 alvos. Os
+      # runs 675 e 676 (2027-01-02) encheram o disco nessa etapa ("No space left on device"; no
+      # 675, o ld com sinal 7). Os binários do motor já rodaram: saem antes da phase-ai. As
+      # bibliotecas ficam em outras pastas e não são tocadas.
+      - name: Liberar os binários de teste do motor
+        working-directory: phase
+        run: |
+          df -h /
+          find target/debug/build/phase-engine -mindepth 3 -maxdepth 3 -type f -path '*/out/*' -perm -111 ! -name '*.so' -size +20M -printf '%h\0' \
+            | sort -zu | xargs -0r rm -rf --
+          df -h /
       - name: Testes da IA (phase-ai)
         working-directory: phase
         run: |
@@ -141,6 +152,7 @@ jobs:
       - name: Resumo das falhas
         if: failure()
         run: |
+          df -h /
           for f in engine-tests.log ai-tests.log; do
             [ -f "$f" ] || continue
             echo "===== $f"
