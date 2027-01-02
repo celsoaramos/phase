@@ -1071,7 +1071,7 @@ enum BidStake {
 /// before the clause splitter takes that "if" for a condition.
 pub(super) fn try_parse_its_own_if(text: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
     let lower = text.trim().trim_end_matches('.').to_lowercase();
-    its_victims_return(&lower, kind)
+    its_victims_return(&lower, kind).or_else(|| shielded_from_what_targets_it(&lower, kind))
 }
 
 pub(super) fn try_parse_bidding(text: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
@@ -6456,10 +6456,14 @@ fn tapped_for_colorless_instead(lower: &str, kind: AbilityKind) -> Option<Abilit
         .description(lower.to_string());
     Some(step(
         kind,
-        Effect::AddTargetReplacement {
-            replacement: Box::new(replacement),
-            target,
-        },
-        None,
+        Effect::TargetOnly { target },
+        Some(step(
+            kind,
+            Effect::AddTargetReplacement {
+                replacement: Box::new(replacement),
+                target: TargetFilter::ParentTarget,
+            },
+            None,
+        )),
     ))
 }

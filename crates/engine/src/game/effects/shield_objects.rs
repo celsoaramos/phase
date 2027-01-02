@@ -1,7 +1,9 @@
 //! CR 615.1 + CR 611.2c: one prevention shield for each object the instruction describes as it
 //! resolves ("target creature and each other creature that shares a color with it").
 
-use crate::game::filter::{matches_target_filter, FilterContext};
+use crate::game::filter::{
+    concretize_mass_population_parent_legs, matches_target_filter, FilterContext,
+};
 use crate::types::ability::{
     Effect, EffectError, EffectKind, ReplacementDefinition, ResolvedAbility, RuntimeHandler,
     TargetFilter,
@@ -29,12 +31,13 @@ pub(super) fn resolve(
             "Expected ShieldObjects".to_string(),
         ));
     };
+    let shielded = concretize_mass_population_parent_legs(state, ability, shielded);
     let context = FilterContext::from_ability(ability);
     let described: Vec<ObjectId> = state
         .battlefield
         .iter()
         .copied()
-        .filter(|id| matches_target_filter(state, *id, shielded, &context))
+        .filter(|id| matches_target_filter(state, *id, &shielded, &context))
         .collect();
     let mut shield = ReplacementDefinition::new(ReplacementEvent::DamageDone)
         .prevention_shield(*amount)

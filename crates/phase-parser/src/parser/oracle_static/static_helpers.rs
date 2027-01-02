@@ -660,7 +660,7 @@ pub(crate) fn try_parse_quoted_activation_cost(
         .parse(lower.trim())
         .ok()?;
     let (affected, rest) = parse_type_phrase_folding(after);
-    let (_, cost) = all_consuming(delimited(
+    let (_, cost) = all_consuming(nom::sequence::delimited(
         tag::<_, _, VE>(" cost an additional \""),
         take_until("\""),
         (tag("\" to activate"), opt(tag("."))),
