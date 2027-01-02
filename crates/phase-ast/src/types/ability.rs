@@ -7260,10 +7260,32 @@ pub enum ManaSpendPermission {
     /// pays a colorless (`{C}`) requirement. Like `AnyColor`, it never changes
     /// the mana actually spent (CR 609.4b), and never pays `{S}`.
     AnyTypeOrColor,
-    /// CR 609.4b: `AnyColor` for one type of mana only — "spend colorless mana as
-    /// though it were mana of any color" (Abstruse Appropriation). Every other mana
-    /// pays only what it is.
-    AnyColorFrom(crate::types::mana::ManaType),
+    /// CR 609.4b: `AnyColor` for one kind of mana only — "spend colorless mana as
+    /// though it were mana of any color" (Abstruse Appropriation), "spend mana from
+    /// snow sources as though it were mana of any color" (Draugr Necromancer). Every
+    /// other mana pays only what it is.
+    AnyColorFrom(ManaSpendInput),
+}
+
+/// CR 609.4b: The one kind of mana a single-kind concession relaxes.
+///
+/// Untagged so `Type` keeps the bare mana-type spelling that card data already
+/// carries (`{"AnyColorFrom":"Colorless"}`); a supertype spells as its own name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ManaSpendInput {
+    /// CR 106.1: mana of one type ("spend colorless mana …").
+    Type(crate::types::mana::ManaType),
+    /// CR 107.4h + CR 205.4g: mana produced by a source with this supertype
+    /// ("spend mana from snow sources …"). Snow is neither a color nor a type
+    /// of mana, so the relaxed mana is identified by where it came from.
+    Supertype(crate::types::mana::ManaSupertype),
+}
+
+impl From<crate::types::mana::ManaType> for ManaSpendInput {
+    fn from(mana_type: crate::types::mana::ManaType) -> Self {
+        Self::Type(mana_type)
+    }
 }
 
 /// CR 609.4b: Physical input and allowed substitution for a payment.

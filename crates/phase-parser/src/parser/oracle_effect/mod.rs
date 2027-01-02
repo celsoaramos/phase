@@ -57763,10 +57763,10 @@ pub(crate) enum ManaSpendRider {
     /// "spend mana as though it were mana of any color/type …" / "Mana of any
     /// type can be spent …" — the concession `ManaSpendPermission` models.
     Concession(ManaSpendPermission),
-    /// "spend mana **from snow sources** as though …" (Draugr Necromancer): only
-    /// one kind of mana is relaxed, and not by its type. `ManaSpendPermission` has
-    /// no such shape, and widening it to every mana would grant what the card does
-    /// not print.
+    /// "spend white mana as though it were mana of any type …": one kind of
+    /// mana relaxed to every type, or a subject no typed arm names.
+    /// `ManaSpendPermission` has no such shape, and widening it to every mana
+    /// would grant what the card does not print.
     SingleKind,
 }
 
@@ -57813,7 +57813,8 @@ fn parse_any_mana_word(input: &str) -> OracleResult<'_, ManaSpendPermission> {
 /// CR 609.4b: "spend <subject> as though it were mana of any <color|type>" —
 /// "spend mana" is the concession `ManaSpendPermission` models; any other
 /// subject ("colorless mana", "white mana", "mana from snow sources") relaxes a
-/// single kind of mana and is reported as `ManaSpendRider::SingleKind`. The
+/// single kind of mana: `AnyColorFrom` when it relaxes that kind to any color,
+/// else `ManaSpendRider::SingleKind`. The
 /// rider fold and `mana_spend_concession_is_single_kind` (the standalone gap)
 /// both classify through this, so a single-kind subject is never widened.
 pub(crate) fn parse_typed_mana_spend_concession(
@@ -57842,11 +57843,27 @@ pub(crate) fn parse_typed_mana_spend_concession(
 
 fn parse_spend_as_though_any_mana(input: &str) -> OracleResult<'_, ManaSpendRider> {
     alt((
+        // CR 107.4h + CR 609.4b: "spend mana from snow sources as though it
+        // were mana of any color" (Draugr Necromancer) relaxes the mana a snow
+        // source produced, whatever its type; snow is not a type of mana, so
+        // the input is the source's supertype.
+        map(
+            delimited(
+                tag("spend mana from "),
+                value(crate::types::mana::ManaSupertype::Snow, tag("snow")),
+                (tag(" sources as though it were mana of any "), tag("color")),
+            ),
+            |supertype| {
+                ManaSpendRider::Concession(ManaSpendPermission::AnyColorFrom(
+                    crate::types::ability::ManaSpendInput::Supertype(supertype),
+                ))
+            },
+        ),
         map(parse_typed_mana_spend_concession, |concession| {
             match (concession.input_type, concession.permission) {
                 (None, permission) => ManaSpendRider::Concession(permission),
                 (Some(input), ManaSpendPermission::AnyColor) => {
-                    ManaSpendRider::Concession(ManaSpendPermission::AnyColorFrom(input))
+                    ManaSpendRider::Concession(ManaSpendPermission::AnyColorFrom(input.into()))
                 }
                 (Some(_), _) => ManaSpendRider::SingleKind,
             }

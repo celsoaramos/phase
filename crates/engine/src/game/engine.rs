@@ -23629,7 +23629,7 @@ fn mana_unit_eligible_for_cost(
         let accepts = |c: ManaType| {
             mana_spend_permission
                 .unwrap_or_default()
-                .accepts(unit.color, c)
+                .accepts_unit(unit, c)
         };
         match mana_payment::shard_to_mana_type(shard) {
             ShardRequirement::Single(mt) => accepts(mt),
