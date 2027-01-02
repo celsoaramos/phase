@@ -19,6 +19,7 @@
     "blockWithNone": "不阻挡",
     "blockWithNoneConfirm": "再次点击：不阻挡",
     "clearAttackers": "清除攻击者",
+    "activatePlayerManaAbility": "支付1点生命：加{C}",
     "companionToHand": "行侣置于手牌",
     "confirmAttackers": "确认攻击者（{{count}}）",
     "confirmBlockers": "确认阻挡者（{{count}}）",
@@ -1706,7 +1707,8 @@
         "commander": "你的指挥官",
         "notOwnedByCaster": "你不拥有的咒语",
         "noAbilities": "没有异能的咒语",
-        "withoutXInManaCost": "魔法力费用中没有{X}的咒语"
+        "withoutXInManaCost": "魔法力费用中没有{X}的咒语",
+        "kicked": "已增幅的咒语"
       },
       "onlyForSpell": "仅可用于咒语。",
       "onlyForSpellColor": "仅可用于{{color}}色的咒语。",
@@ -1721,6 +1723,7 @@
       "onlyForTypeSpellsOrAbilitiesAny": "仅可用于{{spellType}}咒语或异能。",
       "onlyForTypeSpellsOrAbilitiesOfSpellType": "仅可用于{{spellType}}咒语或{{spellType}}的异能。",
       "onlyForXCosts": "仅可用于包含 X 的费用。",
+      "onlyForColorlessCosts": "仅可用于包含 {C} 的费用。",
       "tapFor": "横置以产生{{mana}}",
       "tapForMana": "横置以产生法术力"
     },
@@ -2158,6 +2161,7 @@
     "onlyForSpellWithManaValue": "只能用于施放符合总法术力费用要求的咒语",
     "onlyForTaggedActivation": "只能用于起动特定种类的异能",
     "onlyForTypeSpellsOrAbilities": "只能用于特定类别的咒语或异能",
+    "onlyForColorlessCosts": "只能用于包含{C}的费用",
     "onlyForXCosts": "只能用于包含{X}的费用"
   },
   "forcedManaActivation": {
@@ -2255,6 +2259,7 @@
       "oddOrEven": "选择奇数或偶数",
       "opponent": "选择对手",
       "player": "选择牌手",
+      "colors": "选择颜色",
       "twoColors": "选择两种颜色"
     }
   },

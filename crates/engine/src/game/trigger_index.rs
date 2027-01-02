@@ -223,6 +223,8 @@ pub(crate) fn keys_from_trigger_def(def: &TriggerDefinition) -> (Keys, bool) {
             // CR 701.6: counter-targeting filter is dynamic; rare.
             return (keys, true);
         }
+        // CR 405.1 + CR 603.2: every object put onto the stack; rare.
+        TriggerMode::PutOntoStack => return (keys, true),
         // CR 702.55c: Haunt payoff triggers live on a card in the EXILE zone and
         // fire via the off-zone scan, never through this battlefield-scoped
         // index. Route to `unclassified` so the index stays exhaustive without
@@ -658,7 +660,7 @@ pub(crate) fn keys_from_event(event: &GameEvent, state: &GameState) -> Keys {
         // in the `unclassified` bucket. No key of its own.
         GameEvent::SagaChapterAbilityResolved { .. } => {}
         GameEvent::Evolved { .. } => {}
-        GameEvent::Trained { .. } => {}
+        GameEvent::Trained { .. } | GameEvent::Mentored { .. } => {}
         GameEvent::UnTellPerformed { .. }
         | GameEvent::PhraseSaid { .. }
         | GameEvent::GotchaSaid { .. }

@@ -1595,44 +1595,46 @@ fn strip_reflexive_conditional_body_separator(input: &str) -> &str {
 /// typed `EffectOutcomeSignal::Guessed { outcome }` outcome condition for an
 /// `Effect::OpponentGuess` branch. Both polarities are positive tests: "wrong"
 /// → `outcome: GuessOutcome::Incorrect`, "right" → `outcome: GuessOutcome::Correct`.
+///
+/// CR 608.2c: "if you do and your opponent guessed wrong, " (Liar's Pendulum)
+/// also requires the optional instruction just before it to have been
+/// performed.
 pub(super) fn strip_guess_outcome_conditional(text: &str) -> (Option<AbilityCondition>, String) {
     let lower = text.to_ascii_lowercase();
-    let parsed: Result<(&str, GuessOutcome), nom::Err<()>> = alt((
-        value(
-            GuessOutcome::Incorrect,
-            tag::<_, _, ()>("if they guessed wrong, "),
-        ),
-        value(
-            GuessOutcome::Incorrect,
-            tag::<_, _, ()>("if they guess wrong, "),
-        ),
-        value(
-            GuessOutcome::Incorrect,
-            tag::<_, _, ()>("if the player guessed wrong, "),
-        ),
-        value(
-            GuessOutcome::Correct,
-            tag::<_, _, ()>("if the player guessed right, "),
-        ),
-        value(
-            GuessOutcome::Correct,
-            tag::<_, _, ()>("if they guessed right, "),
-        ),
-        value(
-            GuessOutcome::Correct,
-            tag::<_, _, ()>("if they guess right, "),
-        ),
-    ))
-    .parse(lower.as_str());
-    if let Ok((rest, outcome)) = parsed {
+    let parsed = (
+        tag::<_, _, ()>("if "),
+        opt(value((), tag("you do and "))),
+        alt((tag("they"), tag("the player"), tag("your opponent"))),
+        tag(" guess"),
+        opt(tag("ed")),
+        tag(" "),
+        alt((
+            value(GuessOutcome::Incorrect, tag("wrong")),
+            value(GuessOutcome::Correct, tag("right")),
+        )),
+        tag(", "),
+    )
+        .parse(lower.as_str())
+        .ok()
+        .map(|(rest, (_, you_did, _, _, _, _, outcome, _))| (rest, you_did, outcome));
+    if let Some((rest, you_did, outcome)) = parsed {
         let consumed = lower.len() - rest.len();
         let body = text[consumed..].trim_start().to_string();
-        return (
-            Some(AbilityCondition::EffectOutcome {
-                signal: EffectOutcomeSignal::Guessed { outcome },
-            }),
-            body,
-        );
+        let guessed = AbilityCondition::EffectOutcome {
+            signal: EffectOutcomeSignal::Guessed { outcome },
+        };
+        let condition = match you_did {
+            Some(()) => AbilityCondition::And {
+                conditions: vec![
+                    AbilityCondition::EffectOutcome {
+                        signal: EffectOutcomeSignal::OptionalEffectPerformed,
+                    },
+                    guessed,
+                ],
+            },
+            None => guessed,
+        };
+        return (Some(condition), body);
     }
     (None, text.to_string())
 }
@@ -2887,7 +2889,7 @@ fn parse_if_revealed_card_type_conditional(text: &str) -> Option<(AbilityConditi
         let (rest, _) = if active {
             tag::<_, _, OracleError<'_>>(" this way").parse(rest)?
         } else {
-            tag::<_, _, OracleError<'_>>(" is revealed this way").parse(rest)?
+            parse_is_or_was_revealed_this_way(rest)?
         };
         Ok((rest, (type_filters, additional_filter)))
     })?;
@@ -3220,6 +3222,17 @@ fn parse_if_no_revealed_cards_type_conditional(text: &str) -> Option<(AbilityCon
     ))
 }
 
+/// CR 701.20a: the passive anchor of a "this way" reveal gate, in either tense
+/// — "is revealed this way" (Delver of Secrets) or "was revealed this way"
+/// (Stomping Slabs: "If a card named Stomping Slabs was revealed this way").
+fn parse_is_or_was_revealed_this_way(input: &str) -> OracleResult<'_, &str> {
+    alt((
+        tag::<_, _, OracleError<'_>>(" is revealed this way"),
+        tag(" was revealed this way"),
+    ))
+    .parse(input)
+}
+
 /// CR 701.20a + CR 608.2c: `"If a <card description> is revealed this way, …"`
 /// whose description names no card type ("If a card with the chosen name is
 /// revealed this way" — Isperia the Inscrutable, Denied!). The preceding reveal
@@ -3235,12 +3248,13 @@ fn parse_if_revealed_card_matches_conditional(text: &str) -> Option<(AbilityCond
     )
         .parse(lower.as_str())
         .ok()?;
-    let (after_desc_lower, _) = take_until::<_, _, OracleError<'_>>(" is revealed this way")
-        .parse(desc_lower)
-        .ok()?;
-    let (remainder_lower, _) = tag::<_, _, OracleError<'_>>(" is revealed this way")
-        .parse(after_desc_lower)
-        .ok()?;
+    let (after_desc_lower, _) = alt((
+        take_until::<_, _, OracleError<'_>>(" is revealed this way"),
+        take_until(" was revealed this way"),
+    ))
+    .parse(desc_lower)
+    .ok()?;
+    let (remainder_lower, _) = parse_is_or_was_revealed_this_way(after_desc_lower).ok()?;
     let from_desc = pair.original_remainder(desc_lower)?;
     let after_desc = pair.original_remainder(after_desc_lower)?;
     let description = from_desc.strip_suffix(after_desc)?; // allow-noncombinator: split at a TextPair-mapped boundary, as parse_you_reveal_this_way_condition does
@@ -3381,6 +3395,57 @@ fn parse_if_player_revealed_no_card_conditional(text: &str) -> Option<(AbilityCo
             },
             comparator: Comparator::EQ,
             rhs: QuantityExpr::Fixed { value: 0 },
+        },
+        remainder_after_optional_comma(remainder).to_string(),
+    ))
+}
+
+/// CR 701.20a + CR 608.2c: `"If that opponent reveals exactly <N> cards <of a
+/// description>, …"` (Scrying Glass: "exactly the chosen number of cards of the
+/// chosen color") — the preceding whole-hand reveal publishes the revealed hand
+/// as the chain's tracked set, so the gate counts its members matching the
+/// description against the number.
+fn parse_if_player_reveals_exactly_conditional(text: &str) -> Option<(AbilityCondition, String)> {
+    let lower = text.to_lowercase();
+    let ((count, description), remainder) = nom_on_lower(text, &lower, |input| {
+        let (rest, _) = (
+            tag::<_, _, OracleError<'_>>("if "),
+            alt((
+                tag("that opponent"),
+                tag("that player"),
+                tag("the player"),
+                tag("they"),
+            )),
+            alt((tag(" reveals"), tag(" reveal"), tag(" revealed"))),
+            tag(" exactly "),
+        )
+            .parse(input)?;
+        let (rest, count) = alt((
+            map(
+                terminated(nom_quantity::parse_quantity_ref, tag(" of ")),
+                |qty| QuantityExpr::Ref { qty },
+            ),
+            nom_quantity::parse_quantity_expr_number,
+        ))
+        .parse(rest)?;
+        let (rest, description) = preceded(multispace0, take_until(", ")).parse(rest)?;
+        Ok((rest, (count, description.to_string())))
+    })?;
+    let (filter, unconsumed) = parse_type_phrase_folding(&description);
+    if !unconsumed.trim().is_empty() || !filter_is_nontrivial_card_description(&filter) {
+        return None;
+    }
+    Some((
+        AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::FilteredTrackedSetSize {
+                    filter: Box::new(filter),
+                    caused_by: None,
+                    destination: None,
+                },
+            },
+            comparator: Comparator::EQ,
+            rhs: count,
         },
         remainder_after_optional_comma(remainder).to_string(),
     ))
@@ -4212,6 +4277,9 @@ pub(super) fn strip_card_type_conditional(text: &str) -> (Option<AbilityConditio
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_player_revealed_no_card_conditional(text) {
+        return (Some(condition), remainder);
+    }
+    if let Some((condition, remainder)) = parse_if_player_reveals_exactly_conditional(text) {
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_n_or_more_returned_to_hand_conditional(text) {
@@ -11163,9 +11231,10 @@ fn player_attack_endpoint_to_scope(scope: &ControllerRef) -> Option<PlayerScope>
         }
         ControllerRef::ScopedPlayer => Some(PlayerScope::ScopedPlayer),
         // No exact mapping: `Opponent` needs an aggregate the source lacks,
-        // the target/event-relative refs name no single endpoint, and
-        // `DeclaredPlayer`/`TriggeringPlayer`/`EnchantedPlayer`/`ActivePlayer`
-        // have no `PlayerScope` counterpart. Each fails the condition to
+        // the target/event-relative refs name no single endpoint,
+        // `DeclaredPlayer`/`EnchantedPlayer`/`ActivePlayer` have no
+        // `PlayerScope` counterpart, and `TriggeringPlayer` is not bridged to
+        // this retrospective attack test. Each fails the condition to
         // `None` (listed explicitly so a new `ControllerRef` breaks the
         // build here instead of silently rebinding).
         //
@@ -11210,6 +11279,7 @@ fn ability_condition_from_poisoned_player(player: &PlayerScope) -> Option<Abilit
         | PlayerScope::RecipientController
         | PlayerScope::ParentObjectTarget { .. }
         | PlayerScope::SourceChosenPlayer
+        | PlayerScope::TriggeringPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => return None,
     };

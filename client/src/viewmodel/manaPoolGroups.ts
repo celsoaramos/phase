@@ -38,6 +38,7 @@ export const RESTRICTION_LABEL_KEYS = {
   OnlyForSpellProperty: "manaPool.onlyForSpellProperty",
   OnlyForActivation: "manaPool.onlyForActivation",
   OnlyForXCosts: "manaPool.onlyForXCosts",
+  OnlyForColorlessCosts: "manaPool.onlyForColorlessCosts",
   OnlyForAny: "manaPool.onlyForAny",
   OnlyForSpecialAction: "manaPool.onlyForSpecialAction",
   Impossible: "manaPool.impossible",

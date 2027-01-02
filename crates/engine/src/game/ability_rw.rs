@@ -2071,6 +2071,8 @@ fn legacy_trigger_condition(x: &TriggerCondition) -> bool {
         | TriggerCondition::HasCounters { .. }
         | TriggerCondition::CounterAddedThisTurn
         | TriggerCondition::SacrificedWhileCastingEmergeSpell
+        | TriggerCondition::EventObjectSacrificed
+        | TriggerCondition::TriggeringSpellAssisted
         | TriggerCondition::SourceIsTapped
         | TriggerCondition::SourceMatchesFilter { .. }
         | TriggerCondition::NoSpellsCastLastTurn
@@ -2442,6 +2444,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         | QuantityRef::DeployedBossCount
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         // CR 608.2c: the resolution's placed-sticker record, not a frozen tag.
@@ -2762,7 +2765,7 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter }
         | FilterProp::AbilitySourceMatches { filter }
-        | FilterProp::AttachmentMatches { filter } => legacy_target_filter(filter),
+        | FilterProp::AttachmentMatches { filter, .. } => legacy_target_filter(filter),
         FilterProp::DistinctFrom { reference }
         | FilterProp::PairedWith { reference } => legacy_target_filter(reference),
         FilterProp::SharesQuality { reference, .. } => {
@@ -3117,7 +3120,7 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter }
         | FilterProp::AbilitySourceMatches { filter }
-        | FilterProp::AttachmentMatches { filter } => member_bound_target_filter(filter),
+        | FilterProp::AttachmentMatches { filter, .. } => member_bound_target_filter(filter),
         FilterProp::DistinctFrom { reference }
         | FilterProp::PairedWith { reference } => member_bound_target_filter(reference),
         FilterProp::SharesQuality { reference, .. } => {
@@ -4344,7 +4347,7 @@ fn legacy_choice_type(choice_type: &crate::types::ability::ChoiceType) -> bool {
         | crate::types::ability::ChoiceType::CardPredicate { .. }
         | crate::types::ability::ChoiceType::CardPredicateGuess { .. }
         | crate::types::ability::ChoiceType::Player { .. }
-        | crate::types::ability::ChoiceType::TwoColors
+        | crate::types::ability::ChoiceType::Colors { .. }
         | crate::types::ability::ChoiceType::Word
         | crate::types::ability::ChoiceType::Artist
         | crate::types::ability::ChoiceType::Keyword { .. }
@@ -7673,7 +7676,7 @@ fn rw_choice_type(choice_type: &crate::types::ability::ChoiceType) -> RwProfile 
         | crate::types::ability::ChoiceType::CardPredicate { .. }
         | crate::types::ability::ChoiceType::CardPredicateGuess { .. }
         | crate::types::ability::ChoiceType::Player { .. }
-        | crate::types::ability::ChoiceType::TwoColors
+        | crate::types::ability::ChoiceType::Colors { .. }
         | crate::types::ability::ChoiceType::Word
         | crate::types::ability::ChoiceType::Artist
         | crate::types::ability::ChoiceType::Keyword { .. }
@@ -7893,6 +7896,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         // carries its own stored value ⇒ refuse batch-T1 (fail-closed).
         QuantityRef::ExiledCardPower { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ChosenNumber
         // CR 101.4 + CR 608.2d: the player-axis chosen-number read. Its producer
@@ -8386,7 +8390,9 @@ fn rw_trigger_condition(x: &TriggerCondition) -> RwProfile {
         TriggerCondition::HasCounters { .. } => reads_src_of(StateKind::ObjectCounters),
         TriggerCondition::CounterAddedThisTurn => reads_board_of(StateKind::ObjectCounters),
         // Settled as the source was sacrificed; nothing that resolves later writes it.
-        TriggerCondition::SacrificedWhileCastingEmergeSpell => RwProfile::empty(),
+        TriggerCondition::SacrificedWhileCastingEmergeSpell
+        | TriggerCondition::EventObjectSacrificed
+        | TriggerCondition::TriggeringSpellAssisted => RwProfile::empty(),
         // CR 603.3b: Mirrors `CounterAddedThisTurn` — reads the
         // `counter_added_this_turn` board ledger. This is the fail-open CR 603.3b
         // fix: it must declare a board read here, NOT land in the terminal
@@ -8972,6 +8978,8 @@ fn rw_player_scope(x: &PlayerScope) -> RwProfile {
         },
         // CR 603.10a: per-source look-back referent ⇒ member-bound.
         PlayerScope::SourceChosenPlayer => member_bound_read(),
+        // Same event-context carrier class as `ControllerRef::TriggeringPlayer`.
+        PlayerScope::TriggeringPlayer => legacy_ref(),
         // CR 513.1: `AnyTurn` is a turn-agnostic duration deadline reached via
         // `rw_duration`'s `UntilNextStepOf` walk — a pure timing referent that
         // reads no game state, exactly like the controller/scoped scopes.
@@ -11654,6 +11662,7 @@ mod tests {
             scope: crate::types::game_state::RetargetScope::Single,
             forced_to: None,
             new_target: None,
+            pick: crate::types::ability::RetargetPick::Chosen,
         }));
         assert!(
             ct.writes_external.stack_shape,
@@ -11671,6 +11680,7 @@ mod tests {
                     scope: crate::types::game_state::RetargetScope::Single,
                     forced_to: None,
                     new_target: None,
+                    pick: crate::types::ability::RetargetPick::Chosen,
                 }),
                 &batch()
             ),

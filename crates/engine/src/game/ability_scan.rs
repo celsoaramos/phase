@@ -2653,7 +2653,8 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             // The per-category `PutCounter` target is a bounded single-object slot ⇒
             // relaxes via `target_ctx` (SnapshotOrEvent). A board-reading `Typed` filter
             // still self-vetoes inside `scan_target_filter`.
-            ForEachCategoryAction::PutCounter { target, .. } => {
+            ForEachCategoryAction::PutCounter { target, .. }
+            | ForEachCategoryAction::Choose { target } => {
                 scan_target_filter(target, target_ctx, mode)
             }
             // CR 608.2c: `ExileFromPool` reads a chain-tracked ZONE pool (library /
@@ -2870,6 +2871,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             subjects: _,
             scope: _,
             new_target,
+            pick: _,
         } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
@@ -3346,9 +3348,9 @@ fn scan_spell_graveyard_replacement(
         SpellStackToGraveyardReplacement::Library { position } => {
             scan_library_position(position, mode)
         }
-        SpellStackToGraveyardReplacement::Exile | SpellStackToGraveyardReplacement::Hand => {
-            Axes::NONE
-        }
+        SpellStackToGraveyardReplacement::Exile
+        | SpellStackToGraveyardReplacement::LibraryTopOrBottom
+        | SpellStackToGraveyardReplacement::Hand => Axes::NONE,
     }
 }
 
@@ -3412,7 +3414,7 @@ fn scan_choice_type(choice: &ChoiceType, mode: ScanMode) -> Axes<'_> {
             restriction: _,
             distinctness: _,
         }
-        | ChoiceType::TwoColors
+        | ChoiceType::Colors { .. }
         | ChoiceType::Word
         | ChoiceType::Artist
         | ChoiceType::CounterKind { options: _ } => Axes::NONE,
@@ -3981,7 +3983,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_controller_ref(controller));
             acc
         }
-        QuantityRef::TrackedSetSize => Axes::NONE,
+        QuantityRef::TrackedSetSize | QuantityRef::TrackedSetMembersBeforeRecipient => Axes::NONE,
         // CR 608.2c: with a cause, the set is what one zone change, keyword action or control
         // change produced "this way", so its size scales only through that producer, whose own
         // arm carries any population read.
@@ -6309,7 +6311,9 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
         TriggerCondition::SourceIsFaceUp => Axes::NONE,
         TriggerCondition::SourceIsFaceDown => Axes::NONE,
         TriggerCondition::SourceInZone { zone: _ } => Axes::NONE,
-        TriggerCondition::SacrificedWhileCastingEmergeSpell => Axes::NONE,
+        TriggerCondition::SacrificedWhileCastingEmergeSpell
+        | TriggerCondition::EventObjectSacrificed
+        | TriggerCondition::TriggeringSpellAssisted => Axes::NONE,
         TriggerCondition::CounterAddedThisTurn => Axes {
             event: false,
             sibling: SiblingReads::None,
@@ -6623,6 +6627,12 @@ fn scan_delayed_trigger_condition(c: &DelayedTriggerCondition, mode: ScanMode) -
         // The same coordinate plus the identity of one added phase
         // (`ExtraPhaseId`). Neither reaches a filter or a quantity.
         DelayedTriggerCondition::AtBeginningOfAddedPhase { phase: _, entry: _ } => Axes::NONE,
+        // A phase, a fixed mana cost and two player references bound at creation.
+        DelayedTriggerCondition::AtNextPhaseOf {
+            phase: _,
+            player: _,
+            unless_paid_before: _,
+        } => Axes::NONE,
         // The same coordinate plus the identity of one granted extra turn
         // (`ExtraTurnId`). Neither reaches a filter or a quantity.
         DelayedTriggerCondition::AtBeginningOfGrantedTurn { phase: _, turn: _ } => Axes::NONE,
@@ -7203,7 +7213,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         FilterProp::TargetsOnly { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
         FilterProp::Targets { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
         FilterProp::AbilitySourceMatches { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
-        FilterProp::AttachmentMatches { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
+        FilterProp::AttachmentMatches { filter, .. } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
 
         // --- Box<PlayerFilter>-bearing: recurse (OpponentLostLife/… is projected).
         FilterProp::ControllerMatches { player } => scan_player_filter(player, mode),
@@ -7716,6 +7726,8 @@ fn scan_replacement_condition(x: &ReplacementCondition, mode: ScanMode) -> Axes<
         ReplacementCondition::LifeLossFrom { .. } => Axes::NONE,
         ReplacementCondition::LifeWouldFallTo { .. } => Axes::NONE,
         ReplacementCondition::OnlyExtraTurn => Axes::NONE,
+        // CR 614.1b: reads only the proposed step-begin event's phase.
+        ReplacementCondition::BeginsStep { .. } => Axes::NONE,
         ReplacementCondition::TokenSubtypeMatches { subtypes: _ } => Axes::NONE,
         ReplacementCondition::TokenCoreTypeMatches { core_types: _ } => Axes::NONE,
         ReplacementCondition::FirstTokenCreationEachTurn { active_player_req } => {
@@ -7776,6 +7788,15 @@ fn scan_player_scope(x: &PlayerScope) -> Axes<'_> {
             that_player: false,
         },
         PlayerScope::SourceChosenPlayer => Axes::NONE,
+        // CR 603.2: reads the triggering event, like `ControllerRef::TriggeringPlayer`.
+        PlayerScope::TriggeringPlayer => Axes {
+            event: true,
+            sibling: SiblingReads::None,
+            projected: false,
+            source_counters: false,
+            history: HistoryReads::NONE,
+            that_player: true,
+        },
         // CR 513.1: turn-agnostic end-step deadline reached via the
         // `UntilNextStepOf` duration walk — a pure timing referent, no axes.
         PlayerScope::AnyTurn => Axes::NONE,
@@ -7880,6 +7901,15 @@ fn scan_count_scope(x: &CountScope) -> Axes<'_> {
         CountScope::Owner => Axes::NONE,
         CountScope::ScopedPlayer => Axes::THAT_PLAYER,
         CountScope::SourceChosenPlayer => Axes::NONE,
+        // CR 603.2: reads the triggering event, like `ControllerRef::TriggeringPlayer`.
+        CountScope::TriggeringPlayer => Axes {
+            event: true,
+            sibling: SiblingReads::None,
+            projected: false,
+            source_counters: false,
+            history: HistoryReads::NONE,
+            that_player: true,
+        },
         CountScope::RecipientController => Axes::NONE,
         CountScope::DefendingPlayer { .. } => Axes::NONE,
         CountScope::AnnouncedOpponent => Axes::NONE,
@@ -9941,6 +9971,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::DoubleTriggers { .. }
         | StaticMode::IgnoreHexproof
         | StaticMode::ExtraBlockers { .. }
+        | StaticMode::ExtraBlockersEqualTo { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
         | StaticMode::RevealFirstDraw { .. }
@@ -9987,6 +10018,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::MustAttackAwayFromSource
         | StaticMode::MustAttackIfControllerAttacks
         | StaticMode::MustAttackWithAtLeastOneCreature { .. }
+        | StaticMode::MustAttackIfAttacks { .. }
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn
@@ -15795,6 +15827,7 @@ mod tests {
             DelayedTriggerCondition::AtNextPhase { .. }
             | DelayedTriggerCondition::AtNextPhaseForPlayer { .. }
             | DelayedTriggerCondition::AtBeginningOfAddedPhase { .. }
+            | DelayedTriggerCondition::AtNextPhaseOf { .. }
             | DelayedTriggerCondition::AtBeginningOfGrantedTurn { .. }
             | DelayedTriggerCondition::WhenLeavesPlay { .. } => (false, false, false),
             DelayedTriggerCondition::WhenDies { .. }

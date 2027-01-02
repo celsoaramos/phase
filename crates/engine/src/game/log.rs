@@ -479,6 +479,7 @@ fn importance(event: &GameEvent) -> LogImportance {
         | GameEvent::ResolutionHalted { .. }
         | GameEvent::ObjectIntensified { .. }
         | GameEvent::Evolved { .. }
+        | GameEvent::Mentored { .. }
         | GameEvent::Trained { .. }
         | GameEvent::Attached { .. }
         | GameEvent::Unattached { .. }
@@ -670,6 +671,7 @@ fn tone(event: &GameEvent) -> LogTone {
         | GameEvent::CounterAdded { .. }
         | GameEvent::ObjectIntensified { .. }
         | GameEvent::Evolved { .. }
+        | GameEvent::Mentored { .. }
         | GameEvent::Trained { .. }
         | GameEvent::CounterRemoved { .. }
         | GameEvent::ControllerChanged { .. }
@@ -1077,6 +1079,7 @@ fn categorize(event: &GameEvent) -> LogCategory {
         | GameEvent::CounterAdded { .. }
         | GameEvent::ObjectIntensified { .. }
         | GameEvent::Evolved { .. }
+        | GameEvent::Mentored { .. }
         | GameEvent::Trained { .. }
         | GameEvent::CounterRemoved { .. }
         | GameEvent::ControllerChanged { .. }
@@ -1324,6 +1327,9 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
                 AbilityTag::Boast => " activates boast: ",
                 AbilityTag::Evolve => " activates evolve: ",
                 AbilityTag::Training => " activates training: ",
+                AbilityTag::Mentor => " activates mentor: ",
+                AbilityTag::Embalm => " activates embalm: ",
+                AbilityTag::Eternalize => " activates eternalize: ",
                 AbilityTag::Exhaust => " activates exhaust: ",
                 AbilityTag::Outlast => " activates outlast: ",
                 // CR 702.29c: Cycling emits a dedicated `GameEvent::Cycled`, not a
@@ -1380,7 +1386,7 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
             vec![card_seg(state, *object_id), text(" is amassed")]
         }
 
-        GameEvent::StackPushed { object_id } => {
+        GameEvent::StackPushed { object_id, .. } => {
             vec![card_seg(state, *object_id), text(" added to stack")]
         }
 
@@ -1838,6 +1844,12 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
         GameEvent::Trained { object_id } => {
             vec![card_seg(state, *object_id), text(" trained")]
         }
+
+        GameEvent::Mentored { mentor, student } => vec![
+            card_seg(state, *mentor),
+            text(" mentored "),
+            card_seg(state, *student),
+        ],
 
         GameEvent::CounterRemoved {
             object_id,

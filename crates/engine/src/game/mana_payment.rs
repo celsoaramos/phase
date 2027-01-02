@@ -1295,7 +1295,7 @@ pub(crate) fn reduce_cost_by_pool_with_fundability(
                 filtered_single_policy(&requirement, mana_spend_permission)
             {
                 return pool.count_where(|unit| {
-                    policy.accepts(unit.color, color) && spell_permits_unit(spell, unit)
+                    policy.accepts_unit(unit, color) && spell_permits_unit(spell, unit)
                 }) > 0;
             }
             hybrid_halves(requirement).is_some_and(|(a, b)| {
@@ -1709,8 +1709,8 @@ impl PaymentContinuation<'_> {
         let restricted_x_wanted = self.generic > 0
             && matches!(spell,
             Some(PaymentContext::Spell(meta)) if meta.spend_only_on_x_generic_count > 0
-                && meta.spend_only_on_x_colors.as_ref().is_some_and(|colors|
-                    colors.iter().any(|&color| ManaType::from(color) == alternative)));
+                && meta.spend_only_on_x_colors.as_ref().is_some_and(|allowed|
+                    allowed.colors.iter().any(|&color| ManaType::from(color) == alternative)));
         if restricted_x_wanted {
             return preferred;
         }
@@ -1804,8 +1804,8 @@ impl PaymentContinuation<'_> {
                     !unit.is_convoke_payment()
                         && spell_permits_unit(spell, unit)
                         && self.quality_demand.preserves_after(pool, unit, spell)
-                        && (policy.accepts(unit.color, colors.0)
-                            || policy.accepts(unit.color, colors.1))
+                        && (policy.accepts_unit(unit, colors.0)
+                            || policy.accepts_unit(unit, colors.1))
                 })
             })
             .map(|(_, unit)| unit.color);
@@ -1822,6 +1822,7 @@ impl PaymentContinuation<'_> {
                 color,
                 colors,
                 spell,
+                mana_spend_permission,
                 pins,
                 self.quality_demand,
             ) else {
@@ -2305,14 +2306,13 @@ fn reduce_cost_by_pool_from(
         let hybrid_halves = hybrid_halves(shard_to_mana_type(shard));
         if let Some(((a, b), accepts)) = hybrid_halves.zip(fundable).filter(|((a, b), _)| {
             let policy = mana_spend_permission.unwrap_or_default();
-            let substitutions = policy.substitutions_for(&[*a, *b]);
             (!any_color || policy.has_filtered_inputs())
                 && scratch.count_where(|unit| {
                     is_eligible_color_unit(unit, *a, spell)
                         || is_eligible_color_unit(unit, *b, spell)
                         || (!unit.is_convoke_payment()
                             && spell_permits_unit(spell, unit)
-                            && substitutions.contains(unit.color))
+                            && (policy.accepts_unit(unit, *a) || policy.accepts_unit(unit, *b)))
                 }) > 0
         }) {
             #[cfg(test)]
@@ -2330,8 +2330,16 @@ fn reduce_cost_by_pool_from(
                 let mut branch = scratch.clone();
                 #[cfg(test)]
                 record_hybrid_work(HybridWorkEvent::ReducerAlternativeClone);
-                if spend_hybrid_color(&mut branch, color, (a, b), spell, &[], quality_demand)
-                    .is_none()
+                if spend_hybrid_color(
+                    &mut branch,
+                    color,
+                    (a, b),
+                    spell,
+                    mana_spend_permission,
+                    &[],
+                    quality_demand,
+                )
+                .is_none()
                 {
                     continue;
                 }
@@ -2662,31 +2670,33 @@ fn reduce_cost_by_pool_from(
 
     // CR 107.4b + CR 601.2b/h: Generic may be paid with any eligible mana, except
     // for generic pips constrained by a "Spend only [colors] mana on X" restriction.
-    let (restricted_x_types, restricted_x_count) = match spell {
+    let (mut restricted_x_types, restricted_x_count, one_of_each) = match spell {
         Some(PaymentContext::Spell(meta)) => {
-            if let Some(colors) = &meta.spend_only_on_x_colors {
-                let types: Vec<ManaType> = colors.iter().copied().map(ManaType::from).collect();
+            if let Some(allowed) = &meta.spend_only_on_x_colors {
+                let types: Vec<ManaType> =
+                    allowed.colors.iter().copied().map(ManaType::from).collect();
                 let count = generic.min(meta.spend_only_on_x_generic_count) as usize;
-                (types, count)
+                (types, count, allowed.one_of_each)
             } else {
-                (Vec::new(), 0)
+                (Vec::new(), 0, false)
             }
         }
-        _ => (Vec::new(), 0),
+        _ => (Vec::new(), 0, false),
     };
 
     let mut paid_restricted = 0;
     for _ in 0..restricted_x_count {
-        if spend_restricted_x_generic_eligible(
+        if let Some(unit) = spend_restricted_x_generic_eligible(
             &mut scratch,
             &restricted_x_types,
             spell,
             mana_spend_permission,
             demand,
             &[],
-        )
-        .is_some()
-        {
+        ) {
+            if one_of_each {
+                restricted_x_types.retain(|color| *color != unit.color);
+            }
             residual_generic = residual_generic.saturating_sub(1);
             paid_restricted += 1;
         } else {
@@ -3580,17 +3590,18 @@ fn pay_cost_with_demand_and_choices_from(
 
     // CR 107.4b + CR 601.2b/h: Generic mana can be paid with any type of mana,
     // except for generic pips constrained by a "Spend only [colors] mana on X" restriction.
-    let (restricted_x_types, restricted_x_count) = match spell {
+    let (mut restricted_x_types, restricted_x_count, one_of_each) = match spell {
         Some(PaymentContext::Spell(meta)) => {
-            if let Some(colors) = &meta.spend_only_on_x_colors {
-                let types: Vec<ManaType> = colors.iter().copied().map(ManaType::from).collect();
+            if let Some(allowed) = &meta.spend_only_on_x_colors {
+                let types: Vec<ManaType> =
+                    allowed.colors.iter().copied().map(ManaType::from).collect();
                 let count = (generic).min(meta.spend_only_on_x_generic_count) as usize;
-                (types, count)
+                (types, count, allowed.one_of_each)
             } else {
-                (Vec::new(), 0)
+                (Vec::new(), 0, false)
             }
         }
-        _ => (Vec::new(), 0),
+        _ => (Vec::new(), 0, false),
     };
 
     for _ in 0..restricted_x_count {
@@ -3603,6 +3614,10 @@ fn pay_cost_with_demand_and_choices_from(
             pins,
         )
         .ok_or(PaymentError::InsufficientMana)?;
+        // CR 601.2h: a color spent on {X} is spent for that {X}.
+        if one_of_each {
+            restricted_x_types.retain(|color| *color != unit.color);
+        }
         spent.push(unit);
     }
     for _ in restricted_x_count..(generic as usize) {
@@ -3722,7 +3737,15 @@ pub fn compute_phyrexian_shards(
                         life_budget,
                         &mut preferred_hybrid_colors,
                     );
-                    let _ = spend_hybrid_color(&mut sim, color, (a, b), spell, &[], quality_demand);
+                    let _ = spend_hybrid_color(
+                        &mut sim,
+                        color,
+                        (a, b),
+                        spell,
+                        mana_spend_permission,
+                        &[],
+                        quality_demand,
+                    );
                 }
             }
             ShardRequirement::Phyrexian(color) => {
@@ -3886,6 +3909,7 @@ pub fn compute_phyrexian_shards(
                         selected,
                         (ManaType::Colorless, color),
                         spell,
+                        mana_spend_permission,
                         &[],
                         quality_demand,
                     );
@@ -4885,7 +4909,7 @@ fn filtered_single_payments<'a>(
         spend_for_required_type(&mut branch, required, spell, Some(policy), pins, quality)
             .map(|unit| (branch, unit));
     payment_unit_branches(pool, pins, preferred, move |shape| {
-        policy.accepts(shape.color, required)
+        policy.accepts_unit(shape, required)
             && !shape.is_convoke_payment()
             && spell_permits_unit(spell, shape)
     })
@@ -4955,14 +4979,21 @@ fn spend_hybrid_color(
     actual: ManaType,
     requirements: (ManaType, ManaType),
     spell: Option<&PaymentContext<'_>>,
+    permission: Option<ManaSpendPolicy>,
     pins: &[ManaPipId],
     quality_demand: SourceQualityDemand,
 ) -> Option<ManaUnit> {
     if actual == requirements.0 || actual == requirements.1 {
         spend_eligible(pool, actual, spell, pins, quality_demand)
     } else {
+        // CR 107.4h + CR 609.4b: a substitute unit must itself be permitted —
+        // a snow-only concession accepts only units a snow source produced.
+        let policy = permission.unwrap_or_default();
         spend_color_prefer_non_z(pool, actual, pins, quality_demand, spell, |unit| {
-            !unit.is_convoke_payment() && spell_permits_unit(spell, unit)
+            !unit.is_convoke_payment()
+                && spell_permits_unit(spell, unit)
+                && (policy.accepts_unit(unit, requirements.0)
+                    || policy.accepts_unit(unit, requirements.1))
         })
     }
 }
@@ -4978,9 +5009,16 @@ fn spend_any_for_required_colors(
     quality_demand: SourceQualityDemand,
 ) -> Option<ManaUnit> {
     let substitutions = policy.substitutions_for(required_colors);
-    if substitutions != ManaType::ALL.into_iter().collect() {
+    // CR 107.4h + CR 609.4b: a substitute that depends on snow provenance is
+    // decided unit by unit, like a filtered type set.
+    let permits = |unit: &ManaShape| {
+        required_colors
+            .iter()
+            .any(|&required| policy.accepts_unit(unit, required))
+    };
+    if substitutions != ManaType::ALL.into_iter().collect() || policy.reads_snow_provenance() {
         let accepts = |pool: &ManaPool, unit: &ManaShape| {
-            (required_colors.contains(&unit.color) || substitutions.contains(unit.color))
+            permits(unit)
                 && !unit.is_convoke_payment()
                 && spell_permits_unit(spell, unit)
                 && quality_demand.preserves_after(pool, unit, spell)
@@ -5004,7 +5042,7 @@ fn spend_any_for_required_colors(
         for color in substitutions.iter() {
             if let Some(unit) =
                 spend_color_prefer_non_z(pool, color, pins, quality_demand, spell, |unit| {
-                    !unit.is_convoke_payment() && spell_permits_unit(spell, unit)
+                    permits(unit) && !unit.is_convoke_payment() && spell_permits_unit(spell, unit)
                 })
             {
                 return Some(unit);
@@ -7222,7 +7260,7 @@ mod tests {
         let second = ManaPool::from_units(
             [ManaType::Green, ManaType::Red, ManaType::Colorless].map(make_unit),
         );
-        let context = PaymentContext::Effect;
+        let context = PaymentContext::Effect(Default::default());
         let demand = [0; 5];
         let mut shared = HybridResidualMemo::new(&first, &order);
         let first_key = shared.key(
@@ -8017,7 +8055,10 @@ mod tests {
                 .is_some());
         }
         let mut restricted = spell_meta(false);
-        restricted.spend_only_on_x_colors = Some(vec![ManaColor::Red, ManaColor::Black]);
+        restricted.spend_only_on_x_colors = Some(crate::types::mana::ManaForX {
+            colors: vec![ManaColor::Red, ManaColor::Black],
+            one_of_each: false,
+        });
         restricted.spend_only_on_x_generic_count = 2;
         let context = PaymentContext::Spell(&restricted);
         let mut failed = FailedPaymentStates::default();
@@ -8082,10 +8123,11 @@ mod tests {
             source_subtypes: &[],
             ability_tag: None,
             granted_mana_spending: None,
+            cost_symbols: Default::default(),
             mana_color_constraint: crate::types::mana::ActivationManaColorConstraint::Unrestricted,
         };
         let reject = |_: &ManaCost| false;
-        for context in [PaymentContext::Effect, activation] {
+        for context in [PaymentContext::Effect(Default::default()), activation] {
             assert!(!continuation.has_mixed_demanded_color(&pool, Some(&context), Some(&demand)));
             assert_eq!(
                 pool.count_where(
@@ -8269,7 +8311,7 @@ mod tests {
                 },
                 ..make_unit(color)
             });
-            let context = PaymentContext::Effect;
+            let context = PaymentContext::Effect(Default::default());
             let mut pool = ManaPool::from_units(units);
             let original = pool.clone();
             let choices = choice.map(|choice| vec![choice]);
@@ -8377,7 +8419,7 @@ mod tests {
                 .collect::<Vec<_>>();
             let pool = ManaPool::from_units(units.clone());
             let original = fingerprint(&pool.units().collect::<Vec<_>>());
-            let context = PaymentContext::Effect;
+            let context = PaymentContext::Effect(Default::default());
             let permissions = crate::types::mana::CostPermissionContext {
                 max_life: 1,
                 ..Default::default()
@@ -8606,7 +8648,7 @@ mod tests {
             ];
             let meta = super::super::casting::build_spell_meta(runner.state(), P0, toluz).unwrap();
             let context = if site == 2 {
-                PaymentContext::Effect
+                PaymentContext::Effect(Default::default())
             } else {
                 PaymentContext::Spell(&meta)
             };
@@ -8873,7 +8915,7 @@ mod tests {
                 reduce_cost_by_pool(
                     &restricted,
                     &cost,
-                    Some(&PaymentContext::Effect),
+                    Some(&PaymentContext::Effect(Default::default())),
                     None,
                     None
                 ),
@@ -8910,7 +8952,7 @@ mod tests {
                 &complete_restricted,
                 &cost,
                 None,
-                Some(&PaymentContext::Effect),
+                Some(&PaymentContext::Effect(Default::default())),
                 None,
                 None,
                 crate::types::mana::LifePaymentColors::EMPTY,
@@ -8944,7 +8986,7 @@ mod tests {
                 reduce_cost_by_pool_with_fundability(
                     &pool,
                     &cost,
-                    Some(&PaymentContext::Effect),
+                    Some(&PaymentContext::Effect(Default::default())),
                     None,
                     None,
                     Some(&rejects)
@@ -10080,6 +10122,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -10111,6 +10154,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -10231,6 +10275,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -10261,6 +10306,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -10311,6 +10357,7 @@ mod tests {
             source_subtypes: &source_subtypes,
             ability_tag: None,
             granted_mana_spending: None,
+            cost_symbols: Default::default(),
             mana_color_constraint: crate::types::mana::ActivationManaColorConstraint::Unrestricted,
         };
         assert!(can_pay_for_spell(
@@ -10329,6 +10376,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -10415,6 +10463,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -10433,6 +10482,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -10448,6 +10498,7 @@ mod tests {
             source_subtypes: &[],
             ability_tag: None,
             granted_mana_spending: None,
+            cost_symbols: Default::default(),
             mana_color_constraint: crate::types::mana::ActivationManaColorConstraint::Unrestricted,
         };
         for (unit, allows_other_payments) in units {
@@ -10464,7 +10515,10 @@ mod tests {
             assert!(can_pay(PaymentContext::Spell(&artifact)));
             assert!(!can_pay(PaymentContext::Spell(&instant)));
             assert!(can_pay(activation));
-            assert_eq!(can_pay(PaymentContext::Effect), allows_other_payments);
+            assert_eq!(
+                can_pay(PaymentContext::Effect(Default::default())),
+                allows_other_payments
+            );
             assert_eq!(
                 can_pay(PaymentContext::SpecialAction(SpecialAction::UnlockDoor)),
                 allows_other_payments,
@@ -10565,6 +10619,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -10597,6 +10652,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -10652,6 +10708,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -10684,6 +10741,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -10813,6 +10871,7 @@ mod tests {
             source_subtypes: &source_subtypes,
             ability_tag: None,
             granted_mana_spending: None,
+            cost_symbols: Default::default(),
             mana_color_constraint: crate::types::mana::ActivationManaColorConstraint::Only(
                 ManaColor::Red,
             ),

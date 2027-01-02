@@ -85,7 +85,22 @@ pub fn resolve(
             // derived from the same authority the slot builder uses, so this index
             // cannot drift from the surfaced slot order. Mirrors
             // `fight::resolve_fight_fighters`.
-            .nth(crate::game::ability_utils::become_copy_copy_source_target_index(&ability.effect));
+            .nth(crate::game::ability_utils::become_copy_copy_source_target_index(&ability.effect))
+            // CR 607.2a: "becomes a copy of the exiled card" (Dermotaxi) names the card
+            // the permanent's linked ability exiled.
+            .or_else(|| {
+                let Effect::BecomeCopy {
+                    target: target @ TargetFilter::ExiledBySource,
+                    ..
+                } = &ability.effect
+                else {
+                    return None;
+                };
+                let context = crate::game::filter::FilterContext::from_ability(ability);
+                state.exile.iter().copied().find(|id| {
+                    crate::game::filter::matches_target_filter(state, *id, target, &context)
+                })
+            });
         let Some(target_id) = declared else {
             // CR 115.6 + CR 608.2c: "a copy of up to one other target creature" (Fleeting
             // Reflection) with no copy source chosen changes nothing.

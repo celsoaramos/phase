@@ -485,6 +485,11 @@ pub fn build_static_registry() -> HashMap<StaticMode, StaticAbilityHandler> {
         StaticMode::Other(crate::types::statics::LIFE_PAYMENTS_EXILE_LIBRARY.into()),
         handle_rule_mod,
     );
+    // Fork (MagicFinder) — CR 201.2a: read by the name comparisons of `filter.rs`.
+    registry.insert(
+        StaticMode::Other(crate::types::statics::ALL_NONLEGENDARY_CREATURE_NAMES.into()),
+        handle_rule_mod,
+    );
 
     registry
 }
@@ -1186,6 +1191,35 @@ pub(crate) fn player_scoped_transient_grant_definitions(
             };
             Some((tce.source_id, tce.controller, definition.as_ref()))
         })
+    })
+}
+
+/// CR 113.1b + CR 611.2: the live abilities granted to `player` by
+/// player-scoped continuous effects ("Until end of turn, any time you could
+/// activate a mana ability, …" — Channel), each with its effect id, the index
+/// of the granting modification, and the effect's source. The one authority
+/// for which granted activated abilities a player has.
+pub(crate) fn player_scoped_transient_granted_abilities(
+    state: &GameState,
+    player: PlayerId,
+) -> impl Iterator<
+    Item = (
+        u64,
+        usize,
+        ObjectId,
+        &crate::types::ability::AbilityDefinition,
+    ),
+> {
+    active_player_transient_effects(state, player).flat_map(|tce| {
+        tce.modifications
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, modification)| {
+                let ContinuousModification::GrantAbility { definition } = modification else {
+                    return None;
+                };
+                Some((tce.id, index, tce.source_id, definition.as_ref()))
+            })
     })
 }
 

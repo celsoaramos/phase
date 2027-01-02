@@ -1837,6 +1837,14 @@ pub enum GameEvent {
     },
     StackPushed {
         object_id: ObjectId,
+        /// CR 405.1 / CR 707.10: whether the object was put onto the stack or a
+        /// copy of a spell or ability was. A copy is neither cast nor activated,
+        /// so no cast or activation event names it; this push does.
+        #[serde(
+            default,
+            skip_serializing_if = "crate::types::resolved_commands::ResolvedStackPushOrigin::is_put"
+        )]
+        origin: crate::types::resolved_commands::ResolvedStackPushOrigin,
     },
     /// CR 603.2 + CR 603.3d: a triggered ability triggered and reached
     /// placement. `stack_entry: None` = removed during placement (CR 603.3c,
@@ -2024,6 +2032,12 @@ pub enum GameEvent {
     /// more +1/+1 counters on it.
     Trained {
         object_id: ObjectId,
+    },
+    /// CR 702.134c: a mentor ability whose source is `mentor` and whose target is
+    /// `student` resolved.
+    Mentored {
+        mentor: ObjectId,
+        student: ObjectId,
     },
     /// Un-card gesture (no CR entry): `player` performed `tell` from the
     /// Un-actions menu. Drives client animations and opens Gotcha windows.

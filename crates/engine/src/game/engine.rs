@@ -78,6 +78,7 @@ use super::payment_transaction;
 use super::period_confirm::{CycleEnd, OfferRefusal};
 use super::planechase;
 use super::planeswalker;
+use super::player_mana_abilities;
 use super::priority;
 use super::public_state::{
     self, bump_state_revision, finalize_display_state, finalize_public_state, finalize_rules_state,
@@ -259,10 +260,11 @@ pub(in crate::game) enum PriorityReducerFamily {
     EndContinuousEffect,
     IgnoreStaticEffect,
     CastPreparedCopy,
+    ActivatePlayerManaAbility,
 }
 
 impl PriorityReducerFamily {
-    const ALL: [Self; 24] = [
+    const ALL: [Self; 25] = [
         Self::PlayLand,
         Self::TapLandForMana,
         Self::ActivateManaSource,
@@ -287,6 +289,7 @@ impl PriorityReducerFamily {
         Self::EndContinuousEffect,
         Self::IgnoreStaticEffect,
         Self::CastPreparedCopy,
+        Self::ActivatePlayerManaAbility,
     ];
 }
 
@@ -358,6 +361,7 @@ enum PriorityAnnouncement {
     EndContinuousEffect(end_continuous_effect::PriorityEndContinuousEffectAnnouncement),
     IgnoreStaticEffect(ignore_static_effect::PriorityIgnoreStaticEffectAnnouncement),
     CastPreparedCopy(effects::prepare::PriorityPreparedCopyAnnouncement),
+    ActivatePlayerManaAbility(player_mana_abilities::PriorityPlayerManaAbilityAnnouncement),
 }
 
 impl PriorityAnnouncement {
@@ -387,6 +391,7 @@ impl PriorityAnnouncement {
             Self::EndContinuousEffect(_) => PriorityReducerFamily::EndContinuousEffect,
             Self::IgnoreStaticEffect(_) => PriorityReducerFamily::IgnoreStaticEffect,
             Self::CastPreparedCopy(_) => PriorityReducerFamily::CastPreparedCopy,
+            Self::ActivatePlayerManaAbility(_) => PriorityReducerFamily::ActivatePlayerManaAbility,
         }
     }
 }
@@ -501,6 +506,11 @@ fn priority_announcement_to_action(announcement: PriorityAnnouncement) -> GameAc
         PriorityAnnouncement::CastPreparedCopy(announcement) => GameAction::CastPreparedCopy {
             source: announcement.source_id(&_access),
         },
+        PriorityAnnouncement::ActivatePlayerManaAbility(announcement) => {
+            GameAction::ActivatePlayerManaAbility {
+                ability: announcement.ability(&_access),
+            }
+        }
     }
 }
 
@@ -718,6 +728,12 @@ fn priority_preflight_candidates(
             .map(PriorityAnnouncement::IgnoreStaticEffect)
             .map(PriorityPreflightCandidate::Announcement),
     );
+    candidates.extend(
+        player_mana_abilities::priority_player_mana_ability_announcements(state, principal)
+            .into_iter()
+            .map(PriorityAnnouncement::ActivatePlayerManaAbility)
+            .map(PriorityPreflightCandidate::Announcement),
+    );
     if let Some(announcement) = planechase::priority_planar_die_announcement(state, principal) {
         candidates.push(PriorityPreflightCandidate::Announcement(
             PriorityAnnouncement::RollPlanarDie(announcement),
@@ -730,7 +746,7 @@ fn priority_preflight_candidates(
 /// boundary on an isolated clone. A reducer rejection is not interpreted as a
 /// pass: it remains an indeterminate mandatory-transition block.
 pub(in crate::game) fn preflight_priority_window(state: &GameState) -> PriorityPreflight {
-    debug_assert_eq!(PriorityReducerFamily::ALL.len(), 24);
+    debug_assert_eq!(PriorityReducerFamily::ALL.len(), 25);
     let principal = match priority_principal_for_preflight(state) {
         Ok(principal) => principal,
         Err(PriorityPreflightIndeterminate::NotPriority) => {
@@ -15328,6 +15344,24 @@ fn apply_non_priority_pass_action(
             triggers::resolve_tap_mana_triggers_inline(state, &mut events, events_before);
             waiting_for
         }
+        // CR 113.1b + CR 605.3a + CR 605.3b: a mana ability the player has
+        // (Channel) is activated whenever they could activate a mana ability
+        // and resolves immediately; priority stays with them.
+        (WaitingFor::Priority { player }, GameAction::ActivatePlayerManaAbility { ability }) => {
+            if state.priority_player
+                != turn_control::authorized_submitter_for_player(state, *player)
+            {
+                return Err(EngineError::NotYourPriority);
+            }
+            let player = *player;
+            player_mana_abilities::activate_player_mana_ability(
+                state,
+                team_priority_acting,
+                ability,
+                &mut events,
+            )?;
+            WaitingFor::Priority { player }
+        }
         (WaitingFor::Priority { player }, GameAction::UntapLandForMana { object_id }) => {
             if state.priority_player
                 != turn_control::authorized_submitter_for_player(state, *player)
@@ -18141,6 +18175,23 @@ fn apply_non_priority_pass_action(
                 ));
             }
         }
+        // CR 601.2g + CR 605.3a: a mana ability the player has is activated
+        // during a payment window like any other; the window stays open.
+        (
+            window @ (WaitingFor::ManaPayment { .. } | WaitingFor::ManaAbilityManaPayment { .. }),
+            GameAction::ActivatePlayerManaAbility { ability },
+        ) => {
+            let (player, _) =
+                payment_window_resume(window).expect("the arm matches only payment windows");
+            let window = window.clone();
+            player_mana_abilities::activate_player_mana_ability(
+                state,
+                player,
+                ability,
+                &mut events,
+            )?;
+            window
+        }
         // CR 601.2g + CR 605.3a: use the same current semantic capability
         // during a payment window as during priority, retaining its parent.
         (
@@ -20407,6 +20458,7 @@ fn apply_non_priority_pass_action(
                         let produced = if !triggers::finalize_pending_trigger_entry(
                             state,
                             &pending_trigger.ability,
+                            &mut events,
                         ) {
                             // Unexpected dangling cursor: the entry is no longer on the
                             // stack. Recover per CR 608.1 (resolution selects the
@@ -21298,7 +21350,8 @@ fn apply_choose_objects_selection(
             // selection yields an empty fresh set (size 0).
             Some(
                 crate::types::ability::ObjectSelectionEligibility::RemovableCounter { .. }
-                | crate::types::ability::ObjectSelectionEligibility::CouldHostSource,
+                | crate::types::ability::ObjectSelectionEligibility::CouldHostSource
+                | crate::types::ability::ObjectSelectionEligibility::BlockableByTarget,
             )
             | None => {
                 effects::publish_fresh_tracked_set(state, ids);
@@ -23576,7 +23629,7 @@ fn mana_unit_eligible_for_cost(
         let accepts = |c: ManaType| {
             mana_spend_permission
                 .unwrap_or_default()
-                .accepts(unit.color, c)
+                .accepts_unit(unit, c)
         };
         match mana_payment::shard_to_mana_type(shard) {
             ShardRequirement::Single(mt) => accepts(mt),
@@ -25520,6 +25573,7 @@ mod priority_reducer_census_tests {
         let expected = [
             "ActivateAbility",
             "ActivateManaSource",
+            "ActivatePlayerManaAbility",
             "ActivateNinjutsu",
             "ActivateStation",
             "BeginResolveAll",

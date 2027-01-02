@@ -1508,6 +1508,7 @@ impl LegalityPoisonGates {
                     | StaticMode::MustAttackAwayFromSource
                     | StaticMode::MustAttackIfControllerAttacks
                     | StaticMode::MustAttackWithAtLeastOneCreature { .. }
+                    | StaticMode::MustAttackIfAttacks { .. }
                     | StaticMode::CanAttackWithDefender
                     | StaticMode::MaxAttackersEachCombat { .. }
                     | StaticMode::CombatAlone { .. }
@@ -1532,6 +1533,7 @@ impl LegalityPoisonGates {
                     | StaticMode::MustBeBlockedByExactly { .. }
                     | StaticMode::MaxBlockersEachCombat { .. }
                     | StaticMode::ExtraBlockers { .. }
+                    | StaticMode::ExtraBlockersEqualTo { .. }
                     | StaticMode::CanBlockShadow
                     | StaticMode::CanBlockWhileTapped
                     | StaticMode::CanBlockAsThoughReach { .. }

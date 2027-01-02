@@ -12,9 +12,10 @@ use crate::types::ability::{
 use crate::types::events::{
     BoundActivationCost, ExertOrigin, GameEvent, PlayerActionKind, TriggeredAbilityOrigin,
 };
-use crate::types::game_state::{DamageRecord, GameState, TriggerSourceContext};
+use crate::types::game_state::{DamageRecord, GameState, StackEntryKind, TriggerSourceContext};
 use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use crate::types::player::PlayerId;
+use crate::types::resolved_commands::ResolvedStackPushOrigin;
 use crate::types::statics::TriggerCause;
 use crate::types::triggers::{
     AbilityLifecyclePoint, CausedAbilitySource, ControlChangeSide, PlaneswalkRole, TriggerMode,
@@ -93,6 +94,7 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         TriggerMode::ChangesZone | TriggerMode::Evolve => silent_as_entry(match_changes_zone),
         TriggerMode::Evolved => silent(match_evolved),
         TriggerMode::Trains => silent(match_trains),
+        TriggerMode::Mentored => silent(match_mentors),
         TriggerMode::GotchaSaid => silent(match_gotcha_said),
         TriggerMode::Touched => silent(match_touched),
         TriggerMode::ChangesZoneAll => silent_as_entry(match_changes_zone_all),
@@ -129,6 +131,8 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         TriggerMode::BlockersDeclared => silent(match_blockers_declared),
         // CR 603.10e: countering reads a spell, never a permanent's departure.
         TriggerMode::Countered => silent(match_countered),
+        // CR 405.1: putting an object onto the stack is never a departure.
+        TriggerMode::PutOntoStack => silent(match_put_onto_stack),
         TriggerMode::CounterAdded
         | TriggerMode::CounterAddedOnce
         | TriggerMode::CounterAddedAll => silent(match_counter_added),
@@ -300,7 +304,6 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         | TriggerMode::ClaimPrize
         | TriggerMode::Devoured
         | TriggerMode::Forage
-        | TriggerMode::Mentored
         | TriggerMode::Proliferate
         | TriggerMode::SeekAll
         | TriggerMode::VisitAttraction => silent(match_visit_attraction),
@@ -404,6 +407,7 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
     r.insert(TriggerMode::Blocks, match_blocks);
     r.insert(TriggerMode::BlockersDeclared, match_blockers_declared);
     r.insert(TriggerMode::Countered, match_countered);
+    r.insert(TriggerMode::PutOntoStack, match_put_onto_stack);
     r.insert(TriggerMode::CounterAdded, match_counter_added);
     r.insert(TriggerMode::CounterAddedOnce, match_counter_added);
     r.insert(TriggerMode::CounterAddedAll, match_counter_added);
@@ -711,7 +715,6 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
         TriggerMode::Devoured,
         TriggerMode::Forage,
         // TriggerMode::GiveGift — moved to real matcher below
-        TriggerMode::Mentored,
         // TriggerMode::Mutates — moved to real matcher below
         TriggerMode::SeekAll,
         // TriggerMode::SetInMotion — moved to real matcher above
@@ -745,6 +748,7 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
     // evolve ability's resolution actually put one or more +1/+1 counters on it.
     r.insert(TriggerMode::Evolved, match_evolved);
     r.insert(TriggerMode::Trains, match_trains);
+    r.insert(TriggerMode::Mentored, match_mentors);
     r.insert(TriggerMode::GotchaSaid, match_gotcha_said);
     r.insert(TriggerMode::Touched, match_touched);
 
@@ -777,6 +781,8 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
         AbilityTag::Exhaust,
         AbilityTag::Outlast,
         AbilityTag::PowerUp,
+        AbilityTag::Embalm,
+        AbilityTag::Eternalize,
     ] {
         r.insert(
             TriggerMode::KeywordAbilityActivated(tag),
@@ -1479,6 +1485,9 @@ fn count_matching_trigger_event_subjects(
         | GameEvent::CreatureDestroyed { object_id, .. }
         | GameEvent::Evolved { object_id }
         | GameEvent::Trained { object_id }
+        | GameEvent::Mentored {
+            student: object_id, ..
+        }
         | GameEvent::PermanentSacrificed { object_id, .. }
         | GameEvent::ControllerChanged { object_id, .. }
         | GameEvent::PermanentTapped { object_id, .. }
@@ -3460,6 +3469,53 @@ pub(super) fn match_countered(
     }
 }
 
+/// CR 405.1 + CR 603.2: "Whenever a spell or ability is put onto the stack"
+/// (Grip of Chaos) — every stack push, whether a cast, an activation, a
+/// triggered ability's placement or a copy, tested as a stack entry against
+/// `valid_card` (a spell, an ability, or either).
+pub(super) fn match_put_onto_stack(
+    event: &GameEvent,
+    trigger: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    state: &GameState,
+) -> bool {
+    let Some(object_id) = put_onto_stack_object(event, state) else {
+        return false;
+    };
+    trigger.valid_card.as_ref().is_none_or(|filter| {
+        let ctx = super::filter::FilterContext::from_trigger_source(source_context);
+        super::filter::matches_stack_target_filter(state, object_id, filter, &ctx)
+    })
+}
+
+/// CR 405.1: the stack object `event` puts onto the stack, at the moment a
+/// "whenever a spell or ability is put onto the stack" ability triggers.
+fn put_onto_stack_object(event: &GameEvent, state: &GameState) -> Option<ObjectId> {
+    match event {
+        // CR 601.2i: such abilities trigger once the spell becomes cast, with
+        // its targets chosen — not when the card first moves to the stack.
+        GameEvent::SpellCast { object_id, .. } => Some(*object_id),
+        // CR 707.10: a copy of a spell or ability is neither cast nor
+        // activated; it is put onto the stack, and its push names it.
+        GameEvent::StackPushed {
+            object_id,
+            origin: ResolvedStackPushOrigin::Copy,
+        } => Some(*object_id),
+        // CR 602.2b + CR 603.3: an activated or triggered ability goes onto the
+        // stack as its own object; a cast spell's push is the SpellCast above.
+        GameEvent::StackPushed {
+            object_id,
+            origin: ResolvedStackPushOrigin::Put,
+        } => state
+            .stack
+            .iter()
+            .find(|entry| entry.id == *object_id)
+            .filter(|entry| !matches!(entry.kind, StackEntryKind::Spell { .. }))
+            .map(|entry| entry.id),
+        _ => None,
+    }
+}
+
 pub(super) fn match_counter_added(
     event: &GameEvent,
     trigger: &TriggerDefinition,
@@ -3639,6 +3695,17 @@ pub(super) fn match_evolved(
     } else {
         false
     }
+}
+
+/// CR 702.134c: "whenever [a creature] mentors a creature".
+pub(super) fn match_mentors(
+    event: &GameEvent,
+    trigger: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    state: &GameState,
+) -> bool {
+    matches!(event, GameEvent::Mentored { mentor, .. }
+        if valid_card_matches(trigger, state, *mentor, source_context))
 }
 
 /// CR 702.149c: "whenever this creature trains".

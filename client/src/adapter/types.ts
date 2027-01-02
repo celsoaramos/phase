@@ -1206,6 +1206,8 @@ export type CoreType =
   | "Dungeon";
 
 export type ManaType = "White" | "Blue" | "Black" | "Red" | "Green" | "Colorless";
+/** CR 609.4b: the one kind of mana a single-kind spend concession relaxes — a mana type, or mana from snow sources. */
+export type ManaSpendInput = ManaType | "Snow";
 export type ConvokeMode = "Convoke" | "Waterbend" | "Improvise" | "Delve";
 /** CR 709.5b: one printed Room half's identity — the name and mana cost it
  *  contributes while unlocked (CR 709.5), and the cost its door demands to
@@ -1377,6 +1379,8 @@ export type ManaRestriction =
   | "OnlyForActivation"
   // "Spend this mana only on costs that include {X}."
   | "OnlyForXCosts"
+  // "Spend this mana only to pay a cost that contains {C}." (CR 107.4c)
+  | "OnlyForColorlessCosts"
   // "Spend this mana only on a payment satisfying any nested restriction."
   | { OnlyForAny: ManaRestriction[] }
   // "Spend this mana only on the named special action."
@@ -1526,7 +1530,7 @@ export interface TopOfLibraryCastLatch {
   extra_cost?: CastExtraCost | null;
   // Mirrors the engine `ManaSpendPermission` enum (fieldless variants
   // serialize as bare strings).
-  mana_spend_permission?: "AnyTypeOrColor" | "AnyColor" | { AnyColorFrom: ManaType };
+  mana_spend_permission?: "AnyTypeOrColor" | "AnyColor" | { AnyColorFrom: ManaSpendInput };
   enters_modifications?: PendingEntersModifications;
 }
 
@@ -3122,7 +3126,7 @@ export type CastOfferKind =
       // Mirrors the engine `ManaSpendPermission` enum (fieldless variants
       // serialize as bare strings). Not consumed by the modal — the paid-cast
       // copy is fixed — but carried to mirror the serialized shape.
-      mana_spend_permission?: "AnyTypeOrColor" | "AnyColor" | { AnyColorFrom: ManaType };
+      mana_spend_permission?: "AnyTypeOrColor" | "AnyColor" | { AnyColorFrom: ManaSpendInput };
       cast_transformed?: boolean;
       // CR 601.2b: an additional mana cost the grant attaches to this cast
       // ("by paying {R}{R} in addition to its other costs", Ogre Battlecaster).
@@ -4146,6 +4150,12 @@ export type GameAction =
       type: "IgnoreStaticEffect";
       data: { source: ObjectId; source_name: string; cost: ManaCost };
     }
+  // CR 113.1b + CR 605.1a: activate a mana ability the player has (Channel).
+  // `ability` names the live grant; the engine re-reads it on dispatch.
+  | {
+      type: "ActivatePlayerManaAbility";
+      data: { ability: { effect_id: number; modification: number } };
+    }
   | { type: "DiscoverChoice"; data: { choice: CastChoice } }
   | { type: "GraveyardPaidCastChoice"; data: { choice: CastChoice } }
   | { type: "CascadeChoice"; data: { choice: CastChoice } }
@@ -4346,7 +4356,7 @@ export type GameEvent =
   | { type: "CardDrawn"; data: { player_id: PlayerId; object_id: ObjectId; nth_in_turn: number; nth_in_step: number } }
   | { type: "PermanentUntapped"; data: { object_id: ObjectId } }
   | { type: "LandPlayed"; data: { object_id: ObjectId; player_id: PlayerId; from_zone: Zone } }
-  | { type: "StackPushed"; data: { object_id: ObjectId } }
+  | { type: "StackPushed"; data: { object_id: ObjectId; origin?: "Put" | "Copy" } }
   // CR 603.2: a triggered ability triggered (pushed, or `stack_entry: null`
   // when removed during placement). Bookkeeping for observer triggers; the
   // engine never sends `causes` on the event stream, but state carriers hold it.

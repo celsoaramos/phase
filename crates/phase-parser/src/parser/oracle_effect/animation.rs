@@ -539,6 +539,23 @@ fn parse_dynamic_pt_clause(
         parse_count_expr_combinator,
     ))
     .parse(rest)?;
+    // CR 613.1f: a comma-led ", and it gains <abilities>" conjunct (Captain Rex
+    // Nebula: "... each equal to its mana value, and it gains crew 2 and
+    // \"Crash Land — ...\"") is a grant of its own, which the predicate-level
+    // modification pass recovers from the whole sentence; the P/T clause ends
+    // at the comma.
+    if let Ok((_, ())) = value(
+        (),
+        (
+            tag::<_, _, OracleError<'_>>(", and "),
+            opt(tag("it ")),
+            alt((tag("gains "), tag("gain "), tag("has "))),
+        ),
+    )
+    .parse(rest)
+    {
+        return Ok(("", (descriptor, qty, Vec::new())));
+    }
     // CR 613.1f: a trailing "and gains <keywords>" (Gideon, Champion of
     // Justice: "... equal to the number of loyalty counters on him and gains
     // indestructible") is part of the same animation. Every listed keyword must

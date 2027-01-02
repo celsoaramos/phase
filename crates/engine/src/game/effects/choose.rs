@@ -7,6 +7,7 @@ use crate::types::ability::{
     Effect, EffectError, EffectKind, PlayerChoiceDistinctness, ResolvedAbility, SeatDirection,
     TargetRef, TargetSelectionMode,
 };
+use crate::types::ability::{ColorChoiceCount, ColorChoicePool};
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
     GameState, NamedChoiceSource, NamedChoiceSourceBinding, TriggerSourceContext, WaitingFor,
@@ -698,7 +699,7 @@ pub(crate) fn bind_named_choice(
     }
 
     // CR 207.5: the circled colors complete the source's own mana ability.
-    if matches!(choice_type, ChoiceType::TwoColors) {
+    if *choice_type == ChoiceType::two_colors() {
         if let Some(object) = circled_source.and_then(|id| state.objects.get_mut(&id)) {
             object.apply_circled_colors();
         }
@@ -1191,7 +1192,7 @@ const ODD_OR_EVEN: &[&str] = &["Odd", "Even"];
 const BASIC_LAND_TYPES: &[&str] = &["Plains", "Island", "Swamp", "Mountain", "Forest"];
 
 /// CR 205.3i: All land subtypes. Derived from `is_land_subtype()` in `types/card_type.rs`.
-const LAND_TYPES: &[&str] = &[
+pub(crate) const LAND_TYPES: &[&str] = &[
     "Cave",
     "Desert",
     "Forest",
@@ -1498,7 +1499,9 @@ pub(crate) fn compute_options(
             })
             .map(|id| id.0.to_string())
             .collect(),
-        ChoiceType::TwoColors => two_color_options(),
+        ChoiceType::Colors { count, among } => {
+            color_set_options(state, choosing_player, *count, *among)
+        }
         ChoiceType::Word | ChoiceType::Artist => Vec::new(),
         // Enumerated from the roll events in `resolve` (see `die_result_options`).
         ChoiceType::DieResult => Vec::new(),
@@ -1569,26 +1572,77 @@ fn color_name(color: ManaColor) -> &'static str {
     }
 }
 
-/// Generate all 10 two-color combinations from the 5 mana colors.
-/// Order within a pair doesn't matter, so we use ordered pairs (i < j).
-fn two_color_options() -> Vec<String> {
-    let mut options = Vec::with_capacity(10);
-    let colors: Vec<_> = ManaColor::ALL
-        .iter()
-        .map(|color| color_name(*color))
-        .collect();
-    for (i, &c1) in colors.iter().enumerate() {
-        for &c2 in &colors[i + 1..] {
-            options.push(format!("{c1}, {c2}"));
+/// CR 105.1 + CR 608.2d: every unordered set of distinct colors a
+/// `ChoiceType::Colors` prompt allows, each comma-joined in `ManaColor::ALL`
+/// order ("White, Blue"); an "up to" count also offers the empty set. The pool
+/// is every color, or (CR 105.2) the colors of the cards in the chooser's hand
+/// ("from among cards in your hand" — Desert Cenote).
+fn color_set_options(
+    state: &GameState,
+    chooser: PlayerId,
+    count: ColorChoiceCount,
+    among: ColorChoicePool,
+) -> Vec<String> {
+    let pool: Vec<ManaColor> = match among {
+        ColorChoicePool::AllColors => ManaColor::ALL.to_vec(),
+        ColorChoicePool::CardsInChoosersHand => {
+            let hand = state
+                .players
+                .iter()
+                .find(|player| player.id == chooser)
+                .map(|player| &player.hand);
+            ManaColor::ALL
+                .into_iter()
+                .filter(|color| {
+                    hand.is_some_and(|hand| {
+                        hand.iter().any(|id| {
+                            state
+                                .objects
+                                .get(id)
+                                .is_some_and(|card| card.color.contains(color))
+                        })
+                    })
+                })
+                .collect()
         }
+    };
+    let (min, max) = match count {
+        ColorChoiceCount::Exactly(n) => (n as usize, n as usize),
+        ColorChoiceCount::UpTo(n) => (0, n as usize),
+    };
+    let mut options = Vec::new();
+    for size in min..=max.min(pool.len()) {
+        if size == 0 {
+            options.push(ChoiceType::NO_COLOR_LABEL.to_string());
+            continue;
+        }
+        let mut picked = Vec::with_capacity(size);
+        push_color_sets(&pool, size, &mut picked, &mut options);
     }
     options
+}
+
+fn push_color_sets(
+    pool: &[ManaColor],
+    size: usize,
+    picked: &mut Vec<&'static str>,
+    options: &mut Vec<String>,
+) {
+    if picked.len() == size {
+        options.push(picked.join(", "));
+        return;
+    }
+    for (index, color) in pool.iter().enumerate() {
+        picked.push(color_name(*color));
+        push_color_sets(&pool[index + 1..], size, picked, options);
+        picked.pop();
+    }
 }
 
 /// CR 608.2d: Generate every comma-joined unordered `count`-combination of the
 /// keyword option list (Greymond's "choose two abilities from among first
 /// strike, vigilance, and lifelink" → `["First Strike, Vigilance", "First
-/// Strike, Lifelink", "Vigilance, Lifelink"]`). Mirrors `two_color_options`:
+/// Strike, Lifelink", "Vigilance, Lifelink"]`). Mirrors `color_set_options`:
 /// order within a combination doesn't matter, so combinations use ascending
 /// index tuples (no permutations). The resulting comma-joined string is one
 /// selectable option; `bind_named_choice` splits it back into individual
@@ -2641,7 +2695,7 @@ mod tests {
     #[test]
     fn choose_two_colors_offers_ten_combinations() {
         let mut state = GameState::new_two_player(42);
-        let ability = make_choose_ability(ChoiceType::TwoColors);
+        let ability = make_choose_ability(ChoiceType::two_colors());
         let mut events = Vec::new();
         resolve(&mut state, &ability, &mut events).unwrap();
         match &state.waiting_for {

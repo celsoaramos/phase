@@ -10644,11 +10644,11 @@ fn remand_counter_spell_zone_redirect_hand_and_draw_chains() {
     );
 }
 
-/// NEGATIVE: Hinder — "put that card on your choice of the top or bottom ..."
-/// is NOT supported (no fixed destination); the recognizer must return None
-/// so the card is honestly gapped, not silently misparsed.
+/// CR 401.7 + CR 608.2d: Hinder — "put that card on your choice of the top or
+/// bottom ..." lowers to the chosen-end library redirect, with no trailing
+/// graveyard move left behind.
 #[test]
-fn hinder_counter_spell_zone_redirect_unsupported_is_none() {
+fn hinder_counter_spell_zone_redirect_is_the_chosen_library_end() {
     let ability = parse_effect_chain(
             "Counter target spell. If that spell is countered this way, put that card on your choice of the top or bottom of its owner's library instead of into that player's graveyard.",
             AbilityKind::Spell,
@@ -10660,10 +10660,16 @@ fn hinder_counter_spell_zone_redirect_unsupported_is_none() {
     else {
         panic!("expected Counter effect, got {:?}", ability.effect);
     };
+    assert_eq!(
+        countered_spell_zone,
+        &Some(SpellStackToGraveyardReplacement::LibraryTopOrBottom),
+        "Hinder's 'your choice of top or bottom' is the chosen-end redirect"
+    );
     assert!(
-            countered_spell_zone.is_none(),
-            "Hinder's 'your choice of top or bottom' must not match the recognizer, got {countered_spell_zone:?}"
-        );
+        ability.sub_ability.is_none(),
+        "the redirect clause leaves no sub-ability, got {:?}",
+        ability.sub_ability
+    );
 }
 
 /// NEGATIVE: a plain "Counter target spell." has no redirect — the field
@@ -77222,10 +77228,11 @@ fn glimpse_of_tomorrow_keeps_aura_partition_and_rest_placement() {
         !json.contains("\"Unimplemented\""),
         "Glimpse's handled sentence must not leave an unimplemented clause: {json}"
     );
+    // CR 608.2c: "the rest" are the revealed cards still in the
+    // library after both moves; they go to the bottom in a random order.
     assert!(
         // allow-noncombinator: test assertion checks the serialized AST, not parser dispatch
-        json.contains("\"type\":\"PutAtLibraryPosition\"")
-            && json.contains("\"position\":{\"type\":\"Bottom\"}"),
+        json.contains("\"target\":{\"type\":\"LastRevealed\"},\"library_position\":{\"type\":\"Bottom\"},\"random_order\":true"),
         "Glimpse must retain the later rest-on-bottom placement: {json}"
     );
 }
@@ -83934,10 +83941,10 @@ fn assimilate_without_a_card_or_permanent_operand_stays_unimplemented() {
 #[test]
 fn possessive_search_zone_lists_remain_unimplemented() {
     const CASES: &[(&str, &str)] = &[
-        (
-            "Invasive Surgery",
-            "Counter target sorcery spell.\nDelirium — If there are four or more card types among cards in your graveyard, search the graveyard, hand, and library of that spell's controller for any number of cards with the same name as that spell, exile those cards, then that player shuffles.",
-        ),
+        // Fork: Invasive Surgery left this list — "that spell's controller"
+        // names the player whose graveyard, hand, and library are searched,
+        // and "the same name as that spell" reads the countered spell
+        // (`mf_cobertura_20270102_jog44b`).
         // Fork: Lobotomy left this list — "the chosen card" now names the card
         // its reveal choice publishes, so its mandatory "all cards" sweep lowers
         // to `ChangeZoneAll { SameNameAsParentTarget }` (never SearchLibrary).
@@ -85259,7 +85266,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         FilterProp::TargetsOnly { filter } => filter_has_chosen_color(filter),
         FilterProp::Targets { filter }
         | FilterProp::AbilitySourceMatches { filter }
-        | FilterProp::AttachmentMatches { filter } => filter_has_chosen_color(filter),
+        | FilterProp::AttachmentMatches { filter, .. } => filter_has_chosen_color(filter),
         // CR 701.3a: the filter-matched host axis boxes a whole `TargetFilter`,
         // so a stamped prop can sit inside it.
         FilterProp::AttachedTo {
@@ -100198,10 +100205,11 @@ fn emblem_clause_with_single_kind_concession_keeps_unrepresentable_gap() {
 /// CR 609.4b: the rider modifies the grant it FOLLOWS. Without a cast grant
 /// directly before it nothing is folded and the clause is the standalone
 /// concession gap. A concession for one type of mana ("colorless mana as though
-/// …", Abstruse Appropriation) folds as that type's own permission; one for a kind
-/// of source ("mana from snow sources as though …", Draugr Necromancer's wording)
-/// is an honest gap: the grant lowers, the rider is `Unimplemented`, and the grant
-/// is never widened to every mana.
+/// …", Abstruse Appropriation) folds as that type's own permission, and so does
+/// one for a kind of source ("mana from snow sources as though …", Draugr
+/// Necromancer's wording). One that relaxes a single kind to every type ("white
+/// mana as though it were mana of any type") is an honest gap: the grant lowers,
+/// the rider is `Unimplemented`, and the grant is never widened to every mana.
 #[test]
 fn mana_spend_rider_folds_nothing_without_a_matching_grant() {
     let without_grant = parse_effect_chain(
@@ -100239,7 +100247,9 @@ fn mana_spend_rider_folds_nothing_without_a_matching_grant() {
             Effect::GrantCastingPermission {
                 permission: CastingPermission::PlayFromExile {
                     mana_spend_permission: Some(ManaSpendPermission::AnyColorFrom(
-                        crate::types::mana::ManaType::Colorless
+                        crate::types::ability::ManaSpendInput::Type(
+                            crate::types::mana::ManaType::Colorless
+                        )
                     )),
                     ..
                 },
@@ -100249,9 +100259,34 @@ fn mana_spend_rider_folds_nothing_without_a_matching_grant() {
         "colorless mana alone is relaxed: {effects:?}"
     );
 
-    let narrower = "You may cast spells from among cards in exile your opponents own with ice \
-                    counters on them, and you may spend mana from snow sources as though it \
-                    were mana of any color to cast those spells.";
+    let snow = parse_effect_chain(
+        "Exile target nonland permanent. You may cast that card for as long as it remains \
+         exiled, and you may spend mana from snow sources as though it were mana of any color \
+         to cast that spell.",
+        AbilityKind::Spell,
+    );
+    let effects = collect_chain_effects(&snow);
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
+            Effect::GrantCastingPermission {
+                permission: CastingPermission::PlayFromExile {
+                    mana_spend_permission: Some(ManaSpendPermission::AnyColorFrom(
+                        crate::types::ability::ManaSpendInput::Supertype(
+                            crate::types::mana::ManaSupertype::Snow
+                        )
+                    )),
+                    ..
+                },
+                ..
+            }
+        )),
+        "mana from snow sources alone is relaxed: {effects:?}"
+    );
+
+    let narrower = "Exile target nonland permanent. You may cast that card for as long as it \
+                    remains exiled, and you may spend white mana as though it were mana of any \
+                    type to cast that spell.";
     let chain = parse_effect_chain(narrower, AbilityKind::Spell);
     let effects = collect_chain_effects(&chain);
     let widened = effects.iter().any(|effect| match effect {
@@ -100460,13 +100495,23 @@ fn mana_spend_rider_grammar() {
         (
             "you may spend colorless mana as though it were mana of any color to cast that spell",
             Some(Concession(ManaSpendPermission::AnyColorFrom(
-                crate::types::mana::ManaType::Colorless,
+                crate::types::mana::ManaType::Colorless.into(),
             ))),
         ),
-        // Narrower than "mana" by its source: reported as a single kind.
+        // Narrower than "mana" by its source: the concession carries the
+        // source supertype.
         (
             "you may spend mana from snow sources as though it were mana of any color to cast \
              those spells",
+            Some(Concession(ManaSpendPermission::AnyColorFrom(
+                crate::types::ability::ManaSpendInput::Supertype(
+                    crate::types::mana::ManaSupertype::Snow,
+                ),
+            ))),
+        ),
+        // One kind of mana relaxed to every type: no permission shape.
+        (
+            "you may spend white mana as though it were mana of any type to cast those spells",
             Some(SingleKind),
         ),
         // Not a cast rider at all.
@@ -103941,12 +103986,30 @@ fn bottom_card_per_player_library_fails_closed() {
 fn perpetual_pt_unmodelable_subject_or_amount_is_unimplemented() {
     for text in [
         "Creature cards in your graveyard perpetually get +X/+X, where X is the number of lands you control.",
+        "Creatures you control perpetually get +X/+X, where X is the number of lands you control.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        assert!(
+            matches!(def.effect.as_ref(), Effect::Unimplemented { name, .. } if name == "perpetual_modify_pt"),
+            "{text}: {:?}",
+            def.effect
+        );
+    }
+    // Fixed-delta battlefield populations are modelled as untargeted perpetual
+    // population edits (Legion of Clay; Lae'zel, Primal Warrior).
+    for text in [
         "Creatures you control perpetually get +1/+1.",
         "Creatures you control and creature cards in your hand perpetually get +1/+1.",
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
         assert!(
-            matches!(def.effect.as_ref(), Effect::Unimplemented { name, .. } if name == "perpetual_modify_pt"),
+            matches!(
+                def.effect.as_ref(),
+                Effect::ApplyPerpetual {
+                    selection: crate::types::ability::PerpetualSelection::All,
+                    ..
+                }
+            ),
             "{text}: {:?}",
             def.effect
         );
@@ -104424,7 +104487,6 @@ fn a_perpetual_pt_clause_never_lowers_to_a_plain_pump() {
     for text in [
         "Hurkyl's Prodigy can't be blocked this turn and it perpetually gets +2/+0",
         "return ~ to the battlefield tapped and it perpetually gets +1/+0",
-        "~ and that Dragon card each perpetually get +1/+1",
         "those duplicates perpetually get +X/+X",
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
@@ -104447,6 +104509,9 @@ fn a_perpetual_pt_clause_never_lowers_to_a_plain_pump() {
     for text in [
         "it perpetually gets +1/+1",
         "return ~ to the battlefield, and it perpetually gets +1/+1",
+        // The compound self + demonstrative subject (Darigaaz's Whelp) is two
+        // perpetual edits, one per conjunct.
+        "~ and that Dragon card each perpetually get +1/+1",
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
         let effects = chain_effects(&def);
@@ -104471,24 +104536,30 @@ fn a_perpetual_pt_clause_never_lowers_to_a_plain_pump() {
 /// gap, so the row does not pass by the arm having stopped matching.
 #[test]
 fn a_perpetual_subject_holding_a_serial_zone_list_is_one_gap() {
-    for text in [
-        "creatures you control and creature cards in your hand, library, and graveyard perpetually get +1/+1",
-        "creatures you control and creature cards in your hand and library perpetually get +1/+1",
-        "Creatures you control and creature cards in your hand, library, and graveyard perpetually get +1/+1.",
+    for (text, populations) in [
+        ("creatures you control and creature cards in your hand, library, and graveyard perpetually get +1/+1", 4),
+        ("creatures you control and creature cards in your hand and library perpetually get +1/+1", 3),
+        ("Creatures you control and creature cards in your hand, library, and graveyard perpetually get +1/+1.", 4),
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
         let effects = chain_effects(&def);
+        // One perpetual edit per population (battlefield + each zone), all of
+        // them untargeted populations — never a pump, never a split-off gap.
         assert_eq!(
             effects.len(),
-            1,
-            "{text:?} must stay a single clause, got {effects:?}"
+            populations,
+            "{text:?} must lower one edit per population, got {effects:?}"
         );
         assert!(
-            matches!(
-                &effects[0],
-                Effect::Unimplemented { name, .. } if name == "perpetual_modify_pt"
-            ),
-            "{text:?} must fail closed on the perpetual gap, got {effects:?}"
+            effects.iter().all(|e| matches!(
+                e,
+                Effect::ApplyPerpetual {
+                    modification: PerpetualModification::ModifyPowerToughness { .. },
+                    selection: crate::types::ability::PerpetualSelection::All,
+                    ..
+                }
+            )),
+            "{text:?} must be perpetual population edits, got {effects:?}"
         );
     }
 }
@@ -105590,7 +105661,8 @@ fn p5b_rhuk_parses_attack_and_dies_legs() {
 }
 
 /// P5: family D — Rhuk attaches every Equipment attached to the triggering
-/// creature to itself (`Host{TriggeringSource}`, not `ParentTarget`).
+/// creature to itself (`Host{TriggeringSource}`, not `ParentTarget`). Once that
+/// creature has died it is what was attached to it as it left (CR 603.10a).
 #[test]
 fn p5_rhuk_attaches_triggering_creatures_equipment_to_itself() {
     let text = "Trample, haste\nWhenever an equipped creature you control other than Rhuk attacks or dies, you may attach all Equipment attached to that creature to Rhuk.";
@@ -105601,14 +105673,14 @@ fn p5_rhuk_attaches_triggering_creatures_equipment_to_itself() {
         &["Legendary".to_string()],
         &attached_set_type_list("Creature"),
     );
-    let bodies: Vec<&AbilityDefinition> = parsed
+    let bodies: Vec<_> = parsed
         .triggers
         .iter()
-        .filter_map(|trigger| trigger.execute.as_deref())
+        .filter_map(|trigger| Some((&trigger.mode, trigger.execute.as_deref()?)))
         .collect();
     assert!(!bodies.is_empty(), "reach guard: Rhuk has trigger bodies");
     let mut saw_attach = false;
-    for body in bodies {
+    for (mode, body) in bodies {
         if let Effect::Attach {
             attachment,
             target,
@@ -105625,8 +105697,15 @@ fn p5_rhuk_attaches_triggering_creatures_equipment_to_itself() {
                 },
                 "all Equipment attached to the creature is a determined set"
             );
+            let after_death = *mode == crate::types::triggers::TriggerMode::ChangesZone;
+            assert_eq!(
+                format!("{attachment:?}").contains("WasAttachedToEventObject"),
+                after_death,
+                "got {attachment:?}"
+            );
             assert!(
-                all_typed_legs_carry_host(attachment, &TargetFilter::TriggeringSource),
+                after_death
+                    || all_typed_legs_carry_host(attachment, &TargetFilter::TriggeringSource),
                 "the host is the triggering creature, got {attachment:?}"
             );
         }
@@ -107834,15 +107913,24 @@ fn sphinx_ambassador_search_choose_and_guarded_delivery() {
 
 /// D8 (iv): a coordinated body whose verb is a gap surfaces the BODY's gap name
 /// over the whole clause — the subject is bound, the verb is the gap. Where the verb
-/// reads and only its two actors can't be bound (Malik, Grim Manipulator's ETB, whose
-/// "secretly choose" one player can follow), the gap is the subject's.
+/// reads and only its two actors can't be bound (Malik, Grim Manipulator's ETB with
+/// a second chooser the secret choice has no seat for: "target creature's
+/// controller"), the gap is the subject's.
 #[test]
 fn coordinated_body_gap_surfaces_the_body_gap_name() {
-    for (verb, gap) in [
-        ("secretly sketch", "unrecognized_clause_head"),
-        ("secretly choose", "unbound_subject"),
+    for (subject, verb, gap) in [
+        (
+            "target opponent",
+            "secretly sketch",
+            "unrecognized_clause_head",
+        ),
+        (
+            "target creature's controller",
+            "secretly choose",
+            "unbound_subject",
+        ),
     ] {
-        let clause = format!("you and target opponent each {verb} a creature that player controls");
+        let clause = format!("you and {subject} each {verb} a creature that player controls");
         let parsed = parse_oracle_text(
             &format!("When Malik, Grim Manipulator enters, {clause}. Then those choices are revealed, and that player sacrifices those creatures.\nWhenever an opponent sacrifices a creature, you create a Treasure token."),
             "Malik, Grim Manipulator",
@@ -118247,16 +118335,9 @@ fn reveal_hand_conjunct_without_grammar_is_an_explicit_gap() {
         ),
         // Fork: Infernal Kirin left this list — inside its cast trigger "that
         // spell's mana value" reads the event spell (`ObjectManaValue { EventSource }`).
-        (
-            "Rakdos Augermage",
-            "Creature",
-            "First strike\n{T}: Reveal your hand and discard a card of target opponent's choice. Then that player reveals their hand and discards a card of your choice. Activate only as a sorcery.",
-            &["First strike"],
-            &[
-                "discard a card of target opponent's choice",
-                "discard a card of your choice",
-            ],
-        ),
+        // Fork: Rakdos Augermage left this list — "discard a card of <player>'s
+        // choice" reads as that player choosing a card from the revealed hand
+        // (`restate_discard_of_players_choice`, `mf_cobertura_20270102_jog44m`).
     ];
     for (name, card_type, text, keywords, expected) in cases {
         let keywords: Vec<String> = keywords.iter().map(|k| k.to_string()).collect();
@@ -122425,7 +122506,9 @@ fn plural_sacrifice_preserves_declared_and_immediate_routes() {
             std::ops::ControlFlow::Continue(())
         },
     );
-    assert!(immediate_sacrifice && unsupported_producer);
+    // CR 608.2d + CR 701.21a: the secret choice is read now, so the chosen
+    // creatures are sacrificed at once and nothing is left unsupported.
+    assert!(immediate_sacrifice && !unsupported_producer);
 }
 
 #[test]
@@ -124685,7 +124768,7 @@ fn domesticated_watercourse_becomes_equipment_artifact_until_end_of_turn() {
 }
 
 #[test]
-fn captain_rex_nebula_replaces_target_card_types_and_preserves_crash_land_gap() {
+fn captain_rex_nebula_becomes_a_vehicle_with_base_pt_and_crash_land_trigger() {
     let parsed = parse_card(
         r#"At the beginning of combat on your turn, choose target nonland permanent you control. Until end of turn, it becomes a Vehicle artifact with base power and toughness each equal to its mana value, and it gains crew 2 and "Crash Land — Whenever this Vehicle deals damage, roll a six-sided die. If the result is equal to this Vehicle's mana value, sacrifice this Vehicle, then it deals that much damage to any target.""#,
         "Captain Rex Nebula",
@@ -124718,18 +124801,43 @@ fn captain_rex_nebula_replaces_target_card_types_and_preserves_crash_land_gap() 
             ContinuousModification::AddSubtype { subtype },
         ] if core_types == &[CoreType::Artifact] && subtype == "Vehicle"
     )));
-    assert!(modifications.iter().any(|modification| {
-        matches!(
-            modification,
-            ContinuousModification::GrantAbility { definition }
-                if matches!(
-                    definition.effect.as_ref(),
-                    Effect::Unimplemented { name, description: Some(description) }
-                        if name == "unrecognized_clause_head"
-                            && description == "Crash Land — Whenever ~ deals damage"
-                )
-        )
-    }));
+    // CR 613.4b: base power and toughness each equal to its own mana value.
+    for modification in [
+        ContinuousModification::SetPowerDynamic {
+            value: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectManaValue {
+                    scope: ObjectScope::Recipient,
+                },
+            },
+        },
+        ContinuousModification::SetToughnessDynamic {
+            value: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectManaValue {
+                    scope: ObjectScope::Recipient,
+                },
+            },
+        },
+    ] {
+        assert!(modifications.contains(&modification), "{modifications:#?}");
+    }
+    // CR 207.2d + CR 603.1: the flavor word "Crash Land" has no rules
+    // meaning; the quoted text is a granted triggered ability.
+    assert!(
+        modifications.iter().any(|modification| {
+            matches!(
+                modification,
+                ContinuousModification::GrantTrigger { trigger }
+                    if trigger.mode == TriggerMode::DamageDone
+                        && trigger.execute.as_deref().is_some_and(|execute| {
+                            matches!(execute.effect.as_ref(), Effect::RollDie { sides: 6, .. })
+                        })
+            )
+        }),
+        "{modifications:#?}"
+    );
+    assert!(!modifications
+        .iter()
+        .any(|modification| matches!(modification, ContinuousModification::GrantAbility { .. })));
 }
 
 #[test]
@@ -124785,14 +124893,24 @@ fn search_without_stated_destination_does_not_move_the_card() {
             grim_effects.as_slice(),
             [
                 Effect::SearchLibrary { reveal: true, .. },
-                Effect::Unimplemented { name, .. },
+                Effect::LoseLife { .. },
                 Effect::Shuffle {
                     target: TargetFilter::Controller,
                 },
-            ] if name == "unbound_subject"
+            ]
         ),
-        "expected revealing search -> unbound_subject -> shuffle with no Library->Hand delivery, \
+        "expected revealing search -> life loss -> shuffle with no Library->Hand delivery, \
          got: {grim_effects:?}"
+    );
+    let loss = grim_spells[0].sub_ability.as_deref().expect("life loss");
+    assert!(
+        loss.condition.is_some(),
+        "only who cast that name: {loss:?}"
+    );
+    assert_eq!(
+        loss.sub_ability.as_deref().expect("shuffle").sub_link,
+        SubAbilityLink::SequentialSibling,
+        "the shuffle happens even if nobody cast that name"
     );
 
     let lay_of_the_land = parse_card(
@@ -125817,7 +125935,7 @@ fn named_power_quantity_declares_its_object_target() {
 }
 
 #[test]
-fn sentinel_retains_the_base_unparsed_quantity() {
+fn sentinel_sets_its_base_toughness_from_the_creature_it_fights() {
     let parsed = parse_oracle_text(
         "{0}: This creature's base toughness becomes equal to 1 plus the power of target creature blocking or blocked by this creature. (This effect lasts indefinitely.)",
         "Sentinel",
@@ -125829,13 +125947,18 @@ fn sentinel_retains_the_base_unparsed_quantity() {
         panic!("expected one activated ability: {:?}", parsed.abilities);
     };
     assert_eq!(ability.kind, AbilityKind::Activated);
-    assert_eq!(
-        *ability.effect,
-        Effect::unimplemented(
-            "unparsed_quantity",
-            "~'s base toughness becomes equal to 1 plus the power of target creature blocking or blocked by ~",
-        )
-    );
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = ability.effect.as_ref()
+    else {
+        panic!("expected the toughness change, got {:?}", ability.effect);
+    };
+    assert!(matches!(
+        static_abilities[0].modifications.as_slice(),
+        [ContinuousModification::SetToughnessDynamic {
+            value: QuantityExpr::Offset { offset: 1, .. }
+        }]
+    ));
     assert!(ability.sub_ability.is_none());
 }
 

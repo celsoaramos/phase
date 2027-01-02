@@ -52,6 +52,11 @@ impl FromIterator<ManaColor> for LifePaymentColors {
 pub struct ManaSpendPolicy {
     any_color: ManaTypeSet,
     any_type: ManaTypeSet,
+    /// CR 107.4h + CR 609.4b: types that substitute for a colored requirement
+    /// only when a snow source produced the unit ("spend mana from snow sources
+    /// as though it were mana of any color"). Snow is neither a color nor a
+    /// type of mana, so this input is read off the unit's provenance.
+    snow_any_color: ManaTypeSet,
 }
 
 impl ManaSpendPolicy {
@@ -59,7 +64,7 @@ impl ManaSpendPolicy {
         concession: super::ability::ManaSpendPermission,
         input_type: Option<ManaType>,
     ) -> Self {
-        use super::ability::ManaSpendPermission;
+        use super::ability::{ManaSpendInput, ManaSpendPermission};
         let inputs =
             input_type.map_or_else(|| ManaType::ALL.into_iter().collect(), ManaTypeSet::of);
         match concession {
@@ -71,11 +76,21 @@ impl ManaSpendPolicy {
                 any_type: inputs,
                 ..Self::default()
             },
-            ManaSpendPermission::AnyColorFrom(input) if inputs.contains(input) => Self {
-                any_color: ManaTypeSet::of(input),
-                ..Self::default()
-            },
-            ManaSpendPermission::AnyColorFrom(_) => Self::default(),
+            ManaSpendPermission::AnyColorFrom(ManaSpendInput::Type(input))
+                if inputs.contains(input) =>
+            {
+                Self {
+                    any_color: ManaTypeSet::of(input),
+                    ..Self::default()
+                }
+            }
+            ManaSpendPermission::AnyColorFrom(ManaSpendInput::Type(_)) => Self::default(),
+            ManaSpendPermission::AnyColorFrom(ManaSpendInput::Supertype(ManaSupertype::Snow)) => {
+                Self {
+                    snow_any_color: inputs,
+                    ..Self::default()
+                }
+            }
         }
     }
 
@@ -83,9 +98,13 @@ impl ManaSpendPolicy {
         Self {
             any_color: self.any_color.union(other.any_color),
             any_type: self.any_type.union(other.any_type),
+            snow_any_color: self.snow_any_color.union(other.snow_any_color),
         }
     }
 
+    /// CR 609.4b: every type that may substitute for `required`, counting the
+    /// snow-only input as if its provenance held. A unit drawn from this set
+    /// must still pass [`Self::accepts_unit`].
     pub fn substitution_types(self, required: ManaType) -> ManaTypeSet {
         match required {
             ManaType::Colorless => self.any_type,
@@ -93,8 +112,34 @@ impl ManaSpendPolicy {
             | ManaType::Blue
             | ManaType::Black
             | ManaType::Red
-            | ManaType::Green => self.any_color.union(self.any_type),
+            | ManaType::Green => self
+                .any_color
+                .union(self.any_type)
+                .union(self.snow_any_color),
         }
+    }
+
+    /// CR 107.4h + CR 609.4b: the types that substitute for `required` only
+    /// when a snow source produced the unit.
+    fn snow_only_substitutions(self, required: ManaType) -> ManaTypeSet {
+        match required {
+            ManaType::Colorless => ManaTypeSet::EMPTY,
+            ManaType::White
+            | ManaType::Blue
+            | ManaType::Black
+            | ManaType::Red
+            | ManaType::Green => self
+                .snow_any_color
+                .difference(self.any_color.union(self.any_type)),
+        }
+    }
+
+    /// CR 107.4h + CR 609.4b: whether some substitution depends on the unit's
+    /// snow provenance, so a type-level check cannot decide it.
+    pub fn reads_snow_provenance(self) -> bool {
+        ManaType::ALL
+            .into_iter()
+            .any(|required| !self.snow_only_substitutions(required).is_empty())
     }
 
     pub(crate) fn substitutions_for(self, required: &[ManaType]) -> ManaTypeSet {
@@ -107,13 +152,32 @@ impl ManaSpendPolicy {
 
     pub(crate) fn has_filtered_inputs(self) -> bool {
         let all: ManaTypeSet = ManaType::ALL.into_iter().collect();
-        [self.any_color.union(self.any_type), self.any_type]
-            .into_iter()
-            .any(|inputs| !inputs.is_empty() && inputs != all)
+        self.reads_snow_provenance()
+            || [self.any_color.union(self.any_type), self.any_type]
+                .into_iter()
+                .any(|inputs| !inputs.is_empty() && inputs != all)
     }
 
+    /// CR 609.4b: may mana of type `actual`, whatever source made it, pay
+    /// `required`? Snow-only substitutes never qualify here.
     pub fn accepts(self, actual: ManaType, required: ManaType) -> bool {
-        actual == required || self.substitution_types(required).contains(actual)
+        actual == required
+            || (self.substitution_types(required).contains(actual)
+                && !self.snow_only_substitutions(required).contains(actual))
+    }
+
+    /// CR 107.4h + CR 609.4b: may this actual unit pay `required`? A snow-only
+    /// substitute qualifies only when a snow source produced it.
+    pub fn accepts_unit(self, unit: &ManaShape, required: ManaType) -> bool {
+        self.accepts(unit.color, required)
+            || (unit.is_snow() && self.snow_only_substitutions(required).contains(unit.color))
+    }
+
+    /// CR 107.4h + CR 609.4b: may a unit of type `actual` with snow provenance
+    /// `snow` pay `required`? The planner's form of [`Self::accepts_unit`].
+    pub fn accepts_provenance(self, actual: ManaType, snow: bool, required: ManaType) -> bool {
+        self.accepts(actual, required)
+            || (snow && self.snow_only_substitutions(required).contains(actual))
     }
 }
 
@@ -232,6 +296,16 @@ pub struct TapsForManaSelection {
 
 /// Stable semantic selection for one currently activatable mana-source row.
 ///
+/// CR 113.1b + CR 605.1a: one activated mana ability a player has — the
+/// `modification`-th `GrantAbility` of the player-scoped continuous effect
+/// `effect_id` (Channel). The reducer re-reads the live effect, so a stale
+/// reference to an ended effect names nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct PlayerManaAbilityRef {
+    pub effect_id: u64,
+    pub modification: usize,
+}
+
 /// The action carries every field that can change legality or resolution, but
 /// the reducer never trusts those fields directly: it enumerates current live
 /// options and requires one exact semantic match before activating that live
@@ -417,6 +491,7 @@ fn cmp_mana_restriction(left: &ManaRestriction, right: &ManaRestriction) -> std:
             ManaRestriction::ConvokePayment => 19,
             ManaRestriction::OnlyForSpellProperty(_) => 20,
             ManaRestriction::NotForGenericMana => 21,
+            ManaRestriction::OnlyForColorlessCosts => 22,
         }
     }
     rank(left).cmp(&rank(right)).then_with(|| match (left, right) {
@@ -580,6 +655,9 @@ fn ability_tag_rank(value: AbilityTag) -> u8 {
         AbilityTag::CumulativeUpkeep => 10,
         AbilityTag::Echo => 11,
         AbilityTag::Modular => 12,
+        AbilityTag::Mentor => 13,
+        AbilityTag::Embalm => 14,
+        AbilityTag::Eternalize => 15,
     }
 }
 
@@ -1607,6 +1685,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -1642,6 +1721,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -1680,6 +1760,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -1711,6 +1792,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -1780,6 +1862,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -1804,6 +1887,7 @@ mod tests {
             source_subtypes: &source_subtypes,
             ability_tag: None,
             granted_mana_spending: None,
+            cost_symbols: Default::default(),
             mana_color_constraint: ActivationManaColorConstraint::Only(ManaColor::Red),
         };
         let mut pool = ManaPool::from_units(vec![
@@ -1847,6 +1931,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -1865,6 +1950,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -1895,6 +1981,7 @@ mod tests {
             color_count: Some(1),
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -1912,6 +1999,7 @@ mod tests {
             color_count: Some(2),
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,

@@ -60,9 +60,10 @@ use super::oracle_nom::primitives::{
 use super::oracle_attraction::parse_attraction_visit_triggers;
 use super::oracle_casting::{
     additional_cost_line_text, extract_spend_only_on_x_prefix, is_cast_this_spell_only_line,
-    parse_additional_cost_copy_trigger, parse_additional_cost_line, parse_casting_restriction_line,
-    parse_conditional_self_payment, parse_spell_casting_option_line,
-    split_additional_cost_trailing_spell_reduction, split_additional_cost_when_you_do,
+    is_one_mana_of_each_color_line, parse_additional_cost_copy_trigger, parse_additional_cost_line,
+    parse_casting_restriction_line, parse_conditional_self_payment,
+    parse_spell_casting_option_line, split_additional_cost_trailing_spell_reduction,
+    split_additional_cost_when_you_do,
 };
 use super::oracle_class::parse_class_oracle_text;
 use super::oracle_classifier::{
@@ -972,6 +973,80 @@ fn try_parse_mulligan_time_ability(line: &str, lower: &str) -> Option<AbilityIr>
     ir.shell.optional = true;
     ir.shell.description = Some(line.to_string());
     Some(ir)
+}
+
+/// CR 113.1b + CR 605.1a + CR 605.3a: "<duration>, any time you could activate
+/// a mana ability, you may <cost>. If you do, <add mana>." (Channel) grants
+/// the spell's controller an activated mana ability for the duration: the
+/// player, not an object, has the ability, and may activate it exactly when a
+/// mana ability could be activated. The body reads as "[Cost]: [Effect]." —
+/// the optional payment is the cost, the "if you do" mana production is the
+/// effect — and is lowered by the normal effect-chain path; any other body
+/// shape (no payment, no mana production, a further instruction) fails the
+/// recognizer closed and the line falls through to the generic path.
+#[inline(never)]
+fn try_parse_player_granted_mana_ability(
+    line: &str,
+    lower: &str,
+) -> Option<crate::parser::oracle_ir::history_provenance::Lowered<AbilityDefinition>> {
+    let (duration, body) = nom_on_lower(line, lower, |input| {
+        let (input, duration) =
+            terminated(super::oracle_nom::duration::parse_duration, tag(", ")).parse(input)?;
+        let (input, _) = tag("any time you could activate a mana ability, ").parse(input)?;
+        Ok((input, duration))
+    })?;
+
+    let lowered = crate::parser::oracle_effect::lower_ability_ir_with_provenance(
+        &crate::parser::oracle_effect::parse_ability_ir_standalone(body, AbilityKind::Spell),
+    );
+    let payment = &lowered.value;
+    // CR 118.1: "you may pay [cost]" by the ability's controller is the cost.
+    let Effect::PayCost {
+        cost,
+        scale: None,
+        payer: TargetFilter::Controller,
+    } = payment.effect.as_ref()
+    else {
+        return None;
+    };
+    // CR 605.1a: "If you do, add [mana]" is the mana ability's whole effect.
+    let production = payment.sub_ability.as_deref()?;
+    // CR 119.4: the engine activates a player-held mana ability whose cost is
+    // a life payment; any other cost fails closed.
+    if !matches!(cost, AbilityCost::PayLife { .. })
+        || !payment.optional
+        || production.condition != Some(AbilityCondition::effect_performed())
+        || !matches!(production.effect.as_ref(), Effect::Mana { .. })
+        || production.sub_ability.is_some()
+        || has_unimplemented(production)
+    {
+        return None;
+    }
+
+    let mut granted = AbilityDefinition::new(AbilityKind::Activated, (*production.effect).clone())
+        .cost(cost.clone());
+    granted.description = Some(body.trim_end_matches('.').to_string());
+
+    let grant = StaticDefinition::continuous()
+        .affected(TargetFilter::Controller)
+        .modifications(vec![ContinuousModification::GrantAbility {
+            definition: Box::new(granted),
+        }]);
+    let mut def = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::GenericEffect {
+            static_abilities: vec![grant],
+            duration: Some(duration.clone()),
+            target: None,
+            end_cost: None,
+        },
+    )
+    .description(line.to_string());
+    def.duration = Some(duration);
+    Some(crate::parser::oracle_ir::history_provenance::Lowered {
+        value: def,
+        history: Vec::new(),
+    })
 }
 
 /// CR 614.1c + CR 603.6d: emit the "As ~ enters, <one-shot>" replacement for
@@ -3233,6 +3308,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::BasicLandTypeCount { .. }
         | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
@@ -9039,6 +9115,10 @@ fn parse_normalized_oracle_ir(
     // find nothing to replace and strategy 5 is short-circuited by its
     // `!result.contains('~')` guard, making re-entry an idempotent no-op.
     // allow-noncombinator: structural physical-line framing for source anchors, not Oracle phrase dispatch.
+    let first_spell_rider = split_first_spell_rider(normalized_oracle_text);
+    let normalized_oracle_text = first_spell_rider
+        .as_deref()
+        .unwrap_or(normalized_oracle_text);
     let source_lines: Vec<&str> = normalized_oracle_text.split('\n').collect();
     let document_view = mask_multiline_reminder_text(normalized_oracle_text);
     // allow-noncombinator: structural physical-line framing of the byte-preserving parser view.
@@ -9435,7 +9515,13 @@ fn parse_normalized_oracle_ir(
         let line = strip_x_cant_be_zero_suffix(&line);
         let line = if let Some((remaining, restriction)) = extract_spend_only_on_x_prefix(&line) {
             emitter.casting_restriction_at(item_line, restriction);
-            remaining.to_string()
+            if is_one_mana_of_each_color_line(remaining) {
+                emitter
+                    .casting_restriction_at(item_line, CastingRestriction::OneManaOfEachColorOnX);
+                String::new()
+            } else {
+                remaining.to_string()
+            }
         } else {
             line
         };
@@ -11707,6 +11793,14 @@ fn parse_normalized_oracle_ir(
         }
 
         if let Some(def) = try_parse_opening_hand_reveal_delayed_trigger(&line, &lower) {
+            emitter.ability_with_provenance_at_route(item_line, def, OuterRoute::ImperativeEffect);
+            i += 1;
+            continue;
+        }
+
+        // CR 113.1b + CR 605.3a: "<duration>, any time you could activate a mana
+        // ability, you may <cost>. If you do, <add mana>." (Channel).
+        if let Some(def) = try_parse_player_granted_mana_ability(&line, &lower) {
             emitter.ability_with_provenance_at_route(item_line, def, OuterRoute::ImperativeEffect);
             i += 1;
             continue;
@@ -14578,6 +14672,7 @@ fn parse_oracle_pipeline(
     let mut raw_lowered = capture_stages.then(|| parsed.clone());
     render_granting_self_descriptions(&mut parsed, card_name);
     fold_delayed_token_riders(&mut parsed);
+    link_token_departures(&mut parsed);
     demote_unbound_delayed_sweeps(&mut parsed);
     demote_unenforceable_replacement_lifetimes(&mut parsed);
     demote_unsupported_composite_counter_choice_costs(&mut parsed);
@@ -15675,6 +15770,81 @@ fn fold_token_riders_in(def: &mut AbilityDefinition) {
     }
 }
 
+/// CR 603.2: "The first spell you cast during each of your turns has assist. When you cast
+/// that spell, if another player spent mana to cast it, you and that player each draw a
+/// card." (Yume, Chronicler of Valor) is a static ability and a triggered ability in one
+/// paragraph. The triggered one stands alone once "that spell" is spelled out.
+fn split_first_spell_rider(text: &str) -> Option<String> {
+    let (_, (before, after)) = super::oracle_nom::primitives::split_once_on(
+        text,
+        ". When you cast that spell, if another player spent mana to cast it, you and that player each draw a card.",
+    )
+    .ok()?;
+    let line = before.rsplit_once('\n').map_or(before, |(_, line)| line);
+    tag::<_, _, OracleError<'_>>("The first spell you cast during each of your turns has ")
+        .parse(line)
+        .ok()?;
+    Some(format!(
+        "{before}.\nWhenever you cast your first spell during each of your turns, if another player spent mana to cast it, you and that other player each draw a card.{after}"
+    ))
+}
+
+/// CR 607.2 + CR 603.7a: "When this enchantment leaves the battlefield, exile the token.
+/// When the token leaves the battlefield, sacrifice this enchantment." (Dance of Many)
+/// printed as abilities of their own name the token the enters ability made. Each becomes
+/// the delayed trigger that ability creates with the token, the form Stangg prints
+/// ("Exile that token when ~ leaves the battlefield. …").
+fn link_token_departures(parsed: &mut ParsedAbilities) {
+    fn leaves_with_nothing_else(trigger: &TriggerDefinition) -> Option<&Effect> {
+        let execute = trigger.execute.as_deref()?;
+        execute.sub_ability.is_none().then_some(&*execute.effect)
+    }
+    let exiles = parsed.triggers.iter().position(|trigger| {
+        trigger.mode == TriggerMode::LeavesBattlefield
+            && trigger.valid_card == Some(TargetFilter::SelfRef)
+            && matches!(
+                leaves_with_nothing_else(trigger),
+                Some(Effect::ChangeZone {
+                    destination: Zone::Exile,
+                    target: TargetFilter::ParentTarget,
+                    ..
+                })
+            )
+    });
+    let sacrifices = parsed.triggers.iter().position(|trigger| {
+        matches!(
+            &trigger.mode,
+            TriggerMode::Unknown(head)
+                if head.eq_ignore_ascii_case("when the token leaves the battlefield")
+        ) && matches!(
+            leaves_with_nothing_else(trigger),
+            Some(Effect::Sacrifice {
+                target: TargetFilter::SelfRef,
+                ..
+            })
+        )
+    });
+    let maker = parsed.triggers.iter().position(|trigger| {
+        matches!(
+            leaves_with_nothing_else(trigger),
+            Some(Effect::CopyTokenOf { .. } | Effect::Token { .. })
+        )
+    });
+    let (Some(exiles), Some(sacrifices), Some(maker)) = (exiles, sacrifices, maker) else {
+        return;
+    };
+    let Some(execute) = parsed.triggers[maker].execute.as_deref_mut() else {
+        return;
+    };
+    let linked = super::oracle_effect::token_and_source_leave_together(execute.kind);
+    execute.sub_ability = Some(Box::new(linked));
+    let mut index = 0;
+    parsed.triggers.retain(|_| {
+        index += 1;
+        index - 1 != exiles && index - 1 != sacrifices
+    });
+}
+
 fn token_rider_statics(node: &AbilityDefinition) -> Option<Vec<StaticDefinition>> {
     let Effect::GenericEffect {
         static_abilities,
@@ -16055,6 +16225,7 @@ fn render_delayed_condition_descriptions(
         | D::AtNextPhaseForPlayer { .. }
         | D::AtBeginningOfAddedPhase { .. }
         | D::AtBeginningOfGrantedTurn { .. }
+        | D::AtNextPhaseOf { .. }
         | D::WhenLeavesPlay { .. }
         | D::WhenDies { .. }
         | D::WhenLeavesPlayFiltered { .. }

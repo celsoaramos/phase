@@ -1723,6 +1723,11 @@ fn parse_target_with_referent<'a>(
             // amassed Army" (Goblin Plate Mail).
             value(TargetFilter::AmassedArmy, parse_amassed_army_phrase),
             parse_assimilated_with_source_reference,
+            // CR 509.3b + CR 509.3d: the two creatures of the block that triggered the
+            // ability, whichever its own source is ("destroy the blocking creature",
+            // No Quarter).
+            value(TargetFilter::TriggeringSource, tag("the blocking creature")),
+            value(TargetFilter::EventTarget, tag("the attacking creature")),
             value(
                 TargetFilter::TriggeringSource,
                 (
@@ -16657,12 +16662,15 @@ fn parse_zone_position_ref<'a>(text: &'a str, lower: &str) -> Option<(TargetFilt
             return None;
         };
 
-    // Optional number: "three ", "two ", "x ", etc. — skip it, we only care about the zone.
-    let (after_number, has_count) =
-        if let Ok((rest, _)) = nom_primitives::parse_number_or_x(after_position) {
-            (rest.trim_start(), true)
+    // Optional number: "three ", "two ", "x ", etc. A literal count bounds a
+    // graveyard's top cards; otherwise only the zone matters.
+    let (after_number, has_count, literal_count) =
+        if let Ok((rest, n)) = nom_primitives::parse_number(after_position) {
+            (rest.trim_start(), true, Some(n))
+        } else if let Ok((rest, _)) = nom_primitives::parse_number_or_x(after_position) {
+            (rest.trim_start(), true, None)
         } else {
-            (after_position, false)
+            (after_position, false, None)
         };
 
     // Optional type word before "card"/"cards": "creature card", "instant card", etc.
@@ -16798,12 +16806,22 @@ fn parse_zone_position_ref<'a>(text: &'a str, lower: &str) -> Option<(TargetFilt
                 // CR 404.1 + CR 404.2: "the top [type] card of <possessive>
                 // graveyard" is ONE card — the topmost among that pile's cards
                 // of the named type — not any matching card in it.
-                if is_top && !has_count && *zone == Zone::Graveyard && word == zone_word {
+                // "the top two cards of your graveyard" (Phyrexian Grimoire) is
+                // the topmost two.
+                let top_depth = match (has_count, literal_count) {
+                    (false, _) => Some(1),
+                    (true, Some(n)) if n >= 1 => Some(n),
+                    (true, _) => None,
+                };
+                if let (true, Some(depth), Zone::Graveyard, true) =
+                    (is_top, top_depth, *zone, word == zone_word)
+                {
                     properties.push(FilterProp::TopOfGraveyard {
                         among: Box::new(TargetFilter::Typed(TypedFilter {
                             type_filters: type_filters_vec.clone(),
                             ..TypedFilter::default()
                         })),
+                        depth,
                     });
                 }
                 return Some((
@@ -23153,6 +23171,7 @@ mod tests {
                         // CR 404.2: the topmost matching card, not any.
                         FilterProp::TopOfGraveyard {
                             among: Box::new(TargetFilter::Typed(TypedFilter::creature())),
+                            depth: 1,
                         },
                     ])
             )
@@ -23228,6 +23247,7 @@ mod tests {
                             among: Box::new(TargetFilter::Typed(
                                 TypedFilter::default().subtype("Spirit".to_string())
                             )),
+                            depth: 1,
                         },
                     ])
             )

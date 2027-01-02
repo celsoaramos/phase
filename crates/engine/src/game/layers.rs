@@ -779,7 +779,8 @@ fn permission_scope_is_keyable(scope: &PlayerScope) -> bool {
         | PlayerScope::RecipientController
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
-        | PlayerScope::SourceChosenPlayer => false,
+        | PlayerScope::SourceChosenPlayer
+        | PlayerScope::TriggeringPlayer => false,
     }
 }
 
@@ -814,7 +815,8 @@ fn permission_scope_selects(
         | PlayerScope::RecipientController
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
-        | PlayerScope::SourceChosenPlayer => false,
+        | PlayerScope::SourceChosenPlayer
+        | PlayerScope::TriggeringPlayer => false,
     }
 }
 
@@ -1816,6 +1818,7 @@ impl ConditionContext {
             | PlayerScope::TargetPlayers { .. }
             | PlayerScope::ParentObjectTarget { .. }
             | PlayerScope::SourceChosenPlayer
+            | PlayerScope::TriggeringPlayer
             | PlayerScope::AnyTurn
             | PlayerScope::SpecificPlayer { .. } => false,
         }
@@ -1934,6 +1937,7 @@ fn designation_player(
         | PlayerScope::TargetPlayers { .. }
         | PlayerScope::ParentObjectTarget { .. }
         | PlayerScope::SourceChosenPlayer
+        | PlayerScope::TriggeringPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => None,
     }
@@ -5498,6 +5502,7 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
@@ -5940,6 +5945,7 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
         | QuantityRef::BasicLandTypeCount { .. }
         | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
@@ -6093,7 +6099,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::TargetsOnly { filter: f }
         | FilterProp::Targets { filter: f }
         | FilterProp::AbilitySourceMatches { filter: f }
-        | FilterProp::AttachmentMatches { filter: f } => target_filter_reads_life_total(f),
+        | FilterProp::AttachmentMatches { filter: f, .. } => target_filter_reads_life_total(f),
         // CR 701.3a: the filter-matched host axis nests its own `TargetFilter`,
         // so a life-reading host predicate is routed the same way.
         FilterProp::AttachedTo {
@@ -13331,6 +13337,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::MustAttackDefender { .. }
         | StaticMode::MustAttackIfControllerAttacks
         | StaticMode::MustAttackWithAtLeastOneCreature { .. }
+        | StaticMode::MustAttackIfAttacks { .. }
         | StaticMode::MustBlock
         | StaticMode::MustBlockAttacker { .. }
         | StaticMode::CantDraw { .. }
@@ -13338,6 +13345,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::DoubleTriggers { .. }
         | StaticMode::IgnoreHexproof
         | StaticMode::ExtraBlockers { .. }
+        | StaticMode::ExtraBlockersEqualTo { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
         | StaticMode::RevealFirstDraw { .. }
@@ -14731,6 +14739,17 @@ fn apply_continuous_effect_filtered(
         None
     };
 
+    // CR 702.14a: "landwalk of the chosen type" reads the type chosen for the granting source
+    // (Traveler's Cloak, Camato Scout).
+    let chosen_landwalk = match &effect.modification {
+        ContinuousModification::AddKeyword {
+            keyword: crate::types::keywords::Keyword::Landwalk(qualifier),
+        } => state.objects.get(&effect.source_id).and_then(|source| {
+            crate::game::keywords::landwalk_of_chosen_type(qualifier, source.chosen_land_type())
+        }),
+        _ => None,
+    };
+
     // Pre-read chosen keyword from source (avoids borrow conflict in the loop).
     // CR 608.2d + CR 613.1f: When the modification is `RemoveChosenKeyword`,
     // the granting source's `chosen_attributes` carry the typed `Keyword` that
@@ -15111,6 +15130,16 @@ fn apply_continuous_effect_filtered(
             // `Annihilator(_)`, `Cumulative Upkeep(_)`, and any other
             // parameterized keyword variant.
             ContinuousModification::AddKeyword { keyword } => match keyword {
+                crate::types::keywords::Keyword::Landwalk(_) if chosen_landwalk.is_some() => {
+                    grant_keyword_instance(
+                        obj,
+                        crate::types::keywords::Keyword::Landwalk(
+                            chosen_landwalk.clone().unwrap_or_default(),
+                        ),
+                        effect,
+                        0,
+                    );
+                }
                 // CR 702.11d + CR 609.6: When the granted hexproof quality is
                 // "the chosen color" of the granting source, resolve it to the
                 // concrete color before push so the keyword is self-contained

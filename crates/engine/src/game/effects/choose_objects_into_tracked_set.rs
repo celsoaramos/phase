@@ -77,7 +77,15 @@ pub fn resolve(
 
     // CR 614.12a + CR 609.3: with nothing it could be attached to there is no choice
     // to make, and the permanent enters unattached.
-    if eligible.is_empty() && eligibility == Some(ObjectSelectionEligibility::CouldHostSource) {
+    if eligible.is_empty()
+        && matches!(
+            eligibility,
+            Some(
+                ObjectSelectionEligibility::CouldHostSource
+                    | ObjectSelectionEligibility::BlockableByTarget
+            )
+        )
+    {
         super::publish_fresh_tracked_set(state, Vec::new());
         events.push(GameEvent::EffectResolved {
             kind: EffectKind::from(&ability.effect),
@@ -190,6 +198,12 @@ pub fn resolve(
             let count = distinct_quality_value_count(state, &eligible, quality);
             (count, Some(count))
         }
+        // CR 608.2c + CR 608.2d: every eligible object, in the order the
+        // chooser chooses them.
+        Some(ObjectSelectionCardinality::EachInOrder) => {
+            let count = u32::try_from(eligible.len()).unwrap_or(u32::MAX);
+            (count, Some(count))
+        }
         None => {
             let available = u32::try_from(eligible.len()).unwrap_or(u32::MAX);
             let max = max.map(|maximum| maximum.min(available));
@@ -220,7 +234,8 @@ pub fn resolve(
             ObjectSelectionCardinality::Exactly { .. }
             | ObjectSelectionCardinality::AnyNumber
             | ObjectSelectionCardinality::UpTo { .. }
-            | ObjectSelectionCardinality::AtRandom { .. },
+            | ObjectSelectionCardinality::AtRandom { .. }
+            | ObjectSelectionCardinality::EachInOrder,
         )
         | None => constraint,
     };
@@ -306,6 +321,17 @@ fn eligible_targets(
             Some(ObjectSelectionEligibility::CouldHostSource) => {
                 crate::game::effects::attach::can_attach_to_object(state, ctx.source_id, obj_id)
             }
+            Some(ObjectSelectionEligibility::BlockableByTarget) => ctx
+                .ability
+                .and_then(|ability| {
+                    ability.targets.iter().find_map(|target| match target {
+                        TargetRef::Object(id) => Some(*id),
+                        TargetRef::Player(_) => None,
+                    })
+                })
+                .is_some_and(|blocker| {
+                    crate::game::combat::instructed_block_is_possible(state, blocker, obj_id)
+                }),
         })
         .map(|&obj_id| TargetRef::Object(obj_id))
         .collect()

@@ -178,6 +178,7 @@ pub(crate) use cost_mod::{
 pub(crate) use counter_ceiling::is_counter_ceiling_static;
 pub(crate) use die_adjustment::is_die_adjustment_static;
 pub(crate) use dispatch::is_as_you_cascade_static;
+pub(crate) use dispatch::is_every_color_word_static;
 pub(crate) use dispatch::is_note_as_put_into_static;
 pub(crate) use evasion::{
     classify_block_exception, is_conditional_attack_requirement_static_candidate,
@@ -189,6 +190,7 @@ pub(crate) use grammar::cant_block_object_mode;
 pub(crate) use grammar::is_all_creature_types_phrase;
 pub(crate) use grammar::map_keyword;
 pub(crate) use grammar::parse_pt_mod;
+pub(crate) use grammar::parse_step_name_nom;
 pub(crate) use grammar::promote_nested_ability_quotes;
 pub(crate) use grammar::typed_filter_for_subtype;
 pub(crate) use grammar::{parse_quoted_ability, unquoted_cost_separator};

@@ -709,13 +709,12 @@ pub fn record_sacrifice(
     let Some(obj) = state.objects.get(&object_id) else {
         return;
     };
-    state
-        .sacrificed_permanents_this_turn
-        .push_back(obj.snapshot_for_zone_change(
-            object_id,
-            Some(Zone::Battlefield),
-            Zone::Graveyard,
-        ));
+    let mut record =
+        obj.snapshot_for_zone_change(object_id, Some(Zone::Battlefield), Zone::Graveyard);
+    // The position the sacrificed permanent's own move will take, or one before
+    // it when a replacement moved something else first.
+    record.turn_zone_change_index = state.zone_changes_this_turn.len();
+    state.sacrificed_permanents_this_turn.push_back(record);
     if obj.card_types.core_types.contains(&CoreType::Artifact) {
         state
             .players_who_sacrificed_artifact_this_turn
@@ -2069,6 +2068,7 @@ fn casting_restriction_applies(
         // CR 601.2b / CR 601.2h: "Spend only ... on X" restricts how the cost is paid,
         // never when. Always satisfied here; enforced in the mana-payment path.
         CastingRestriction::SpendOnlyOnX { .. }
+        | CastingRestriction::OneManaOfEachColorOnX
         | CastingRestriction::SpendOnlyManaProducedBy { .. } => true,
         // CR 107.3a + CR 601.2b: a bound on the announced X, never a timing gate;
         // enforced where the announcement's legal range is computed.
@@ -2142,6 +2142,7 @@ fn restriction_permits_cast_origin(
         | CastingRestriction::RequiresCondition { .. }
         | CastingRestriction::CantSpendMana
         | CastingRestriction::SpendOnlyOnX { .. }
+        | CastingRestriction::OneManaOfEachColorOnX
         | CastingRestriction::SpendOnlyManaProducedBy { .. }
         | CastingRestriction::AnnouncedXBound { .. }
         | CastingRestriction::FlashbackAnnouncedXFloor { .. } => true,

@@ -102,6 +102,8 @@ impl TacticalPolicy for TapStateBranchPolicy {
                 (TapStateChange::Untap, true, true) => USEFUL,
                 (TapStateChange::Untap, true, false) => HARMFUL,
                 (TapStateChange::Untap, false, _) => NO_OP,
+                (TapStateChange::Swap, tapped, mine) if tapped == mine => USEFUL,
+                (TapStateChange::Swap, _, _) => HARMFUL,
             };
         }
         if seen == 0 {

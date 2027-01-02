@@ -64,10 +64,6 @@ fn libraries(scenario: &mut GameScenario, players: &[PlayerId]) {
     }
 }
 
-fn colorless(amount: usize) -> Vec<ManaUnit> {
-    pool(ManaType::Colorless, amount)
-}
-
 fn pool(color: ManaType, amount: usize) -> Vec<ManaUnit> {
     (0..amount)
         .map(|_| ManaUnit::new(color, ObjectId(0), false, vec![]))

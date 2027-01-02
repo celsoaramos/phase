@@ -124,11 +124,10 @@ pub fn resolve(
             // vote's controller ("a permanent you don't control" is the
             // controller's perspective). CR 608.2c: with no eligible
             // objects there is nothing to vote for, so the effect does as
-            // much as possible — no vote occurs.
-            let ctx = crate::game::filter::FilterContext::from_source_with_controller(
-                ability.source_id,
-                controller,
-            );
+            // much as possible — no vote occurs. CR 115.1: the resolving
+            // ability rides along so "a creature that player controls" reads
+            // the targeted chooser (Malik, Grim Manipulator).
+            let ctx = crate::game::filter::FilterContext::from_ability(ability);
             // CR 701.38b: the candidates are the objects in the zone the
             // filter names — the battlefield unless it says otherwise
             // ("an artifact, creature, or enchantment card in your

@@ -4248,6 +4248,9 @@ pub(crate) fn extract_source_from_event(
         } => Some(*object_id),
         GameEvent::DamageDealt { source_id, .. } => Some(*source_id),
         GameEvent::AbilityActivated { source_id, .. } => Some(*source_id),
+        // CR 405.1 + CR 608.2c: "its target" on a "whenever a spell or ability
+        // is put onto the stack" trigger (Grip of Chaos) names the stack object.
+        GameEvent::StackPushed { object_id, .. } => Some(*object_id),
         GameEvent::ZoneChanged { object_id, .. } => Some(*object_id),
         // CR 702.110b + CR 603.2: an exploit trigger's event object is the
         // sacrificed creature (the trigger's `valid_card` subject), so "the
@@ -4290,6 +4293,9 @@ pub(crate) fn extract_source_from_event(
         GameEvent::Saddled { mount_id, .. } => Some(*mount_id),
         GameEvent::Evolved { object_id } => Some(*object_id),
         GameEvent::Trained { object_id } => Some(*object_id),
+        // CR 702.134c: "whenever equipped creature mentors a creature, … that
+        // creature" (Aegis of the Legion) names the one it mentored.
+        GameEvent::Mentored { student, .. } => Some(*student),
         // Un-card Gotcha: "that card" is the card being returned.
         GameEvent::GotchaSaid { returns, .. } => Some(returns.reference.object_id),
         // Un-card touch: "it" is the object that was touched.
@@ -4496,6 +4502,7 @@ pub(crate) fn extract_target_object_from_event(
         | GameEvent::SagaChapterAbilityResolved { .. }
         | GameEvent::ObjectIntensified { .. }
         | GameEvent::Evolved { .. }
+        | GameEvent::Mentored { .. }
         | GameEvent::Trained { .. }
         | GameEvent::UnTellPerformed { .. }
         | GameEvent::PhraseSaid { .. }

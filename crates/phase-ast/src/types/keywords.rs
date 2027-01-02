@@ -1413,6 +1413,10 @@ impl From<ManaCost> for DisguiseCost {
     }
 }
 
+/// CR 702.14a: the characteristic of a [`Keyword::Landwalk`] qualifier that stands for the land
+/// type a player chose ("landwalk of the chosen type"), until the grant settles it.
+pub const CHOSEN_LAND_TYPE: &str = "Chosen";
+
 /// All MTG keywords as typed enum variants.
 /// Simple (unit) variants for keywords with no parameters.
 /// Parameterized variants carry associated data (ManaCost for costs, amounts, etc.).
@@ -3554,6 +3558,9 @@ impl FromStr for Keyword {
                     return Ok(Keyword::Ward(WardCost::Mana(parse_keyword_mana_cost(p))));
                 }
                 "equip" => return Ok(Keyword::Equip(parse_keyword_mana_cost(p))),
+                "landwalk" if p == "of the chosen type" => {
+                    return Ok(Keyword::Landwalk(CHOSEN_LAND_TYPE.to_string()))
+                }
                 "landwalk" => return Ok(Keyword::Landwalk(p.clone())),
                 "rampage" => return Ok(Keyword::Rampage(p.parse().unwrap_or(1))),
                 "bushido" => return Ok(Keyword::Bushido(p.parse().unwrap_or(1))),

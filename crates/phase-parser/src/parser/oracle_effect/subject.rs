@@ -3223,10 +3223,10 @@ fn try_parse_subject_restriction_clause(
         // your opponents control block this turn if able" (Brutal Hordechief):
         // a population requirement, never a target, mirroring the broadcast
         // `ForceAttack` form above and the "Each creature ... blocks" route.
-        if let Some(ImperativeFamilyAst::ForceBlock {
-            attacker: None,
-            duration,
-        }) = imperative::parse_force_block_ast(&predicate.to_lowercase(), ctx)
+        // With a named attacker it is the same population: "all creatures with magnet
+        // counters on them block that creature this turn if able" (Magnetic Web).
+        if let Some(ImperativeFamilyAst::ForceBlock { attacker, duration }) =
+            imperative::parse_force_block_ast(&predicate.to_lowercase(), ctx)
         {
             let broadcast =
                 parse_subject_application_for(subject, ctx, AnaphorConsumer::AffectedObject)
@@ -3247,7 +3247,7 @@ fn try_parse_subject_restriction_clause(
                     linked_exile_return: None,
                     effect: Effect::ForceBlock {
                         target: static_affected_for_application(&application),
-                        attacker: None,
+                        attacker,
                         duration,
                         scope: EffectScope::All,
                     },
@@ -4567,10 +4567,41 @@ fn parse_subject_application_for(
         });
     }
 
+    // CR 509.3b + CR 509.3d: "the blocking creature gets …" (Righteous Indignation) is the
+    // blocker of the block that triggered the ability.
+    if all_consuming(tag::<_, _, OracleError<'_>>("the blocking creature"))
+        .parse(lower.as_str())
+        .is_ok()
+    {
+        return Some(SubjectApplication {
+            affected: TargetFilter::TriggeringSource,
+            target: Some(TargetFilter::TriggeringSource),
+            multi_target: None,
+            inherits_parent: false,
+            is_optional: false,
+            player_anaphor: None,
+        });
+    }
+
     // CR 108.3 + CR 115.1: the owner is the actor, while the printed object
     // (including its optional cardinality) is the only announced target.
-    if let Some(((), object_text)) = nom_on_lower(subject, &lower, |i| {
-        value((), tag::<_, _, OracleError<'_>>("the owner of ")).parse(i)
+    // CR 109.4: "the controller of target X" is the same shape with the
+    // object's controller acting ("The controller of target artifact
+    // sacrifices it" — Shape Anew; "The controller of target instant or
+    // sorcery spell copies it" — Meletis Charlatan), as the possessive
+    // "target X's controller" below.
+    if let Some((actor, object_text)) = nom_on_lower(subject, &lower, |i| {
+        alt((
+            value(
+                TargetFilter::ParentTargetOwner,
+                tag::<_, _, OracleError<'_>>("the owner of "),
+            ),
+            value(
+                TargetFilter::ParentTargetController,
+                tag("the controller of "),
+            ),
+        ))
+        .parse(i)
     }) {
         let (object_text, multi_target) = super::strip_optional_target_prefix(object_text);
         let object_lower = object_text.to_lowercase();
@@ -4587,7 +4618,7 @@ fn parse_subject_application_for(
         }
         *ctx = trial;
         return Some(SubjectApplication {
-            affected: TargetFilter::ParentTargetOwner,
+            affected: actor,
             target: Some(filter),
             multi_target,
             inherits_parent: false,
@@ -5146,6 +5177,26 @@ fn parse_subject_application_for(
                     },
                     false,
                 );
+            }
+        }
+        // CR 102.1 + CR 109.4: "the player who controls the most <type>" (Wild
+        // Mammoth, Thoughtbound Primoc) — the controlled-count sibling of the
+        // player-property superlative above. The whole type phrase must be
+        // consumed.
+        if let Ok((type_text, _)) =
+            tag::<_, _, OracleError<'_>>("the player who controls the most ").parse(lower.as_str())
+        {
+            if let (TargetFilter::Typed(typed), "") = parse_type_phrase_folding(type_text) {
+                if !typed.type_filters.is_empty() {
+                    return subject_filter_application(
+                        TargetFilter::PlayerMatching {
+                            player: Box::new(nom_quantity::controls_most_leader_filter(
+                                TargetFilter::Typed(typed),
+                            )),
+                        },
+                        false,
+                    );
+                }
             }
         }
     }
@@ -10928,12 +10979,19 @@ fn try_parse_copula_goaded_clause(
     // the one already given. With a stated duration the designation lasts
     // that long (installed as the plural copula installs it); without one it
     // is the plain goad, lasting until the goading player's next turn.
-    if let Ok((after, _)) = (
-        tag::<_, _, OracleError<'_>>("that creature is "),
-        opt(tag("also ")),
-        tag("goaded"),
+    // "The token is goaded <duration>" (Balefang the Unslayable) names the token the
+    // instruction before it created.
+    if let Ok((after, goaded)) = terminated(
+        alt((
+            value(
+                TargetFilter::ParentTarget,
+                tag::<_, _, OracleError<'_>>("that creature is "),
+            ),
+            value(TargetFilter::LastCreated, tag("the token is ")),
+        )),
+        (opt(tag("also ")), tag("goaded")),
     )
-        .parse(lower.as_str())
+    .parse(lower.as_str())
     {
         let remainder = after.trim_end_matches('.').trim();
         let inline_duration = if remainder.is_empty() {
@@ -10948,9 +11006,7 @@ fn try_parse_copula_goaded_clause(
         let clause = match inline_duration.or_else(|| ctx.stated_clause_duration.clone()) {
             Some(duration) => {
                 let mut clause = super::parsed_clause(Effect::GenericEffect {
-                    static_abilities: vec![goaded_designation_installer(
-                        TargetFilter::ParentTarget,
-                    )],
+                    static_abilities: vec![goaded_designation_installer(goaded)],
                     duration: Some(duration.clone()),
                     target: None,
                     end_cost: None,
@@ -10958,9 +11014,7 @@ fn try_parse_copula_goaded_clause(
                 clause.duration = Some(duration);
                 clause
             }
-            None => super::parsed_clause(Effect::Goad {
-                target: TargetFilter::ParentTarget,
-            }),
+            None => super::parsed_clause(Effect::Goad { target: goaded }),
         };
         return Some(clause);
     }
@@ -11886,6 +11940,7 @@ pub(crate) fn starts_with_subject_prefix(lower: &str) -> bool {
             value((), (opt(tag("the ")), tag("attacking player "))),
             value((), tag("the player ")),
             value((), tag("the owner of ")),
+            value((), tag("the controller of ")),
             // CR 102.2 + CR 608.2c: "the opponent with/who has the most
             // <property>" as an effect subject — the sibling of the "the
             // player " superlative arm above, routed through the same

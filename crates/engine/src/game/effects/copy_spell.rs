@@ -831,7 +831,7 @@ pub(crate) fn resolve_copy_controller(state: &GameState, ability: &ResolvedAbili
             .iter()
             .any(|t| matches!(t, TargetRef::Player(_)));
         if !has_player_target {
-            if let Some(player) = resolve_copier_player(state, cref, ability.controller) {
+            if let Some(player) = resolve_copier_player(state, cref, ability) {
                 return player;
             }
         }
@@ -850,8 +850,9 @@ pub(crate) fn resolve_copy_controller(state: &GameState, ability: &ResolvedAbili
 fn resolve_copier_player(
     state: &GameState,
     cref: &ControllerRef,
-    controller: PlayerId,
+    ability: &ResolvedAbility,
 ) -> Option<PlayerId> {
+    let controller = ability.controller;
     match cref {
         ControllerRef::You => Some(controller),
         ControllerRef::Opponent => crate::game::players::opponents(state, controller)
@@ -860,13 +861,20 @@ fn resolve_copier_player(
         // CR 707.10: "that player copies that spell" — the player whose action
         // fired the trigger (the caster of the triggering spell).
         ControllerRef::TriggeringPlayer => crate::game::quantity::triggering_event_player(state),
+        // CR 707.10 + CR 109.4: "the controller of target spell copies it"
+        // (Meletis Charlatan) — the copied spell's controller puts the copy on
+        // the stack and controls it.
+        ControllerRef::ParentTargetController => crate::game::targeting::resolve_effect_player_ref(
+            state,
+            ability,
+            &crate::types::ability::TargetFilter::ParentTargetController,
+        ),
         // CR 102.4: "your team" is a class of players, not one copier.
         ControllerRef::YourTeam
         | ControllerRef::ScopedPlayer
         | ControllerRef::TargetPlayer
         | ControllerRef::TargetOpponent
         | ControllerRef::DeclaredPlayer { .. }
-        | ControllerRef::ParentTargetController
         | ControllerRef::EventTargetController
         | ControllerRef::ParentTargetOwner
         | ControllerRef::DefendingPlayer { .. }

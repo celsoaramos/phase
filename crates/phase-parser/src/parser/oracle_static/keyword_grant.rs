@@ -636,6 +636,16 @@ pub(crate) fn nth_qualified_spell_grant(
     if !nom_primitives::scan_contains(subject_lower, "you cast ") {
         return None;
     }
+    // CR 601.2a: "the first spell you cast during each of your turns with mana value 2 or
+    // greater" (TARDIS Bay) prints the quality after the window; it is the same spell as
+    // "… with mana value 2 or greater during each of your turns".
+    let reordered =
+        nom_primitives::split_once_on(subject_lower, " during each of your turns with ")
+            .ok()
+            .map(|(_, (spell, quality))| {
+                format!("{spell} with {quality} during each of your turns")
+            });
+    let subject_lower = reordered.as_deref().unwrap_or(subject_lower);
     let NthQualifiedSpell::Supported {
         filter,
         timing,
@@ -1966,6 +1976,20 @@ pub(super) fn parse_continuous_modifications_for(
         });
     }
 
+    // Fork (MagicFinder) — CR 201.2a + CR 613.1c: "has all names of nonlegendary
+    // creature cards in addition to its name" (Spy Kit). The names are not listed:
+    // every name comparison asks the permanent for this marker.
+    if nom_primitives::scan_contains(
+        unquoted_lower.as_str(),
+        "all names of nonlegendary creature cards in addition to its name",
+    ) {
+        modifications.push(ContinuousModification::AddStaticMode {
+            mode: StaticMode::Other(
+                crate::types::statics::ALL_NONLEGENDARY_CREATURE_NAMES.to_string(),
+            ),
+        });
+    }
+
     // CR 701.60a + CR 701.60d: "can't become suspected" prohibition riding on a
     // compound static (Airtight Alibi: "Enchanted creature gets +2/+2 and can't
     // become suspected"). Confers a `CantBecomeSuspected` static onto the
@@ -2735,6 +2759,15 @@ pub fn classify_quoted_inner(ability_text: &str) -> Vec<ContinuousModification> 
     if let Some((aw_name, body)) = super::oracle_modal::strip_ability_word_with_name(&ability_text)
     {
         if super::oracle_modal::is_known_ability_word(&aw_name) {
+            return classify_quoted_inner(&body);
+        }
+    }
+    // CR 207.2d: a flavor word before a granted triggered ability ("Crash Land
+    // — Whenever this Vehicle deals damage, ...") has no rules meaning either.
+    // Flavor words are tailored to one card, so no list names them: a label of
+    // up to six words whose body opens a trigger is read as one.
+    if let Some((_, body)) = super::oracle_modal::strip_flavor_word_with_name(&ability_text) {
+        if crate::parser::oracle_classifier::has_trigger_prefix(&body.to_lowercase()) {
             return classify_quoted_inner(&body);
         }
     }

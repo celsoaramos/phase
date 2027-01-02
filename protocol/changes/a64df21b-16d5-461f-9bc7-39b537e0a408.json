@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "Serialized AST gains player-scoped trigger subjects, multi-zone same-name search, basic land type categories, shared damage amounts, choose-from-zone restatements and graveyard depth for top-of-graveyard choices"
+}

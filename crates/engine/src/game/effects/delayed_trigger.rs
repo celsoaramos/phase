@@ -289,6 +289,17 @@ pub fn resolve(
     // so each resolution of one creating ability makes the same delayed ability.
     let parsed_origin = (condition.clone(), (*effect_def.effect).clone());
     bind_chosen_type(&mut condition, state.last_named_choice.as_ref());
+    // CR 603.7c: "when that token leaves the battlefield" (Dance of Many, Stangg) watches the
+    // token this resolution made.
+    if let DelayedTriggerCondition::WhenLeavesPlayFiltered {
+        filter: filter @ TargetFilter::LastCreated,
+        ..
+    } = &mut condition
+    {
+        if let Some(token) = state.last_created_token_ids.first() {
+            *filter = TargetFilter::SpecificObject { id: *token };
+        }
+    }
     let delayed_watch_incarnation = if let Some(index) = declared_death_watch_slot(&condition) {
         // CR 400.7 + CR 603.7c: The ID-level read can succeed for an inherited
         // operand after a blink. Check this exact declaration's pin as well.
@@ -480,6 +491,7 @@ pub fn resolve(
         DelayedTriggerCondition::AtNextPhase { .. }
         | DelayedTriggerCondition::AtNextPhaseForPlayer { .. }
         | DelayedTriggerCondition::AtBeginningOfAddedPhase { .. }
+        | DelayedTriggerCondition::AtNextPhaseOf { .. }
         | DelayedTriggerCondition::AtBeginningOfGrantedTurn { .. }
         | DelayedTriggerCondition::WhenLeavesPlay { .. }
         | DelayedTriggerCondition::WhenDies { .. }
@@ -948,7 +960,43 @@ pub fn resolve(
     // `build_resolved_from_def`, so `chosen_players` does NOT survive
     // creation→fire but `targets` does).
     let mut chosen_player_stamp: Option<crate::types::player::PlayerId> = None;
-    if let DelayedTriggerCondition::AtNextPhaseForPlayer {
+    let mut kind = DelayedTriggerKind::Ordinary;
+    if let DelayedTriggerCondition::AtNextPhaseOf {
+        phase,
+        player,
+        unless_paid_before,
+    } = &condition
+    {
+        // CR 603.7a + CR 116.2c: both players are fixed now; the payment that
+        // stops the trigger is open until it fires.
+        let Some(whose) = super::resolve_unless_payer(state, ability, player) else {
+            events.push(GameEvent::EffectResolved {
+                kind: EffectKind::CreateDelayedTrigger,
+                source_id: ability.source_id,
+                subject: None,
+            });
+            return Ok(());
+        };
+        let payment = unless_paid_before.as_ref().and_then(|payment| {
+            let payer = super::resolve_unless_payer(state, ability, &payment.payer)?;
+            Some((payer, payment.cost.clone()))
+        });
+        if let Some((payer, cost)) = payment {
+            kind = DelayedTriggerKind::PayableBeforehand {
+                payer,
+                permission: crate::types::game_state::EndEffectPermission {
+                    group: state.next_end_effect_group(),
+                    cost,
+                },
+            };
+        }
+        condition = DelayedTriggerCondition::AtNextPhaseForPlayer {
+            phase: *phase,
+            player: whose,
+            gate: crate::types::ability::TurnGate::None,
+            binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
+        };
+    } else if let DelayedTriggerCondition::AtNextPhaseForPlayer {
         player,
         gate,
         binding,
@@ -1088,6 +1136,7 @@ pub fn resolve(
         DelayedTriggerCondition::AtNextPhase { .. }
             | DelayedTriggerCondition::AtNextPhaseForPlayer { .. }
             | DelayedTriggerCondition::AtBeginningOfAddedPhase { .. }
+            | DelayedTriggerCondition::AtNextPhaseOf { .. }
             | DelayedTriggerCondition::AtBeginningOfGrantedTurn { .. }
     );
     snapshot_parent_dependent_quantities_in_ability_chain(
@@ -1298,7 +1347,7 @@ pub fn resolve(
             controller: ability.controller,
             source_id: delayed_source_id,
             one_shot,
-            kind: DelayedTriggerKind::Ordinary,
+            kind,
             provenance: crate::types::identifiers::DelayedInstallIdentity::LegacyDelayed,
         },
         events,
@@ -1909,6 +1958,7 @@ fn condition_filter_groups(condition: &mut DelayedTriggerCondition) -> Vec<Vec<&
         DelayedTriggerCondition::AtNextPhase { .. }
         | DelayedTriggerCondition::AtNextPhaseForPlayer { .. }
         | DelayedTriggerCondition::AtBeginningOfAddedPhase { .. }
+        | DelayedTriggerCondition::AtNextPhaseOf { .. }
         | DelayedTriggerCondition::AtBeginningOfGrantedTurn { .. }
         | DelayedTriggerCondition::WhenLeavesPlay { .. } => Vec::new(),
     }
@@ -3195,6 +3245,7 @@ fn condition_names_referent_zone_change(condition: &DelayedTriggerCondition) -> 
         DelayedTriggerCondition::AtNextPhase { .. }
         | DelayedTriggerCondition::AtNextPhaseForPlayer { .. }
         | DelayedTriggerCondition::AtBeginningOfAddedPhase { .. }
+        | DelayedTriggerCondition::AtNextPhaseOf { .. }
         | DelayedTriggerCondition::AtBeginningOfGrantedTurn { .. } => false,
 
         // The condition IS the referent's zone change when it is filtered on the

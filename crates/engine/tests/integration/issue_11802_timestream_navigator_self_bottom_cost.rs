@@ -191,6 +191,7 @@ fn build_on(spec: BoardSpec, db: &CardDatabase) -> Board {
             obj.tapped = match change {
                 TapStateChange::Tap => true,
                 TapStateChange::Untap => false,
+                TapStateChange::Swap => !obj.tapped,
             };
         }
     }
