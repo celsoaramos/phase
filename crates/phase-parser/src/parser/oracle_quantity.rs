@@ -3362,9 +3362,11 @@ fn parse_destroyed_or_sacrificed_this_way_filter(
 /// - a generic/typeless "card" (`TypeFilter::Card` / empty) is the unfiltered
 ///   count — return `None` so it stays unsupported (Builder's Bane's bare-card
 ///   phrasings never silently count the whole set);
-/// - a controller-bearing prefix ("artifacts they controlled") expresses a
-///   per-recipient scope that a fixed tracked-set filter cannot represent, so it
-///   is rejected — Builder's Bane stays `Unimplemented` rather than mis-resolving.
+/// - a "they controlled" prefix ("artifacts they controlled", Builder's Bane)
+///   is the per-recipient scope `ControllerRef::ScopedPlayer`, read against
+///   each member's last known controller (CR 608.2h) once the consuming effect
+///   binds the recipient, as the "destroyed this way" sibling reads "creatures
+///   they controlled" (Deadly Tempest); any other controller is rejected.
 /// CR 108.2b: a "this way" count whose noun phrase (`lower` up to `remainder`)
 /// names cards ("land card put into a graveyard this way") counts only cards: a
 /// token that went there is not one (Eumidian Wastewaker's ruling: "If a player
@@ -3393,12 +3395,12 @@ fn parse_filtered_landing_zone_this_way(lower: &str) -> Option<QuantityRef> {
     // over the landing-zone verb phrases, terminated by "this way".
     let (mut filter, remainder) = crate::parser::oracle_target::parse_type_phrase_folding(lower);
 
-    // Require a specific, controller-agnostic type filter. A typeless or generic
-    // "card" filter is the unfiltered count; a controller-bearing filter is
-    // per-recipient (Builder's Bane) — both stay unsupported.
+    // Require a specific type filter, controller-agnostic or scoped to each
+    // recipient ("they controlled"). A typeless or generic "card" filter is the
+    // unfiltered count and stays unsupported.
     match &mut filter {
         TargetFilter::Typed(typed)
-            if typed.controller.is_none()
+            if matches!(typed.controller, None | Some(ControllerRef::ScopedPlayer))
                 && !typed.type_filters.is_empty()
                 && !typed
                     .type_filters
@@ -11746,22 +11748,41 @@ mod tests {
         );
     }
 
-    /// NEGATIVE (Builder's Bane guard): a controller-bearing prefix that leaves
-    /// a `parse_type_phrase_folding` remainder must fail cleanly, not produce a
-    /// FilteredTrackedSetSize.
+    /// CR 608.2h: "artifacts they controlled that were put into a graveyard
+    /// this way" (Builder's Bane) counts, per recipient, the members that
+    /// recipient last controlled which reached a graveyard.
     #[test]
-    fn artifacts_they_controlled_put_into_graveyard_this_way_is_none() {
+    fn artifacts_they_controlled_put_into_graveyard_this_way_scopes_each_recipient() {
         let result = parse_event_context_quantity(
             "the number of artifacts they controlled that were put into a graveyard this way",
         );
-        assert!(
-            !matches!(
-                result,
-                Some(QuantityExpr::Ref {
-                    qty: QuantityRef::FilteredTrackedSetSize { .. },
-                })
+        let Some(QuantityExpr::Ref {
+            qty:
+                QuantityRef::FilteredTrackedSetSize {
+                    filter,
+                    caused_by: None,
+                    destination: Some(Zone::Graveyard),
+                },
+        }) = result
+        else {
+            panic!("expected a graveyard-bound tracked-set count, got {result:?}");
+        };
+        let TargetFilter::Typed(typed) = *filter else {
+            panic!("expected a typed filter");
+        };
+        assert_eq!(typed.controller, Some(ControllerRef::ScopedPlayer));
+        assert_eq!(typed.type_filters, vec![TypeFilter::Artifact]);
+    }
+
+    /// NEGATIVE: a fixed controller ("you controlled") is not a per-recipient
+    /// scope and stays out of the landing-zone count.
+    #[test]
+    fn artifacts_you_controlled_put_into_graveyard_this_way_is_none() {
+        assert_eq!(
+            parse_filtered_landing_zone_this_way(
+                "artifacts you controlled that were put into a graveyard this way"
             ),
-            "controller-bearing prefix must not become a clean FilteredTrackedSetSize, got {result:?}"
+            None
         );
     }
 
