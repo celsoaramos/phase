@@ -14650,9 +14650,9 @@ fn matches_filter_prop(
             }
         }
         // CR 404.1 + CR 404.2: the graveyard's top is the back of the pile, so
-        // this card is topmost among `among` when it matches `among` and no
-        // card after it in the pile does.
-        FilterProp::TopOfGraveyard { among } => {
+        // this card is among the top `depth` of `among` when it matches `among`
+        // and fewer than `depth` cards after it in the pile do.
+        FilterProp::TopOfGraveyard { among, depth } => {
             if obj.zone != Zone::Graveyard {
                 return false;
             }
@@ -14667,10 +14667,12 @@ fn matches_filter_prop(
                 None => FilterContext::from_source(state, source.id),
             };
             matches_target_filter(state, object_id, among, &nested_ctx)
-                && !pile
+                && pile
                     .iter()
                     .skip(index + 1)
-                    .any(|above| matches_target_filter(state, *above, among, &nested_ctx))
+                    .filter(|above| matches_target_filter(state, **above, among, &nested_ctx))
+                    .count()
+                    < (*depth).max(1) as usize
         }
         // CR 401.2: a library is ordered from the top (index 0), so this card
         // is topmost among `among` when it matches `among` and no card before

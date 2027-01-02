@@ -10159,8 +10159,13 @@ pub enum FilterProp {
     /// ordered pile matches `among` too. "The top card of your graveyard"
     /// (Soldevi Digger, Alms) uses an any-card `among`; "the top creature card
     /// of your graveyard" (Shallow Grave, Mistmoon Griffin) a creature one.
+    /// `depth` widens it to the top `depth` such cards: "one of the top two
+    /// cards of your graveyard" (Phyrexian Grimoire) matches a card with fewer
+    /// than two matching cards above it.
     TopOfGraveyard {
         among: Box<TargetFilter>,
+        #[serde(default = "default_one", skip_serializing_if = "is_one")]
+        depth: u32,
     },
     /// CR 401.2: Matches the card in a library that is topmost among the cards
     /// there matching `among` — no card above it matches `among` too. "The

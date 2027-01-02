@@ -1647,9 +1647,13 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                     format!("with {count} or more {} above it", fmt_target(filter)),
                 ),
             },
-            FilterProp::TopOfGraveyard { among } => {
-                parts.push(format!("topmost {} in its graveyard", fmt_target(among)))
-            }
+            FilterProp::TopOfGraveyard { among, depth } => match depth {
+                0 | 1 => parts.push(format!("topmost {} in its graveyard", fmt_target(among))),
+                depth => parts.push(format!(
+                    "among the top {depth} {} in its graveyard",
+                    fmt_target(among)
+                )),
+            },
             FilterProp::TopmostInLibrary { among } => {
                 parts.push(format!("topmost {} in its library", fmt_target(among)))
             }
