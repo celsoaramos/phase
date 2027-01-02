@@ -2295,7 +2295,6 @@ per-player target announcement.
 - Immortal Coil
 - Impose Hierarchy
 - Infantry Shield
-- Invoke the Ancients
 - Jester's Mask
 - Jinxed Choker
 - Jirina Kudro

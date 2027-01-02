@@ -23971,6 +23971,19 @@ fn effect_iterates_over_parent_target(effect: &Effect) -> bool {
     ) {
         return true;
     }
+    // CR 608.2c + CR 122.1b: a choice whose branches act on the parent object
+    // ("For each of them, put your choice of a reach counter, a vigilance
+    // counter, or a trample counter on it" — Invoke the Ancients) binds each
+    // member in turn, so every member gets its own choice; the chosen branch
+    // inherits the member as its parent target.
+    if let Effect::ChooseOneOf { branches, .. } = effect {
+        if branches.iter().any(|branch| {
+            std::iter::successors(Some(branch), |def| def.sub_ability.as_deref())
+                .any(|def| effect_iterates_over_parent_target(&def.effect))
+        }) {
+            return true;
+        }
+    }
     // CR 608.2c: Doubling Chant — `repeat_for: ObjectCount` over creatures you
     // control with a `SearchLibrary` filter using `SameNameAsParentTarget` must
     // rebind the parent target each iteration even though the parent-ref lives on
@@ -36046,6 +36059,30 @@ fn resolve_chain_body(
                 _ => Vec::new(),
             };
 
+            // CR 608.2c: "For each of them, put your choice of … counter on it"
+            // (Invoke the Ancients) counts exactly the objects the chain handed
+            // down, so each repetition acts on its member alone, never on the
+            // other inherited objects too.
+            if member_driven
+                && !member_replaces_inherited_objects
+                && matches!(
+                    ability.repeat_for,
+                    Some(QuantityExpr::Ref {
+                        qty: QuantityRef::ObjectCount { .. },
+                    })
+                )
+            {
+                let inherited: Vec<ObjectId> = effective
+                    .targets
+                    .iter()
+                    .filter_map(|target| match target {
+                        TargetRef::Object(id) => Some(*id),
+                        TargetRef::Player(_) => None,
+                    })
+                    .collect();
+                member_replaces_inherited_objects = inherited.len() > 1
+                    && inherited.iter().all(|id| iter_tracked_members.contains(id));
+            }
             // CR 608.2c: the forwarded population is the loop's member list, so
             // each repetition's parent target is its member only.
             let stamped_members;

@@ -1866,11 +1866,18 @@ impl AdmittedPopulationProducer {
     fn is_restated_by(&self, anaphor: &nom_quantity::PopulationAnaphor) -> bool {
         let filter = match self {
             AdmittedPopulationProducer::RevealUntilKeptOnBattlefield { filter } => filter,
-            // CR 111.1: only the object-status noun "tokens" restates a token
-            // creation's population; "those permanents/creatures" after a
-            // token creation is not claimed (it keeps its prior parse).
+            // CR 111.1: the object-status noun "tokens" restates a token
+            // creation's population, and so does the bare pronoun, whose
+            // nearest antecedent is the tokens just created ("Create two …
+            // tokens. For each of them, …" — Invoke the Ancients); "those
+            // permanents/creatures" after a token creation is not claimed (it
+            // keeps its prior parse).
             AdmittedPopulationProducer::CreatedTokens => {
-                return matches!(anaphor, nom_quantity::PopulationAnaphor::Tokens);
+                return matches!(
+                    anaphor,
+                    nom_quantity::PopulationAnaphor::Tokens
+                        | nom_quantity::PopulationAnaphor::Pronoun
+                );
             }
         };
         let typed = match filter {
