@@ -8562,7 +8562,7 @@ card into your hand at the beginning of your next end step.";
         assert_eq!(successor, Phase::BeginCombat);
         assert_eq!(*waiting_for, state.waiting_for);
         assert_eq!(
-            state.pending_phase_transition_progress.as_ref(),
+            state.pending_phase_transition_progress.as_deref(),
             Some(progress.as_ref())
         );
 
