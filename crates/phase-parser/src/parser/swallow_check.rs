@@ -1660,7 +1660,8 @@ fn detect_optional_you_may(
         .extracted_keywords
         .iter()
         .any(|kw| matches!(kw, crate::types::keywords::Keyword::Escape(_)))
-        && super::oracle_special::parse_printed_escape_line(original).is_some()
+        && (super::oracle_special::parse_printed_escape_line(original).is_some()
+            || super::oracle_special::parse_printed_escape_with_counters_line(original).is_some())
     {
         return;
     }

@@ -466,6 +466,45 @@ pub(super) fn parse_printed_escape_line(line: &str) -> Option<Keyword> {
     }
 }
 
+/// CR 702.138a + CR 702.138c: the printed definition of escape with a mana-only cost and a
+/// linked entry rider, "You may cast this card from your graveyard by paying {W}{U}{B}{R}{G}
+/// rather than paying its mana cost. If you do, it enters with two +1/+1 counters on it."
+/// (Worldheart Phoenix): escape {W}{U}{B}{R}{G}, and "this permanent escapes with two +1/+1
+/// counters on it". Without the rider the line is an ordinary graveyard permission.
+pub(super) fn parse_printed_escape_with_counters_line(
+    line: &str,
+) -> Option<(Keyword, crate::types::ability::ReplacementDefinition)> {
+    let res: nom::IResult<&str, (&str, &str), OracleError<'_>> = nom::sequence::preceded(
+        (
+            tag_no_case("you may cast "),
+            alt((
+                tag_no_case("this card"),
+                tag("~"),
+                tag_no_case("this creature"),
+            )),
+            tag_no_case(" from your graveyard by paying "),
+        ),
+        nom::sequence::separated_pair(
+            take_until(" rather than paying its mana cost"),
+            (
+                tag(" rather than paying its mana cost. "),
+                tag_no_case("if you do, "),
+                alt((tag("it"), tag("~"), tag("this creature"))),
+                tag(" enters with "),
+            ),
+            nom::combinator::rest,
+        ),
+    )
+    .parse(line);
+    let (_, (mana_text, counters)) = res.ok()?;
+    let AbilityCost::Mana { cost } = super::oracle_cost::parse_oracle_cost(mana_text.trim()) else {
+        return None;
+    };
+    let rider = format!("This creature escapes with {counters}");
+    let replacement = super::oracle_replacement::parse_replacement_line(&rider, "~")?;
+    Some((Keyword::Escape(EscapeCost::Mana(cost)), replacement))
+}
+
 pub(super) fn parse_harmonize_keyword(line: &str) -> Option<Keyword> {
     let cost = parse_keyword_mana_cost_line(line, "harmonize ")?;
     Some(Keyword::Harmonize(cost))

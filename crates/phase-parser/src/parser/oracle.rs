@@ -11056,6 +11056,14 @@ fn parse_normalized_oracle_ir(
             i += 1;
             continue;
         }
+        if let Some((kw, replacement)) =
+            super::oracle_special::parse_printed_escape_with_counters_line(&line)
+        {
+            emitter.keyword_at(item_line, kw);
+            emitter.replacement_at(item_line, replacement);
+            i += 1;
+            continue;
+        }
 
         if let Some(option) = parse_conditional_self_payment(&line) {
             emitter.casting_option_at(item_line, option);
