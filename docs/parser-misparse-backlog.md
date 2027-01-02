@@ -1940,7 +1940,6 @@ per-player target announcement.
 - Lightning Runner
 - Lignify
 - Lim-Dûl's Paladin
-- Liquid Fire
 - Lona, Tracker of the Known
 - Lynde, Cheerful Tormentor
 - Magmaquake

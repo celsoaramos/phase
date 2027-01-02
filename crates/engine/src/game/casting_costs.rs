@@ -9737,22 +9737,29 @@ pub(crate) fn handle_cost_type_choice(
     state: &mut GameState,
     player: PlayerId,
     mut pending: PendingCast,
+    choice_type: &crate::types::ability::ChoiceType,
     options: &[String],
     choice: &str,
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
     if !options.iter().any(|o| o == choice) {
         return Err(EngineError::InvalidAction(format!(
-            "Chosen creature type '{choice}' is not an offered option"
+            "Chosen option '{choice}' is not an offered option"
+        )));
+    }
+    let chosen = super::effects::choose::chosen_attributes_for_choice(choice_type, choice);
+    if chosen.is_empty() {
+        return Err(EngineError::InvalidAction(format!(
+            "Chosen option '{choice}' does not answer this choice"
         )));
     }
     if let Some(obj) = state.objects.get_mut(&pending.object_id) {
-        obj.chosen_attributes
-            .retain(|a| !matches!(a, crate::types::ability::ChosenAttribute::CreatureType(_)));
-        obj.chosen_attributes
-            .push(crate::types::ability::ChosenAttribute::CreatureType(
-                choice.to_string(),
-            ));
+        obj.chosen_attributes.retain(|held| {
+            !chosen
+                .iter()
+                .any(|new| std::mem::discriminant(held) == std::mem::discriminant(new))
+        });
+        obj.chosen_attributes.extend(chosen);
     }
     if pending.activation_ability_index.is_some() {
         if let Some(waiting_for) =
@@ -15924,6 +15931,31 @@ fn pay_additional_cost_with_source(
         cost
     };
 
+    // CR 601.2b + CR 601.2h: "As an additional cost to cast this spell, choose
+    // a number between 0 and 5" (Liquid Fire), "choose a creature type" (Caller
+    // of the Hunt): the caster makes the choice while casting the spell, and it
+    // is recorded on the spell, where the spell's own text reads it. Once the
+    // choice is recorded the cost is paid.
+    if let Some(choice_type) = cast_time_choice(&cost) {
+        let options = cast_time_choice_options(state, player, pending.object_id, choice_type);
+        if cast_time_choice_recorded(state, pending.object_id, choice_type, &options) {
+            return finish_pending_cost_or_cast(state, player, pending, events);
+        }
+        if options.is_empty() {
+            return Err(EngineError::ActionNotAllowed(
+                "No option can be chosen for this cost".to_string(),
+            ));
+        }
+        let choice_type = choice_type.clone();
+        park_required_cost(&mut pending, cost, cost_source);
+        return Ok(WaitingFor::CostTypeChoice {
+            player,
+            choice_type,
+            options,
+            pending_cast: Box::new(pending),
+        });
+    }
+
     match super::casting::single_random_hand_discard_cost(&cost) {
         Err(message) => return Err(EngineError::ActionNotAllowed(message.to_string())),
         Ok(Some(count)) => {
@@ -17069,6 +17101,82 @@ fn exile_any_number_effect_cost_parts(
 
 /// CR 601.2h + CR 608.2k: Resume this payment before an existing required
 /// flow. Components declared by different sources keep separate origins.
+/// CR 601.2b + CR 601.2h: the choice an additional cost asks the caster to
+/// make while casting ("choose a number between 0 and 5"), if that is what
+/// this cost is.
+pub(crate) fn cast_time_choice(cost: &AbilityCost) -> Option<&crate::types::ability::ChoiceType> {
+    match cost {
+        AbilityCost::EffectCost { effect, .. } => match effect.as_ref() {
+            Effect::Choose { choice_type, .. } => Some(choice_type),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// CR 601.2b: the answers the caster may give to a cast-time choice.
+fn cast_time_choice_options(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+    choice_type: &crate::types::ability::ChoiceType,
+) -> Vec<String> {
+    super::effects::choose::compute_options(state, choice_type, player, object_id, None, None, &[])
+}
+
+/// CR 601.2b: whether the spell already carries this cast's answer to the
+/// choice, so the cost that asks it is paid.
+fn cast_time_choice_recorded(
+    state: &GameState,
+    object_id: ObjectId,
+    choice_type: &crate::types::ability::ChoiceType,
+    options: &[String],
+) -> bool {
+    let Some(answer) = options.first().and_then(|option| {
+        super::effects::choose::chosen_attributes_for_choice(choice_type, option)
+            .into_iter()
+            .next()
+    }) else {
+        return false;
+    };
+    state.objects.get(&object_id).is_some_and(|obj| {
+        obj.chosen_attributes
+            .iter()
+            .any(|held| std::mem::discriminant(held) == std::mem::discriminant(&answer))
+    })
+}
+
+/// CR 601.2 + CR 733.1: drop the answers a backed-out cast recorded for its
+/// cast-time choices, so the next cast asks again.
+pub(crate) fn clear_cast_time_choices(
+    state: &mut GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+) {
+    let Some(AdditionalCost::Required(cost)) = state
+        .objects
+        .get(&object_id)
+        .and_then(|obj| obj.additional_cost.clone())
+    else {
+        return;
+    };
+    let Some(choice_type) = cast_time_choice(&cost) else {
+        return;
+    };
+    let options = cast_time_choice_options(state, player, object_id, choice_type);
+    let Some(answer) = options.first().and_then(|option| {
+        super::effects::choose::chosen_attributes_for_choice(choice_type, option)
+            .into_iter()
+            .next()
+    }) else {
+        return;
+    };
+    if let Some(obj) = state.objects.get_mut(&object_id) {
+        obj.chosen_attributes
+            .retain(|held| std::mem::discriminant(held) != std::mem::discriminant(&answer));
+    }
+}
+
 fn park_required_cost(pending: &mut PendingCast, cost: AbilityCost, source: SpellCostSource) {
     if matches!(
         pending.additional_cost_flow,

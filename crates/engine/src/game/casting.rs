@@ -40627,6 +40627,11 @@ pub fn handle_cancel_cast(
     // remove it here and let a re-cast re-prompt from a clean slate.
     clear_cast_scoped_creature_type_choice(state, pending.object_id);
     if pending.activation_ability_index.is_none() {
+        super::casting_costs::clear_cast_time_choices(
+            state,
+            pending.ability.controller,
+            pending.object_id,
+        );
         super::casting_costs::withdraw_legacy_spell_graveyard_replacement(state, pending.object_id);
         // CR 733.1: the kicker declaration is reversed with the cast.
         if let Some(spell) = state.objects.get_mut(&pending.object_id) {

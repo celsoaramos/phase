@@ -383,7 +383,7 @@ pub fn parse_additional_cost_line(lower: &str, raw: &str) -> Option<AdditionalCo
     // Delegates to parse_single_cost_in which handles all standard cost patterns.
     let cost = super::oracle_cost::parse_single_cost_in(body_raw, CostChannel::SpellAdditionalCost);
     if !matches!(cost, AbilityCost::Unimplemented { .. }) {
-        return Some(AdditionalCost::Required(cost));
+        return Some(AdditionalCost::Required(record_cast_choice_on_spell(cost)));
     }
 
     // CR 601.2f + CR 601.2h: every arm above has declined, so this IS an
@@ -424,6 +424,18 @@ pub fn parse_additional_cost_line(lower: &str, raw: &str) -> Option<AdditionalCo
     }
 
     None
+}
+
+/// CR 601.2b + CR 601.2h: a choice made as an additional cost ("choose a
+/// number between 0 and 5" — Liquid Fire) is made while the spell is cast and
+/// is recorded on the spell, where its own text reads it ("the chosen number").
+fn record_cast_choice_on_spell(mut cost: AbilityCost) -> AbilityCost {
+    if let AbilityCost::EffectCost { effect, .. } = &mut cost {
+        if let Effect::Choose { persist, .. } = effect.as_mut() {
+            *persist = true;
+        }
+    }
+    cost
 }
 
 fn parse_blight_x(input: &str) -> OracleResult<'_, BlightOperand> {
