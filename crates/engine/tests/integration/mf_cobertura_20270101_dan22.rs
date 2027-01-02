@@ -1,7 +1,6 @@
 //! Custos declarados antes de pagar: o que ainda não foi pago conta na oferta seguinte.
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
-use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
@@ -75,16 +74,6 @@ fn cast(runner: &mut GameRunner, spell: ObjectId) {
 
 fn zone(runner: &GameRunner, id: ObjectId) -> Zone {
     runner.state().objects[&id].zone
-}
-
-fn activate(runner: &mut GameRunner, source: ObjectId, index: usize) -> bool {
-    runner
-        .act(GameAction::ActivateAbility {
-            source_id: source,
-            ability_index: index,
-            payment_mode: CastPaymentMode::Auto,
-        })
-        .is_ok()
 }
 
 /// Conjura `text` com `lands` Montanhas, aceita até `wanted` custos opcionais e devolve quantos

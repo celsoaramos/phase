@@ -2,15 +2,13 @@
 //! frase seguinte, cópias e trocas.
 
 use engine::game::combat::AttackTarget;
-use engine::game::deck_loading::DeckEntry;
 use engine::game::game_object::BackFaceData;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
 use engine::types::actions::{CastChoice, GameAction};
-use engine::types::card::CardFace;
 use engine::types::card_type::{CardType, CoreType};
 use engine::types::counter::CounterType;
-use engine::types::game_state::{CastPaymentMode, PlayerDeckPool, WaitingFor};
+use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
@@ -128,10 +126,6 @@ fn activate(runner: &mut GameRunner, source: ObjectId, index: usize) -> bool {
             payment_mode: CastPaymentMode::Auto,
         })
         .is_ok()
-}
-
-fn accept() -> Option<GameAction> {
-    Some(GameAction::DecideOptionalEffect { accept: true })
 }
 
 fn aim(target: TargetRef) -> Option<GameAction> {

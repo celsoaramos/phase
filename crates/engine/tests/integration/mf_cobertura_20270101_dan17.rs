@@ -2,17 +2,15 @@
 //! de tipo e de texto, treinos, votos dirigidos, compras de reciclar trocadas e ataques medidos.
 
 use engine::game::combat::AttackTarget;
-use engine::game::deck_loading::DeckEntry;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::turn_control::authorized_submitter_for_player;
 use engine::types::ability::TargetRef;
-use engine::types::actions::{CastChoice, GameAction, OutsideGameSelection, UnlessCostBranch};
-use engine::types::card::CardFace;
-use engine::types::card_type::{CardType, CoreType};
+use engine::types::actions::{GameAction, UnlessCostBranch};
+use engine::types::card_type::CoreType;
 use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
 
-use engine::types::game_state::{CastPaymentMode, PlayerDeckPool, WaitingFor};
+use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
 
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};

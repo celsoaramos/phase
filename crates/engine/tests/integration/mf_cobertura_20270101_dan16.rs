@@ -132,10 +132,6 @@ fn activate(runner: &mut GameRunner, source: ObjectId, index: usize) -> bool {
         .is_ok()
 }
 
-fn accept() -> Option<GameAction> {
-    Some(GameAction::DecideOptionalEffect { accept: true })
-}
-
 fn aim(target: TargetRef) -> Option<GameAction> {
     Some(GameAction::ChooseTarget {
         target: Some(target),
