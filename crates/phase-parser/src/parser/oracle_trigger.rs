@@ -9086,15 +9086,15 @@ fn parse_unless_remove_counter_cost(rest: &str) -> Option<AbilityCost> {
     {
         None // target = None encodes "self" for RemoveCounter
     } else {
-        // CR 122.6 + CR 118.12: a TARGETED remove-counter unless-cost
-        // (`RemoveCounter { target: Some(_) }`, e.g. Chisei's "from a permanent
-        // you control") has no runtime payment path — `handle_unless_payment`
-        // leaves it in the unsupported fall-through, so emitting it would make
-        // the card worse than unsupported (paying the cost still resolves the
-        // punishment). Only the self-reference form ("from it"/"~", target None)
-        // is payable. Leave the targeted form unsupported (coverage honesty)
-        // until a target-choice payment flow exists.
-        return None;
+        // CR 118.12 + CR 122.1: "from a permanent you control" (Chisei, Heart of
+        // Oceans) — one permanent the payer chooses among those the filter
+        // admits. `handle_unless_payment` asks for it with the same
+        // `PayCostKind::RemoveCounter` choice an activation cost uses. Only a
+        // single chosen object is read; "from among" shapes stay unsupported.
+        let (1, filter) = parse_unless_counted_target_filter(after_from)? else {
+            return None;
+        };
+        Some(filter)
     };
 
     Some(AbilityCost::RemoveCounter {

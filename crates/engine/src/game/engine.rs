@@ -16669,6 +16669,21 @@ fn apply_non_priority_pass_action(
                         &mut events,
                     )?
                 }
+                // CR 118.12 + CR 122.1: the permanent an "unless you remove a
+                // counter from a permanent you control" cost is paid from.
+                PayCostKind::RemoveCounter {
+                    counter_type,
+                    count: counter_count,
+                    ..
+                } => engine_payment_choices::finish_unless_remove_counter_payment(
+                    state,
+                    *counter_count,
+                    counter_type,
+                    choices,
+                    &chosen,
+                    unless,
+                    &mut events,
+                )?,
                 // CR 702.24a + CR 118.3: one leg's object of a chosen-object
                 // effect cost; the whole set is paid once every leg has one.
                 PayCostKind::EffectOnChosen {

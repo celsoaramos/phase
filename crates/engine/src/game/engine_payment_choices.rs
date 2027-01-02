@@ -2475,6 +2475,51 @@ pub(super) fn handle_unless_payment(
                     }
                 }
             }
+            // CR 118.12 + CR 122.1: "unless you remove a counter from a permanent
+            // you control" (Chisei, Heart of Oceans) — the payer chooses one
+            // permanent they control holding enough matching counters, through
+            // the same `PayCostKind::RemoveCounter` choice an activation cost
+            // uses. The choice resumes through `CostResume::UnlessPayment`, so
+            // removing the counter settles THIS unless payment. With no such
+            // permanent the cost can't be paid (CR 118.3) and the effect happens.
+            AbilityCost::RemoveCounter {
+                count,
+                counter_type,
+                target: Some(filter),
+                selection: selection @ crate::types::ability::CounterCostSelection::SingleObject,
+            } => {
+                let eligible = crate::game::casting::find_eligible_remove_counter_for_cost_targets(
+                    state,
+                    player,
+                    pending_effect.source_id,
+                    None,
+                    &filter,
+                    &counter_type,
+                    count,
+                );
+                if eligible.is_empty() {
+                    payment_failed = true;
+                } else {
+                    state.waiting_for = WaitingFor::PayCost {
+                        player,
+                        kind: crate::types::game_state::PayCostKind::RemoveCounter {
+                            counter_type,
+                            count,
+                            selection,
+                        },
+                        choices: eligible,
+                        count: 1,
+                        min_count: 1,
+                        resume: crate::types::game_state::CostResume::UnlessPayment {
+                            unless: Box::new(crate::types::game_state::UnlessCostResume {
+                                pending_effect: pending_effect.ability.clone(),
+                                trigger_event: trigger_event.clone(),
+                            }),
+                        },
+                    };
+                    return Ok(action_result(events, state.waiting_for.clone()));
+                }
+            }
             AbilityCost::Tap
             | AbilityCost::Untap
             | AbilityCost::Unattach
@@ -2486,12 +2531,14 @@ pub(super) fn handle_unless_payment(
             // CR 118.12: `ExileWithAggregate` has no unless-payment dialog; an
             // unpayable unless cost falls through to the effect (rules-correct).
             | AbilityCost::ExileWithAggregate { .. }
-            // CR 122.6 + CR 118.12: `RemoveCounter { target: Some(_) }`
-            // (e.g., Chisei "a permanent you control") requires an
-            // interactive object-choice dialog not yet wired for
-            // unless-payment. Falls through to effect-fires as the
-            // rules-correct fallback for unpayable costs (CR 118.12).
-            | AbilityCost::RemoveCounter { target: Some(_), .. }
+            // CR 118.12 + CR 122.1: a "from among" counter removal spread over
+            // several permanents has no unless-payment distribution dialog;
+            // unpayable, so the effect happens (CR 118.12).
+            | AbilityCost::RemoveCounter {
+                target: Some(_),
+                selection: crate::types::ability::CounterCostSelection::AmongObjects,
+                ..
+            }
             | AbilityCost::Exert
             | AbilityCost::Blight { .. }
             | AbilityCost::Reveal { .. }
@@ -2627,6 +2674,58 @@ pub(super) fn finish_unless_tap_payment(
     // Resumed from the payer's selection, like the unless-discard resumes below:
     // the answering action's own pipeline scans the tap events, so no payment
     // event range is handed over.
+    finish_successful_unless_payment(
+        state,
+        Box::new(crate::types::game_state::PendingUnlessEffect::from(
+            unless.pending_effect.clone(),
+        )),
+        &unless.trigger_event,
+        events,
+        None,
+    )
+}
+
+/// CR 118.12 + CR 122.1: the payer chose the permanent an "unless you remove a
+/// counter from a permanent you control" cost removes its counters from.
+/// Removing them IS the payment, so the guarded effect is skipped.
+pub(super) fn finish_unless_remove_counter_payment(
+    state: &mut GameState,
+    count: u32,
+    counter_type: &crate::types::counter::CounterMatch,
+    legal: &[ObjectId],
+    chosen: &[ObjectId],
+    unless: &crate::types::game_state::UnlessCostResume,
+    events: &mut Vec<GameEvent>,
+) -> Result<WaitingFor, EngineError> {
+    let [object_id] = chosen else {
+        return Err(EngineError::InvalidAction(
+            "Choose exactly one permanent for this cost".to_string(),
+        ));
+    };
+    if !legal.contains(object_id) {
+        return Err(EngineError::InvalidAction(
+            "Selected permanent not eligible for counter removal".to_string(),
+        ));
+    }
+    // CR 118.3: the chosen permanent must still hold the counters when paid.
+    let resolved =
+        effects::counters::resolve_counter_match_for_removal(state, *object_id, counter_type)
+            .filter(|resolved| {
+                state
+                    .objects
+                    .get(object_id)
+                    .and_then(|obj| obj.counters.get(resolved))
+                    .is_some_and(|&present| present >= count)
+            })
+            .ok_or_else(|| {
+                EngineError::InvalidAction(
+                    "Selected permanent does not have enough counters".to_string(),
+                )
+            })?;
+    effects::counters::remove_counter_with_replacement(state, *object_id, resolved, count, events);
+    if matches!(state.waiting_for, WaitingFor::PayCost { .. }) {
+        set_active_priority(state);
+    }
     finish_successful_unless_payment(
         state,
         Box::new(crate::types::game_state::PendingUnlessEffect::from(

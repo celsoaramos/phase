@@ -22083,23 +22083,31 @@ fn trigger_unless_you_discard_two_cards() {
     );
 }
 
-// CR 122.6 + CR 118.12: "sacrifice ~ unless you remove a counter from a
-// permanent you control" — Chisei, Heart of Oceans. The TARGETED
-// remove-counter form has no runtime payment path (handle_unless_payment
-// leaves `RemoveCounter { target: Some(_) }` unsupported), so the parser
-// must NOT extract it — leaving the clause cleanly unsupported instead of
-// emitting an unpayable cost. Self-reference ("from it") remains supported.
+// CR 118.12 + CR 122.1: "sacrifice ~ unless you remove a counter from a
+// permanent you control" — Chisei, Heart of Oceans. The targeted form names a
+// permanent the payer chooses; `handle_unless_payment` asks for it with the
+// `PayCostKind::RemoveCounter` choice. "from among" shapes are not extracted.
 #[test]
-fn trigger_unless_you_remove_targeted_counter_is_not_extracted() {
+fn trigger_unless_you_remove_counter_from_a_chosen_permanent() {
     let def = parse_trigger_line(
-            "At the beginning of your upkeep, sacrifice ~ unless you remove a counter from a permanent you control.",
-            "Chisei, Heart of Oceans",
-        );
-    assert!(
-        def.unless_pay.is_none(),
-        "targeted remove-counter unless-cost must not be extracted (unpayable), got {:?}",
-        def.unless_pay
+        "At the beginning of your upkeep, sacrifice ~ unless you remove a counter from a permanent you control.",
+        "Chisei, Heart of Oceans",
     );
+    let unless_pay = def.unless_pay.as_ref().expect("should have unless_pay");
+    let AbilityCost::RemoveCounter {
+        count: 1,
+        counter_type: CounterMatch::Any,
+        target: Some(TargetFilter::Typed(typed)),
+        ..
+    } = &unless_pay.cost
+    else {
+        panic!(
+            "expected RemoveCounter from a chosen permanent, got {:?}",
+            unless_pay.cost
+        );
+    };
+    assert_eq!(typed.controller, Some(ControllerRef::You), "{typed:?}");
+    assert_eq!(unless_pay.payer, TargetFilter::Controller);
 }
 
 // CR 118.12 + CR 122.1: "sacrifice ~ unless you remove a +1/+1 counter
