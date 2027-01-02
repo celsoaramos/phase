@@ -669,7 +669,7 @@ mod tests {
     use crate::game::zones::create_object;
     use crate::types::ability::{
         DamageModification, DamageTargetFilter, DamageTargetPlayerScope, RedirectionLifetime,
-        ShieldKind, SourceExclusion, TargetFilter,
+        ShieldKind, SourceExclusion, TargetFilter, TypeFilter,
     };
     use crate::types::card_type::CoreType;
     use crate::types::identifiers::CardId;

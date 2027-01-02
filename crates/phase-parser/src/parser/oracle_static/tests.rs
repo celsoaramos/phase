@@ -12260,12 +12260,15 @@ fn payment_gate_acceptance_follows_the_mode_that_owns_the_prompt() {
         }),
     };
 
-    // The three modes `compute_combat_tax` actually walks: the payment IS
-    // offered, so the leaf is enforceable and must survive untouched.
+    // The modes `compute_combat_tax` actually walks: the payment IS offered,
+    // so the leaf is enforceable and must survive untouched. `CantBeBlocked`
+    // (Awesome Presence) taxes the creatures that block the restricted
+    // attacker (CR 509.1d).
     for mode in [
         StaticMode::CantAttack,
         StaticMode::CantBlock,
         StaticMode::CantAttackOrBlock,
+        StaticMode::CantBeBlocked,
     ] {
         assert!(
             mode.provides_continuation(ConditionContinuation::OptionalCostPayment),
@@ -12279,12 +12282,10 @@ fn payment_gate_acceptance_follows_the_mode_that_owns_the_prompt() {
     }
 
     // Every other mode has no prompt anywhere in the engine, so the same leaf is
-    // unsatisfiable by construction and must be deferred. The first two are the
-    // printed cards; the rest are the other modes reachable from an `unless`
+    // unsatisfiable by construction and must be deferred. The first is the
+    // printed card; the rest are the other modes reachable from an `unless`
     // tail, pinned so a future parser arm cannot re-open the hole.
     for mode in [
-        // Awesome Presence.
-        StaticMode::CantBeBlocked,
         // Hipparion (via `lower_rule_static`'s "can't block <object>" lowering).
         StaticMode::BlockRestriction {
             filter: TargetFilter::Any,
@@ -35008,95 +35009,38 @@ fn parse_unless_condition_excludes_unless_pay_from_not_wrap() {
     );
 }
 
-/// CR 509.1c + CR 118.12a: Awesome Presence — the block-side sibling of the
-/// PR #8012 round-5 payment-continuation blocker, found by a follow-up audit of
-/// the SAME defect class rather than by review.
-///
-/// The clause parses to `CantBeBlocked` + `UnlessPay { PerAffectedCreature }`,
-/// and this test used to assert exactly that — a false green. CR 509.1c makes
-/// "unless [a player] pays [cost]" an OPTIONAL cost that must actually be
-/// offered, and the engine offers it in exactly one place:
-/// `WaitingFor::CombatTaxPayment`, driven by `combat::combat_tax_mode_matches`,
-/// which inspects only `CantAttack` / `CantBlock` / `CantAttackOrBlock`.
-/// `CantBeBlocked` is not in that set, so the defending player is NEVER prompted
-/// and `game::layers::evaluate_condition` hard-codes the leaf to `false` — the
-/// evasion static silently never applies. The parser now defers the gate to the
-/// honest `Not(Unrecognized)` shape so coverage tooling sees the gap.
-///
-/// The scaling combinator that produced `PerAffectedCreature` is still exercised
-/// below, at the building-block level where it belongs: the shape is correct,
-/// it just has no enforcement point on this mode.
+/// CR 509.1d + CR 118.12a: Awesome Presence — "Enchanted creature can't be
+/// blocked unless defending player pays {3} for each creature they control
+/// that's blocking it." `combat::compute_block_tax` offers the payment for
+/// `CantBeBlocked`, charging it on each declared blocker of an affected
+/// attacker, so the gate is a supported `UnlessPay { PerAffectedCreature }`.
 #[test]
-fn awesome_presence_block_tax_is_deferred_for_lack_of_a_payment_prompt() {
-    use crate::parser::oracle_static::static_helpers::gate_static_condition;
+fn awesome_presence_block_tax_is_an_offered_payment() {
     use crate::types::ability::UnlessPayScaling;
 
     let text = "Enchanted creature can't be blocked unless defending player pays {3} for each creature they control that's blocking it.";
     let def = parse_static_line(text).expect("Awesome Presence should parse");
     assert_eq!(def.mode, StaticMode::CantBeBlocked);
-    assert_eq!(
-        def.condition,
-        Some(StaticCondition::Not {
-            condition: Box::new(StaticCondition::Unrecognized {
-                text: "defending player pays {3} for each creature they control that's blocking it"
-                    .to_string(),
-            }),
-        }),
-        "a payment gate on CantBeBlocked has no prompt at block declaration and must \
-         NOT be reported as a fully supported UnlessPay condition, got {:?}",
-        def.condition
-    );
-    assert!(
-        def.condition
-            .as_ref()
-            .is_some_and(StaticCondition::contains_unrecognized),
-        "the deferral must be visible to every coverage-honesty gate"
-    );
-
-    // Building-block half: the "unless <player> pays <cost> for each …" clause
-    // still parses to the right typed shape with the right scaling axis. Nothing
-    // about the scaling combinator regressed — only the ACCEPTANCE decision for
-    // a mode whose enforcement point can't run the payment changed.
-    let lower = text.to_lowercase();
-    let tp = TextPair::new(text, &lower);
-    // `def.affected` is threaded in exactly as the production route does (CR
-    // 611.3a: the gate's anaphoric "it" binds against the host static's affected
-    // set), so this building-block probe mirrors the real call rather than
-    // guessing a filter.
-    let parsed = super::shared::parse_unless_static_condition(&tp, def.affected.as_ref())
-        .expect("the unless clause itself must still parse");
-    let StaticCondition::UnlessPay { scaling, .. } = &parsed else {
-        panic!("expected UnlessPay from the clause parser, got {parsed:?}");
+    let Some(StaticCondition::UnlessPay { cost, scaling, .. }) = &def.condition else {
+        panic!("expected an UnlessPay gate, got {:?}", def.condition);
     };
-    assert_eq!(*scaling, UnlessPayScaling::PerAffectedCreature);
-
-    // And the gate is enforcement-point-aware, not a blanket ban on UnlessPay:
-    // the very same condition is accepted unchanged on a taxed combat mode.
     assert_eq!(
-        gate_static_condition(&StaticMode::CantBlock, parsed.clone(), "gap"),
-        parsed,
-        "UnlessPay must still pass through on a mode WaitingFor::CombatTaxPayment covers"
+        *cost,
+        ManaCost::Cost {
+            shards: vec![],
+            generic: 3,
+        }
     );
+    assert_eq!(*scaling, UnlessPayScaling::PerAffectedCreature);
 }
 
-/// CR 509.1b + CR 118.12a: the `"can't be blocked"` FALLBACK arm in `dispatch`
-/// must clear the same enforcement-point bar as the evasion route above it.
-///
-/// TWO authorities build `StaticMode::CantBeBlocked`. `parse_subject_rule_static`
-/// classifies the well-formed subject lines; whatever it declines — here a
-/// flavor-word prefix, one of the shapes the fallback exists to catch — lands on
-/// `dispatch`'s fallback instead. Gating only the first authority would leave the
-/// second one reporting an unofferable CR 509.1c payment as a fully supported
-/// `UnlessPay`, which is precisely the defect this change closes for Awesome
-/// Presence. The enforcement point is a property of the MODE, so it cannot depend
-/// on which parser happened to build the definition.
-///
-/// This is a building-block probe rather than a card assertion: it pins that the
-/// CLASS is gated at both entry points, and the first assertion proves the probe
-/// actually exercises the fallback rather than silently retesting the evasion
-/// route.
+/// CR 509.1d + CR 118.12a: the `"can't be blocked"` FALLBACK arm in `dispatch`
+/// must reach the same verdict as the evasion route above it. TWO authorities
+/// build `StaticMode::CantBeBlocked`; the enforcement point is a property of
+/// the MODE, so a flavor-word-prefixed line that lands on the fallback keeps
+/// the offered `UnlessPay` gate exactly as the subject route does.
 #[test]
-fn cant_be_blocked_fallback_arm_defers_unenforceable_payment_gate() {
+fn cant_be_blocked_fallback_arm_keeps_the_offered_payment_gate() {
     let text = "Wraith Form — This creature can't be blocked unless defending player pays {2}.";
     assert!(
         crate::parser::oracle_static::evasion::parse_subject_rule_static(text).is_none(),
@@ -35106,15 +35050,8 @@ fn cant_be_blocked_fallback_arm_defers_unenforceable_payment_gate() {
     let def = parse_static_line(text).expect("the fallback arm should still parse the line");
     assert_eq!(def.mode, StaticMode::CantBeBlocked);
     assert!(
-        !matches!(def.condition, Some(StaticCondition::UnlessPay { .. })),
-        "the fallback must not report an unofferable payment as a supported UnlessPay, got {:?}",
-        def.condition
-    );
-    assert!(
-        def.condition
-            .as_ref()
-            .is_some_and(StaticCondition::contains_unrecognized),
-        "the deferral must stay visible to every coverage-honesty gate, got {:?}",
+        matches!(def.condition, Some(StaticCondition::UnlessPay { .. })),
+        "the fallback must keep the offered UnlessPay gate, got {:?}",
         def.condition
     );
 }
@@ -44423,44 +44360,24 @@ fn alt_cost_as_foretold_stays_zone_free() {
     }
 }
 
-/// The THIRD route into the same defect class, found while self-reviewing the
-/// Awesome Presence / Hipparion fix — and the one that would have been a
-/// behavior regression, not just a reporting one.
-///
-/// `parse_subject_rule_static`'s `cant_be_blocked_mode` fallthrough runs the
-/// whole tail through `nom_condition::parse_condition`, whose `"unless "` branch
-/// yields a raw CR 118.12a `UnlessPay`. `CantBeBlocked` has no block-declaration
-/// payment prompt (`combat::combat_tax_mode_matches` covers only
-/// `CantAttack`/`CantBlock`/`CantAttackOrBlock`), so the gate must defer it — and
-/// specifically to an INERT marker. A marker that evaluated `true` forever would
-/// make every affected creature UNCONDITIONALLY unblockable: an evasion ability
-/// the card does not have. `Not(Unrecognized)` matches what the ungated raw
-/// `UnlessPay` already did at runtime (`false`), so the deferral changes
-/// reporting only. `unenforceable_gate_marker` now emits that shape for every
-/// enforcement-point rejection, in either grammatical direction, so this route
-/// can no longer regress by picking the wrong polarity at the call site.
+/// The subject-led route (`parse_subject_rule_static`'s `cant_be_blocked_mode`
+/// fallthrough) runs the tail through `nom_condition::parse_condition`, whose
+/// `"unless "` branch yields a raw CR 118.12a `UnlessPay`. `CantBeBlocked` owns
+/// a block-declaration payment prompt (CR 509.1d: the tax falls on each
+/// declared blocker of an affected attacker), so the gate survives as the
+/// offered payment rather than a gap marker — and never as a condition that
+/// evaluates `true`, which would grant unconditional evasion.
 #[test]
-fn subject_led_cant_be_blocked_payment_gate_defers_without_inventing_evasion() {
+fn subject_led_cant_be_blocked_payment_gate_is_offered_not_evasion() {
     let def = parse_static_line(
         "Creatures you control can't be blocked unless defending player pays {2}.",
     )
     .expect("subject-led evasion line should parse");
     assert_eq!(def.mode, StaticMode::CantBeBlocked);
-    let Some(StaticCondition::Not { condition }) = def.condition.as_ref() else {
-        panic!(
-            "the gap marker MUST be Not-wrapped — a bare Unrecognized evaluates true              and would grant unconditional evasion, got {:?}",
-            def.condition
-        );
-    };
     assert!(
-        matches!(condition.as_ref(), StaticCondition::Unrecognized { .. }),
-        "expected a labelled gap inside the Not, got {condition:?}"
-    );
-    assert!(
+        matches!(def.condition, Some(StaticCondition::UnlessPay { .. })),
+        "expected the offered UnlessPay gate, got {:?}",
         def.condition
-            .as_ref()
-            .is_some_and(StaticCondition::contains_unrecognized),
-        "the deferral must be visible to every coverage-honesty gate"
     );
 }
 

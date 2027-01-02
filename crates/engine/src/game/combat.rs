@@ -4927,11 +4927,18 @@ pub(crate) fn combat_tax_mode_matches(
 /// SAME list and cannot drift apart by editing only one of them.
 static ATTACKING_TAX_MODES: [StaticMode; 2] =
     [StaticMode::CantAttack, StaticMode::CantAttackOrBlock];
-static BLOCKING_TAX_MODES: [StaticMode; 2] = [StaticMode::CantBlock, StaticMode::CantAttackOrBlock];
+/// CR 509.1d: `CantBeBlocked` taxes the creatures that block the restricted
+/// attacker ("can't be blocked unless defending player pays {3} for each
+/// creature they control that's blocking it" — Awesome Presence).
+static BLOCKING_TAX_MODES: [StaticMode; 3] = [
+    StaticMode::CantBlock,
+    StaticMode::CantAttackOrBlock,
+    StaticMode::CantBeBlocked,
+];
 
 fn combat_tax_relevant_modes(
     context: &crate::types::game_state::CombatTaxContext,
-) -> &'static [StaticMode; 2] {
+) -> &'static [StaticMode] {
     use crate::types::game_state::CombatTaxContext;
     match context {
         CombatTaxContext::Attacking => &ATTACKING_TAX_MODES,
@@ -4955,15 +4962,14 @@ fn combat_tax_relevant_modes(
 /// admit MORE boards, never fewer.
 pub(crate) fn combat_tax_relevant_kinds(
     context: &crate::types::game_state::CombatTaxContext,
-) -> [StaticModeKind; 2] {
-    // `each_ref` keeps the arity DERIVED rather than restated. Writing
-    // `[modes[0].kind(), modes[1].kind()]` would let a future third mode compile
-    // and be SILENTLY DROPPED from the gate — narrowing it, which is the unsound
-    // direction. Mapping the whole array makes that a compile error at this
-    // function's return type instead of a red test after the fact.
+) -> Vec<StaticModeKind> {
+    // Mapping the whole authority slice keeps the list DERIVED rather than
+    // restated, so a mode added there can never be silently dropped from the
+    // gate (which would narrow it, the unsound direction).
     combat_tax_relevant_modes(context)
-        .each_ref()
-        .map(|mode| mode.kind())
+        .iter()
+        .map(StaticMode::kind)
+        .collect()
 }
 
 /// CR 508.1d + CR 508.1h + CR 509.1c + CR 509.1d: Walk every battlefield / command-zone
@@ -4983,9 +4989,14 @@ pub(crate) fn combat_tax_relevant_kinds(
 /// decline branch (which removes taxed creatures from the declaration).
 ///
 /// Mana only; [`compute_attack_tax`] and [`compute_block_tax`] add the creatures that cost life.
+///
+/// `blocks` holds the declared (blocker, attacker) pairs when blocking (empty
+/// when attacking): a `CantBeBlocked` tax restricts an attacker, so it reaches
+/// each declared blocker that blocks an attacker it affects (CR 509.1d).
 fn compute_combat_tax(
     state: &GameState,
     creatures: &[(ObjectId, Option<AttackTarget>)],
+    blocks: &[(ObjectId, ObjectId)],
     context: crate::types::game_state::CombatTaxContext,
 ) -> Option<(
     crate::types::mana::ManaCost,
@@ -5132,12 +5143,22 @@ fn compute_combat_tax(
                         continue;
                     }
                 }
-                let creature_matches = match &def.affected {
-                    Some(filter) => matches_target_filter(state, cid, filter, &ctx),
+                let affected_by = |id: ObjectId| match &def.affected {
+                    Some(filter) => matches_target_filter(state, id, filter, &ctx),
                     // No affected filter — treat as "applies to all taxed creatures",
                     // matching the behavior of `check_static_ability` when `affected`
                     // is None.
                     None => true,
+                };
+                let creature_matches = match def.mode {
+                    // CR 509.1d: "can't be blocked unless defending player pays {N}
+                    // for each creature they control that's blocking it" (Awesome
+                    // Presence) — the static restricts the attacker, so the cost
+                    // falls on each blocker of an attacker it affects.
+                    StaticMode::CantBeBlocked => blocks
+                        .iter()
+                        .any(|&(blocker, attacker)| blocker == cid && affected_by(attacker)),
+                    _ => affected_by(cid),
                 };
                 if !creature_matches {
                     continue;
@@ -5287,7 +5308,7 @@ pub fn compute_attack_tax(
         &context,
         &super::attack_payments::declared_attacks(attacks),
     );
-    with_life_costs(compute_combat_tax(state, &pairs, context), &life)
+    with_life_costs(compute_combat_tax(state, &pairs, &[], context), &life)
 }
 
 /// CR 508.1h + CR 509.1d: a creature whose cost is life is taxed like any other, for no mana;
@@ -5359,7 +5380,10 @@ pub fn compute_block_tax(
         &context,
         &super::attack_payments::declared_blocks(assignments),
     );
-    with_life_costs(compute_combat_tax(state, &pairs, context), &life)
+    with_life_costs(
+        compute_combat_tax(state, &pairs, assignments, context),
+        &life,
+    )
 }
 
 /// CR 611.3a + CR 118.12a: Walk a `StaticCondition` tree to find an embedded
@@ -13823,11 +13847,11 @@ mod tests {
             ungated.static_mode_presence = StaticModePresence::all_present();
 
             crate::game::perf_counters::reset();
-            let gated_result = compute_combat_tax(&state, &creatures, context.clone());
+            let gated_result = compute_combat_tax(&state, &creatures, &[], context.clone());
             let gated_scans = crate::game::perf_counters::snapshot().static_full_scans;
 
             crate::game::perf_counters::reset();
-            let ungated_result = compute_combat_tax(&ungated, &creatures, context);
+            let ungated_result = compute_combat_tax(&ungated, &creatures, &[], context);
             let ungated_scans = crate::game::perf_counters::snapshot().static_full_scans;
 
             assert_eq!(
@@ -13958,10 +13982,8 @@ mod tests {
                 checked += 1;
             }
 
-            // Non-vacuity. The fixed-size `[StaticMode; 2]` signature makes an
-            // empty axis unrepresentable today, so this guard is for the day the
-            // authority becomes a slice or a `Vec`: an empty one would make the
-            // loop above assert nothing while still passing.
+            // Non-vacuity: the authority is a slice, so an empty one would make
+            // the loop above assert nothing while still passing.
             assert_eq!(
                 checked,
                 modes.len(),
@@ -13990,7 +14012,11 @@ mod tests {
         );
         assert_eq!(
             combat_tax_relevant_modes(&CombatTaxContext::Blocking),
-            &[StaticMode::CantBlock, StaticMode::CantAttackOrBlock],
+            &[
+                StaticMode::CantBlock,
+                StaticMode::CantAttackOrBlock,
+                StaticMode::CantBeBlocked,
+            ],
         );
 
         // Cross-context exclusions: `CantBlock` must not tax an attack and
@@ -14009,14 +14035,24 @@ mod tests {
         assert!(!combat_tax_relevant_kinds(&CombatTaxContext::Blocking)
             .contains(&StaticModeKind::CantAttack));
 
+        // CR 509.1d: `CantBeBlocked` taxes blockers, never an attack.
+        assert!(!combat_tax_mode_matches(
+            &StaticMode::CantBeBlocked,
+            &CombatTaxContext::Attacking
+        ));
+        assert!(!combat_tax_relevant_kinds(&CombatTaxContext::Attacking)
+            .contains(&StaticModeKind::CantBeBlocked));
+
         // A sibling combat static an `unless` tail can reach but which is NOT
         // taxed — proves the gate is not trivially "every kind".
         for context in [CombatTaxContext::Attacking, CombatTaxContext::Blocking] {
             assert!(!combat_tax_mode_matches(
-                &StaticMode::CantBeBlocked,
+                &StaticMode::CantBeBlockedBy {
+                    filter: TargetFilter::Any,
+                },
                 &context
             ));
-            assert!(!combat_tax_relevant_kinds(&context).contains(&StaticModeKind::CantBeBlocked));
+            assert!(!combat_tax_relevant_kinds(&context).contains(&StaticModeKind::CantBeBlockedBy));
         }
     }
 

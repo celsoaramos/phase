@@ -22063,15 +22063,19 @@ impl StaticMode {
             // enforcement mechanism, since the player is never REQUIRED to pay.
             // The engine runs it in one place: `combat::combat_tax_mode_matches`
             // / `WaitingFor::CombatTaxPayment` at attack/block declaration, and
-            // that site inspects exactly these three modes. Any other mode —
-            // `CantBeBlocked` (Awesome Presence), `BlockRestriction`
-            // (Hipparion), `CantUntap`, `CantBeActivated`, … — has no prompt,
-            // so an `UnlessPay` gate on it is unsatisfiable by construction.
+            // that site inspects exactly these modes, `CantBeBlocked` (Awesome
+            // Presence) taxing the creatures that block the restricted
+            // attacker. Any other mode — `BlockRestriction` (Hipparion),
+            // `CantUntap`, `CantBeActivated`, … — has no prompt, so an
+            // `UnlessPay` gate on it is unsatisfiable by construction.
             // Kept in sync with combat.rs by
             // `combat::tests::combat_tax_mode_match_agrees_with_provides_continuation`.
             ConditionContinuation::OptionalCostPayment => matches!(
                 self,
-                StaticMode::CantAttack | StaticMode::CantBlock | StaticMode::CantAttackOrBlock
+                StaticMode::CantAttack
+                    | StaticMode::CantBlock
+                    | StaticMode::CantAttackOrBlock
+                    | StaticMode::CantBeBlocked
             ),
             // CR 508.1h + CR 509.1d: the same round-trip for costs paid with permanents or life,
             // which `attack_payments` runs for these modes.
@@ -23030,10 +23034,10 @@ impl StaticCondition {
     /// legitimate on one mode and unsatisfiable on another. A CR 118.12a
     /// `UnlessPay` is exactly right on `CantAttack` (Ghostly Prison —
     /// `WaitingFor::CombatTaxPayment` prompts for it at declaration) and a false
-    /// green on `CantBeBlocked` (Awesome Presence) or `BlockRestriction`
-    /// (Hipparion), where no prompt exists and the layer pipeline returns
-    /// `false` forever. An earlier mode-blind form of this view was the reason
-    /// those two cards stayed falsely "supported" after the untap-step fix.
+    /// green on `BlockRestriction` (Hipparion), where no mana prompt exists and
+    /// the layer pipeline returns `false` forever. An earlier mode-blind form of
+    /// this view was the reason such cards stayed falsely "supported" after the
+    /// untap-step fix.
     ///
     /// The enforcement points that DO run a continuation
     /// (`game::combat::compute_combat_tax`,

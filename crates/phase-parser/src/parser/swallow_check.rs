@@ -4005,11 +4005,7 @@ fn active_dynamic_markers(cleaned: &str, evidence: &UnitEvidence) -> Vec<&'stati
 /// The live producer is `oracle_static::static_helpers::gate_static_condition`:
 /// when a CR 118.12a `UnlessPay` gate lands on a mode whose enforcement point
 /// never offers the payment, the whole condition is deferred to this marker.
-/// Awesome Presence is the printed case — its "pays {3} **for each** creature
-/// they control that's blocking it" scaling used to be carried by
-/// `UnlessPayScaling::PerAffectedCreature` (the suppression leg below), and once
-/// the gate defers the condition that carrier is gone by design, not by
-/// accident.
+/// Hipparion's "can't block … unless you pay {1}" is the printed case.
 ///
 /// MARKER-level rather than span-level (the raw audit text and the recorded
 /// condition text disagree on punctuation and case, so a byte-span association
@@ -16196,38 +16192,30 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
         );
     }
 
-    /// End-to-end half of the predicate test above, on the printed card that
-    /// produced the CI diagnostic delta this PR had to explain.
-    ///
     /// CR 118.12a: Awesome Presence's "for each creature they control that's
-    /// blocking it" scaling used to be carried by
-    /// `UnlessPayScaling::PerAffectedCreature`. Once
-    /// `gate_static_condition` defers the whole unofferable payment gate (no
-    /// block-declaration prompt exists for `CantBeBlocked`), that carrier is
-    /// gone BY DESIGN and the clause is instead reported verbatim on the
-    /// `Unrecognized` node. Emitting a `DynamicQty` swallow on top of it would
-    /// report one defect twice — the card is already demoted from "supported" by
-    /// the gap itself.
+    /// blocking it" scaling is carried by `UnlessPayScaling::PerAffectedCreature`
+    /// on the `CantBeBlocked` gate, so the clause is not reported as swallowed.
     #[test]
-    fn dynamic_qty_not_double_reported_when_the_gate_recorded_the_whole_clause() {
+    fn dynamic_qty_accepts_per_blocker_unless_pay_scaling() {
         let parsed = parse_named(
             "Enchanted creature can't be blocked unless defending player pays {3} for each creature they control that's blocking it.",
             "Awesome Presence",
             &["Enchantment"],
         );
         assert!(
-            parsed.statics.iter().any(|def| def
-                .condition
-                .as_ref()
-                .is_some_and(StaticCondition::contains_unrecognized)),
-            "reach guard: the gate must have deferred the payment condition, else this \
-             test proves nothing. Statics: {:?}",
+            parsed.statics.iter().any(|def| matches!(
+                def.condition,
+                Some(StaticCondition::UnlessPay {
+                    scaling: crate::types::ability::UnlessPayScaling::PerAffectedCreature,
+                    ..
+                })
+            )),
+            "reach guard: the gate must carry the per-blocker scaling. Statics: {:?}",
             parsed.statics
         );
         assert!(
             !has_swallowed_detector(&parsed, "DynamicQty"),
-            "the 'for each' scaling lives inside the clause the parser already reported \
-             as unrecognized; re-reporting it double-counts one defect. Warnings: {:?}",
+            "the 'for each' scaling is carried by the UnlessPay gate. Warnings: {:?}",
             parsed.parse_warnings
         );
     }

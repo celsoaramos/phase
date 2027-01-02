@@ -20495,33 +20495,23 @@ mod tests {
         );
     }
 
-    /// The same outcome check for the two PRINTED cards a follow-up audit of PR
-    /// #8012 found carrying the identical defect on non-`CantUntap` modes.
+    /// The same outcome check for the PRINTED card a follow-up audit of PR
+    /// #8012 found carrying the identical defect on a non-`CantUntap` mode.
     ///
     /// CR 118.12a / CR 509.1c: the payment prompt
-    /// (`WaitingFor::CombatTaxPayment`) exists only for `CantAttack` /
-    /// `CantBlock` / `CantAttackOrBlock` (`combat::combat_tax_mode_matches`).
-    /// Awesome Presence lowers to `CantBeBlocked` and Hipparion to
-    /// `BlockRestriction`, so neither gate can ever be satisfied and both were
-    /// being reported as fully supported. Driving the real Oracle lines through
-    /// the parser and then the card-face coverage entry points is the end-to-end
-    /// half: the AST proofs live in
-    /// `oracle_static::tests::awesome_presence_block_tax_is_deferred_for_lack_of_a_payment_prompt`
-    /// and `object_composes_with_a_trailing_unless_condition`.
+    /// (`WaitingFor::CombatTaxPayment`) exists only for the modes
+    /// `combat::combat_tax_mode_matches` admits. Hipparion lowers to
+    /// `BlockRestriction`, which has no mana prompt, so its gate can never be
+    /// satisfied. Driving the real Oracle line through the parser and then the
+    /// card-face coverage entry points is the end-to-end half: the AST proof
+    /// lives in `object_composes_with_a_trailing_unless_condition`.
     #[test]
     fn block_side_payment_gated_statics_are_not_fully_supported() {
-        for (name, line, gap_needle) in [
-            (
-                "Awesome Presence",
-                "Enchanted creature can't be blocked unless defending player pays {3} for each creature they control that's blocking it.",
-                "defending player pays {3}",
-            ),
-            (
-                "Hipparion",
-                "~ can't block creatures with power 3 or greater unless you pay {1}.",
-                "you pay {1}",
-            ),
-        ] {
+        for (name, line, gap_needle) in [(
+            "Hipparion",
+            "~ can't block creatures with power 3 or greater unless you pay {1}.",
+            "you pay {1}",
+        )] {
             let def = crate::parser::oracle_static::parse_static_line(line)
                 .unwrap_or_else(|| panic!("{name} should still parse to a static"));
             let face = CardFace {

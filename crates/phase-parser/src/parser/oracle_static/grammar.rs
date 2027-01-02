@@ -1261,16 +1261,12 @@ pub(crate) fn parse_enchanted_equipped_predicate(
                 );
             }
         }
-        // CR 509.1b + CR 118.12a: the blanket evasion form. Awesome Presence
-        // ("Enchanted creature can't be blocked unless defending player pays {3}
-        // for each creature they control that's blocking it") lands here with an
-        // `UnlessPay` gate, and `CantBeBlocked` is NOT in the combat-tax
-        // enforcement set — CR 509.1c's payment is offered only for
-        // `CantAttack`/`CantBlock`/`CantAttackOrBlock` (see
-        // `combat::combat_tax_mode_matches`), never at block declaration against
-        // an evasion static. The gate therefore defers it to an honest gap
-        // instead of a condition the defending player is never prompted to
-        // satisfy.
+        // CR 509.1b + CR 509.1d + CR 118.12a: the blanket evasion form. Awesome
+        // Presence ("Enchanted creature can't be blocked unless defending player
+        // pays {3} for each creature they control that's blocking it") lands here
+        // with an `UnlessPay` gate, which `combat::compute_block_tax` offers at
+        // block declaration on each blocker of the affected attacker; the gate
+        // keeps any condition no enforcement point can satisfy as a gap.
         let mut def = StaticDefinition::new(StaticMode::CantBeBlocked)
             .affected(affected.clone())
             .description(description.to_string());

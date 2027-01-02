@@ -663,10 +663,10 @@ impl CardDatabase {
     ///
     /// Such a condition is a false green, not a bug the player can see: the
     /// layer pipeline hard-codes those leaves to `false`, so the static silently
-    /// never applies while coverage reports the gate fully supported. Awesome
-    /// Presence (CR 509.1b `CantBeBlocked` + an `UnlessPay` no block-declaration
-    /// prompt ever offers) and Hipparion (`BlockRestriction`, same) shipped that
-    /// way for exactly as long as the parser-side gate was the only check.
+    /// never applies while coverage reports the gate fully supported.
+    /// Hipparion (CR 509.1b `BlockRestriction` + an `UnlessPay` no block-declaration
+    /// prompt ever offers) shipped that way for exactly as long as the
+    /// parser-side gate was the only check.
     ///
     /// This is the CORPUS-WIDE half of that gate, and it exists because the
     /// parser-side half is a call-site discipline that has been breached three
@@ -1735,12 +1735,17 @@ mod tests {
             db.export_integrity_errors()
         );
 
-        // REJECT: CR 509.1b — no prompt exists at block declaration against an
-        // evasion static, so the layer pipeline hard-codes the leaf `false`.
+        // REJECT: CR 509.1b — no mana prompt exists at block declaration for a
+        // `BlockRestriction`, so the layer pipeline hard-codes the leaf `false`.
         let mut untaxed = HashMap::new();
         untaxed.insert(
             "probe".to_string(),
-            face_with("Untaxed Probe", StaticMode::CantBeBlocked),
+            face_with(
+                "Untaxed Probe",
+                StaticMode::BlockRestriction {
+                    filter: crate::types::ability::TargetFilter::Any,
+                },
+            ),
         );
         let db =
             CardDatabase::from_json_str(&serde_json::to_string(&untaxed).unwrap()).expect("parses");
@@ -1761,9 +1766,9 @@ mod tests {
     /// deliberately clean (no condition at all, and a mode that WOULD accept a
     /// payment gate), so the only thing that can fail the export is the inner
     /// definition's leaf. Before the walk existed this face shipped reported as
-    /// fully supported while the inner `CantBeBlocked` gate was hard-coded
-    /// `false` by the layer pipeline — the exact Awesome Presence shape, one
-    /// level down.
+    /// fully supported while the inner `BlockRestriction` gate was hard-coded
+    /// `false` by the layer pipeline — the exact Hipparion shape, one level
+    /// down.
     #[test]
     fn export_integrity_reaches_conditions_on_nested_granted_statics() {
         use crate::types::ability::{ContinuousModification, StaticCondition, UnlessPayScaling};
@@ -1776,9 +1781,11 @@ mod tests {
             defended: None,
         };
 
-        // Innermost: CR 509.1b — no block-declaration prompt exists, so this
-        // leaf is the unofferable gate.
-        let mut inner = StaticDefinition::new(StaticMode::CantBeBlocked);
+        // Innermost: CR 509.1b — no mana block-declaration prompt exists for
+        // `BlockRestriction`, so this leaf is the unofferable gate.
+        let mut inner = StaticDefinition::new(StaticMode::BlockRestriction {
+            filter: crate::types::ability::TargetFilter::Any,
+        });
         inner.condition = Some(pay_gate());
 
         // Middle: a granted static that is itself clean, proving the walk does
@@ -1807,7 +1814,7 @@ mod tests {
         assert!(
             errors
                 .iter()
-                .any(|e| e.contains("Nested Grant Probe") && e.contains("CantBeBlocked")),
+                .any(|e| e.contains("Nested Grant Probe") && e.contains("BlockRestriction")),
             "an unofferable payment gate two levels inside GrantStaticAbility must fail \
              the export rather than leaving the card falsely supported, got {errors:?}"
         );
