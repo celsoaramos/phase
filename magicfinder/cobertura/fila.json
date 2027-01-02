@@ -4422,10 +4422,10 @@
   },
   {
    "carta": "Argentum Masticore",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 437,
-   "branch": "card/mf-cobertura-20261220-cel15",
-   "motivo": "o descarte é pago como custo de \"a menos que\" e não entra no registro de cartas movidas \"dessa forma\"; falta referência ao valor de mana da carta descartada."
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "jogado (faixa D, dan20): CR 118.12a + CR 603.12: descartando, ela fica e destrói uma permanente de valor de mana até o do card descartado; sem descartar, é sacrificada. Teste argentum_masticore_destroys_by_the_discarded_card, com 3 jogadores"
   },
   {
    "carta": "Unknown Event",
@@ -5714,10 +5714,10 @@
   },
   {
    "carta": "Draugr Necromancer",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261220-mec7",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
    "grupo": 594,
-   "motivo": "a permissão de conjurar do exílio cards de oponentes com marcador de gelo cabe no ExileCastPermission com pool por marcador, mas o modificador \"you may spend mana from snow sources as though it were mana of any color\" não: a política de gasto (ManaSpendPolicy) é indexada só pelo tipo de mana, e todos os caminhos de pagamento (reserva de demanda, híbrido, unidades da reserva, planejamento do auto-tap) teriam de passar a considerar o supertipo nevado da fonte de cada unidade. Sem isso a carta jogaria errado com mana nevada de outra cor."
+   "motivo": "jogado (faixa C, mec60): CR 614.1a + CR 122.1: a criatura não ficha de um oponente que morreria é exilada com um marcador de gelo; CR 601.2a + CR 609.4b: os cards de oponentes com gelo no exílio são conjurados, e a mana de fonte nevada paga qualquer cor só nessas mágicas. Testes draugr_exiles_opponents_dying_creatures_with_ice, draugr_casts_an_opponents_iced_card_with_snow_mana, draugr_ordinary_mana_does_not_pay_the_wrong_color, draugr_ignores_exiled_cards_without_ice, draugr_ignores_iced_cards_you_own, draugr_snow_mana_pays_only_the_exiled_spells e draugr_leaves_auto_tap_for_ordinary_cards_unchanged, com 3 jogadores"
   },
   {
    "carta": "Ninja Teen",
@@ -10422,9 +10422,9 @@
   },
   {
    "carta": "Bargaining Table",
-   "estado": "parcial",
-   "branch": "card/mf-cobertura-20270101-cel69",
-   "motivo": "parcial (faixa D, dan16): lido e jogado com 3 jogadores: X é a menor mão de oponente (simplificação: não pergunta qual oponente); teste bargaining_table_costs_an_opponents_hand; falta: usa a menor mão de oponente, sem perguntar qual"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "lido e jogado: o controlador escolhe no anúncio o oponente cuja mão define X (não é alvo, CR 601.2b + CR 602.2b + CR 115.10a) e paga esse X; com um só oponente não pergunta; sem mana para a menor mão nem se chega a escolher; quem não é oponente é recusado. Testes bargaining_table_names_the_opponent_whose_hand_sets_x, bargaining_table_refuses_a_player_who_is_not_an_opponent, bargaining_table_is_refused_when_no_opponent_is_affordable e bargaining_table_with_one_opponent_asks_nothing, com 3 jogadores"
   },
   {
    "carta": "Shape of the Wiitigo",
@@ -11058,9 +11058,9 @@
   },
   {
    "carta": "Sasaya's Essence",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-cel50",
-   "motivo": "lado virado de Sasaya: \"add an additional one mana of any type that land produced for each other land you control with the same name as it\" precisa contar terrenos com o mesmo nome do terreno virado e repetir os tipos que ele produziu (CR 106.12a); o motor não tem essa produção extra dinâmica"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "jogado pela faixa D (dan11): o terreno virado repete a mana uma vez para cada outro terreno seu com o mesmo nome; teste sasayas_essence_echoes_for_each_namesake; a medição sai limpa"
   },
   {
    "carta": "Kyren Toy",
@@ -11130,8 +11130,9 @@
   },
   {
    "carta": "Plague Reaver",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:change_zone_enters_under_anaphor: under that player’s control"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 603.7a + CR 110.2a: volta na próxima manutenção do oponente alvo, sob o controle dele; e no fim do turno dele sacrifica as outras criaturas dele, todas. Teste plague_reaver_comes_back_for_the_target_opponent, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Amzu, Swarm's Hunger",
@@ -11248,8 +11249,9 @@
   },
   {
    "carta": "The Brothers' War",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: attack the other chosen player each combat if able"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 508.1d: cada escolhido ataca o outro, e só ele. Teste the_brothers_war_sets_two_players_on_each_other, com 3 jogadores. Os avisos do medidor (Condition_If e Duration_NextTurn) são falsos: o \"until your next turn\" e o \"if able\" do capítulo II estão no tratamento próprio do efeito, que o teste joga.",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Brago's Representative",
@@ -11271,8 +11273,9 @@
   },
   {
    "carta": "Choice of Damnations",
-   "estado": "bloqueada",
-   "motivo": "lacuna ParseWarning:target-fallback: parse_target could not classify 'but that many permanents of their choice'"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): O oponente diz o número; você escolhe entre a vida e o resto das permanentes dele. Teste choice_of_damnations_takes_life_or_all_but_that_many, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Pain's Reward",
@@ -11294,13 +11297,15 @@
   },
   {
    "carta": "Boreal Outrider",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: that creature enters with an additional +1/+1 counter on it"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 107.4h: só mana de fonte da neve, e só de uma cor da mágica. Teste boreal_outrider_wants_snow_mana_of_the_spells_color, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Eye of Ojer Taq",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unknown: Craft with two that share a card type {6}"
+   "estado": "parcial",
+   "motivo": "parcial (faixa D, dan19): CR 702.167a: dois materiais quaisquer não bastam; têm que ter um tipo de card em comum. Teste eye_of_ojer_taq_crafts_with_a_shared_type, com 3 jogadores; falta: no lado virado (Apex Observatory), a habilidade {T} (\"The next spell you cast this turn of the chosen type can be cast without paying its mana cost\") não foi implementada, e o tipo escolhido ao entrar não se limita aos tipos comuns aos dois cards exilados; o medidor acusa (unrecognized_clause_head)",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Apex Observatory",
@@ -11309,8 +11314,9 @@
   },
   {
    "carta": "Dermotaxi",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unknown: Imprint — As ~ enters, exile a creature card from a graveyard."
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 707.2: o veículo vira a criatura exilada até o fim do turno, e segue veículo artefato. Teste dermotaxi_becomes_the_creature_it_exiled, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Primal Prayers",
@@ -11386,8 +11392,9 @@
   },
   {
    "carta": "Curse of Leeches",
-   "estado": "bloqueada",
-   "motivo": "lacuna ParseWarning:target-fallback: parse_target could not classify 'a player'"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: quando vira dia, Leeching Lurker se transforma em Curse of Leeches e o controlador escolhe, durante a transformação, o jogador a que ela se anexa (\"As this permanent transforms into …\" é uma substituição de transformação, CR 712.20; o jogador não é alvo, então hexproof não impede); na manutenção desse jogador ele perde 1 de vida e você ganha 1. A mesma correção faz Shinryu perguntar o oponente uma vez só sob Moonmist (antes perguntava duas). Testes curse_of_leeches_attaches_to_a_chosen_player_even_with_hexproof e curse_of_leeches_drains_the_chosen_player_at_its_upkeep, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Hero of Bretagard",
@@ -11415,8 +11422,9 @@
   },
   {
    "carta": "Aegis of the Legion",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:Whenever equipped creature mentors a creature: Whenever equipped creature mentors a creature, put a shield counter on that creature."
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 702.134c: a criatura que recebeu a mentoria ganha o marcador de escudo, e só quando quem mentora é a equipada. Teste aegis_of_the_legion_shields_the_mentored_creature, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Vessel of the All-Consuming",
@@ -11509,8 +11517,9 @@
   },
   {
    "carta": "Ultra Magnus, Armored Carrier",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: Formidable — Whenever Ultra Magnus attacks, attacking creatures you control gain indestructible until end of turn. If those creatures have total power 8 or grea"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 608.2c: só com 8 ou mais de poder somado entre os atacantes ele se converte. Teste ultra_magnus_converts_only_with_eight_power_attacking, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Wiretapping",
@@ -11572,8 +11581,9 @@
   },
   {
    "carta": "Dance of Many",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:When the token leaves the battlefield: When the token leaves the battlefield, sacrifice ~."
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 603.7a: saindo o encantamento, a ficha é exilada; saindo a ficha, ele é sacrificado. Teste dance_of_many_and_stangg_leave_with_their_tokens, com 3 jogadores. O aviso do medidor (SilentDrop:2_of_4) é falso: as duas linhas do meio estão ligadas à ficha que a primeira cria, e são lidas como gatilhos atrasados criados junto com ela, nos dois sentidos, como o teste joga.",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Dust of Moments",
@@ -11682,8 +11692,9 @@
   },
   {
    "carta": "Rhuk, Hexgold Nabber",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:departure_attachment_relation: No engine handler for Effect:departure_attachment_relation"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 603.10a: o equipamento da criatura que morreu passa para ele, se você quiser. Teste rhuk_takes_the_equipment_of_the_fallen, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Centaur of Attention",
@@ -11784,8 +11795,9 @@
   },
   {
    "carta": "Yume, Chronicler of Valor",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: The first spell you cast during each of your turns has assist. When you cast that spell, if another player spent mana to cast it, you and that player each draw "
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 702.132a: só a primeira mágica do turno tem ajuda, e os dois compram só se o outro pagou. Teste yume_shares_the_first_spell_and_the_cards, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Celestial Convergence",
@@ -11996,8 +12008,9 @@
   },
   {
    "carta": "Arcbound Wanderer",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unknown: Modular—Sunburst"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 702.43a + CR 702.44c: entra com um marcador por cor gasta e, ao morrer, passa os marcadores. Teste arcbound_wanderer_moves_its_sunburst_counters, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Invasion of Pyrulea",
@@ -12024,14 +12037,15 @@
   },
   {
    "carta": "Sabertooth Cobra",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: get another poison counter at the beginning of their next upkeep"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 116.2c: o jogador atingido pode pagar a qualquer hora com prioridade até a etapa começar; pagando, o gatilho atrasado não dispara. Os outros jogadores não recebem a oferta. Teste glass_asp_nafs_asp_and_sabertooth_cobra_can_be_paid_off_before_the_step, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Kami of Jealous Thirst",
-   "estado": "parcial",
-   "branch": "card/mf-cobertura-20270101-dan18",
-   "motivo": "só lida (faixa D, dan18): sai de bloqueada pela peça da Flying Drone (custo menor se outra criatura sua com voar entrou no turno), sem teste de jogo próprio."
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "jogado (faixa D, dan19): CR 602.2b + CR 601.2f: cada oponente perde 2, você ganha 2 uma vez só; a habilidade custa {4}{B} e fica de graça com três cartas compradas no turno, uma vez por turno. Teste kami_of_jealous_thirst_is_free_after_three_draws, com 3 jogadores"
   },
   {
    "carta": "Resolute Veggiesaur",
@@ -12041,8 +12055,9 @@
   },
   {
    "carta": "Guild Feud",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: You do the same with the top three cards of your library"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 701.14a: cada um põe a sua criatura em jogo, e as duas lutam; com uma só, ninguém luta. Teste guild_feud_makes_the_two_newcomers_fight, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "The Unluckiest Planeswalker",
@@ -12069,8 +12084,9 @@
   },
   {
    "carta": "Swirl the Mists",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:effect_structure: All instances of color words in the text of spells and permanents are changed to the chosen color word."
+   "estado": "parcial",
+   "motivo": "parcial (faixa D, dan19): jogado: CR 612.2: toda palavra de cor vira a escolhida, nas permanentes de todos. Teste swirl_the_mists_makes_every_color_word_the_chosen_one, com 3 jogadores; falta: o medidor mantém um aviso verdadeiro de projeção de entrada (a escolha feita ao entrar é lida por outros efeitos fora do contrato de entrada), o mesmo de Painter's Servant e Shifting Sky",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Sharkey, Tyrant of the Shire",
@@ -12090,8 +12106,9 @@
   },
   {
    "carta": "Write into Being",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: Manifest one of those cards"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 701.40a: um dos dois vira uma 2/2 virada para baixo; o outro fica em cima ou vai para baixo. Teste write_into_being_manifests_one_and_places_the_other, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Phyrexian Portal",
@@ -12124,8 +12141,9 @@
   },
   {
    "carta": "Magnetic Web",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:effect_structure: If a creature with a magnet counter on it attacks, all creatures with magnet counters on them attack if able."
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 508.1d + CR 509.1c: com uma marcada atacando, as marcadas de quem ataca atacam e as do defensor bloqueiam essa criatura; as não marcadas ficam livres. Teste magnetic_web_pulls_marked_creatures_into_attack_and_block, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Otherworldly Escort",
@@ -12238,8 +12256,9 @@
   },
   {
    "carta": "Balefang the Unslayable",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: create a tapped Baneslayer Angel token"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 111.11 + CR 701.15b: o Baneslayer virado entra para o oponente alvo, incitado para sempre. Teste balefang_hands_a_goaded_angel_to_an_opponent, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Elkin Lair",
@@ -12261,8 +12280,9 @@
   },
   {
    "carta": "Meddle",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: If target spell has only one target and that target is a creature, change that spell's target to another creature."
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 115.7a: a mágica passa de uma criatura para outra; contra um alvo jogador nada muda. Teste meddle_moves_a_spell_from_one_creature_to_another, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Custodi Soulcaller",
@@ -12278,9 +12298,9 @@
   },
   {
    "carta": "Meletis Charlatan",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog20",
-   "motivo": "\"The controller of target instant or sorcery spell copies it\": o sujeito \"the controller of target …\" não é lido e, mesmo na forma possessiva, CopySpell não tem campo de quem copia, então a cópia ficaria com quem ativou e não com o controlador da mágica (CR 707.10)"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "jogado (faixa A, jog44): P1's spell: P1 copies it and aims the copy at P0; P2 still loses 2. Teste charlatan_lets_the_spells_controller_copy_and_retarget, charlatan_at_your_own_spell_copies_it_yourself, com 3 jogadores."
   },
   {
    "carta": "Withering Wisps",
@@ -12296,8 +12316,9 @@
   },
   {
    "carta": "Jester's Scepter",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: {2}, {T}, Put a card exiled with this artifact into its owner's graveyard: Counter target spell if it has the same name as that card."
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan20): CR 608.2k: só anula a mágica com o nome do card posto no cemitério como custo. Teste jesters_scepter_counters_only_the_spent_name, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Undergrowth",
@@ -12366,8 +12387,9 @@
   },
   {
    "carta": "Laccolith Rig",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:blocked_attacker_damage_source: have it deal damage equal to its power to target creature"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 510.1a: a criatura encantada causa dano igual ao poder dela e não causa dano de combate. Teste laccolith_rig_trades_combat_damage_for_a_shot, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Rasputin Dreamweaver",
@@ -12406,9 +12428,9 @@
   },
   {
    "carta": "Oath of Ghouls",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog20",
-   "motivo": "\"target player whose graveyard has fewer creature cards in it than their graveyard does and is their opponent\": mesmo bloqueio, com comparação de criaturas no cemitério relativa ao jogador da manutenção"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "jogado (faixa A, jog44): CR 603.2 + CR 404.1: Oath of Ghouls — on P1's upkeep (three creature cards in the graveyard) both opponents with fewer are legal; P1 returns a creature card from their graveyard to their hand. P2 (one creature card, plus a noncreature card that does not count) still has fewer than P1's two. On P0's upkeep (none) nobody has fewer, so the trigger has no legal target. Teste oath_of_ghouls_targets_players_with_fewer_creature_cards_in_their_graveyard, com 3 jogadores."
   },
   {
    "carta": "Molten Sentry",
@@ -12447,9 +12469,9 @@
   },
   {
    "carta": "Shape Anew",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog20",
-   "motivo": "\"The controller of target artifact sacrifices it, then reveals cards … That player puts that card onto the battlefield\": o sujeito não é lido e, na forma possessiva equivalente, o revelar-até fica com o conjurador em vez do controlador do artefato; falta levar o jogador do alvo para o RevealUntil e para quem controla a carta posta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "jogado (faixa A, jog44): At P1's artifact: P1 sacrifices it, the first artifact of P1's library enters under P1's control and the land above it goes back into P1's library. Teste shape_anew_digs_the_artifact_controllers_library, shape_anew_at_another_player_digs_that_players_library, com 3 jogadores."
   },
   {
    "carta": "Overgrown Pest",
@@ -12487,8 +12509,9 @@
   },
   {
    "carta": "Breaking Wave",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: Simultaneously untap all tapped creatures and tap all untapped creatures."
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 608.2c: cada criatura troca de estado uma vez só. Teste breaking_wave_swaps_every_creature_once, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Clay Champion",
@@ -12544,8 +12567,9 @@
   },
   {
    "carta": "Goblin Flectomancer",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: Sacrifice ~: You may change the targets of target instant or sorcery spell."
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 115.7a: o sacrifício troca os alvos de uma mágica instantânea ou feitiço. Teste goblin_flectomancer_changes_the_targets_of_a_spell, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Harsh Justice",
@@ -12589,9 +12613,9 @@
   },
   {
    "carta": "Oath of Scholars",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog20",
-   "motivo": "\"that player chooses target player who has more cards in hand than they do and is their opponent. The first player may …\": o alvo é escolhido pelo jogador da manutenção, com filtro comparando a mão do alvo com a dele; o motor só lê \"target player\" sem a comparação relativa a outro jogador (ParseWarning:target-fallback)"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "jogado (faixa A, jog44): CR 603.2 + CR 115.1: on P1's upkeep (one card in hand) both opponents with more cards are legal; P1 discards their hand and draws three (CR 701.9a + CR 121.1). On P2's upkeep (two cards) P1, now ahead with three, joins P0. Teste oath_of_scholars_targets_players_with_more_cards_than_the_upkeep_player, oath_of_scholars_without_a_player_ahead_is_removed_from_the_stack, oath_of_mages_damages_an_opponent_with_more_life_than_the_upkeep_player, oath_of_ghouls_targets_players_with_fewer_creature_cards_in_their_graveyard, com 3 jogadores."
   },
   {
    "carta": "Well-Laid Plans",
@@ -12630,8 +12654,9 @@
   },
   {
    "carta": "Temporal Aperture",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:cast_from_zone_unevaluable_lifetime: that card remains on top of your library"
+   "estado": "parcial",
+   "motivo": "parcial (faixa D, dan21): CR 401.5 + CR 118.9: a carta revelada sai de graça enquanto está no topo e só neste turno; coberta por outra, não. Teste temporal_aperture_offers_only_the_card_still_on_top, com 3 jogadores; falta: a permissão é presa ao Temporal Aperture e acaba se ele sair do campo, o que o texto não diz; os avisos de oração engolida do medidor (as long as, until end of turn, you may) são falsos, porque estão no tratamento próprio do efeito",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Astral Confrontation",
@@ -12641,9 +12666,9 @@
   },
   {
    "carta": "Imaginary Threats",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-cel50",
-   "motivo": "\"During that player's next untap step, creatures they control don't untap\": o \"they\" e o \"that player\" precisam apontar para o oponente-alvo da primeira frase, e a restrição de desvirar precisa acabar na etapa de desvirar desse jogador (CR 502.3); o parser ainda liga os dois ao controlador"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "jogado (faixa D, dan19): CR 508.1d + CR 502.3: as criaturas do alvo atacam, e as dele não desviram no próximo desvirar dele — inclusive a que chegou depois. As do terceiro jogador seguem livres. Teste imaginary_threats_forces_the_attack_and_holds_the_untap, com 3 jogadores"
   },
   {
    "carta": "Trophy Hunter",
@@ -12665,8 +12690,9 @@
   },
   {
    "carta": "Quicksilver Dragon",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: {U}: If target spell has only one target and that target is ~, change that spell's target to another creature."
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 115.7a: o Dragão manda para outra criatura só a mágica que mira nele, e só nele. Teste quicksilver_dragon_sends_the_spell_to_another_creature, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "March of Burgeoning Life",
@@ -12764,9 +12790,9 @@
   },
   {
    "carta": "Invasive Surgery",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog21",
-   "motivo": "\"search the graveyard, hand, and library of that spell's controller for any number of cards with the same name as that spell, exile those cards, then that player shuffles\": o reconhecedor de busca em várias zonas pelo mesmo nome só aceita o dono antes das zonas (\"its controller's graveyard, hand, and library\") e o fecho \"and exile them\"; o dono posposto e o fecho em três instruções ficam sem leitura (forma única no corpus)"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "jogado (faixa A, jog44): CR 701.6a: the sorcery is countered. CR 207.2c (delirium) + CR 701.23a: every card named like it in its controller's graveyard, hand and library is exiled; the other player's copy stays. Teste invasive_surgery_with_delirium_exiles_every_copy_of_the_countered_spell, invasive_surgery_without_delirium_only_counters, com 3 jogadores."
   },
   {
    "carta": "Tariff",
@@ -12781,8 +12807,9 @@
   },
   {
    "carta": "False Orders",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: block an attacking creature of your choice"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 509.1h: quem só ela bloqueava deixa de estar bloqueado; quem tinha outro bloqueador segue bloqueado. Ela pode bloquear outro atacante, ou nenhum. Teste false_orders_releases_and_may_move_the_blocker, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Arcades Sabboth",
@@ -12901,9 +12928,9 @@
   },
   {
    "carta": "Oath of Mages",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog20",
-   "motivo": "\"that player chooses target player who has more life than they do and is their opponent\": mesmo bloqueio do Oath of Scholars, com a comparação de vida relativa ao jogador da manutenção"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "jogado (faixa A, jog44): CR 603.2 + CR 115.1 + CR 120.3: Oath of Mages — the upkeep player targets an opponent with more life than they have, and may have the enchantment deal 1 damage to that player. On P0's own upkeep, with the most life, nothing happens. Teste oath_of_mages_damages_an_opponent_with_more_life_than_the_upkeep_player, com 3 jogadores."
   },
   {
    "carta": "Glava, Five-Advents Mage",
@@ -12931,9 +12958,9 @@
   },
   {
    "carta": "Sentinel",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog20",
-   "motivo": "\"~'s base toughness becomes equal to 1 plus the power of target creature blocking or blocked by ~ (This effect lasts indefinitely.)\": fixar a resistência base em valor calculado na resolução, permanentemente, não é lido"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "jogado (faixa D, dan19): CR 608.2h: a resistência fica fixada na resolução, e dura. Teste sentinel_hardens_against_what_it_fights, com 3 jogadores"
   },
   {
    "carta": "Bound",
@@ -12960,8 +12987,9 @@
   },
   {
    "carta": "Urza's Engine",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: {3}: Attacking creatures banded with ~ gain trample until end of turn."
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 702.22c: só quem ataca na mesma banda ganha atropelar. Teste urzas_engine_gives_trample_to_its_band, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Clarion Ultimatum",
@@ -12971,13 +12999,15 @@
   },
   {
    "carta": "Soul Burn",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: gain life equal to the damage dealt, but not more than the amount of {B} spent on X, the player's life total before the damage was dealt, the planeswalker's loy"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 608.2h: a vida ganha para na quantidade de {B} gasta no X. Teste soul_burn_gains_no_more_than_the_black_mana_spent_on_x, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Balduvian Warlord",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: block an attacking creature of your choice"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 509.3b: o bloqueio trocado conta como bloqueio, e dispara \"sempre que bloquear\". Teste balduvian_warlord_makes_the_blocker_block_another, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Ice Cauldron",
@@ -13133,8 +13163,9 @@
   },
   {
    "carta": "No Quarter",
-   "estado": "bloqueada",
-   "motivo": "lacuna ParseWarning:target-fallback: parse_target could not classify 'the blocking creature'"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 509.3b + CR 509.3d: nos dois sentidos, morre a criatura mais fraca do par; poderes iguais não disparam. Teste no_quarter_destroys_the_weaker_of_each_pair, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Sacellum Godspeaker",
@@ -13155,8 +13186,9 @@
   },
   {
    "carta": "Bioplasm",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: get +X/+Y"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): O poder e a resistência vêm do card exilado; um card que não é criatura não dá nada. Teste bioplasm_grows_by_the_exiled_creature, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Rampaging Soulrager",
@@ -13166,8 +13198,9 @@
   },
   {
    "carta": "Sword of the Ages",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: those creature cards"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 107.1c: qualquer número de criaturas, somando o poder; todas vão para o exílio com a espada. Teste sword_of_the_ages_throws_the_whole_team, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Johan",
@@ -13188,8 +13221,9 @@
   },
   {
    "carta": "Remove Enchantments",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: all Auras you own attached to permanents you control"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 608.2c: as suas voltam para a mão; o que sobra das mesmas três descrições é destruído, e o resto das mesas não é tocado. Teste remove_enchantments_keeps_yours_and_destroys_the_rest, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Sunglasses of Urza",
@@ -13204,9 +13238,9 @@
   },
   {
    "carta": "Kudzu",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog20",
-   "motivo": "\"That land's controller may attach this Aura to a land of their choice\": falta mover a Aura para um terreno escolhido por outro jogador (opcional) depois de destruir o terreno encantado"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "jogado (faixa D, dan19): CR 303.4j: o terreno morre e o jogador dele leva a Aura para um terreno à escolha dele; com a Kudzu isso é opcional, e recusando ela vai para o cemitério. Teste steam_vines_and_kudzu_move_to_a_land_that_player_chooses, com 3 jogadores"
   },
   {
    "carta": "Twinning Glass",
@@ -13255,9 +13289,9 @@
   },
   {
    "carta": "Builder's Bane",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog20",
-   "motivo": "\"deals damage to each player equal to the number of artifacts they controlled that were put into a graveyard this way\": a contagem por jogador dos artefatos destruídos que foram ao cemitério não é lida"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "jogado (faixa A, jog44): Two of P1's artifacts and one of P2's go to the graveyard: P1 takes 2, P2 takes 1 and P0, whose artifact was not destroyed, takes none. Teste builders_bane_damages_each_player_by_their_destroyed_artifacts, builders_bane_does_not_count_an_indestructible_artifact, com 3 jogadores."
   },
   {
    "carta": "Tobias, Doomed Conqueror",
@@ -13343,8 +13377,9 @@
   },
   {
    "carta": "Wall of Caltrops",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if at least one other Wall creature is blocking that creature and no non-Wall creatures are blocking that creature, ~ gains banding until end of turn"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): Só com outra parede, e nenhuma outra coisa, bloqueando o mesmo atacante. Teste wall_of_caltrops_needs_only_walls_beside_it, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Nature's Blessing",
@@ -13371,13 +13406,15 @@
   },
   {
    "carta": "General Jarkeld",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: each creature that's blocking exactly one of those attacking creatures stops blocking it and is blocking the other attacking creature"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): Os bloqueadores trocam de atacante só se todos puderem bloquear o outro. Teste general_jarkeld_trades_the_blockers_of_two_attackers, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Emblazoned Golem",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unknown: No more than one mana of each color may be spent this way."
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan21): CR 601.2h: o X só aceita mana colorida, uma de cada cor; o resto do custo aceita qualquer uma. Teste emblazoned_golem_takes_one_mana_of_each_color_for_x, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Essence Vortex",
@@ -13398,8 +13435,9 @@
   },
   {
    "carta": "Struggle for Sanity",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: return the cards they exiled this way to their hand"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan21): CR 608.2c: o oponente escolhe primeiro e os dois se alternam até a mão acabar; ele recupera as que escolheu e o resto vai para o cemitério. A mão do terceiro jogador não entra. Teste struggle_for_sanity_splits_the_hand_in_turns, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Carry Away",
@@ -13444,8 +13482,9 @@
   },
   {
    "carta": "Kemba's Legion",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:effect_structure: ~ can block an additional creature each combat for each Equipment attached to ~."
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 509.1a: uma criatura a mais por Equipamento anexado. Teste kembas_legion_blocks_one_more_for_each_equipment, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Menacing Ogre",
@@ -13508,13 +13547,15 @@
   },
   {
    "carta": "Vizier of the Anointed",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:Whenever you activate an eternalize or embalm ability: Whenever you activate an eternalize or embalm ability, draw a card."
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 702.128a + CR 702.129a: cada uma das duas habilidades compra um card; outra habilidade do cemitério, não. Teste vizier_of_the_anointed_draws_for_embalm_and_eternalize, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Time and Tide",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: Simultaneously, all phased-out creatures phase in and all creatures with phasing phase out."
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 702.26a: quem volta não sai de novo, quem tem phasing sai; o resto fica. Teste time_and_tide_phases_both_ways_at_once, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Cornered Market",
@@ -13523,8 +13564,9 @@
   },
   {
    "carta": "Steam Vines",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: That player attaches ~ to a land of their choice"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 303.4j: o terreno morre e o jogador dele leva a Aura para um terreno à escolha dele; com a Kudzu isso é opcional, e recusando ela vai para o cemitério. Teste steam_vines_and_kudzu_move_to_a_land_that_player_chooses, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Hipparion",
@@ -13534,8 +13576,9 @@
   },
   {
    "carta": "Glyph of Delusion",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:put_counter_tail: Put X glyph counters on target creature that target Wall blocked this turn, where X is the power of that blocked creature. The creature gains \"~ doesn't untap d"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan20): CR 601.2c + CR 502.3: a criatura que a muralha bloqueou recebe tantos marcadores quanto o poder dela e só volta a desvirar quando o último sai. Teste glyph_of_delusion_holds_what_the_wall_blocked, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Elephant Resurgence",
@@ -13604,9 +13647,9 @@
   },
   {
    "carta": "Rakdos Augermage",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog20",
-   "motivo": "\"discard a card of target opponent's choice … discards a card of your choice\": o descarte não tem campo de quem escolhe a carta; a escolha por outro jogador sobre a mão revelada não é representável"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "jogado (faixa A, jog44): At P1: P1 picks the card P0 discards, then P0 picks the card P1 discards. P2 keeps its hand. Teste augermage_each_player_discards_the_card_the_other_chose, augermage_at_the_other_opponent_leaves_the_first_untouched, com 3 jogadores."
   },
   {
    "carta": "Soulquake",
@@ -13616,9 +13659,9 @@
   },
   {
    "carta": "Friendly Fire",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog20",
-   "motivo": "\"reveals a card at random from their hand. ~ deals damage to that creature and that player equal to the revealed card's mana value\": falta a revelação aleatória da mão ligada ao dano pelo valor de mana da carta revelada, e o dano com sujeito composto criatura-e-jogador não é lido"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "jogado (faixa A, jog44): A revealed three-drop: 3 damage to the creature and 3 to its controller; the caster and the other opponent are untouched. Teste friendly_fire_damages_the_creature_and_its_controller, friendly_fire_with_a_zero_mana_value_reveal_deals_nothing, com 3 jogadores."
   },
   {
    "carta": "Even the Odds",
@@ -13669,8 +13712,9 @@
   },
   {
    "carta": "Rhystic Scrying",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: Draw three cards. Then if any player pays {2}, discard three cards."
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 118.12: qualquer jogador pode pagar {2}; só então você descarta três cards. Teste rhystic_scrying_discards_only_if_someone_pays, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Grenzo's Rebuttal",
@@ -13727,8 +13771,9 @@
   },
   {
    "carta": "Glass Asp",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: lose 2 life at the beginning of their next draw step"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 116.2c: o jogador atingido pode pagar a qualquer hora com prioridade até a etapa começar; pagando, o gatilho atrasado não dispara. Os outros jogadores não recebem a oferta. Teste glass_asp_nafs_asp_and_sabertooth_cobra_can_be_paid_off_before_the_step, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Coral Fighters",
@@ -13760,8 +13805,9 @@
   },
   {
    "carta": "Worms of the Earth",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: At the beginning of each upkeep, any player may sacrifice two lands of their choice or have this enchantment deal 5 damage to that player. If a player does eith"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan20): CR 305.1 + CR 101.4: terrenos não entram; na manutenção, quem aceitar sacrifica dois terrenos ou toma 5 de dano, e só então o encantamento é destruído. Teste worms_of_the_earth_ends_by_lands_or_by_blood, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Spellbane Centaur",
@@ -13777,8 +13823,9 @@
   },
   {
    "carta": "Ydwen Efreet",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: Creatures it was blocking that had become blocked by only ~ this combat become unblocked"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 705.2: perdendo a moeda ela sai do combate, não bloqueia mais, e o atacante passa; ganhando, o bloqueio segue. Teste ydwen_efreet_lets_the_attacker_through_on_a_lost_flip, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Dormant Gomazoa",
@@ -13794,9 +13841,9 @@
   },
   {
    "carta": "Barrin's Spite",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog20",
-   "motivo": "\"Choose two target creatures controlled by the same player. Their controller chooses and sacrifices one of them. Return the other to its owner's hand\": a escolha do controlador entre os dois alvos e o efeito no outro não existem"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "jogado (faixa A, jog44): An opponent's two creatures: that opponent chooses, the chosen one is sacrificed and the other returns to its owner's hand. Teste barrins_spite_sacrifices_the_chosen_one_and_bounces_the_other, barrins_spite_at_the_casters_own_creatures_lets_the_caster_choose, com 3 jogadores."
   },
   {
    "carta": "Tourach's Chant",
@@ -13824,8 +13871,9 @@
   },
   {
    "carta": "Krovikan Vampire",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if a creature dealt damage by ~ this turn died, put that card onto the battlefield under your control. Sacrifice it when you lose control of ~"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 603.7a: a vítima volta do seu lado, e é sacrificada quando você perde o Vampiro. Teste krovikan_vampire_raises_what_it_killed, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Bloodfire Enforcers",
@@ -13888,8 +13936,9 @@
   },
   {
    "carta": "Tahngarth's Glare",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: put them back in any order"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 701.20e: você arruma o grimório do oponente e ele arruma o seu. Teste tahngarths_glare_lets_the_opponent_arrange_your_library, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Candles of Leng",
@@ -13916,14 +13965,15 @@
   },
   {
    "carta": "Spoils of War",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog20",
-   "motivo": "é a única carta com X definido numa linha própria (\"X is the number of …\"), e \"in an opponent's graveyard\" pede escolher um oponente ao lançar"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "lido e jogado: X é o número de cards de artefato e/ou criatura no cemitério do oponente escolhido ao conjurar, fixado nesse momento (CR 601.2b + CR 107.3c); o {X} do custo é pago com esse valor (antes saía 0) e os marcadores são distribuídos entre as criaturas-alvo. Testes spoils_of_war_counts_the_named_opponents_graveyard, spoils_of_war_keeps_the_x_it_was_cast_with e spoils_of_war_with_one_opponent_pays_x_from_its_graveyard, com 3 jogadores"
   },
   {
    "carta": "Bazaar of Wonders",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: Whenever a player casts a spell, counter it if a card with the same name is in a graveyard or a nontoken permanent with the same name is on the battlefield."
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): O nome conta num cemitério ou em permanente que não seja ficha; fora disso a mágica resolve. Teste bazaar_of_wonders_counters_only_a_repeated_name, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Halfdane",
@@ -13950,9 +14000,9 @@
   },
   {
    "carta": "Scrying Glass",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog21",
-   "motivo": "\"Choose a number greater than 0 and a color. Target opponent reveals their hand. If that opponent reveals exactly the chosen number of cards of the chosen color\": escolher número e cor juntos e comparar com a mão revelada não existe"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "jogado (faixa A, jog44): Two red cards in P2's hand and the choice is two and red: P0 draws a card. P1's red card is not counted. Teste scrying_glass_draws_when_the_revealed_count_matches_exactly, scrying_glass_draws_nothing_when_the_count_is_not_exact, scrying_glass_counts_only_the_chosen_color, com 3 jogadores."
   },
   {
    "carta": "Malignant Growth",
@@ -13974,8 +14024,9 @@
   },
   {
    "carta": "Pure Intentions",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:a spell or ability an opponent controls causes you to discard cards: a spell or ability an opponent controls causes you to discard cards"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan20): CR 603.2c: cada card que um oponente fez você descartar volta; os que você descartou não. Teste pure_intentions_returns_what_an_opponent_made_you_discard, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Barrow Ghoul",
@@ -13985,8 +14036,9 @@
   },
   {
    "carta": "Tidal Flats",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: creatures you control blocking that creature gain first strike"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 118.12a: cada atacante sem voar é pago à parte; só quem bloqueia um não pago ganha iniciativa. Teste tidal_flats_asks_for_each_attacker, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Desecrator Hag",
@@ -14070,19 +14122,21 @@
   },
   {
    "carta": "Veteran's Voice",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261226-cel51",
-   "motivo": "o alvo \"target creature other than the creature tapped this way\" sai como qualquer criatura; a criatura virada pelo custo (a encantada) continua alvo legal. Classe de uma carta; falta a exclusão do objeto pago no custo na escolha de alvo"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "jogado (faixa D, dan19): CR 608.2k: a criatura virada no custo não pode ser o alvo. Teste veterans_voice_boosts_another_creature, com 3 jogadores"
   },
   {
    "carta": "Sworn Defender",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: {1}: ~'s power becomes the toughness of target creature blocking or being blocked by ~ minus 1 until end of turn, and its toughness becomes 1 plus the power of "
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 608.2h: poder = resistência da outra menos 1; resistência = 1 mais o poder dela, fixados na resolução. Teste sworn_defender_sizes_itself_against_its_opponent, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Kai Winn, Faithless Leader",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:Whenever an opponent activates an ability of a source with the chosen na: Whenever an opponent activates an ability of a source with the chosen name, that player loses 3 life."
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 601.2a + CR 602.2: só a mágica ou a fonte com o nome escolhido dispara. Teste kai_winn_and_silverquill_silencer_hear_only_the_chosen_name, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Scrounge",
@@ -14157,8 +14211,9 @@
   },
   {
    "carta": "Jandor's Ring",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Duration_ThisTurn: {2}, {T}, Discard the last card you drew this turn: Draw a card."
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 121.1: só o último card comprado no turno paga o custo; sem compra no turno, nada paga. Teste jandors_ring_discards_only_the_last_drawn_card, com 3 jogadores. O aviso do medidor (Duration_ThisTurn) é falso: o \"this turn\" está no filtro tipado do custo (último card comprado neste turno).",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Adarkar Unicorn",
@@ -14179,8 +14234,9 @@
   },
   {
    "carta": "Farrel's Mantle",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: the attacking creature assigns no combat damage"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): Quem decide é o controlador da criatura encantada, que pode não ser o da Aura. Teste farrels_mantle_asks_the_enchanted_creatures_controller, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Coral Net",
@@ -14213,8 +14269,9 @@
   },
   {
    "carta": "Nafs Asp",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: lose 1 life at the beginning of their next draw step"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 116.2c: o jogador atingido pode pagar a qualquer hora com prioridade até a etapa começar; pagando, o gatilho atrasado não dispara. Os outros jogadores não recebem a oferta. Teste glass_asp_nafs_asp_and_sabertooth_cobra_can_be_paid_off_before_the_step, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Call to Arms",
@@ -14259,13 +14316,15 @@
   },
   {
    "carta": "Reflecting Mirror",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: The new target must be a player"
+   "estado": "parcial",
+   "motivo": "parcial (faixa D, dan19): com X igual ao dobro do valor de mana, a mágica que mira você passa para outro jogador. Teste reflecting_mirror_pays_twice_the_spells_mana_value, com 3 jogadores; falta: o X é escolhido, e o alvo exige valor de mana igual a X/2 arredondado para cima, então um X ímpar (3) alcança uma mágica de valor de mana 2; o X deveria ser o dobro exato do valor de mana da mágica. O aviso Condition_If do medidor é falso (o \"if that target is you\" está no filtro do alvo)",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Urza's Miter",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if it wasn't sacrificed, you may pay {3}. If you do, draw a card"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan20): CR 603.4 + CR 701.21a: um artefato destruído oferece a compra; um sacrificado, não. Teste urzas_miter_ignores_sacrificed_artifacts, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Thelon's Chant",
@@ -14434,8 +14493,9 @@
   },
   {
    "carta": "Barbarian Guides",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: gain snow landwalk of the chosen type"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan20): CR 702.14c: só não pode ser bloqueada se o defensor tem um terreno da neve do tipo dito; e a criatura volta para a mão no fim do turno. Teste barbarian_guides_walks_through_snow_lands_of_the_chosen_type, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Nimbus Champion",
@@ -14633,8 +14693,9 @@
   },
   {
    "carta": "Grim Reminder",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unbound_subject: who cast a spell this turn with the same name as that card loses 6 life"
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): Só o oponente que conjurou o mesmo nome neste turno perde 6 de vida. CR 701.24a + CR 608.2c: o embaralhar é a instrução seguinte; acontece mesmo se ninguém conjurou a carta procurada. Testes grim_reminder_punishes_the_opponent_who_cast_that_name e grim_reminder_shuffles_even_when_nobody_cast_that_name, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Pale Wayfarer",
@@ -14644,8 +14705,9 @@
   },
   {
    "carta": "Unforge",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: Destroy target Equipment. If that Equipment was attached to a creature, Unforge deals 2 damage to that creature."
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 608.2h: o dano vai para quem usava o Equipamento; sem ninguém equipado, não há dano. Teste unforge_strikes_the_creature_that_wore_the_equipment, com 3 jogadores. O aviso do medidor (Condition_If) é falso: o \"if that Equipment was attached to a creature\" está no filtro do dano (a criatura a que ele estava anexado, pela última informação conhecida); sem criatura, não há dano.",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Reap Intellect",
@@ -14661,9 +14723,9 @@
   },
   {
    "carta": "Superior Numbers",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog19",
-   "motivo": "o \"in excess of\" já sai como soma limitada a zero, mas no motor um DealDamage com alvo criatura perde o oponente-alvo lido só pela quantidade: a validação de alvos da resolução (validate_targets_in_chain) poda o Player que não casa com o filtro de criatura do efeito, e \"the number of creatures target opponent controls\" passa a contar 0 (vale também para a forma simples \"deals damage to target creature equal to the number of creatures target player controls\")"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "jogado (faixa A, jog44): Six creatures against the targeted opponent's two: 4 damage. Teste superior_numbers_deals_the_excess_over_the_target_opponent, superior_numbers_counts_the_chosen_opponents_creatures, superior_numbers_deals_nothing_without_an_excess, com 3 jogadores."
   },
   {
    "carta": "Mungha Wurm",
@@ -14679,15 +14741,15 @@
   },
   {
    "carta": "Stomping Slabs",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog20",
-   "motivo": "Ao revelar as sete cartas e pô-las no fundo em qualquer ordem, o motor abre um conjunto novo e vazio na arrumação e perde as cartas reveladas; a condição \"foi revelada assim\" não pode ser conferida."
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "jogado (faixa A, jog44): CR 201.2: a revealed card named Stomping Slabs makes the spell deal 7 damage to its target; the other players are untouched. Teste stomping_slabs_deals_seven_when_a_namesake_was_revealed, com 3 jogadores."
   },
   {
    "carta": "Stunted Growth",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog20",
-   "motivo": "\"chooses three cards from their hand and puts them on top of their library\": o divisor de orações separa \"and puts them\", a escolha sozinha fica lacuna e \"them\" se liga às cartas exiladas pela fonte; a forma direta \"puts three cards from their hand on top\" já funciona, mas falta ligar a escolha ao verbo seguinte (única carta com esse formato)"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "jogado (faixa A, jog44): P2 picks three of five cards: those three are the top of P2's library over the old top, the other two stay in hand, and P1's hand is untouched. Teste stunted_growth_puts_the_targeted_players_three_chosen_cards_on_top, stunted_growth_with_two_cards_in_hand_puts_both_on_top, com 3 jogadores."
   },
   {
    "carta": "Quarum Trench Gnomes",
@@ -14777,9 +14839,9 @@
   },
   {
    "carta": "Wild Mammoth",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog20",
-   "motivo": "\"the player who controls the most creatures gains control of this creature\": dar o controle a um jogador definido por predicado (não alvo) não existe; o ganho de controle com escopo de jogador cai em fan_out_control_boundary."
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "jogado (faixa A, jog44): P1 controls three creatures, more than P0 (the Mammoth alone) and P2 (one): P1 gains control of the Mammoth. Teste wild_mammoth_goes_to_the_player_with_the_most_creatures, wild_mammoth_stays_when_the_most_creatures_is_tied, wild_mammoth_stays_with_a_controller_who_leads, thoughtbound_primoc_goes_to_the_player_with_the_most_wizards, com 3 jogadores."
   },
   {
    "carta": "Fyndhorn Druid",
@@ -14865,9 +14927,9 @@
   },
   {
    "carta": "Thoughtbound Primoc",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog20",
-   "motivo": "mesmo limite de Wild Mammoth: \"the player who controls the most Wizards gains control of this creature\" precisa de destinatário de controle definido por predicado."
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "jogado (faixa A, jog44): Thoughtbound Primoc counts Wizards only: P2 controls the only two Wizards while P1 controls more non-Wizard creatures, so P2 gains control. Teste thoughtbound_primoc_goes_to_the_player_with_the_most_wizards, com 3 jogadores."
   },
   {
    "carta": "Staff of the Ages",
@@ -15063,8 +15125,9 @@
   },
   {
    "carta": "Viashino Bey",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:effect_structure: If ~ attacks, all creatures you control attack if able."
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 508.1d: só o ataque da própria Viashino Bey obriga as outras; um ataque sem ela não. Teste viashino_bey_attacking_drags_the_whole_team, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Smoke Teller",
@@ -15123,8 +15186,9 @@
   },
   {
    "carta": "Balloon Stand",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unknown: • Create a 1/1 red Balloon creature token with flying."
+   "estado": "corrigida",
+   "motivo": "jogado (faixa D, dan19): CR 702.159a + CR 700.2b: a visita pergunta o modo; o segundo só dá voo se um Balão sai. Teste balloon_stand_asks_which_way_to_visit, com 3 jogadores",
+   "branch": "card/mf-cobertura-20270102-cel71"
   },
   {
    "carta": "Playable Delusionary Hydra",
@@ -15502,9 +15566,9 @@
   },
   {
    "carta": "Sundering Titan",
-   "estado": "bloqueada",
-   "branch": "card/mf-cobertura-20261225-jog20",
-   "motivo": "\"choose a land of each basic land type, then destroy those lands\": escolha de um terreno por tipo básico (podendo coincidir) não existe"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "jogado (faixa A, jog44): The enters trigger: one prompt (two Islands), the other members have a single candidate each; the Mountain Forest serves both of its types. Teste sundering_titan_enters_and_destroys_a_land_of_each_basic_type, sundering_titan_leaving_the_battlefield_destroys_a_land_of_each_basic_type, sundering_titan_without_basic_typed_lands_destroys_nothing, com 3 jogadores."
   },
   {
    "carta": "Squishy Sphinx Ninja",
@@ -16496,9 +16560,9 @@
   },
   {
    "carta": "Ludevic, Necrogenius // Olag, Ludevic's Hubris",
-   "estado": "corrigida",
-   "branch": "card/mf-cobertura-20261230-cel63",
-   "motivo": "a triagem achou o defeito; lido e jogado: O custo \"Exile X creature cards from your graveyard\" é lido em todo canal de custo: a ativação anuncia X e exila exatamente X cards. Teste ludevic_exiles_x_creature_cards_to_transform. Saem do mesmo jeito Winter, Cursed Rider (exaustão), Taigam, Master Opportunist e o flashback de Flash of Insight, com testes próprios."
+   "estado": "parcial",
+   "branch": "card/mf-cobertura-20270102-cel71",
+   "motivo": "parcial (faixa B, cel70): o lado Ludevic segue jogado (teste ludevic_exiles_x_creature_cards_to_transform). O \"As this creature transforms into Olag …, it becomes a copy of a creature card exiled with it\" era lido como gatilho depois da transformação, o que contraria a CR 712.20 (a cópia vale enquanto ela se transforma, e a escolha é feita nessa hora). Com a substituição de transformação da cel70, a linha aparece como lacuna visível, e o medidor acusa. Falta: tornar-se cópia de um card exilado dentro da substituição de transformação"
   },
   {
    "carta": "Maddening Hex",
