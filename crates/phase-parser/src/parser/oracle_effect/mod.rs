@@ -60856,11 +60856,26 @@ fn clause_ir_hand_reveal_target(clause: &ClauseIr) -> Option<TargetFilter> {
 /// different source" distinguishable — that is what pins Wake to Slaughter ("An
 /// opponent chooses one of them. … Return the other …", `Legacy`) in place while
 /// leaving the distinction visible to consumers.
+/// CR 601.2c + CR 608.2d: the clause's own zone choice — its effect, or the
+/// choice nested under the announcement of the player who makes it ("target
+/// opponent chooses one of …" lowers to a `TargetOnly` whose sub-ability is the
+/// choice; see `targeted_opponent_zone_choice`).
+fn zone_choice_of_clause(clause: &ParsedEffectClause) -> &Effect {
+    match (&clause.effect, clause.sub_ability.as_deref()) {
+        (Effect::TargetOnly { .. }, Some(sub))
+            if matches!(*sub.effect, Effect::ChooseFromZone { .. }) =>
+        {
+            &sub.effect
+        }
+        (effect, _) => effect,
+    }
+}
+
 fn chain_prior_zone_choice_partition(clauses: &[ClauseIr]) -> Option<PriorZoneChoicePartition> {
     clauses
         .iter()
         .rev()
-        .find_map(|clause| match &clause.parsed.effect {
+        .find_map(|clause| match zone_choice_of_clause(&clause.parsed) {
             // CR 608.2c + CR 608.2d: a pick among the targets the preceding
             // instruction announced, chosen (Cannibalize) or made by the game
             // (Sinister Waltz's "Return two of them at random"), in whatever
@@ -60877,9 +60892,12 @@ fn chain_prior_zone_choice_partition(clauses: &[ClauseIr]) -> Option<PriorZoneCh
             // CR 608.2c + CR 608.2d: a single-card partition of an exile pile, or
             // of the battlefield targets the preceding instruction announced
             // (Cannibalize's "Exile one of those creatures").
+            //
+            // CR 404.2: or of the top cards of a graveyard (Phyrexian Grimoire's
+            // "one of the top two cards of your graveyard").
             Effect::ChooseFromZone {
                 count: 1,
-                zone: zone @ (Zone::Exile | Zone::Battlefield),
+                zone: zone @ (Zone::Exile | Zone::Battlefield | Zone::Graveyard),
                 candidate_source,
                 selection: crate::types::ability::CardSelectionMode::Chosen,
                 ..
@@ -81520,6 +81538,10 @@ fn try_parse_put_zone_change_parts(
                     if matches!(ctx.object_pronoun_ref, Some(TargetFilter::SelfRef)) {
                         target_ctx.object_pronoun_ref = Some(TargetFilter::SelfRef);
                     }
+                    // CR 608.2c + CR 608.2d: "put the other one into your hand"
+                    // right after a one-card pick (Phyrexian Grimoire) names the
+                    // card not picked, which only the chain's partition knows.
+                    target_ctx.prior_zone_choice_partition = ctx.prior_zone_choice_partition;
                     let parsed = parse_target_with_ctx(target_text, &mut target_ctx).0;
                     // CR 608.2c: a definite plural subject ("the nonland cards
                     // revealed this way") restricts the anaphor's set to its named

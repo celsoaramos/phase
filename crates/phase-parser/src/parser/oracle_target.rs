@@ -2326,18 +2326,26 @@ fn parse_target_with_referent<'a>(
     // unchosen complement on the continuation's immediate `sub_ability`
     // targets (`ParentTarget`); the bare tracked-set reading below would name
     // the picked object.
+    //
+    // CR 404.2 + CR 608.2d: so is "the other one" after a pick among the top
+    // cards of a graveyard (Phyrexian Grimoire: "Target opponent chooses one of
+    // the top two cards of your graveyard. Exile that card and put the other
+    // one into your hand").
     if matches!(
         ctx.prior_zone_choice_partition,
         Some(PriorZoneChoicePartition {
             candidate_source: ZoneChoiceCandidateSource::ParentTargets,
             ..
+        }) | Some(PriorZoneChoicePartition {
+            candidate_source: ZoneChoiceCandidateSource::Direct,
+            zone: Zone::Graveyard,
         })
     ) {
         if let Some((filter, rest)) = nom_on_lower(text, &lower, |input| {
             value(
                 TargetFilter::ParentTarget,
                 terminated(
-                    tag::<_, _, OracleError<'_>>("the other"),
+                    terminated(tag::<_, _, OracleError<'_>>("the other"), opt(tag(" one"))),
                     not(satisfy(|c: char| c.is_alphanumeric())),
                 ),
             )

@@ -8196,6 +8196,9 @@ pub(super) fn parse_choose_ast(
     if let Some(ast) = try_parse_choose_from_zone(lower, ctx) {
         return Some(ast);
     }
+    if let Some(ast) = try_parse_choose_one_of_graveyard_top(lower) {
+        return Some(ast);
+    }
 
     // CR 702.62b + CR 608.2c: "choose a suspended card you own" (Amy Pond) — a
     // zone-implicit Exile selection lacking the "in/from <zone>" connector
@@ -9490,6 +9493,46 @@ fn parse_choose_card_type_qualifier(input: &str) -> OracleResult<'_, Option<Type
         value(None, tag("card")),
     ))
     .parse(input)
+}
+
+/// CR 404.2 + CR 608.2d: "choose one of the top two cards of your graveyard"
+/// (Phyrexian Grimoire) — a pick among the cards a position phrase names in a
+/// graveyard. The position phrase is read by the shared target parser, whose
+/// filter carries the top-of-graveyard depth; the pile is the controller's.
+fn try_parse_choose_one_of_graveyard_top(lower: &str) -> Option<ChooseImperativeAst> {
+    let (_, phrase) = preceded(
+        (
+            alt((tag::<_, _, OracleError<'_>>("choose "), tag("you choose "))),
+            tag("one of "),
+        ),
+        rest,
+    )
+    .parse(lower.trim_end_matches('.'))
+    .ok()?;
+    let (filter, remainder) = parse_target(phrase);
+    if !remainder.trim().is_empty() {
+        return None;
+    }
+    let TargetFilter::Typed(typed) = &filter else {
+        return None;
+    };
+    let names_graveyard_top = typed
+        .properties
+        .iter()
+        .any(|prop| matches!(prop, FilterProp::TopOfGraveyard { .. }));
+    if !names_graveyard_top || typed.controller != Some(ControllerRef::You) {
+        return None;
+    }
+    Some(ChooseImperativeAst::FromZone {
+        count: 1,
+        zones: vec![Zone::Graveyard],
+        zone_owner: ZoneOwner::Controller,
+        filter,
+        chooser: Chooser::Controller,
+        up_to: false,
+        selection: CardSelectionMode::Chosen,
+        candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Direct,
+    })
 }
 
 fn try_parse_choose_from_zone(lower: &str, ctx: &mut ParseContext) -> Option<ChooseImperativeAst> {
