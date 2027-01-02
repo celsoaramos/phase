@@ -1239,13 +1239,20 @@ impl TriggerIndex {
         }
     }
 
+    /// The largest battlefield [`Self::settle_entered`] always reads whole.
+    const FULL_SCAN_BOARD: usize = 64;
+
     /// The index after the permanents `entered` have entered the battlefield and nothing else's
     /// triggers changed: what [`Self::rebuild_from_battlefield`] would build, without reading
-    /// the rest of the battlefield. Falls back to it whenever they aren't the last ones there.
+    /// the rest of the battlefield. Falls back to it whenever they aren't the last ones there,
+    /// and on a board of ordinary size, where the full scan costs nothing worth saving.
     pub(crate) fn settle_entered(
         state: &mut GameState,
         entered: &std::collections::BTreeSet<ObjectId>,
     ) {
+        if state.battlefield.len() <= Self::FULL_SCAN_BOARD {
+            return Self::rebuild_from_battlefield(state);
+        }
         let mut last: Vec<ObjectId> = state
             .battlefield
             .iter()
@@ -1292,20 +1299,6 @@ impl TriggerIndex {
             );
         }
         state.trigger_index = index;
-        // Small boards are checked against the full scan, so the tests cover the shortcut.
-        #[cfg(debug_assertions)]
-        if state.battlefield.len() <= 64 {
-            let settled = state.trigger_index.clone();
-            Self::rebuild_from_battlefield(state);
-            assert_eq!(
-                (&settled.by_key, &settled.unclassified),
-                (
-                    &state.trigger_index.by_key,
-                    &state.trigger_index.unclassified
-                ),
-                "the entered permanents' triggers don't account for the whole change"
-            );
-        }
     }
 
     /// CR 603.6c: Remove a permanent from every bucket when it leaves the

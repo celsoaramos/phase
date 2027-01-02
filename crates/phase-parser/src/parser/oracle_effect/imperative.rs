@@ -11469,6 +11469,7 @@ pub(super) fn lower_choose_ast(ast: ChooseImperativeAst) -> Effect {
                 ChoiceType::CardName { .. }
                     | ChoiceType::CreatureType { .. }
                     | ChoiceType::CardType { .. }
+                    | ChoiceType::CardTypeSharedByMaterials
                     | ChoiceType::Labeled { .. }
                     | ChoiceType::Keyword { .. }
                     | ChoiceType::NumberRange {

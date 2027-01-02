@@ -3,7 +3,7 @@
 use engine::game::perf_counters;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
-use engine::types::game_state::{CastPaymentMode, WaitingFor};
+use engine::types::game_state::{CastPaymentMode, TriggerIndex, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType};
 use engine::types::phase::Phase;
@@ -132,6 +132,44 @@ fn scute_swarm_entries_stay_incremental_beside_dune_chanter() {
     );
     let land = &runner.state().objects[&land];
     assert!(land.card_types.subtypes.iter().any(|kind| kind == "Desert"));
+}
+
+/// CR 603.2: numa mesa grande, o índice de gatilhos que cada entrada completa é o mesmo que a
+/// leitura da mesa inteira daria.
+#[test]
+fn the_trigger_index_of_a_large_board_matches_a_full_scan() {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    libraries(&mut scenario, &[P0, P1, P2]);
+    for _ in 0..60 {
+        scenario.add_basic_land(P0, ManaColor::Green);
+    }
+    scenario.add_enchantment_from_oracle(
+        P0,
+        "Quiet Watch",
+        "Whenever a creature enters, you gain 1 life.",
+    );
+    for _ in 0..8 {
+        scenario.add_creature_from_oracle(P0, "Scute Swarm", 1, 1, "Landfall — Whenever a land you control enters, create a 1/1 green Insect creature token. If you control six or more lands, create a token that's a copy of this creature instead.");
+    }
+    let land = scenario.add_land_to_hand(P0, "Forest").id();
+    let mut runner = scenario.build();
+    let card_id = runner.state().objects[&land].card_id;
+    runner
+        .act(GameAction::PlayLand {
+            object_id: land,
+            card_id,
+        })
+        .expect("joga o terreno");
+    settle_order(&mut runner);
+    settle(&mut runner, |_| None);
+    assert_eq!(runner.state().battlefield.len(), 78);
+    assert_eq!(runner.life(P0), 28);
+    let kept = runner.state().trigger_index.clone();
+    let mut whole = runner.state().clone();
+    TriggerIndex::rebuild_from_battlefield(&mut whole);
+    assert_eq!(kept.by_key, whole.trigger_index.by_key);
+    assert_eq!(kept.unclassified, whole.trigger_index.unclassified);
 }
 
 fn settle_order(runner: &mut GameRunner) {

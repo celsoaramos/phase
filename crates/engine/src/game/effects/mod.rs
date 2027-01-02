@@ -14565,6 +14565,7 @@ fn choice_type_reads_filter_population(
         | ChoiceType::NonbasicLandType
         | ChoiceType::PlaneswalkerType
         | ChoiceType::RevealedNonlandCardName
+        | ChoiceType::CardTypeSharedByMaterials
         | ChoiceType::UnnotedCreatureType { .. }
         | ChoiceType::CardPredicate { .. }
         | ChoiceType::CardPredicateGuess { .. }

@@ -4343,6 +4343,7 @@ fn legacy_choice_type(choice_type: &crate::types::ability::ChoiceType) -> bool {
         | crate::types::ability::ChoiceType::NonbasicLandType
         | crate::types::ability::ChoiceType::PlaneswalkerType
         | crate::types::ability::ChoiceType::RevealedNonlandCardName
+        | crate::types::ability::ChoiceType::CardTypeSharedByMaterials
         | crate::types::ability::ChoiceType::UnnotedCreatureType { .. }
         | crate::types::ability::ChoiceType::CardPredicate { .. }
         | crate::types::ability::ChoiceType::CardPredicateGuess { .. }
@@ -7672,6 +7673,7 @@ fn rw_choice_type(choice_type: &crate::types::ability::ChoiceType) -> RwProfile 
         | crate::types::ability::ChoiceType::NonbasicLandType
         | crate::types::ability::ChoiceType::PlaneswalkerType
         | crate::types::ability::ChoiceType::RevealedNonlandCardName
+        | crate::types::ability::ChoiceType::CardTypeSharedByMaterials
         | crate::types::ability::ChoiceType::UnnotedCreatureType { .. }
         | crate::types::ability::ChoiceType::CardPredicate { .. }
         | crate::types::ability::ChoiceType::CardPredicateGuess { .. }

@@ -10364,6 +10364,22 @@ fn try_parse_grant_next_spell_ability(tp: TextPair) -> Option<ParsedEffectClause
 
     let filter_text = filter_text.trim();
     let (filter, type_remainder) = parse_type_phrase_folding(filter_text);
+    // CR 205.2a: "the next spell you cast this turn of the chosen type" — said after the cast, the
+    // chosen type is a card type, which any spell can have (Apex Observatory).
+    if let Ok((ability_text, _)) =
+        tag::<_, _, OracleError<'_>>("of the chosen type ").parse(ability_text)
+    {
+        if !filter_text.is_empty() || chosen_type_subject || !window.is_this_turn() {
+            return None;
+        }
+        return Some(parsed_clause(Effect::GrantNextSpellAbility {
+            modifier: parse_next_spell_modifier(ability_text)?,
+            player: scope,
+            spell_filter: Some(TargetFilter::Typed(
+                TypedFilter::default().properties(vec![FilterProp::IsChosenCardType]),
+            )),
+        }));
+    }
     // The chunk's where-X binder owns the definition. Parse the reduction
     // head here, even when the router retains the full clause for diagnostics.
     let reduction_text = strip_terminal_where_x(TextPair::new(ability_text, ability_text))
@@ -59931,6 +59947,12 @@ pub(crate) fn parse_named_choice_object_with_text(
     {
         // Do not fall through: a malformed exclusion is not a generic choice.
         parse_card_type_other_than(rest).map(ChoiceType::card_type_from)
+    } else if tag::<_, _, E>("a card type shared among two exiled cards used to craft it")
+        .parse(rest)
+        .is_ok()
+    {
+        // CR 702.167c: the two materials, which craft required to share one (Apex Observatory).
+        Some(ChoiceType::CardTypeSharedByMaterials)
     } else if tag::<_, _, E>("a card type").parse(rest).is_ok() {
         Some(ChoiceType::card_type())
     } else if tag::<_, _, E>("a permanent type").parse(rest).is_ok() {
@@ -66179,7 +66201,7 @@ pub(crate) fn inject_chosen_card_type_choice_grant(
     let child_under_choice = matches!(
         &*def.effect,
         Effect::Choose {
-            choice_type: ChoiceType::CardType { .. },
+            choice_type: ChoiceType::CardType { .. } | ChoiceType::CardTypeSharedByMaterials,
             ..
         }
     );

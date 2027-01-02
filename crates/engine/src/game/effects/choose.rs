@@ -165,6 +165,12 @@ pub fn resolve(
         ChoiceType::UnnotedCreatureType { .. } if !options.is_empty() => ChoiceType::CreatureType {
             options: options.clone(),
         },
+        ChoiceType::CardTypeSharedByMaterials if !options.is_empty() => ChoiceType::card_type_from(
+            options
+                .iter()
+                .filter_map(|option| option.parse().ok())
+                .collect(),
+        ),
         other => other,
     };
 
@@ -1317,6 +1323,27 @@ pub(crate) fn compute_options(
             .into_iter()
             .map(|card_type| card_type.to_string())
             .collect(),
+        // CR 205.2a + CR 702.167c: the types every exiled material has.
+        ChoiceType::CardTypeSharedByMaterials => {
+            let materials: Vec<&crate::game::game_object::GameObject> =
+                super::mana::linked_exiled_ids(
+                    state,
+                    crate::types::ability::LinkedExileScope::ThisObject,
+                    source_id,
+                )
+                .map(|(_, card)| card)
+                .collect();
+            ChoiceType::legal_card_type_options(&[])
+                .into_iter()
+                .filter(|card_type| {
+                    !materials.is_empty()
+                        && materials
+                            .iter()
+                            .all(|card| card.card_types.core_types.contains(card_type))
+                })
+                .map(|card_type| card_type.to_string())
+                .collect()
+        }
         // CR 201.4: the OPEN prompt's options are provided by the frontend from its
         // local card database. The engine sends an empty list to avoid serializing
         // 30k+ names every state update.

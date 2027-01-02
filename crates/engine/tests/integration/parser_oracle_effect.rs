@@ -583,7 +583,8 @@ fn repeat_directive_wire_shapes_round_trip() {
 #[test]
 fn prevention_target_role_gaps_survive_top_level_fallback() {
     let fixtures: &[(&str, &str, &[&str], &[&str])] = &[
-        ("Wojek Apothecary", "Radiance — {T}: Prevent the next 1 damage that would be dealt to target creature and each other creature that shares a color with it this turn.", &["Creature"], &["Human", "Cleric"]),
+        // A made-up sibling of Wojek Apothecary, which is read (`mf_cobertura_20270101_dan23.rs`).
+        ("Quiet Apothecary", "{T}: Prevent the next 1 damage that would be dealt to target creature and each other creature that shares a toughness with it this turn.", &["Creature"], &["Human", "Cleric"]),
     ];
     for &(name, oracle, types, subtypes) in fixtures {
         let types = types.iter().map(|s| s.to_string()).collect::<Vec<_>>();

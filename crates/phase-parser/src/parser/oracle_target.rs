@@ -6166,7 +6166,7 @@ fn parse_type_phrase_folding_unbound<'a>(
         // Season of Gathering) makes "of the chosen type" a CARD type even on a
         // "permanents" base, which otherwise reads as a creature subtype.
         let preceding_card_type_choice = match ctx.pending_choice_type.as_ref() {
-            Some(ChoiceType::CardType { .. }) => true,
+            Some(ChoiceType::CardType { .. } | ChoiceType::CardTypeSharedByMaterials) => true,
             Some(ChoiceType::Labeled { options }) => {
                 !options.is_empty()
                     && options

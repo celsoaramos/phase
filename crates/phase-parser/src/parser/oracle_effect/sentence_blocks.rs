@@ -4298,6 +4298,19 @@ fn its_only_target_changes(lower: &str, kind: AbilityKind) -> Option<AbilityDefi
                             rounding: RoundingMode::Up,
                         },
                     },
+                    // An odd X is twice no mana value: both roundings agree only on an even one.
+                    FilterProp::Cmc {
+                        comparator: Comparator::EQ,
+                        value: QuantityExpr::DivideRounded {
+                            inner: Box::new(QuantityExpr::Ref {
+                                qty: QuantityRef::Variable {
+                                    name: "X".to_string(),
+                                },
+                            }),
+                            divisor: 2,
+                            rounding: RoundingMode::Down,
+                        },
+                    },
                 ]),
                 RetargetScope::Single,
                 Some(TargetFilter::Player),

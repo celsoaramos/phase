@@ -1802,6 +1802,10 @@ pub enum ChoiceType {
     /// (Alhammarret, High Arbiter) — the names among the hands this resolution revealed; the
     /// prompt publishes them as a closed `CardName` domain.
     RevealedNonlandCardName,
+    /// CR 205.2a + CR 702.167c: "choose a card type shared among two exiled cards used to craft
+    /// it" (Apex Observatory) — a type that every exiled material of the source has. Resolved to
+    /// an ordinary closed `CardType` choice as the prompt opens.
+    CardTypeSharedByMaterials,
     /// CR 205.3m + CR 607.2d: "note a creature type that hasn't been noted for this
     /// [object]" — the creature types of `among`, less the ones already noted for the
     /// source. The notes are the source's own kept creature types, in the order made.
@@ -2350,6 +2354,9 @@ impl Serialize for ChoiceType {
             Self::RevealedNonlandCardName => {
                 serializer.serialize_unit_variant("ChoiceType", 19, "RevealedNonlandCardName")
             }
+            Self::CardTypeSharedByMaterials => {
+                serializer.serialize_unit_variant("ChoiceType", 21, "CardTypeSharedByMaterials")
+            }
             Self::UnnotedCreatureType { among } => {
                 let mut variant = serializer.serialize_struct_variant(
                     "ChoiceType",
@@ -2584,6 +2591,7 @@ impl<'de> Deserialize<'de> for ChoiceType {
                 "NonbasicLandType" => Ok(Self::NonbasicLandType),
                 "PlaneswalkerType" => Ok(Self::PlaneswalkerType),
                 "RevealedNonlandCardName" => Ok(Self::RevealedNonlandCardName),
+                "CardTypeSharedByMaterials" => Ok(Self::CardTypeSharedByMaterials),
                 "Opponent" => Ok(Self::opponent()),
                 "Player" => Ok(Self::player()),
                 "TwoColors" => Ok(Self::two_colors()),
@@ -2603,6 +2611,7 @@ impl<'de> Deserialize<'de> for ChoiceType {
                         "NonbasicLandType",
                         "PlaneswalkerType",
                         "RevealedNonlandCardName",
+                        "CardTypeSharedByMaterials",
                         "Opponent",
                         "Player",
                         "TwoColors",
@@ -4146,6 +4155,9 @@ impl ChoiceValue {
                 ChoiceType::legal_card_type_options(options)
                     .contains(&core_type)
                     .then_some(Self::CardType(core_type))
+            }
+            ChoiceType::CardTypeSharedByMaterials => {
+                value.parse::<CoreType>().ok().map(Self::CardType)
             }
             ChoiceType::OddOrEven => value.parse::<Parity>().ok().map(Self::OddOrEven),
             ChoiceType::CardName { .. } | ChoiceType::RevealedNonlandCardName => {

@@ -3410,6 +3410,7 @@ fn fmt_choice_type(ct: &ChoiceType) -> String {
         ChoiceType::NonbasicLandType => "nonbasic land type",
         ChoiceType::PlaneswalkerType => "planeswalker type",
         ChoiceType::RevealedNonlandCardName => "name of a nonland card revealed this way",
+        ChoiceType::CardTypeSharedByMaterials => "card type shared by the craft materials",
         ChoiceType::UnnotedCreatureType { .. } => "creature type not yet noted",
         ChoiceType::DieResult => "result",
         ChoiceType::CardPredicate { .. } => "card predicate",

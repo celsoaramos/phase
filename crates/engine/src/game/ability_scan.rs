@@ -3407,6 +3407,7 @@ fn scan_choice_type(choice: &ChoiceType, mode: ScanMode) -> Axes<'_> {
         | ChoiceType::NonbasicLandType
         | ChoiceType::PlaneswalkerType
         | ChoiceType::RevealedNonlandCardName
+        | ChoiceType::CardTypeSharedByMaterials
         | ChoiceType::UnnotedCreatureType { .. }
         | ChoiceType::CardPredicate { options: _ }
         | ChoiceType::CardPredicateGuess { options: _ }
