@@ -3380,6 +3380,19 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
                             )
                             .parse(remainder_trimmed)
                             .is_ok();
+                        // CR 701.20e + CR 401.4: "chooses three cards from their hand
+                        // and puts them on top of their library" (Stunted Growth) is
+                        // one put instruction, so its tail stays on the choose head.
+                        let hand_choice_put_them =
+                            nom_primitives::scan_at_word_boundaries(before_lower.trim(), |input| {
+                                (super::imperative::parse_choose_cards_from_hand_head, eof)
+                                    .parse(input)
+                            })
+                            .is_some()
+                                && super::imperative::parse_and_put_chosen_hand_cards(
+                                    remainder_trimmed,
+                                )
+                                .is_ok();
                         // CR 109.5 + CR 608.2c + CR 800.4g: "you and that player each <body>"
                         // (and analogous "you and <player-noun> each <body>" compound
                         // subjects) is a SINGLE compound subject distributing the body
@@ -3615,6 +3628,7 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
                         || inside_except_clause
                         || choice_partition_remainder
                         || hand_keeper_discard_rest
+                        || hand_choice_put_them
                         || compound_subject_each
                         || compound_subject_each_sticky // CR 109.5 + CR 115.1: keep the whole compound-subject body intact
                         || villainous_choice_sticky // CR 701.55a: keep the whole villainous-choice block intact

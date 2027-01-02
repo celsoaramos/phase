@@ -33635,7 +33635,12 @@ fn lower_clause_ast_with_damage_context(
 ) -> ParsedEffectClause {
     match ast {
         ClauseAst::Imperative { text } => {
+            // CR 701.20e + CR 401.4: "choose N cards from your hand and put them …"
+            // is the put itself; read it as written that way.
+            let text = imperative::choose_hand_cards_then_put_rewrite(&text.to_lowercase())
+                .unwrap_or(text);
             let mut clause = lower_imperative_clause(&text, ctx, damage_context);
+            chain_named_choice_conjuncts(&mut clause, &text);
             name_entry_attack_destination(&mut clause, &text);
             // CR 608.2c: the controller of the spell or ability follows an
             // imperative instruction.
@@ -48615,6 +48620,10 @@ fn lower_subject_predicate_ast_body(
             entry_onset: ContinuousEffectOnset::WhenFollowed,
         },
         PredicateAst::ImperativeFallback { text } => {
+            // CR 701.20e + CR 401.4: "<player> chooses N cards from their hand and
+            // puts them …" (Stunted Growth) is that player's put itself.
+            let text = imperative::choose_hand_cards_then_put_rewrite(&text.to_lowercase())
+                .unwrap_or(text);
             // Issue #6965: this is the ONLY predicate kind that applies the
             // subject filter — the `Continuous` / `Become` / `Restriction` arms
             // above lower an effect their own clause parser already bound. So

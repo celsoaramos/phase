@@ -7380,6 +7380,56 @@ fn parse_choose_cards_from_hand_to_look(lower: &str) -> Option<HandRevealImperat
     })
 }
 
+/// CR 701.20e + CR 401.4: the head "choose[s] <N> card[s] from <hand>" of
+/// "<player> chooses three cards from their hand and puts them on top of their
+/// library in any order" (Stunted Growth). Returns the count phrase and the hand
+/// phrase as written, so the instruction can be read as the plain "put <N>
+/// cards from <hand> …" it means. Shared with the clause splitter, which keeps
+/// the "and puts them …" tail on this head.
+pub(super) fn parse_choose_cards_from_hand_head(input: &str) -> OracleResult<'_, (&str, &str)> {
+    let (input, _) = (tag("choose"), opt(tag("s")), tag(" ")).parse(input)?;
+    let (input, count) = recognize((
+        nom_quantity::parse_quantity_expr_number,
+        tag(" card"),
+        opt(tag("s")),
+    ))
+    .parse(input)?;
+    let (input, _) = tag(" from ").parse(input)?;
+    let (input, hand) =
+        alt((tag("their hand"), tag("his or her hand"), tag("your hand"))).parse(input)?;
+    Ok((input, (count, hand)))
+}
+
+/// The tail "[and ]put[s] them|it" of a [`parse_choose_cards_from_hand_head`]
+/// instruction.
+pub(super) fn parse_and_put_chosen_hand_cards(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            opt(tag(" and ")),
+            alt((tag("puts"), tag("put"))),
+            alt((tag(" them"), tag(" it"))),
+        ),
+    )
+    .parse(input)
+}
+
+/// CR 701.20e + CR 401.4: "choose[s] <N> cards from <hand> and put[s] them
+/// <placement>" is the instruction "put[s] <N> cards from <hand> <placement>":
+/// the hand's owner chooses the cards that move, and no one else sees them. The
+/// choice is the one the put already asks of that player, so the clause is read
+/// through the put parser rather than as a hand look followed by an anaphoric
+/// put.
+pub(super) fn choose_hand_cards_then_put_rewrite(lower: &str) -> Option<String> {
+    let (placement, ((count, hand), ())) = (
+        parse_choose_cards_from_hand_head,
+        parse_and_put_chosen_hand_cards,
+    )
+        .parse(lower.trim())
+        .ok()?;
+    Some(format!("put {count} from {hand}{placement}"))
+}
+
 pub(super) fn parse_choose_hand_keepers(
     input: &str,
 ) -> OracleResult<'_, (QuantityExpr, PlayerScope)> {
