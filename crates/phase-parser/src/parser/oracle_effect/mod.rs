@@ -48581,7 +48581,9 @@ fn names_each_of_a_population(clause: &str) -> bool {
 /// target and makes the choice as the spell resolves, from the controller's own
 /// zone. The announced player is the parent target of the nested choice, which
 /// `ZoneChoiceChooser::Opponent` reads. Only the plain single-opponent target
-/// qualifies; a pool named by the target's own possessive is not this shape.
+/// qualifies; a pool named by a second printed target ("target opponent's
+/// graveyard") is not this shape, while the subject's anaphor ("their
+/// graveyard" — Scrounge) names the announced opponent's own zone.
 fn targeted_opponent_zone_choice(
     subject: &SubjectPhraseAst,
     clause: &ParsedEffectClause,
@@ -48597,8 +48599,14 @@ fn targeted_opponent_zone_choice(
             )
     })?;
     let mut choice = clause.effect.clone();
+    // CR 608.2c: the pool is the controller's zone ("in your graveyard" —
+    // Forgotten Lore) or the chooser's own, named through the subject's
+    // anaphor ("in their graveyard" — Scrounge), which resolves to the same
+    // announced target.
     let Effect::ChooseFromZone {
-        zone_owner: crate::types::ability::ZoneOwner::Controller,
+        zone_owner:
+            crate::types::ability::ZoneOwner::Controller
+            | crate::types::ability::ZoneOwner::TargetedPlayer,
         filter: Some(_),
         chooser,
         candidate_source,

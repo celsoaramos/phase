@@ -601,6 +601,7 @@ mod mf_cobertura_20270102_jog44n;
 mod mf_cobertura_20270102_jog44o;
 mod mf_cobertura_20270102_jog45a;
 mod mf_cobertura_20270102_jog45b;
+mod mf_cobertura_20270102_jog45c;
 mod mf_cobertura_20270102_jog45d;
 mod mf_cobertura_20270102_jog45g;
 mod mf_cobertura_20270102_jog45h;

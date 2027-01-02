@@ -10968,6 +10968,12 @@ fn parse_choose_zone_connector_with_owner_target(
                 preceded(tag("that player's "), parse_choose_zone_list),
                 |zones| (ZoneOwner::TargetedPlayer, zones, None),
             ),
+            // CR 608.2c: "their" after a targeted-player subject ("target
+            // opponent chooses an artifact card in their graveyard" —
+            // Scrounge) names the same announced player as "that player's".
+            map(preceded(tag("their "), parse_choose_zone_list), |zones| {
+                (ZoneOwner::TargetedPlayer, zones, None)
+            }),
             map(
                 preceded(tag("an opponent's "), parse_choose_zone_list),
                 |zones| (ZoneOwner::Opponent, zones, None),
