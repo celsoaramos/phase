@@ -1799,6 +1799,30 @@ fn grim_reminder_punishes_the_opponent_who_cast_that_name() {
     assert_eq!(zone(&runner, wanted), Zone::Library);
 }
 
+/// CR 701.24a + CR 608.2c: o embaralhar é a instrução seguinte; acontece mesmo se ninguém
+/// conjurou a carta procurada.
+#[test]
+fn grim_reminder_shuffles_even_when_nobody_cast_that_name() {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    libraries(&mut scenario, &[P0, P1, P2]);
+    let reminder = scenario.add_spell_to_hand_from_oracle(P0, "Grim Reminder", true, "Search your library for a nonland card and reveal it. Each opponent who cast a spell this turn with the same name as that card loses 6 life. Then shuffle.\n{B}{B}: Return this card from your graveyard to your hand. Activate only during your upkeep.").id();
+    let wanted = scenario.add_card_to_library_top(P0, "Spoken Word");
+    let mut runner = scenario.build();
+    let before = runner.state().players[0].library.clone();
+    cast(&mut runner, reminder);
+    settle(&mut runner, |runner| match &runner.state().waiting_for {
+        WaitingFor::SearchChoice { .. } => Some(GameAction::SelectCards {
+            cards: vec![wanted],
+        }),
+        _ => None,
+    });
+    let after = &runner.state().players[0].library;
+    assert_eq!(after.len(), before.len());
+    assert_ne!(*after, before);
+    assert_eq!((runner.life(P1), runner.life(P2)), (20, 20));
+}
+
 // ---------------------------------------------------------------------------
 // Custos e números lembrados
 // ---------------------------------------------------------------------------

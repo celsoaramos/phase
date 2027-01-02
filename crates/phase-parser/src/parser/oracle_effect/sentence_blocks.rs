@@ -5429,7 +5429,10 @@ fn punished_for_the_revealed_name(lower: &str, kind: AbilityKind) -> Option<Abil
         comparator: Comparator::GE,
         rhs: QuantityExpr::Fixed { value: 1 },
     });
-    loss.sub_ability = Some(Box::new(parse_effect_chain("shuffle", kind)));
+    // The shuffle is the next instruction, whether or not anyone lost life.
+    let mut shuffle = parse_effect_chain("shuffle", kind);
+    shuffle.sub_link = SubAbilityLink::SequentialSibling;
+    loss.sub_ability = Some(Box::new(shuffle));
     search.sub_ability = Some(Box::new(loss));
     Some(search)
 }

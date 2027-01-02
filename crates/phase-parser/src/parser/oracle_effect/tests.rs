@@ -105623,7 +105623,8 @@ fn p5b_rhuk_parses_attack_and_dies_legs() {
 }
 
 /// P5: family D — Rhuk attaches every Equipment attached to the triggering
-/// creature to itself (`Host{TriggeringSource}`, not `ParentTarget`).
+/// creature to itself (`Host{TriggeringSource}`, not `ParentTarget`). Once that
+/// creature has died it is what was attached to it as it left (CR 603.10a).
 #[test]
 fn p5_rhuk_attaches_triggering_creatures_equipment_to_itself() {
     let text = "Trample, haste\nWhenever an equipped creature you control other than Rhuk attacks or dies, you may attach all Equipment attached to that creature to Rhuk.";
@@ -105634,14 +105635,14 @@ fn p5_rhuk_attaches_triggering_creatures_equipment_to_itself() {
         &["Legendary".to_string()],
         &attached_set_type_list("Creature"),
     );
-    let bodies: Vec<&AbilityDefinition> = parsed
+    let bodies: Vec<_> = parsed
         .triggers
         .iter()
-        .filter_map(|trigger| trigger.execute.as_deref())
+        .filter_map(|trigger| Some((&trigger.mode, trigger.execute.as_deref()?)))
         .collect();
     assert!(!bodies.is_empty(), "reach guard: Rhuk has trigger bodies");
     let mut saw_attach = false;
-    for body in bodies {
+    for (mode, body) in bodies {
         if let Effect::Attach {
             attachment,
             target,
@@ -105658,8 +105659,15 @@ fn p5_rhuk_attaches_triggering_creatures_equipment_to_itself() {
                 },
                 "all Equipment attached to the creature is a determined set"
             );
+            let after_death = *mode == crate::types::triggers::TriggerMode::ChangesZone;
+            assert_eq!(
+                format!("{attachment:?}").contains("WasAttachedToEventObject"),
+                after_death,
+                "got {attachment:?}"
+            );
             assert!(
-                all_typed_legs_carry_host(attachment, &TargetFilter::TriggeringSource),
+                after_death
+                    || all_typed_legs_carry_host(attachment, &TargetFilter::TriggeringSource),
                 "the host is the triggering creature, got {attachment:?}"
             );
         }
@@ -124854,14 +124862,24 @@ fn search_without_stated_destination_does_not_move_the_card() {
             grim_effects.as_slice(),
             [
                 Effect::SearchLibrary { reveal: true, .. },
-                Effect::Unimplemented { name, .. },
+                Effect::LoseLife { .. },
                 Effect::Shuffle {
                     target: TargetFilter::Controller,
                 },
-            ] if name == "unbound_subject"
+            ]
         ),
-        "expected revealing search -> unbound_subject -> shuffle with no Library->Hand delivery, \
+        "expected revealing search -> life loss -> shuffle with no Library->Hand delivery, \
          got: {grim_effects:?}"
+    );
+    let loss = grim_spells[0].sub_ability.as_deref().expect("life loss");
+    assert!(
+        loss.condition.is_some(),
+        "only who cast that name: {loss:?}"
+    );
+    assert_eq!(
+        loss.sub_ability.as_deref().expect("shuffle").sub_link,
+        SubAbilityLink::SequentialSibling,
+        "the shuffle happens even if nobody cast that name"
     );
 
     let lay_of_the_land = parse_card(
@@ -125886,7 +125904,7 @@ fn named_power_quantity_declares_its_object_target() {
 }
 
 #[test]
-fn sentinel_retains_the_base_unparsed_quantity() {
+fn sentinel_sets_its_base_toughness_from_the_creature_it_fights() {
     let parsed = parse_oracle_text(
         "{0}: This creature's base toughness becomes equal to 1 plus the power of target creature blocking or blocked by this creature. (This effect lasts indefinitely.)",
         "Sentinel",
@@ -125898,13 +125916,18 @@ fn sentinel_retains_the_base_unparsed_quantity() {
         panic!("expected one activated ability: {:?}", parsed.abilities);
     };
     assert_eq!(ability.kind, AbilityKind::Activated);
-    assert_eq!(
-        *ability.effect,
-        Effect::unimplemented(
-            "unparsed_quantity",
-            "~'s base toughness becomes equal to 1 plus the power of target creature blocking or blocked by ~",
-        )
-    );
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = ability.effect.as_ref()
+    else {
+        panic!("expected the toughness change, got {:?}", ability.effect);
+    };
+    assert!(matches!(
+        static_abilities[0].modifications.as_slice(),
+        [ContinuousModification::SetToughnessDynamic {
+            value: QuantityExpr::Offset { offset: 1, .. }
+        }]
+    ));
     assert!(ability.sub_ability.is_none());
 }
 
