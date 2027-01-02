@@ -6053,7 +6053,10 @@ fn snow_pool_z_hybrid_context_generic_and_quality_controls() {
             }
             let original = ManaPool::from_units(units);
             let meta = SpellMeta {
-                spend_only_on_x_colors: restricted_x.then_some(vec![ManaColor::White]),
+                spend_only_on_x_colors: restricted_x.then(|| engine::types::mana::ManaForX {
+                    colors: vec![ManaColor::White],
+                    one_of_each: false,
+                }),
                 spend_only_on_x_generic_count: u32::from(restricted_x),
                 ..Default::default()
             };
