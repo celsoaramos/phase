@@ -3905,6 +3905,26 @@ pub fn candidate_actions_broad_with_probe(
                 TacticalClass::Selection,
                 Some(*player),
             )];
+            // CR 510.1c: an unblocked attacker that may hit a creature instead (Cunning Giant)
+            // hits only one of them.
+            let unblocked = state.combat.as_ref().is_some_and(|combat| {
+                combat
+                    .attackers
+                    .iter()
+                    .any(|info| info.object_id == *attacker_id && !info.blocked)
+            });
+            for slot in blockers.iter().skip(1).filter(|_| unblocked) {
+                candidates.push(candidate(
+                    GameAction::AssignCombatDamage {
+                        mode: crate::types::game_state::CombatDamageAssignmentMode::Normal,
+                        assignments: vec![(slot.blocker_id, *total_damage)],
+                        trample_damage: 0,
+                        controller_damage: 0,
+                    },
+                    TacticalClass::Selection,
+                    Some(*player),
+                ));
+            }
             if assignment_modes
                 .contains(&crate::types::game_state::CombatDamageAssignmentMode::AsThoughUnblocked)
             {

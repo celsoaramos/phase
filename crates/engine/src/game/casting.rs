@@ -17688,6 +17688,7 @@ pub(crate) fn collect_imposed_additional_activation_costs(
         let class_applies = match abilities {
             // CR 605.1a: only an activated mana ability pays a mana-ability tax.
             ActivatedAbilityClass::Mana => super::mana_abilities::is_mana_ability(ability_def),
+            ActivatedAbilityClass::Any => true,
         };
         if !class_applies {
             continue;
@@ -34657,10 +34658,16 @@ fn prepare_activation_cost(
     .ok_or_else(|| {
         EngineError::ActionNotAllowed("The activation's defined X has no payable value".into())
     })?;
-    Ok((
-        activation_cost_with_alternative_keyword_costs(state, ability, player, source_id, base),
-        defined_x,
-    ))
+    let mut total =
+        activation_cost_with_alternative_keyword_costs(state, ability, player, source_id, base);
+    // CR 118.8 + CR 602.2b: an additional cost joins the total. A mana ability's is joined
+    // where that ability is activated (`with_imposed_activation_costs`).
+    if !super::mana_abilities::is_mana_ability(ability) {
+        let additional =
+            collect_imposed_additional_activation_costs(state, player, source_id, ability);
+        total = with_imposed_additional_costs(Some(total), additional).expect("has a cost");
+    }
+    Ok((total, defined_x))
 }
 
 /// CR 107.3c: substitute the defined number for each printed mana symbol
@@ -44507,7 +44514,9 @@ pub(crate) fn apply_special_action_cost_reduction(
         else {
             continue;
         };
-        if *static_action != action || *amount == 0 {
+        // A static that names the costs it changes is read where those costs are worked
+        // out (`morph::with_morph_cost_increases`).
+        if *static_action != action || *amount == 0 || def.affected.is_some() {
             continue;
         }
         if let ManaCost::Cost {

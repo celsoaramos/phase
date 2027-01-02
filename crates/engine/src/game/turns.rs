@@ -4995,6 +4995,9 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::ExilesInsteadOfCountering
         | StaticMode::AssignsNegativePowerAsPositive
         | StaticMode::AssignsDamageOfAttackersAtYou
+        | StaticMode::UnblockedMayDamageDefendersCreature
+        | StaticMode::ItsVictimsCantRegenerate
+        | StaticMode::OnlyOneSourceDealsLethal
         | StaticMode::RevealEachDraw
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }

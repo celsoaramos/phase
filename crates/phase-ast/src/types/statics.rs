@@ -1079,13 +1079,13 @@ pub enum AdditionalCostTaxAction {
 }
 
 /// CR 602.1 + CR 605.1a: which of an object's activated abilities an
-/// activation-cost effect applies to. The mana-ability activation is the one
-/// the engine folds the additional cost into (at the start of the activation);
-/// a class reaching non-mana activations needs the same fold on that path.
+/// activation-cost effect applies to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ActivatedAbilityClass {
     /// CR 605.1a: only activated mana abilities.
     Mana,
+    /// CR 602.1: every activated ability, mana abilities included (Brutal Suppression).
+    Any,
 }
 
 /// CR 702.122a / CR 702.171a / CR 702.184c: How a creature's contributed power
@@ -1847,6 +1847,15 @@ pub enum StaticMode {
     /// creature attacking you. You can divide that creature's combat damage as you choose
     /// among any of the creatures blocking it." (Defensive Formation)
     AssignsDamageOfAttackersAtYou,
+    /// CR 510.1c: "If ~ is unblocked, you may have it assign its combat damage to a creature
+    /// defending player controls." (Cunning Giant)
+    UnblockedMayDamageDefendersCreature,
+    /// CR 701.19c: "Creatures dealt damage by ~ this turn can't be regenerated this turn." (Bone
+    /// Shaman)
+    ItsVictimsCantRegenerate,
+    /// CR 704.5g: "~ can't be destroyed by lethal damage unless lethal damage dealt by a single
+    /// source is marked on it." (Ogre Enforcer)
+    OnlyOneSourceDealsLethal,
     /// CR 701.20a + CR 121.1: "The chosen player reveals each card they draw." (Booby Trap)
     RevealEachDraw,
     /// CR 702.142b: Modifies the per-turn activation limit for abilities matching
@@ -3349,6 +3358,9 @@ pub enum StaticModeKind {
     AttackAsThoughHaste,
     ExilesInsteadOfCountering,
     AssignsNegativePowerAsPositive,
+    UnblockedMayDamageDefendersCreature,
+    ItsVictimsCantRegenerate,
+    OnlyOneSourceDealsLethal,
     AssignsDamageOfAttackersAtYou,
     RevealEachDraw,
     ModifyActivationLimit,
@@ -3586,6 +3598,11 @@ impl StaticMode {
             StaticMode::AssignsNegativePowerAsPositive => {
                 StaticModeKind::AssignsNegativePowerAsPositive
             }
+            StaticMode::UnblockedMayDamageDefendersCreature => {
+                StaticModeKind::UnblockedMayDamageDefendersCreature
+            }
+            StaticMode::ItsVictimsCantRegenerate => StaticModeKind::ItsVictimsCantRegenerate,
+            StaticMode::OnlyOneSourceDealsLethal => StaticModeKind::OnlyOneSourceDealsLethal,
             StaticMode::AssignsDamageOfAttackersAtYou => {
                 StaticModeKind::AssignsDamageOfAttackersAtYou
             }
@@ -3817,6 +3834,9 @@ impl StaticMode {
             | StaticMode::ExilesInsteadOfCountering
             | StaticMode::AssignsNegativePowerAsPositive
             | StaticMode::AssignsDamageOfAttackersAtYou
+            | StaticMode::UnblockedMayDamageDefendersCreature
+            | StaticMode::ItsVictimsCantRegenerate
+            | StaticMode::OnlyOneSourceDealsLethal
             | StaticMode::RevealEachDraw
             | StaticMode::ModifyActivationLimit { .. }
             | StaticMode::ActivateAsInstant { .. }
@@ -4223,7 +4243,7 @@ impl Hash for StaticMode {
             // resolver, never used as a HashMap key.
             | StaticMode::ReduceActionCost { .. }
             | StaticMode::SpecialActionAnyTurn { .. }
-            | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor | StaticMode::AttackAsThoughHaste | StaticMode::ExilesInsteadOfCountering | StaticMode::AssignsNegativePowerAsPositive | StaticMode::AssignsDamageOfAttackersAtYou | StaticMode::RevealEachDraw
+            | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor | StaticMode::AttackAsThoughHaste | StaticMode::ExilesInsteadOfCountering | StaticMode::AssignsNegativePowerAsPositive | StaticMode::AssignsDamageOfAttackersAtYou | StaticMode::UnblockedMayDamageDefendersCreature | StaticMode::ItsVictimsCantRegenerate | StaticMode::OnlyOneSourceDealsLethal | StaticMode::RevealEachDraw
             | StaticMode::SuppressTriggers { .. } => {}
             StaticMode::ChoosesCombatDeclaration { declaration } => declaration.hash(state),
             StaticMode::StateBasedActionDoesntApply { action } => action.hash(state),
@@ -4287,6 +4307,9 @@ impl StaticMode {
             | StaticMode::ExilesInsteadOfCountering
             | StaticMode::AssignsNegativePowerAsPositive
             | StaticMode::AssignsDamageOfAttackersAtYou
+            | StaticMode::UnblockedMayDamageDefendersCreature
+            | StaticMode::ItsVictimsCantRegenerate
+            | StaticMode::OnlyOneSourceDealsLethal
             | StaticMode::RevealEachDraw
             | StaticMode::ModifyActivationLimit { .. }
             | StaticMode::ActivateAsInstant { .. }
@@ -4558,6 +4581,11 @@ impl fmt::Display for StaticMode {
             StaticMode::AssignsNegativePowerAsPositive => {
                 write!(f, "AssignsNegativePowerAsPositive")
             }
+            StaticMode::UnblockedMayDamageDefendersCreature => {
+                write!(f, "UnblockedMayDamageDefendersCreature")
+            }
+            StaticMode::ItsVictimsCantRegenerate => write!(f, "ItsVictimsCantRegenerate"),
+            StaticMode::OnlyOneSourceDealsLethal => write!(f, "OnlyOneSourceDealsLethal"),
             StaticMode::AssignsDamageOfAttackersAtYou => write!(f, "AssignsDamageOfAttackersAtYou"),
             StaticMode::RevealEachDraw => write!(f, "RevealEachDraw"),
             StaticMode::ModifyActivationLimit { keyword, new_limit } => {
@@ -5206,6 +5234,11 @@ impl FromStr for StaticMode {
             "AttackAsThoughHaste" => StaticMode::AttackAsThoughHaste,
             "ExilesInsteadOfCountering" => StaticMode::ExilesInsteadOfCountering,
             "AssignsNegativePowerAsPositive" => StaticMode::AssignsNegativePowerAsPositive,
+            "UnblockedMayDamageDefendersCreature" => {
+                StaticMode::UnblockedMayDamageDefendersCreature
+            }
+            "ItsVictimsCantRegenerate" => StaticMode::ItsVictimsCantRegenerate,
+            "OnlyOneSourceDealsLethal" => StaticMode::OnlyOneSourceDealsLethal,
             "AssignsDamageOfAttackersAtYou" => StaticMode::AssignsDamageOfAttackersAtYou,
             "RevealEachDraw" => StaticMode::RevealEachDraw,
             s if s.starts_with("SpecialActionAnyTurn(") => s

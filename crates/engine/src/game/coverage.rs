@@ -155,7 +155,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // registry-keyed (SpecialAction is open value space).
             | StaticMode::ReduceActionCost { .. }
             | StaticMode::SpecialActionAnyTurn { .. }
-            | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor | StaticMode::AttackAsThoughHaste | StaticMode::ExilesInsteadOfCountering | StaticMode::AssignsNegativePowerAsPositive | StaticMode::AssignsDamageOfAttackersAtYou | StaticMode::RevealEachDraw
+            | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor | StaticMode::AttackAsThoughHaste | StaticMode::ExilesInsteadOfCountering | StaticMode::AssignsNegativePowerAsPositive | StaticMode::AssignsDamageOfAttackersAtYou | StaticMode::UnblockedMayDamageDefendersCreature | StaticMode::ItsVictimsCantRegenerate | StaticMode::OnlyOneSourceDealsLethal | StaticMode::RevealEachDraw
             // CR 700.5a: runtime enforcement is `devotion::count_devotion`, which
             // adds every functioning increase applying to the counted player.
             // Not registry-keyed.

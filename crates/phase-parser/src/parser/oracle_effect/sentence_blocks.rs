@@ -73,12 +73,17 @@ use crate::types::ability::{
     PropertyAggregate, PtStat, PtValue, PtValueScope, StaticDefinition, TapStateChange,
     TopCardContest, TriggerDefinition, TurnOrderAnchor, ZoneChoiceChooser,
 };
+use crate::types::ability::{
+    ManaModification, ManaReplacementScope, PreventionAmount, ReplacedMana, ReplacementCondition,
+    ReplacementDefinition, RestrictionExpiry,
+};
 use crate::types::game_state_kinds::{NextSpellModifier, RetargetScope};
 use crate::types::identifiers::TrackedSetId;
 use crate::types::keywords::Keyword;
-use crate::types::mana::{ManaColor, ManaCost};
+use crate::types::mana::{ManaColor, ManaCost, ManaType};
 use crate::types::phase::Phase;
 use crate::types::player::PlayerCounterKind;
+use crate::types::replacements::ReplacementEvent;
 use crate::types::statics::StaticMode;
 use crate::types::triggers::{ControlChangeSide, TriggerMode};
 use crate::types::zones::{EtbTapState, Zone};
@@ -177,6 +182,9 @@ pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefiniti
         .or_else(|| thrown_with_its_creatures(&lower, kind))
         .or_else(|| auras_swept_by_owner(&lower, kind))
         .or_else(|| hand_exiled_by_turns(&lower, kind))
+        .or_else(|| shielded_from_what_targets_it(&lower, kind))
+        .or_else(|| shielded_with_its_color(&lower, kind))
+        .or_else(|| tapped_for_colorless_instead(&lower, kind))
         .or_else(|| one_manifested_of_two(&lower, kind))
         .or_else(|| copy_of_the_imprinted_card(text, &lower, kind))
         .or_else(|| first_strike_unless_paid(&lower, kind))
@@ -6306,4 +6314,147 @@ fn hand_exiled_by_turns(lower: &str, kind: AbilityKind) -> Option<AbilityDefinit
         None,
     )));
     Some(reveal)
+}
+
+// ---------------------------------------------------------------------------
+// Prevention shields on described creatures
+// ---------------------------------------------------------------------------
+
+fn shield_after_choosing_a_creature(
+    kind: AbilityKind,
+    amount: PreventionAmount,
+    shielded: TargetFilter,
+    condition: Option<ReplacementCondition>,
+) -> AbilityDefinition {
+    step(
+        kind,
+        Effect::TargetOnly {
+            target: TargetFilter::Typed(TypedFilter::creature()),
+        },
+        Some(step(
+            kind,
+            Effect::RuntimeHandled {
+                handler: RuntimeHandler::ShieldObjects {
+                    amount,
+                    shielded,
+                    condition,
+                },
+            },
+            None,
+        )),
+    )
+}
+
+/// "Choose target creature. If a spell or ability that targets that creature would cause a
+/// source to deal damage to that creature this turn, prevent that damage." (Silhouette) —
+/// CR 615.1.
+fn shielded_from_what_targets_it(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    says_in_turn(
+        lower,
+        &[
+            "choose target creature",
+            "if a spell or ability that targets that creature would cause a source to deal damage to that creature this turn",
+            "prevent that damage",
+        ],
+    )
+    .then(|| {
+        shield_after_choosing_a_creature(
+            kind,
+            PreventionAmount::All,
+            TargetFilter::ParentTarget,
+            Some(ReplacementCondition::CausedByTargetingRecipient),
+        )
+    })
+}
+
+/// "Prevent the next 1 damage that would be dealt to target creature and each other creature
+/// that shares a color with it this turn." (Wojek Apothecary) — CR 615.7: each of them gets its
+/// own shield.
+fn shielded_with_its_color(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = (
+        tag("prevent the next "),
+        nom_primitives::parse_number,
+        tag(" damage that would be dealt to target creature"),
+    )
+        .parse(lower);
+    let (rest, (_, amount, _)) = parsed.ok()?;
+    let others: OracleResult<'_, _> = all_consuming((
+        clause_joint,
+        tag("each other creature that shares a color with it this turn"),
+    ))
+    .parse(rest);
+    others.ok()?;
+    let reference = || Some(Box::new(TargetFilter::ParentTarget));
+    let of_its_color = TypedFilter::creature().properties(vec![
+        FilterProp::SharesQuality {
+            quality: SharedQuality::Color,
+            reference: reference(),
+            relation: Default::default(),
+        },
+        FilterProp::DistinctFrom {
+            reference: Box::new(TargetFilter::ParentTarget),
+        },
+    ]);
+    Some(shield_after_choosing_a_creature(
+        kind,
+        PreventionAmount::Next(amount),
+        TargetFilter::Or {
+            filters: vec![
+                TargetFilter::ParentTarget,
+                TargetFilter::Typed(of_its_color),
+            ],
+        },
+        None,
+    ))
+}
+
+/// "If target Plains is tapped for mana, it produces colorless mana instead of white mana. (This
+/// effect lasts indefinitely.)" (Quarum Trench Gnomes) — CR 106.12b + CR 614.1a: the land keeps
+/// the replacement for as long as it is that permanent.
+fn tapped_for_colorless_instead(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let one_type = |input| {
+        alt((
+            value(ManaType::White, tag("white")),
+            value(ManaType::Blue, tag("blue")),
+            value(ManaType::Black, tag("black")),
+            value(ManaType::Red, tag("red")),
+            value(ManaType::Green, tag("green")),
+            value(ManaType::Colorless, tag("colorless")),
+        ))
+        .parse(input)
+    };
+    let parsed: OracleResult<'_, _> = (
+        preceded(
+            tag("if target "),
+            terminated(
+                take_until(" is tapped for mana"),
+                tag(" is tapped for mana"),
+            ),
+        ),
+        preceded((clause_joint, tag("it produces ")), one_type),
+        delimited(tag(" mana instead of "), one_type, tag(" mana")),
+    )
+        .parse(lower);
+    let (rest, (land, mana_type, one)) = parsed.ok()?;
+    let (target, unread) = parse_type_phrase_folding(land);
+    if !rest.is_empty() || !unread.is_empty() || matches!(target, TargetFilter::Any) {
+        return None;
+    }
+    let replacement = ReplacementDefinition::new(ReplacementEvent::ProduceMana)
+        .mana_modification(ManaModification::ReplaceWith {
+            mana_type,
+            replaces: ReplacedMana::OneType { mana_type: one },
+        })
+        .mana_replacement_scope(ManaReplacementScope::TappedForMana)
+        .valid_card(TargetFilter::SelfRef)
+        .expiry(RestrictionExpiry::UntilHostLeavesPlay)
+        .description(lower.to_string());
+    Some(step(
+        kind,
+        Effect::AddTargetReplacement {
+            replacement: Box::new(replacement),
+            target,
+        },
+        None,
+    ))
 }

@@ -893,6 +893,12 @@ pub(super) fn handle_assign_combat_damage(
                 .find(|info| info.object_id == attacker_id)
         })
         .ok_or_else(|| EngineError::InvalidAction("Attacker no longer in combat".to_string()))?;
+    // "… assign its combat damage to a creature" (Cunning Giant) — one creature takes it all.
+    if !attacker_info.blocked && assignments.iter().filter(|(_, amount)| *amount > 0).count() > 1 {
+        return Err(EngineError::InvalidAction(
+            "An unblocked creature's combat damage can't be divided".to_string(),
+        ));
+    }
     let attack_target = attacker_info.attack_target;
     let excess_target =
         attacker_info.resolve_damage_target(state, trample == Some(TrampleKind::OverPlaneswalkers));

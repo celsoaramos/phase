@@ -648,6 +648,42 @@ fn try_parse_self_activation_life_tax(
     )
 }
 
+/// "Activated abilities of <permanents> cost an additional "<cost>" to activate." (Brutal
+/// Suppression) — CR 118.8 + CR 602.2b: whoever activates them pays it.
+#[inline(never)]
+pub(crate) fn try_parse_quoted_activation_cost(
+    text: &str,
+    lower: &str,
+) -> Option<StaticDefinition> {
+    type VE<'a> = OracleError<'a>;
+    let (after, _) = tag::<_, _, VE>("activated abilities of ")
+        .parse(lower.trim())
+        .ok()?;
+    let (affected, rest) = parse_type_phrase_folding(after);
+    let (_, cost) = all_consuming(delimited(
+        tag::<_, _, VE>(" cost an additional \""),
+        take_until("\""),
+        (tag("\" to activate"), opt(tag("."))),
+    ))
+    .parse(rest)
+    .ok()?;
+    let cost = parse_oracle_cost(cost);
+    if matches!(affected, TargetFilter::Any) || matches!(cost, AbilityCost::Unimplemented { .. }) {
+        return None;
+    }
+    Some(
+        StaticDefinition::new(StaticMode::ImposeAdditionalCost {
+            cost,
+            spell_filter: None,
+            action: AdditionalCostTaxAction::Activate {
+                abilities: ActivatedAbilityClass::Any,
+            },
+        })
+        .affected(affected)
+        .description(text.to_string()),
+    )
+}
+
 /// CR 903.8 + CR 601.2f: A commander that replaces its own commander tax
 /// (Liesa, Shroud of Dusk): "Rather than pay {2} for each previous time you've
 /// cast this spell from the command zone this game, pay N life that many times."
