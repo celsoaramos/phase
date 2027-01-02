@@ -93,6 +93,11 @@ jobs:
     if: needs.plan.outputs.new == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 330
+    # Sem informação de depuração os binários de teste (motor + 115 alvos da phase-ai) ocupam bem
+    # menos disco. O pânico de um teste continua mostrando arquivo e linha.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
     steps:
       - name: Liberar disco
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h /
