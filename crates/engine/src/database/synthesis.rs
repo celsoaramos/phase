@@ -25156,7 +25156,7 @@ mod bloodthirst_synthesis_tests {
             toughness: Some("0".to_string()),
             loyalty: None,
             defense: None,
-            text: Some("Craft with two that share a card type {6}".to_string()),
+            text: Some("Craft with two that share an artist {6}".to_string()),
             layout: "transform".to_string(),
             type_line: Some("Artifact Creature — Gnome".to_string()),
             types: vec!["Artifact".to_string(), "Creature".to_string()],
