@@ -11186,12 +11186,12 @@ pub enum TargetFilter {
     /// never routed to the object-only `valid_card` slot (the player leg would be
     /// dropped) — `typed_recipient_valid_card_filter` returns `None` for it and
     /// `untargeted_damage_filter` always yields `Some`. `permanent_type` restricts
-    /// the permanent leg (`Some(Planeswalker)` for Comeuppance; `None` = any
-    /// permanent you control), and `source_scope` carries the "OTHER" article
-    /// (The Wanderer's "you and other permanents you control") so the permanent
-    /// leg can exclude the ability's own source.
+    /// the permanent leg by card type or subtype (`Some(Planeswalker)` for
+    /// Comeuppance; `None` = any permanent you control), and `source_scope`
+    /// carries the "OTHER" article (The Wanderer's "you and other permanents you
+    /// control") so the permanent leg can exclude the ability's own source.
     ControllerAndControlledPermanents {
-        permanent_type: Option<CoreType>,
+        permanent_type: Option<TypeFilter>,
         #[serde(default, skip_serializing_if = "SourceExclusion::is_include")]
         source_scope: SourceExclusion,
     },
@@ -53889,9 +53889,14 @@ pub enum DamageTargetFilter {
     ///
     /// Reuses [`SourceExclusion`] — the existing "does this predicate include the
     /// ability's own source object" axis — rather than a parallel vocabulary.
+    ///
+    /// CR 205.2a + CR 205.3: `permanent_type` restricts the permanent leg by
+    /// card type ("a planeswalker you control", Ajani Steadfast's emblem) or by
+    /// subtype ("a Hero you control", Hyperion, Supreme Hero). A core-type
+    /// filter serializes as the bare type name, as the former `CoreType` did.
     PlayerOrPermanentsControlledBy {
         player: DamageTargetPlayerScope,
-        permanent_type: Option<CoreType>,
+        permanent_type: Option<TypeFilter>,
         #[serde(default, skip_serializing_if = "SourceExclusion::is_include")]
         source_scope: SourceExclusion,
     },

@@ -976,7 +976,10 @@ fn fmt_target(filter: &TargetFilter) -> String {
                 ""
             };
             match permanent_type {
-                Some(ct) => format!("you and {other}{ct:?}s you control"),
+                Some(TypeFilter::Subtype(subtype)) => {
+                    format!("you and {other}{subtype}s you control")
+                }
+                Some(tf) => format!("you and {other}{tf:?}s you control"),
                 None => format!("you and {other}permanents you control"),
             }
         }

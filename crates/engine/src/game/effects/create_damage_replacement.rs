@@ -1240,7 +1240,7 @@ mod tests {
                 combat_scope: None,
                 target_filter: Some(DamageTargetFilter::PlayerOrPermanentsControlledBy {
                     player: DamageTargetPlayerScope::Controller,
-                    permanent_type: Some(CoreType::Creature),
+                    permanent_type: Some(TypeFilter::Creature),
                     source_scope: SourceExclusion::Include,
                 }),
                 modification: None,
@@ -1390,7 +1390,7 @@ mod tests {
                 combat_scope: None,
                 target_filter: Some(DamageTargetFilter::PlayerOrPermanentsControlledBy {
                     player: DamageTargetPlayerScope::Controller,
-                    permanent_type: Some(CoreType::Creature),
+                    permanent_type: Some(TypeFilter::Creature),
                     source_scope: SourceExclusion::Include,
                 }),
                 modification: None,

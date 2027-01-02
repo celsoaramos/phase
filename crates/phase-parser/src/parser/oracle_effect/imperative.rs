@@ -39809,7 +39809,7 @@ mod tests {
         assert_eq!(
             target,
             TargetFilter::ControllerAndControlledPermanents {
-                permanent_type: Some(CoreType::Planeswalker),
+                permanent_type: Some(TypeFilter::Planeswalker),
                 source_scope: SourceExclusion::Include,
             }
         );

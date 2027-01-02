@@ -25496,6 +25496,34 @@ mod tests {
         }
     }
 
+    /// CR 615.1a + CR 205.3m: Hyperion, Supreme Hero — "If a source would deal
+    /// damage to you or a Hero you control, prevent all but 1 of that damage."
+    /// The compound recipient's permanent leg names a creature subtype, not a
+    /// card type; it must reach the damage target filter as that subtype
+    /// rather than dropping the ability.
+    #[test]
+    fn hyperion_all_but_one_covers_you_and_a_subtype_you_control() {
+        let def = parse_replacement_line(
+            "If a source would deal damage to you or a Hero you control, prevent all but 1 of that damage.",
+            "Hyperion, Supreme Hero",
+        )
+        .expect("Hyperion should parse as damage prevention");
+        assert_eq!(
+            def.shield_kind,
+            ShieldKind::Prevention {
+                amount: PreventionAmount::AllBut(1)
+            }
+        );
+        assert_eq!(
+            def.damage_target_filter,
+            Some(DamageTargetFilter::PlayerOrPermanentsControlledBy {
+                player: DamageTargetPlayerScope::Controller,
+                permanent_type: Some(TypeFilter::Subtype("Hero".to_string())),
+                source_scope: SourceExclusion::Include,
+            })
+        );
+    }
+
     /// CR 615.1a + CR 702.64: Heart-Shaped Herb (issue #5902) — "If a source an
     /// opponent controls would deal damage to you, prevent 1 of that damage."
     /// Before this fix the bare "prevent N of that damage" amount phrasing (no
@@ -26568,7 +26596,7 @@ mod tests {
         assert_eq!(
             *target,
             TargetFilter::ControllerAndControlledPermanents {
-                permanent_type: Some(CoreType::Planeswalker),
+                permanent_type: Some(TypeFilter::Planeswalker),
                 source_scope: SourceExclusion::Include,
             }
         );
@@ -36048,7 +36076,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             *target_filter,
             Some(DamageTargetFilter::PlayerOrPermanentsControlledBy {
                 player: DamageTargetPlayerScope::Controller,
-                permanent_type: Some(CoreType::Creature),
+                permanent_type: Some(TypeFilter::Creature),
                 // No "other" article on this card.
                 source_scope: SourceExclusion::Include,
             })
@@ -36736,7 +36764,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                 .1,
             DamageTargetFilter::PlayerOrPermanentsControlledBy {
                 player: DamageTargetPlayerScope::Controller,
-                permanent_type: Some(CoreType::Creature),
+                permanent_type: Some(TypeFilter::Creature),
                 source_scope: SourceExclusion::Include,
             }
         );
@@ -36746,7 +36774,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                 .1,
             DamageTargetFilter::PlayerOrPermanentsControlledBy {
                 player: DamageTargetPlayerScope::Controller,
-                permanent_type: Some(CoreType::Planeswalker),
+                permanent_type: Some(TypeFilter::Planeswalker),
                 source_scope: SourceExclusion::Include,
             }
         );
@@ -36756,9 +36784,12 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         // Latent today (no corpus card), so this is the guard that keeps the two
         // surfaces from silently drifting apart again.
         for (phrase, expected) in [
-            ("to you and artifacts you control", CoreType::Artifact),
-            ("to you and enchantments you control", CoreType::Enchantment),
-            ("to you and lands you control", CoreType::Land),
+            ("to you and artifacts you control", TypeFilter::Artifact),
+            (
+                "to you and enchantments you control",
+                TypeFilter::Enchantment,
+            ),
+            ("to you and lands you control", TypeFilter::Land),
         ] {
             assert_eq!(
                 parse_damage_target_phrase(phrase).unwrap().1,
@@ -46753,7 +46784,7 @@ mod opposition_agent_parser_tests {
             def.damage_target_filter,
             Some(DamageTargetFilter::PlayerOrPermanentsControlledBy {
                 player: DamageTargetPlayerScope::Controller,
-                permanent_type: Some(CoreType::Creature),
+                permanent_type: Some(TypeFilter::Creature),
                 source_scope: SourceExclusion::Include,
             })
         );

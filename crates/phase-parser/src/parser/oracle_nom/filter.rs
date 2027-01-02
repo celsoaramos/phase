@@ -16,10 +16,12 @@ use super::primitives::{
     parse_article, parse_property_keyword, parse_pt_modifier, parse_superlative_adjective,
 };
 use super::quantity::{parse_number_disjunction, parse_quantity_expr_number, parse_quantity_ref};
+use crate::parser::oracle_effect::conditions::core_type_to_type_filter;
+use crate::parser::oracle_util::parse_singular_creature_subtype;
 use crate::types::ability::{
     AbilityTag, AggregateFunction, Comparator, ControllerRef, FilterProp, ObjectProperty,
     ObjectScope, Parity, ParitySource, PowerTargetSlot, PtStat, PtValueScope, QuantityExpr,
-    QuantityRef, SourceExclusion,
+    QuantityRef, SourceExclusion, TypeFilter,
 };
 use crate::types::card_type::CoreType;
 #[cfg(test)]
@@ -1033,11 +1035,12 @@ pub(crate) fn classify_chosen_color_grant(clause_text: &str) -> Option<ChosenCol
 /// CR 614.1a + CR 109.1: the parsed "\[other\] `<plural-type>` you control" tail
 /// of a compound damage recipient. A named struct rather than a tuple so both
 /// axes are explicit at every call site.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ControlledPermanentsConjunct {
-    /// CR 614.1a: restriction on the permanent leg — `None` for bare
-    /// "permanents", `Some(ct)` for a plural type word.
-    pub permanent_type: Option<CoreType>,
+    /// CR 614.1a + CR 205.3: restriction on the permanent leg — `None` for bare
+    /// "permanents", a card-type filter for a type word, a subtype filter for a
+    /// singular creature type ("a Hero you control").
+    pub permanent_type: Option<TypeFilter>,
     /// CR 109.1: whether the leading "other" article excluded the ability's own
     /// source object.
     pub source_scope: SourceExclusion,
@@ -1096,7 +1099,7 @@ pub fn parse_controlled_permanents_conjunct(
             ),
             |(_, other, permanent_type)| {
                 (
-                    permanent_type,
+                    permanent_type.map(core_type_to_type_filter),
                     if other.is_some() {
                         SourceExclusion::Exclude
                     } else {
@@ -1108,16 +1111,20 @@ pub fn parse_controlled_permanents_conjunct(
         map(
             (
                 alt((
-                    value(SourceExclusion::Include, tag("a ")),
+                    value(SourceExclusion::Include, alt((tag("a "), tag("an ")))),
                     value(SourceExclusion::Exclude, tag("another ")),
                 )),
                 alt((
-                    value(Some(CoreType::Planeswalker), tag("planeswalker")),
-                    value(Some(CoreType::Creature), tag("creature")),
-                    value(Some(CoreType::Artifact), tag("artifact")),
-                    value(Some(CoreType::Enchantment), tag("enchantment")),
-                    value(Some(CoreType::Land), tag("land")),
+                    value(Some(TypeFilter::Planeswalker), tag("planeswalker")),
+                    value(Some(TypeFilter::Creature), tag("creature")),
+                    value(Some(TypeFilter::Artifact), tag("artifact")),
+                    value(Some(TypeFilter::Enchantment), tag("enchantment")),
+                    value(Some(TypeFilter::Land), tag("land")),
                     value(None, tag("permanent")),
+                    // CR 205.3m: a singular creature type ("a Hero you control").
+                    map(parse_singular_creature_subtype, |subtype| {
+                        Some(TypeFilter::Subtype(subtype))
+                    }),
                 )),
             ),
             |(source_scope, permanent_type)| (permanent_type, source_scope),
@@ -1158,11 +1165,11 @@ mod tests {
     fn controlled_permanents_conjunct_covers_every_noun_and_the_other_article() {
         for (phrase, expected_type) in [
             ("permanents you control", None),
-            ("creatures you control", Some(CoreType::Creature)),
-            ("planeswalkers you control", Some(CoreType::Planeswalker)),
-            ("artifacts you control", Some(CoreType::Artifact)),
-            ("enchantments you control", Some(CoreType::Enchantment)),
-            ("lands you control", Some(CoreType::Land)),
+            ("creatures you control", Some(TypeFilter::Creature)),
+            ("planeswalkers you control", Some(TypeFilter::Planeswalker)),
+            ("artifacts you control", Some(TypeFilter::Artifact)),
+            ("enchantments you control", Some(TypeFilter::Enchantment)),
+            ("lands you control", Some(TypeFilter::Land)),
         ] {
             let (rest, plain) = parse_controlled_permanents_conjunct(phrase)
                 .unwrap_or_else(|_| panic!("{phrase} must parse"));
@@ -1195,13 +1202,30 @@ mod tests {
             ),
             (
                 "one or more creatures you control",
-                Some(CoreType::Creature),
+                Some(TypeFilter::Creature),
                 SourceExclusion::Include,
             ),
             (
                 "a creature you control",
-                Some(CoreType::Creature),
+                Some(TypeFilter::Creature),
                 SourceExclusion::Include,
+            ),
+            // CR 205.3m: a singular creature type heads the permanent leg
+            // (Hyperion, Supreme Hero's "a Hero you control").
+            (
+                "a hero you control",
+                Some(TypeFilter::Subtype("Hero".to_string())),
+                SourceExclusion::Include,
+            ),
+            (
+                "an elf you control",
+                Some(TypeFilter::Subtype("Elf".to_string())),
+                SourceExclusion::Include,
+            ),
+            (
+                "another wizard you control",
+                Some(TypeFilter::Subtype("Wizard".to_string())),
+                SourceExclusion::Exclude,
             ),
         ] {
             let (rest, parsed) = parse_controlled_permanents_conjunct(phrase)
@@ -1225,6 +1249,7 @@ mod tests {
             "a creatures you control",
             "another creatures you control",
             "one or more creature you control",
+            "a heroes you control",
         ] {
             assert!(
                 parse_controlled_permanents_conjunct(phrase).is_err(),

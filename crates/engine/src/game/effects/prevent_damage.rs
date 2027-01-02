@@ -279,7 +279,7 @@ fn untargeted_damage_filter(
             source_scope,
         } => Some(DamageTargetFilter::PlayerOrPermanentsControlledBy {
             player: DamageTargetPlayerScope::Controller,
-            permanent_type: *permanent_type,
+            permanent_type: permanent_type.clone(),
             source_scope: *source_scope,
         }),
         // CR 608.2c + CR 611.2c + CR 615.11 (issue #6682): a tracked-set

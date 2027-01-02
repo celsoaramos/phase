@@ -595,6 +595,7 @@ mod mf_cobertura_20270102_mec60;
 mod mf_cobertura_20270102_mec61;
 mod mf_cobertura_20270102_mec61b;
 mod mf_cobertura_20270102_mec61c;
+mod mf_cobertura_20270102_mec61d;
 mod mf_dice_rolls;
 mod mf_field_reports_alt_costs;
 mod mf_fireweaver_tapped_artifact_tokens;

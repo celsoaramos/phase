@@ -20210,7 +20210,7 @@ fn prevent_dynamic_amount_where_x_is_counters() {
         replacement.damage_target_filter,
         Some(DamageTargetFilter::PlayerOrPermanentsControlledBy {
             player: DamageTargetPlayerScope::Controller,
-            permanent_type: Some(CoreType::Creature),
+            permanent_type: Some(TypeFilter::Creature),
             source_scope: SourceExclusion::Include,
         })
     );
@@ -20254,7 +20254,7 @@ fn compound_damage_recipient_riders_bind_to_the_prevented_event_target() {
             "If a source would deal damage to you and/or one or more creatures you control, prevent that damage. Put a +1/+1 counter on that creature for each 1 damage prevented this way.",
             DamageTargetFilter::PlayerOrPermanentsControlledBy {
                 player: DamageTargetPlayerScope::Controller,
-                permanent_type: Some(CoreType::Creature),
+                permanent_type: Some(TypeFilter::Creature),
                 source_scope: SourceExclusion::Include,
             },
         ),

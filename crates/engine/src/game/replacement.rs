@@ -9670,10 +9670,16 @@ fn matches_damage_target_filter(
             TargetRef::Object(oid) => {
                 (!source_scope.is_exclude() || *oid != repl_source)
                     && state.objects.get(oid).is_some_and(|obj| {
+                        // CR 205.2a + CR 205.3: the permanent leg's type may
+                        // name a card type or a subtype ("a Hero you control").
                         player_scope_matches(player, obj.controller)
-                            && permanent_type
-                                .as_ref()
-                                .is_none_or(|ct| obj.card_types.core_types.contains(ct))
+                            && permanent_type.as_ref().is_none_or(|tf| {
+                                crate::game::filter::type_filter_matches(
+                                    tf,
+                                    obj,
+                                    &state.all_creature_types,
+                                )
+                            })
                     })
             }
         },
