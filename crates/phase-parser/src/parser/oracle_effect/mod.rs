@@ -48363,9 +48363,14 @@ fn lower_where_x_declaring_player(
 /// root) who decides; the causee performs the predicate as a continuation step
 /// of that one instruction (CR 608.2c). "You" in the predicate is the
 /// controller (CR 109.5), and "them" / "that player" name the declared target.
+///
+/// CR 608.2d: "target opponent may choose to <predicate>" is the same decision
+/// held by the same announced opponent; its predicate is an ordinary
+/// instruction, parsed after the "choose to " head.
 fn lower_targeted_opponent_causative(
     subject: &SubjectPhraseAst,
     declared: &TargetFilter,
+    form: subject::TargetedOpponentMay,
     pred_text: &str,
     ctx: &mut ParseContext,
     damage_context: DamageTargetContext,
@@ -48383,8 +48388,15 @@ fn lower_targeted_opponent_causative(
         .replace(ControllerRef::DeclaredPlayer { group });
     let outer_prior_declaration = std::mem::replace(&mut ctx.prior_player_declaration, true);
     let pred_lower = pred_text.to_lowercase();
-    let parsed =
-        try_parse_have_causative(TextPair::new(pred_text, &pred_lower), ctx, damage_context);
+    let parsed = match form {
+        subject::TargetedOpponentMay::ChooseTo => nom_on_lower(pred_text, &pred_lower, |input| {
+            value((), tag("choose to ")).parse(input)
+        })
+        .map(|(_, action)| lower_imperative_clause(action, ctx, damage_context)),
+        subject::TargetedOpponentMay::Causative | subject::TargetedOpponentMay::AnnouncedActor => {
+            try_parse_have_causative(TextPair::new(pred_text, &pred_lower), ctx, damage_context)
+        }
+    };
     ctx.declared_player_scope = outer_player_scope;
     ctx.prior_player_declaration = outer_prior_declaration;
     // Fail closed: an unparsed predicate is the gap, and no group is recorded.
@@ -48759,17 +48771,24 @@ fn lower_subject_predicate_ast_body(
             // CR 115.1 + CR 608.2d: "target opponent may have <causee> …" — the
             // subject is the declared decider, not the actor; never inject it
             // into the predicate.
-            if let (Some(declared), Some(subject::TargetedOpponentMay::Causative)) = (
+            if let (Some(declared), Some(form)) = (
                 subject.target.as_ref(),
                 subject::classify_targeted_opponent_may(&original_clause.to_lowercase()),
             ) {
-                return lower_targeted_opponent_causative(
-                    &subject,
-                    declared,
-                    &text,
-                    ctx,
-                    damage_context,
-                );
+                if matches!(
+                    form,
+                    subject::TargetedOpponentMay::Causative
+                        | subject::TargetedOpponentMay::ChooseTo
+                ) {
+                    return lower_targeted_opponent_causative(
+                        &subject,
+                        declared,
+                        form,
+                        &text,
+                        ctx,
+                        damage_context,
+                    );
+                }
             }
             let pred_lower = text.to_lowercase();
             // CR 120.1 + CR 601.2c: Native IR has already separated an explicit
@@ -76397,6 +76416,33 @@ fn parse_effect_chain_ir_body(
                     || !has_typed_target_widened(&clause.parsed.effect)
             }))
         .then_some(TargetFilter::SelfRef);
+        // CR 608.2d: "If they don't, put those cards into your graveyard"
+        // (Covenant of Minds) runs only when the optional instruction just
+        // before it was declined, so that instruction moved nothing and the set
+        // is where the instruction before it left it.
+        let declines_prior_option = matches!(
+            &condition,
+            Some(AbilityCondition::Not { condition }) if matches!(
+                condition.as_ref(),
+                AbilityCondition::EffectOutcome {
+                    signal: EffectOutcomeSignal::OptionalEffectPerformed,
+                }
+            )
+        );
+        let before_declined_option = builder
+            .clauses()
+            .split_last()
+            .filter(|(declined, _)| {
+                declines_prior_option && (declined.is_optional || declined.parsed.optional)
+            })
+            .and_then(|(_, earlier)| earlier.last());
+        let chain_pending_tracked_set = chain_pending_tracked_set
+            .or_else(|| before_declined_option.and_then(pending_tracked_set_from_clause));
+        let declined_prior_option_follows_publisher = before_declined_option
+            .is_some_and(|clause| clause_publishes_tracked_set_from_resolution(&clause.parsed));
+        let declined_option_keeps_chain_set = before_declined_option
+            .and_then(pending_tracked_set_from_clause)
+            .is_some();
         let mut chunk_ctx = ParseContext {
             subject: chunk_subject,
             // CR 608.2k: precedence for a bare object anaphor, nearest antecedent
@@ -76755,7 +76801,8 @@ fn parse_effect_chain_ir_body(
             prior_clause_publishes_tracked_set: builder
                 .clauses()
                 .last()
-                .is_some_and(|clause| clause_publishes_tracked_set_from_resolution(&clause.parsed)),
+                .is_some_and(|clause| clause_publishes_tracked_set_from_resolution(&clause.parsed))
+                || declined_prior_option_follows_publisher,
             // CR 608.2c + CR 400.7: seed the zone published by an earlier
             // "choose card(s) in <zone>" producer so this chunk's "put those
             // cards onto the battlefield" anaphor binds its `TrackedSet` move to
@@ -78332,6 +78379,10 @@ fn parse_effect_chain_ir_body(
             && !condition
                 .as_ref()
                 .is_some_and(condition_measures_tracked_set)
+            // CR 608.2d: a declined option moved nothing, so "if they don't, put
+            // those cards …" (Covenant of Minds) names the set published before
+            // it, not the declined instruction's target.
+            && !declined_option_keeps_chain_set
             && !self_damage_subject_has_independent_recipient(
                 &clause.effect,
                 &text_lower,

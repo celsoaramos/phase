@@ -603,6 +603,7 @@ mod mf_cobertura_20270102_jog45a;
 mod mf_cobertura_20270102_jog45b;
 mod mf_cobertura_20270102_jog45c;
 mod mf_cobertura_20270102_jog45d;
+mod mf_cobertura_20270102_jog45f;
 mod mf_cobertura_20270102_jog45g;
 mod mf_cobertura_20270102_jog45h;
 mod mf_dice_rolls;

@@ -204,6 +204,11 @@ pub(crate) enum TargetedOpponentMay {
     /// "target opponent may have <you | ~> <predicate>": the targeted opponent
     /// decides; the causee (the controller or the source) acts.
     Causative,
+    /// "target opponent may choose to <predicate>": the targeted opponent
+    /// decides whether the predicate happens (Covenant of Minds: "Target
+    /// opponent may choose to put those cards into your hand"). "You" in the
+    /// predicate stays the controller (CR 109.5).
+    ChooseTo,
 }
 
 /// CR 608.2d + CR 109.5: the causative head "have <causee> ": the causee is the
@@ -244,6 +249,7 @@ pub(crate) fn classify_targeted_opponent_may(lower: &str) -> Option<TargetedOppo
                 parse_player_action_verb,
             ),
             value(TargetedOpponentMay::Causative, parse_causative_head),
+            value(TargetedOpponentMay::ChooseTo, tag("choose to ")),
         )),
     )
     .parse(lower)

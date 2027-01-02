@@ -1821,7 +1821,6 @@ per-player target announcement.
 - Convenient Target
 - Corruption of Towashi
 - Cosmic Horror
-- Covenant of Minds
 - Crosis, the Purger
 - Cry of the Carnarium
 - Cunning Nightbonder

@@ -121284,7 +121284,7 @@ mod targeted_opponent_causative_tests {
 
     /// Q7 — the classifier: announced actor vs causative vs neither.
     #[test]
-    fn classifier_separates_the_two_targeted_forms_from_everything_else() {
+    fn classifier_separates_the_targeted_forms_from_everything_else() {
         for announced in [
             "target opponent may draw a card",
             "target opponent may sacrifice a nonland, nontoken permanent of their choice",
@@ -121306,6 +121306,14 @@ mod targeted_opponent_causative_tests {
                 "{causative}"
             );
         }
+        // CR 608.2d: "choose to <action>" — the announced opponent decides
+        // whether the action happens (Covenant of Minds).
+        assert_eq!(
+            classify_targeted_opponent_may(
+                "target opponent may choose to put those cards into your hand"
+            ),
+            Some(TargetedOpponentMay::ChooseTo)
+        );
         for other in [
             "target opponent may exile a card from their hand",
             "target opponent may have it deal 4 damage to them",
