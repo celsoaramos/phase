@@ -103941,12 +103941,30 @@ fn bottom_card_per_player_library_fails_closed() {
 fn perpetual_pt_unmodelable_subject_or_amount_is_unimplemented() {
     for text in [
         "Creature cards in your graveyard perpetually get +X/+X, where X is the number of lands you control.",
+        "Creatures you control perpetually get +X/+X, where X is the number of lands you control.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        assert!(
+            matches!(def.effect.as_ref(), Effect::Unimplemented { name, .. } if name == "perpetual_modify_pt"),
+            "{text}: {:?}",
+            def.effect
+        );
+    }
+    // Fixed-delta battlefield populations are modelled as untargeted perpetual
+    // population edits (Legion of Clay; Lae'zel, Primal Warrior).
+    for text in [
         "Creatures you control perpetually get +1/+1.",
         "Creatures you control and creature cards in your hand perpetually get +1/+1.",
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
         assert!(
-            matches!(def.effect.as_ref(), Effect::Unimplemented { name, .. } if name == "perpetual_modify_pt"),
+            matches!(
+                def.effect.as_ref(),
+                Effect::ApplyPerpetual {
+                    selection: crate::types::ability::PerpetualSelection::All,
+                    ..
+                }
+            ),
             "{text}: {:?}",
             def.effect
         );
@@ -104424,7 +104442,6 @@ fn a_perpetual_pt_clause_never_lowers_to_a_plain_pump() {
     for text in [
         "Hurkyl's Prodigy can't be blocked this turn and it perpetually gets +2/+0",
         "return ~ to the battlefield tapped and it perpetually gets +1/+0",
-        "~ and that Dragon card each perpetually get +1/+1",
         "those duplicates perpetually get +X/+X",
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
@@ -104447,6 +104464,9 @@ fn a_perpetual_pt_clause_never_lowers_to_a_plain_pump() {
     for text in [
         "it perpetually gets +1/+1",
         "return ~ to the battlefield, and it perpetually gets +1/+1",
+        // The compound self + demonstrative subject (Darigaaz's Whelp) is two
+        // perpetual edits, one per conjunct.
+        "~ and that Dragon card each perpetually get +1/+1",
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
         let effects = chain_effects(&def);
@@ -104471,24 +104491,30 @@ fn a_perpetual_pt_clause_never_lowers_to_a_plain_pump() {
 /// gap, so the row does not pass by the arm having stopped matching.
 #[test]
 fn a_perpetual_subject_holding_a_serial_zone_list_is_one_gap() {
-    for text in [
-        "creatures you control and creature cards in your hand, library, and graveyard perpetually get +1/+1",
-        "creatures you control and creature cards in your hand and library perpetually get +1/+1",
-        "Creatures you control and creature cards in your hand, library, and graveyard perpetually get +1/+1.",
+    for (text, populations) in [
+        ("creatures you control and creature cards in your hand, library, and graveyard perpetually get +1/+1", 4),
+        ("creatures you control and creature cards in your hand and library perpetually get +1/+1", 3),
+        ("Creatures you control and creature cards in your hand, library, and graveyard perpetually get +1/+1.", 4),
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
         let effects = chain_effects(&def);
+        // One perpetual edit per population (battlefield + each zone), all of
+        // them untargeted populations — never a pump, never a split-off gap.
         assert_eq!(
             effects.len(),
-            1,
-            "{text:?} must stay a single clause, got {effects:?}"
+            populations,
+            "{text:?} must lower one edit per population, got {effects:?}"
         );
         assert!(
-            matches!(
-                &effects[0],
-                Effect::Unimplemented { name, .. } if name == "perpetual_modify_pt"
-            ),
-            "{text:?} must fail closed on the perpetual gap, got {effects:?}"
+            effects.iter().all(|e| matches!(
+                e,
+                Effect::ApplyPerpetual {
+                    modification: PerpetualModification::ModifyPowerToughness { .. },
+                    selection: crate::types::ability::PerpetualSelection::All,
+                    ..
+                }
+            )),
+            "{text:?} must be perpetual population edits, got {effects:?}"
         );
     }
 }

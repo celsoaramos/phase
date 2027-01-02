@@ -45092,13 +45092,13 @@ fn later_sentence_unless_pay_is_not_hoisted_onto_the_trigger() {
 }
 
 /// CR 608.2c: Arming Gala's perpetual subject is a serial zone list ("…in your
-/// hand, library, and graveyard"). However the trigger splitter cuts it, the
-/// perpetual edit must not lower to a plain until-end-of-turn `Pump` that drops
-/// "perpetually"; it fails closed on the perpetual gap. The paired positive is the
-/// two-zone list of the same shape, which reaches the same gap intact.
+/// hand, library, and graveyard"). The trigger splitter must not cut the effect
+/// at the list's commas, and the perpetual edit must never lower to a plain
+/// until-end-of-turn `Pump` that drops "perpetually": the whole subject reaches
+/// the mass perpetual arm as one untargeted population edit per zone.
 #[test]
 fn a_perpetual_zone_list_subject_in_a_trigger_never_lowers_to_a_pump() {
-    for zones in ["hand, library, and graveyard", "hand and library"] {
+    for (zones, subs) in [("hand, library, and graveyard", 3), ("hand and library", 2)] {
         let def = parse_trigger_line(
             &format!(
                 "At the beginning of your end step, creatures you control and creature cards in your {zones} perpetually get +1/+1."
@@ -45110,11 +45110,28 @@ fn a_perpetual_zone_list_subject_in_a_trigger_never_lowers_to_a_pump() {
         assert!(
             matches!(
                 &*execute.effect,
-                Effect::Unimplemented { name, .. } if name == "perpetual_modify_pt"
+                Effect::ApplyPerpetual {
+                    selection: crate::types::ability::PerpetualSelection::All,
+                    ..
+                }
             ),
-            "{zones}: the perpetual edit must fail closed, got {:?}",
+            "{zones}: the perpetual edit must reach the mass arm, got {:?}",
             execute.effect
         );
+        // The last zone's edit ("graveyard" / "library") rides the chain: the
+        // list was not cut at its commas.
+        let mut depth = 0;
+        let mut node = execute.sub_ability.as_deref();
+        while let Some(sub) = node {
+            assert!(
+                matches!(&*sub.effect, Effect::ApplyPerpetual { .. }),
+                "{zones}: {:?}",
+                sub.effect
+            );
+            depth += 1;
+            node = sub.sub_ability.as_deref();
+        }
+        assert_eq!(depth, subs, "{zones}");
     }
 }
 
