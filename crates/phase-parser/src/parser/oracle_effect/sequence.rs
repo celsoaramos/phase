@@ -3837,8 +3837,10 @@ fn restate_exile_until_found_card_and_rest(text: &str) -> Option<String> {
 /// cards into your hand"), or a choice among such moves.
 fn moves_chosen_cards(effect: &Effect) -> bool {
     match effect {
+        // CR 608.2c: moving the chosen cards of one type ("all land cards
+        // chosen this way") moves chosen cards too (Hew the Entwood).
         Effect::ChangeZoneAll {
-            target: TargetFilter::TrackedSet { .. },
+            target: TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. },
             ..
         } => true,
         Effect::ChooseOneOf { branches, .. } => {
@@ -12743,7 +12745,7 @@ fn revealed_this_way_keep_head(lower: &str) -> bool {
     };
     matches!(
         parse_dig_keep_lead(before),
-        Ok((after, (_, DigKeepVerb::Put | DigKeepVerb::Return)))
+        Ok((after, (_, DigKeepVerb::Put | DigKeepVerb::Return | DigKeepVerb::Choose)))
             if alt((tag::<_, _, OracleError<'_>>("all "), tag("each ")))
                 .parse(after)
                 .is_err()
@@ -12764,10 +12766,20 @@ fn parse_revealed_this_way_keep(
     let (_, before) = take_until::<_, _, OracleError<'_>>(" revealed this way")
         .parse(lower.trim_start())
         .ok()?;
-    let (after_put, (you_may, _)) = parse_dig_keep_lead(before).ok()?;
-    destination?;
+    let (after_put, (you_may, verb)) = parse_dig_keep_lead(before).ok()?;
+    // CR 608.2c: "choose <cards> revealed this way" names the kept cards and
+    // moves none; the following instructions route the chosen cards (Hew the
+    // Entwood). A put names its destination.
+    if verb != DigKeepVerb::Choose {
+        destination?;
+    }
     let optional = you_may.is_some();
     let (filter_text, quantity) = alt((
+        // CR 107.1c: "any number of" — zero or more of them.
+        value(
+            PutCount::AnyNumber,
+            tag::<_, _, OracleError<'_>>("any number of "),
+        ),
         map(
             preceded(
                 tag::<_, _, OracleError<'_>>("up to "),

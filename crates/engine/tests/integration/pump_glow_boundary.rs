@@ -1072,7 +1072,7 @@ fn packleader_observes_entered_counters_not_the_later_presentation() {
             .events()
             .iter()
             .filter_map(|event| match event {
-                GameEvent::StackPushed { object_id } => Some(*object_id),
+                GameEvent::StackPushed { object_id, .. } => Some(*object_id),
                 _ => None,
             })
             .collect();
@@ -1107,7 +1107,7 @@ fn packleader_observes_entered_counters_not_the_later_presentation() {
                 .events()
                 .iter()
                 .filter_map(|event| match event {
-                    GameEvent::StackPushed { object_id } => Some(*object_id),
+                    GameEvent::StackPushed { object_id, .. } => Some(*object_id),
                     _ => None,
                 })
                 .collect();

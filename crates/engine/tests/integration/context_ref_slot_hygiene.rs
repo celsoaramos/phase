@@ -755,6 +755,7 @@ fn chimera_retarget_subject_binds_to_the_triggering_spell() {
             scope: RetargetScope::All,
             forced_to: None,
             new_target: None,
+            pick: engine::types::ability::RetargetPick::Chosen,
         },
         vec![],
         chimera,

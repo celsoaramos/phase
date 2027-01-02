@@ -1422,7 +1422,7 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
             vec![card_seg(state, *object_id), text(" is amassed")]
         }
 
-        GameEvent::StackPushed { object_id } => {
+        GameEvent::StackPushed { object_id, .. } => {
             vec![card_seg(state, *object_id), text(" added to stack")]
         }
 

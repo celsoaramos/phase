@@ -2562,6 +2562,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             None => "coin flips this way".into(),
         },
         QuantityRef::TrackedSetSize => "cards moved".into(),
+        QuantityRef::TrackedSetMembersBeforeRecipient => "chosen before it".into(),
         QuantityRef::FilteredTrackedSetSize { filter, .. }
         | QuantityRef::RepeatedProcessSetSize { filter } => {
             format!("filtered tracked set ({})", fmt_target(filter))
@@ -5129,6 +5130,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 }
                 Some(ObjectSelectionCardinality::OnePerDistinct { quality }) => {
                     d.push(("cardinality".into(), format!("one per distinct {quality:?}")));
+                }
+                Some(ObjectSelectionCardinality::EachInOrder) => {
+                    d.push(("cardinality".into(), "each, in order".to_string()));
                 }
                 None => {}
             }
@@ -13679,6 +13683,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::BasicLandTypeCount { .. }
         | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
@@ -14349,6 +14354,9 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::DieRollResults { .. } => ("DieRollResults", Handled),
         QuantityRef::CoinFlips { .. } => ("CoinFlips", Handled),
         QuantityRef::TrackedSetSize => ("TrackedSetSize", Handled),
+        QuantityRef::TrackedSetMembersBeforeRecipient => {
+            ("TrackedSetMembersBeforeRecipient", Handled)
+        }
         QuantityRef::FilteredTrackedSetSize { .. } => ("FilteredTrackedSetSize", Handled),
         QuantityRef::RepeatedProcessSetSize { .. } => ("RepeatedProcessSetSize", Handled),
         QuantityRef::ExiledFromHandThisResolution => ("ExiledFromHandThisResolution", Handled),

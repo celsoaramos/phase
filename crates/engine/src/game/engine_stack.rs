@@ -200,7 +200,7 @@ fn place_trigger_targets(
     // the stack (pushed by the pause-path that started selection); mutate its
     // ability with the resolved targets/distribution and clear
     // `pending_trigger_entry` so the resolver may now fire this entry.
-    if !triggers::finalize_pending_trigger_entry(state, &trigger.ability) {
+    if !triggers::finalize_pending_trigger_entry(state, &trigger.ability, events) {
         // Unexpected dangling cursor: the entry is no longer on the stack.
         // Recover per CR 608.1 (resolution selects the spell or ability on top of
         // the stack, so an entry absent from it is never selected to begin

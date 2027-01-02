@@ -258,7 +258,7 @@ fn drastic_revelation_two_discard_instructions_fire_tinybones_twice() {
             .events
             .iter()
             .enumerate()
-            .filter(|(_, event)| matches!(event, GameEvent::StackPushed { object_id } if *object_id == entry.id))
+            .filter(|(_, event)| matches!(event, GameEvent::StackPushed { object_id, .. } if *object_id == entry.id))
             .map(|(position, _)| position)
             .collect();
         assert!(
