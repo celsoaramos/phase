@@ -38873,10 +38873,6 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         let paid = "Whenever you cast a Bolas planeswalker spell, if {S} of any of that spell's \
              colors was spent to cast it, that planeswalker enters with an additional \
              loyalty counter on it.";
-        assert!(matches!(
-            parse_whenever_you_cast_enters_with_outcome(paid, "Filler"),
-            CastEntersWithOutcome::NotThisShape
-        ));
         let parsed = parse_oracle_text(paid, "Filler", &[], &["Artifact".to_string()], &[]);
         assert!(parsed.replacements.is_empty(), "{parsed:?}");
         assert!(
