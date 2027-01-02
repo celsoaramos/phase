@@ -3399,6 +3399,57 @@ fn parse_if_player_revealed_no_card_conditional(text: &str) -> Option<(AbilityCo
     ))
 }
 
+/// CR 701.20a + CR 608.2c: `"If that opponent reveals exactly <N> cards <of a
+/// description>, …"` (Scrying Glass: "exactly the chosen number of cards of the
+/// chosen color") — the preceding whole-hand reveal publishes the revealed hand
+/// as the chain's tracked set, so the gate counts its members matching the
+/// description against the number.
+fn parse_if_player_reveals_exactly_conditional(text: &str) -> Option<(AbilityCondition, String)> {
+    let lower = text.to_lowercase();
+    let ((count, description), remainder) = nom_on_lower(text, &lower, |input| {
+        let (rest, _) = (
+            tag::<_, _, OracleError<'_>>("if "),
+            alt((
+                tag("that opponent"),
+                tag("that player"),
+                tag("the player"),
+                tag("they"),
+            )),
+            alt((tag(" reveals"), tag(" reveal"), tag(" revealed"))),
+            tag(" exactly "),
+        )
+            .parse(input)?;
+        let (rest, count) = alt((
+            map(
+                terminated(nom_quantity::parse_quantity_ref, tag(" of ")),
+                |qty| QuantityExpr::Ref { qty },
+            ),
+            nom_quantity::parse_quantity_expr_number,
+        ))
+        .parse(rest)?;
+        let (rest, description) = preceded(multispace0, take_until(", ")).parse(rest)?;
+        Ok((rest, (count, description.to_string())))
+    })?;
+    let (filter, unconsumed) = parse_type_phrase_folding(&description);
+    if !unconsumed.trim().is_empty() || !filter_is_nontrivial_card_description(&filter) {
+        return None;
+    }
+    Some((
+        AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::FilteredTrackedSetSize {
+                    filter: Box::new(filter),
+                    caused_by: None,
+                    destination: None,
+                },
+            },
+            comparator: Comparator::EQ,
+            rhs: count,
+        },
+        remainder_after_optional_comma(remainder).to_string(),
+    ))
+}
+
 /// CR 701.20a + CR 608.2c: `"If all cards revealed this way are <types> cards,
 /// …"` — gates a sub_ability on EVERY card the preceding reveal produced having
 /// the type (Game Preserve). The revealed set is the chain's tracked set, so
@@ -4225,6 +4276,9 @@ pub(super) fn strip_card_type_conditional(text: &str) -> (Option<AbilityConditio
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_player_revealed_no_card_conditional(text) {
+        return (Some(condition), remainder);
+    }
+    if let Some((condition, remainder)) = parse_if_player_reveals_exactly_conditional(text) {
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_n_or_more_returned_to_hand_conditional(text) {

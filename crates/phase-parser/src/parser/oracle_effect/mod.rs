@@ -4054,11 +4054,15 @@ fn filter_reads_chosen_number(filter: &TargetFilter) -> bool {
 /// exactly the compound gates ("if you chose the highest number and …") that
 /// make the reference worth having.
 fn condition_reads_player_chosen_number(condition: &AbilityCondition) -> bool {
+    // CR 607.2d + CR 608.2c: the source's own chosen number ("exactly the chosen
+    // number of cards" — Scrying Glass) is read off the resolving source, so a
+    // condition comparing against it needs the choice persisted there too.
+    let reads = |expr: &QuantityExpr| {
+        quantity_expr_reads_player_chosen_number(expr)
+            || expr.any_ref(&mut |qty| matches!(qty, QuantityRef::ChosenNumber))
+    };
     match condition {
-        AbilityCondition::QuantityCheck { lhs, rhs, .. } => {
-            quantity_expr_reads_player_chosen_number(lhs)
-                || quantity_expr_reads_player_chosen_number(rhs)
-        }
+        AbilityCondition::QuantityCheck { lhs, rhs, .. } => reads(lhs) || reads(rhs),
         AbilityCondition::QuantityQuality {
             quantity,
             quality: _,
@@ -4148,6 +4152,13 @@ fn chain_discards_chosen_color(def: &AbilityDefinition) -> bool {
         // — Sudden Demise) reads the color the chain's own choice named.
         || crate::types::ability::mass_all_target_filter(&def.effect).is_some_and(reads)
         || effect_counts_chosen_color(&def.effect)
+        // CR 105.4 + CR 608.2c: a condition counting objects of the chosen color
+        // ("If that opponent reveals exactly the chosen number of cards of the
+        // chosen color" — Scrying Glass) is a read site in the same resolution.
+        || def
+            .condition
+            .as_ref()
+            .is_some_and(condition_counts_chosen_color)
         || def
             .sub_ability
             .as_deref()
@@ -4163,15 +4174,38 @@ fn chain_discards_chosen_color(def: &AbilityDefinition) -> bool {
 /// that color" (Rith, the Awakener). The count reads the color from the source
 /// (`FilterProp::IsChosenColor`), so the "choose a color" earlier in the chain
 /// must persist it there.
-fn effect_counts_chosen_color(effect: &Effect) -> bool {
-    fn reads(expr: &QuantityExpr) -> bool {
-        crate::types::ability::quantity_expr_grammar_any(expr, &|node| {
-            matches!(
-                node,
-                crate::types::ability::FilterGrammarNode::Prop(FilterProp::IsChosenColor)
-            )
-        })
+fn quantity_expr_counts_chosen_color(expr: &QuantityExpr) -> bool {
+    crate::types::ability::quantity_expr_grammar_any(expr, &|node| {
+        matches!(
+            node,
+            crate::types::ability::FilterGrammarNode::Prop(FilterProp::IsChosenColor)
+        )
+    })
+}
+
+/// CR 105.4 + CR 608.2c: a condition whose quantity counts objects of the
+/// chosen color.
+fn condition_counts_chosen_color(condition: &AbilityCondition) -> bool {
+    match condition {
+        AbilityCondition::QuantityCheck { lhs, rhs, .. } => {
+            quantity_expr_counts_chosen_color(lhs) || quantity_expr_counts_chosen_color(rhs)
+        }
+        AbilityCondition::QuantityQuality { quantity, .. } => {
+            quantity_expr_counts_chosen_color(quantity)
+        }
+        AbilityCondition::ConditionInstead { inner } => condition_counts_chosen_color(inner),
+        AbilityCondition::Not { condition } => condition_counts_chosen_color(condition),
+        AbilityCondition::And { conditions } | AbilityCondition::Or { conditions } => {
+            conditions.iter().any(condition_counts_chosen_color)
+        }
+        // Every other condition gates on board/turn/event facts and carries no
+        // embedded quantity, so it cannot count objects of the chosen color.
+        _ => false,
     }
+}
+
+fn effect_counts_chosen_color(effect: &Effect) -> bool {
+    let reads = quantity_expr_counts_chosen_color;
     match effect {
         Effect::Token { count, .. } => return reads(count),
         // CR 120.3: a per-player or per-object damage amount ("deals damage to
@@ -33612,6 +33646,49 @@ fn split_top_or_bottom_placement_choice(clause: &mut ParsedEffectClause, text: &
         branches,
         kind: ChooseOneOfKind::Ordinary,
     };
+}
+
+/// CR 608.2d: "choose a number greater than 0 and a color" (Scrying Glass) is
+/// two choices made by one "choose", in order. The single-choice parse binds
+/// the first conjunct; each later conjunct becomes its own `Choose` with the
+/// same chooser, persistence and selection, run right after it.
+fn chain_named_choice_conjuncts(clause: &mut ParsedEffectClause, text: &str) {
+    let Effect::Choose {
+        chooser,
+        choice_type,
+        persist,
+        selection,
+    } = &clause.effect
+    else {
+        return;
+    };
+    if clause.sub_ability.is_some() {
+        return;
+    }
+    let Some(choices) = try_parse_named_choice_conjunction(text.to_lowercase().trim()) else {
+        return;
+    };
+    let Some((first, later)) = choices.split_first() else {
+        return;
+    };
+    if first != choice_type {
+        return;
+    }
+    clause.sub_ability = later.iter().rev().fold(None, |next, choice_type| {
+        let step = AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::Choose {
+                chooser: chooser.clone(),
+                choice_type: choice_type.clone(),
+                persist: *persist,
+                selection: *selection,
+            },
+        );
+        Some(Box::new(match next {
+            Some(next) => step.sub_ability(*next),
+            None => step,
+        }))
+    });
 }
 
 fn lower_clause_ast(

@@ -11218,7 +11218,9 @@ fn check_resolver_features(face: &CardFace, missing: &mut Vec<String>) {
         // CR 607.2a + CR 714.3a: `ChosenNumber` reads the number the source
         // persisted. A face that persists its own number choice (read ahead,
         // Squall's "choose a number") feeds the read; others may not.
-        if feat == chosen_number && face_persists_number_choice(face) {
+        if feat == chosen_number
+            && (face_persists_number_choice(face) || face_reads_number_chosen_in_ability(face))
+        {
             continue;
         }
         if support == FeatureSupport::Unhandled {
@@ -11228,6 +11230,47 @@ fn check_resolver_features(face: &CardFace, missing: &mut Vec<String>) {
             }
         }
     }
+}
+
+/// CR 608.2c + CR 608.2d: whether some ability of the face both chooses a
+/// number (`Choose { NumberRange, .. }`, persisted or not) and reads
+/// `QuantityRef::ChosenNumber` — Scrying Glass's "choose a number … the chosen
+/// number". The resolving ability's context records the answer, so a read
+/// later in the same resolution finds it.
+fn face_reads_number_chosen_in_ability(face: &CardFace) -> bool {
+    fn contains(
+        value: &serde_json::Value,
+        found: &dyn Fn(&serde_json::Map<String, serde_json::Value>) -> bool,
+    ) -> bool {
+        match value {
+            serde_json::Value::Object(map) => {
+                found(map) || map.values().any(|v| contains(v, found))
+            }
+            serde_json::Value::Array(items) => items.iter().any(|v| contains(v, found)),
+            _ => false,
+        }
+    }
+    let chooses_number = |map: &serde_json::Map<String, serde_json::Value>| {
+        map.get("type").and_then(|t| t.as_str()) == Some("Choose")
+            && map
+                .get("choice_type")
+                .is_some_and(|c| c.get("NumberRange").is_some())
+    };
+    let reads_number = |map: &serde_json::Map<String, serde_json::Value>| {
+        map.get("type").and_then(|t| t.as_str()) == Some("ChosenNumber")
+    };
+    let both = |value: serde_json::Value| {
+        contains(&value, &chooses_number) && contains(&value, &reads_number)
+    };
+    face.abilities
+        .iter()
+        .filter_map(|ability| serde_json::to_value(ability).ok())
+        .chain(
+            face.triggers
+                .iter()
+                .filter_map(|trigger| serde_json::to_value(trigger).ok()),
+        )
+        .any(both)
 }
 
 /// Whether the face has a persisted "choose a number" (`Choose { NumberRange,
