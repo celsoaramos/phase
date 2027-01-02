@@ -4943,7 +4943,9 @@ pub fn resolve_next_with_limit(
     let pending_top = state
         .pending_trigger_entry
         .is_some_and(|pending| state.stack.back().map(|e| e.id) == Some(pending));
-    if !pending_top {
+    // Every run below walks the stack to find entries it may take together, and takes
+    // none unless two may go at once.
+    if max_consumed >= 2 && !pending_top {
         if let Some(consumed) = inert_noop_run_len(state) {
             let consumed = consumed.min(max_consumed);
             if consumed >= 2 {
