@@ -14643,7 +14643,28 @@ fn distinct_category_member_count(
             .flat_map(|obj| obj.color.iter().copied())
             .collect::<std::collections::HashSet<_>>()
             .len(),
+        // CR 305.6: an object with several basic land types has each of them.
+        crate::types::ability::IterationCategory::BasicLandType => objects
+            .flat_map(basic_land_types_of)
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
     }
+}
+
+/// CR 305.6: the basic land types among an object's subtypes.
+fn basic_land_types_of(
+    obj: &crate::game::game_object::GameObject,
+) -> Vec<crate::types::ability::BasicLandType> {
+    crate::types::ability::BasicLandType::all()
+        .iter()
+        .copied()
+        .filter(|land_type| {
+            obj.card_types
+                .subtypes
+                .iter()
+                .any(|subtype| subtype == land_type.as_subtype_str())
+        })
+        .collect()
 }
 
 /// CR 115.3 + CR 601.2c: the group restrictions over a list of target
@@ -14755,6 +14776,10 @@ fn validate_occurrence_constraints(
                     }
                     crate::types::ability::IterationCategory::Color => {
                         let sets: Vec<_> = objects.map(|obj| obj.color.clone()).collect();
+                        admits_distinct_member_assignment(&sets)
+                    }
+                    crate::types::ability::IterationCategory::BasicLandType => {
+                        let sets: Vec<_> = objects.map(basic_land_types_of).collect();
                         admits_distinct_member_assignment(&sets)
                     }
                 };

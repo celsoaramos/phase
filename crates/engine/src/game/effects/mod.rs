@@ -13898,7 +13898,8 @@ fn effect_fields_read_filter_population(
                 }
         }
         Effect::ForEachCategory { action, .. } => match action {
-            ForEachCategoryAction::PutCounter { target, .. } => has_filter(target),
+            ForEachCategoryAction::PutCounter { target, .. }
+            | ForEachCategoryAction::Choose { target } => has_filter(target),
             ForEachCategoryAction::ExileFromPool { .. } => false,
         },
         Effect::ExileFromTopUntil { player, until } => {

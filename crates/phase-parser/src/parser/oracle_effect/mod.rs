@@ -16216,6 +16216,7 @@ fn try_parse_for_each_category_exile(tp: TextPair<'_>) -> Option<ParsedEffectCla
     let (rest, _) = match category {
         IterationCategory::Color => tag::<_, _, E>("color").parse(rest).ok()?,
         IterationCategory::CardType => tag::<_, _, E>("type").parse(rest).ok()?,
+        IterationCategory::BasicLandType => return None,
     };
     let (rest, _) = tag::<_, _, E>(" from among ").parse(rest).ok()?;
     // CR 608.2c: the pool reference — "them" (anaphor for the revealed cards) or
@@ -16313,6 +16314,7 @@ fn try_parse_for_each_category_put_counter(tp: TextPair<'_>) -> Option<ParsedEff
     let member_suffix = match category {
         IterationCategory::Color => "of that color",
         IterationCategory::CardType => "of that type",
+        IterationCategory::BasicLandType => return None,
     };
     let rest = rest.trim();
     if !rest.starts_with(member_suffix) {
@@ -16337,6 +16339,56 @@ fn try_parse_for_each_category_put_counter(tp: TextPair<'_>) -> Option<ParsedEff
                 counter_type,
                 count: QuantityExpr::Fixed { value: 1 },
             },
+        },
+        duration: None,
+        sub_ability: None,
+        distribute: None,
+        multi_target: None,
+        condition: None,
+        optional: false,
+        unless_pay: None,
+        entry_onset: ContinuousEffectOnset::WhenFollowed,
+    })
+}
+
+/// CR 608.2c + CR 608.2d + CR 305.6: "choose a <permanent> of each <category>"
+/// — one battlefield permanent per member of a fixed category, collected for
+/// the next instruction ("choose a land of each basic land type, then destroy
+/// those lands" — Sundering Titan). The category axis is shared with the other
+/// for-each-category clauses; the per-member body is a bare choice.
+fn try_parse_choose_one_of_each_category(tp: TextPair<'_>) -> Option<ParsedEffectClause> {
+    type E<'a> = OracleError<'a>;
+    use crate::types::ability::IterationCategory;
+
+    let (rest, _) = (tag::<_, _, E>("choose "), nom_primitives::parse_article)
+        .parse(tp.lower)
+        .ok()?;
+    let (target, rest) = parse_type_phrase_folding(rest);
+    if matches!(target, TargetFilter::Any) {
+        return None;
+    }
+    let (_, category) = all_consuming(preceded(
+        (multispace0::<_, E>, tag("of each ")),
+        alt((
+            value(IterationCategory::BasicLandType, tag("basic land type")),
+            value(IterationCategory::CardType, tag("card type")),
+            value(IterationCategory::Color, tag("color")),
+        )),
+    ))
+    .parse(rest)
+    .ok()?;
+
+    Some(ParsedEffectClause {
+        history: Vec::new(),
+        damage_source_subject: None,
+        head_text: None,
+        optional_targeting: false,
+        unlowered_guard: None,
+        linked_exile_return: None,
+        effect: Effect::ForEachCategory {
+            category,
+            chooser: crate::types::ability::Chooser::Controller,
+            action: crate::types::ability::ForEachCategoryAction::Choose { target },
         },
         duration: None,
         sub_ability: None,
@@ -20441,6 +20493,10 @@ fn parse_effect_clause_inner_with_damage_context(
     }
 
     if let Some(clause) = try_parse_for_each_category_put_counter(tp) {
+        return clause;
+    }
+
+    if let Some(clause) = try_parse_choose_one_of_each_category(tp) {
         return clause;
     }
 

@@ -1155,6 +1155,10 @@ pub enum IterationCategory {
     /// artifact, battle, creature, enchantment, instant, kindred, land,
     /// planeswalker, and sorcery — iterated in CR 205.2a order.
     CardType,
+    /// CR 305.6: The five basic land types — Plains, Island, Swamp, Mountain,
+    /// and Forest — iterated in that order ("choose a land of each basic land
+    /// type" — Sundering Titan).
+    BasicLandType,
 }
 
 impl IterationCategory {
@@ -1208,6 +1212,21 @@ impl IterationCategory {
                 })
             })
             .collect(),
+            // CR 305.6: the basic land types, in the order the rule lists them.
+            // An object with several basic land types matches each of their
+            // members.
+            IterationCategory::BasicLandType => BasicLandType::all()
+                .iter()
+                .map(|land_type| {
+                    TargetFilter::Typed(TypedFilter {
+                        type_filters: vec![TypeFilter::Subtype(
+                            land_type.as_subtype_str().to_string(),
+                        )],
+                        controller: None,
+                        properties: vec![],
+                    })
+                })
+                .collect(),
         }
     }
 }
@@ -1240,6 +1259,16 @@ pub enum ForEachCategoryAction {
         counter_type: crate::types::counter::CounterType,
         /// CR 122.1: Number of counters placed per member iteration.
         count: QuantityExpr,
+    },
+    /// CR 608.2c + CR 608.2d: Choose one battlefield permanent matching `target`
+    /// augmented with the bound member, for each member that has one, and
+    /// collect the picks in the chain tracked set for the next instruction —
+    /// "choose a land of each basic land type, then destroy those lands"
+    /// (Sundering Titan). One permanent may be chosen for several members when
+    /// it has several of them.
+    Choose {
+        /// Base permanent filter before the per-member restriction.
+        target: TargetFilter,
     },
 }
 
@@ -43218,7 +43247,8 @@ macro_rules! define_effect_quantity_walk {
                 // CR 608.2c: the per-member terminal action runs inside THIS
                 // resolution, so its counter quantity is a live slot.
                 match action {
-                    ForEachCategoryAction::ExileFromPool { .. } => {}
+                    ForEachCategoryAction::ExileFromPool { .. }
+                    | ForEachCategoryAction::Choose { .. } => {}
                     ForEachCategoryAction::PutCounter { count, .. } => f(count),
                 }
             }

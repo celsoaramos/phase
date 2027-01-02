@@ -2652,7 +2652,8 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             // The per-category `PutCounter` target is a bounded single-object slot ⇒
             // relaxes via `target_ctx` (SnapshotOrEvent). A board-reading `Typed` filter
             // still self-vetoes inside `scan_target_filter`.
-            ForEachCategoryAction::PutCounter { target, .. } => {
+            ForEachCategoryAction::PutCounter { target, .. }
+            | ForEachCategoryAction::Choose { target } => {
                 scan_target_filter(target, target_ctx, mode)
             }
             // CR 608.2c: `ExileFromPool` reads a chain-tracked ZONE pool (library /
