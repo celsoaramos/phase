@@ -4296,6 +4296,41 @@ pub(crate) fn submitted_owner_arrangements(
         .collect()
 }
 
+/// CR 404.3: the player who arranges a revealed remainder an instruction puts
+/// into a graveyard — the owner of those cards, when the instruction names the
+/// cards revealed this way (`TargetFilter::LastRevealed`), two or more of them
+/// are still in that owner's library, and the instruction does not order them
+/// at random itself. `None` leaves the pile to the ordinary delivery: a single
+/// card has no order to choose, and a pile from several libraries is not one
+/// reveal's remainder.
+fn revealed_remainder_graveyard_arranger(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    dest_zone: Zone,
+    random_order: bool,
+    matching: &[ObjectId],
+) -> Option<PlayerId> {
+    let names_revealed_cards = matches!(
+        &ability.effect,
+        Effect::ChangeZoneAll {
+            target: TargetFilter::LastRevealed,
+            ..
+        }
+    );
+    if dest_zone != Zone::Graveyard || random_order || !names_revealed_cards || matching.len() < 2 {
+        return None;
+    }
+    let mut owners = matching.iter().map(|id| {
+        state
+            .objects
+            .get(id)
+            .filter(|object| object.zone == Zone::Library)
+            .map(|object| object.owner)
+    });
+    let owner = owners.next().flatten()?;
+    owners.all(|other| other == Some(owner)).then_some(owner)
+}
+
 /// CR 401.4 + CR 101.4: open the owners' arrangement of cards an effect puts
 /// into one library position at the same time — one EffectZoneChoice per owner
 /// in APNAP order; each owner orders only their own cards. Nothing moves until
@@ -5215,6 +5250,26 @@ pub(super) fn resolve_all_with_arrivals(
         state.tracked_set_member_causes.remove(id);
         state.tracked_set_participants.remove(id);
         state.tracked_set_member_origins.remove(id);
+    }
+
+    // CR 404.3: the owner of two or more cards put into the same graveyard at
+    // the same time may arrange them in any order. A revealed remainder ("Put
+    // all other cards revealed this way into your graveyard") is one reveal's
+    // cards, all still in one library; their owner announces the order before
+    // the pile moves, through the prompt a reveal-until graveyard pile uses.
+    if let Some(owner) =
+        revealed_remainder_graveyard_arranger(state, ability, dest_zone, random_order, &matching)
+    {
+        state.waiting_for = WaitingFor::RevealUntilBottomOrder {
+            player: owner,
+            source_id: ability.source_id,
+            cards: matching,
+            destination: Zone::Graveyard,
+            clear_markers: Vec::new(),
+            emit_reveal_until_resolved: None,
+            reveal_until_hit_snapshot: None,
+        };
+        return Ok(());
     }
 
     // CR 614.12 + CR 614.1c: the same snapshot also serves population-counting

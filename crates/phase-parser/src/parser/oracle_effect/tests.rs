@@ -116522,10 +116522,9 @@ fn reviving_vapors_keeps_one_in_hand_and_puts_the_rest_into_the_graveyard() {
         ),
         other => panic!("expected GainLife after the Dig, got {other:#?}"),
     }
-    // CR 404.3: moving multiple cards into the same graveyard simultaneously
-    // requires an owner-ordering choice that the engine does not provide for
-    // this mass remainder move. Rather than silently delivering in collection
-    // order, the remainder survives after the life gain as an honest gap.
+    // CR 608.2c + CR 404.3: the remainder is its own instruction after the
+    // life gain — a mass move of the cards revealed this way, still in the
+    // library, into the graveyard, where their owner arranges them.
     let rest = gain
         .sub_ability
         .as_deref()
@@ -116533,9 +116532,15 @@ fn reviving_vapors_keeps_one_in_hand_and_puts_the_rest_into_the_graveyard() {
     assert!(
         matches!(
             &*rest.effect,
-            Effect::Unimplemented { name, .. } if name == "revealed_remainder_graveyard_order"
+            Effect::ChangeZoneAll {
+                origin: Some(crate::types::zones::Zone::Library),
+                destination: crate::types::zones::Zone::Graveyard,
+                target: TargetFilter::LastRevealed,
+                random_order: false,
+                ..
+            }
         ),
-        "the CR 404.3 graveyard remainder must survive as an honest gap, got {:#?}",
+        "the remainder moves the revealed library cards into the graveyard, got {:#?}",
         rest.effect
     );
 }

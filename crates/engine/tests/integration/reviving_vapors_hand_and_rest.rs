@@ -8,9 +8,9 @@
 //! * the chosen card must actually reach its owner's hand and the life total
 //!   must rise by THAT card's mana value (the Demonstrative "that card" is the
 //!   settled kept card, never one of the cards moved to the graveyard);
-//! * the remainder is recognized as its own instruction, but simultaneous
-//!   graveyard entry requires owner ordering under CR 404.3, kept as an honest
-//!   unsupported gap.
+//! * the remainder is its own instruction after the life gain: the other
+//!   revealed cards go into the graveyard, and when two or more go there at
+//!   once their owner arranges them (CR 404.3).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0};
 use engine::types::actions::GameAction;
@@ -147,8 +147,9 @@ fn reviving_vapors_parses_to_a_castable_reveal_chain() {
     );
 }
 
-/// CR 608.2c: the kept card reaches Hand and life rises by its mana value;
-/// the graveyard remainder remains an explicit unsupported gap.
+/// CR 608.2c + CR 404.3: the kept card reaches Hand and life rises by its
+/// mana value; then the two other revealed cards go into the graveyard in the
+/// order their owner announces.
 #[test]
 fn reviving_vapors_puts_the_kept_card_in_hand_and_gains_its_mana_value() {
     let mut scenario = GameScenario::new();
@@ -158,7 +159,33 @@ fn reviving_vapors_puts_the_kept_card_in_hand_and_gains_its_mana_value() {
     let small = add_carded_creature(&mut scenario, "Grizzly Bears", 2);
     let tiny = add_carded_creature(&mut scenario, "Savannah Lions", 1);
 
-    let runner = cast_and_keep(scenario, &[big, small, tiny], big);
+    let mut runner = cast_and_keep(scenario, &[big, small, tiny], big);
+
+    // CR 608.2c: the life gain came first, in written order, and read the kept card.
+    assert_eq!(life(&runner), 23, "life rises before the remainder moves");
+    let WaitingFor::RevealUntilBottomOrder {
+        player,
+        cards,
+        destination,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "two cards entering the graveyard together must be arranged by their owner, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(player, P0, "the owner of the revealed cards arranges them");
+    assert_eq!(destination, Zone::Graveyard);
+    assert!(
+        cards.len() == 2 && cards.contains(&small) && cards.contains(&tiny),
+        "exactly the two unkept revealed cards are arranged: {cards:?}"
+    );
+    runner
+        .act(GameAction::SelectCards {
+            cards: vec![tiny, small],
+        })
+        .expect("a permutation of the pile is a legal order");
 
     assert!(
         matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
@@ -189,17 +216,19 @@ fn reviving_vapors_puts_the_kept_card_in_hand_and_gains_its_mana_value() {
             !hand_ids(&runner).contains(&id),
             "the {label} must not be put into the hand"
         );
-        // CR 404.3: moving multiple cards into the same graveyard simultaneously
-        // requires an owner-ordering choice that the engine does not provide for
-        // this mass remainder move. Rather than delivering in arbitrary engine
-        // order, the remainder is an honest unsupported gap; the unselected
-        // cards remain in the library.
         assert_eq!(
             runner.state().objects[&id].zone,
-            Zone::Library,
-            "the {label} remains in library because the graveyard remainder is an honest gap"
+            Zone::Graveyard,
+            "the {label} is put into its owner's graveyard"
         );
     }
+    // CR 404.3: the first card announced ends up on top of the two.
+    let graveyard = graveyard_ids(&runner);
+    let position = |id| graveyard.iter().position(|&other| other == id).unwrap();
+    assert!(
+        position(small) < position(tiny),
+        "the card announced first lies above the other: {graveyard:?}"
+    );
     assert!(
         !graveyard_ids(&runner).contains(&big),
         "the kept card must not be swept into the graveyard: {:?}",
@@ -337,11 +366,16 @@ fn reviving_vapors_life_gain_ignores_a_single_remainder_card() {
 
     let runner = cast_and_keep(scenario, &[big, small], big);
 
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
+        "a single remainder card has no order to announce, got {:?}",
+        runner.state().waiting_for
+    );
     assert!(hand_ids(&runner).contains(&big), "kept card in hand");
     assert_eq!(
         runner.state().objects[&small].zone,
-        Zone::Library,
-        "the unselected card remains in the library because graveyard remainder is an honest gap"
+        Zone::Graveyard,
+        "the unselected card is put into the graveyard"
     );
     assert_eq!(
         life(&runner),

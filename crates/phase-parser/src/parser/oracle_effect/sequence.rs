@@ -9422,7 +9422,9 @@ pub(super) fn apply_clause_continuation(
         // other cards revealed this way into your graveyard"). It stays its own
         // instruction, after the clause that reads the revealed card, and
         // addresses the revealed cards still in the library — the complement,
-        // named by provenance instead of an inferred tracked-set move.
+        // named by provenance instead of an inferred tracked-set move. A
+        // graveyard remainder of two or more cards is arranged by its owner
+        // (CR 404.3) when the `ChangeZoneAll` over `LastRevealed` resolves.
         ContinuationAst::RevealedRemainder {
             destination,
             rest_order,
@@ -9458,39 +9460,6 @@ pub(super) fn apply_clause_continuation(
                     Effect::unimplemented(
                         "revealed_remainder_without_reveal",
                         "all other cards revealed this way",
-                    ),
-                ));
-                return;
-            }
-            // CR 404.3: an owner-ordered graveyard remainder needs an ordering
-            // prompt this instruction does not own; rather than delivering in
-            // arbitrary engine order, keep this shape honest as an unsupported gap.
-            if destination == Zone::Graveyard {
-                if let Some(index) = env.resolve(
-                    defs,
-                    super::assembly::AntecedentSelector::LastWithRole(
-                        super::assembly::AntecedentRole::DigOrRevealUntil,
-                    ),
-                    None,
-                    super::assembly::OnMiss::Ignore,
-                ) {
-                    if let Effect::RevealUntil {
-                        matched_disposition,
-                        kept_destination,
-                        rest_destination,
-                        ..
-                    } = &mut *defs[index].effect
-                    {
-                        *matched_disposition = RevealUntilDisposition::RevealOnly;
-                        *kept_destination = Zone::Library;
-                        *rest_destination = Zone::Library;
-                    }
-                }
-                defs.push(AbilityDefinition::new(
-                    kind,
-                    Effect::unimplemented(
-                        "revealed_remainder_graveyard_order",
-                        "all other cards revealed this way into graveyard",
                     ),
                 ));
                 return;

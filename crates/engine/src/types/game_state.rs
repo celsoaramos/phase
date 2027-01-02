@@ -27760,6 +27760,8 @@ pub enum WaitingFor {
     },
     /// CR 701.20a + CR 608.2d: In a `RevealUntil` resolution where cards are
     /// put into their owner's graveyard and the owner arranges them (CR 404.3),
+    /// including a revealed remainder a later `ChangeZoneAll` names ("Put all
+    /// other cards revealed this way into your graveyard"),
     /// or put on the bottom of their owner's library "in any order" (`DigRestOrder::PlayerChoice`),
     /// the controller announces the order for the revealed cards. The response is
     /// `GameAction::SelectCards { cards }` carrying a permutation of `cards`;
