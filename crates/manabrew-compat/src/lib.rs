@@ -4794,6 +4794,7 @@ fn mana_cost_string(cost: &ManaCost) -> String {
         ManaCost::NoCost => String::new(),
         ManaCost::SelfManaCost => "its mana cost".to_string(),
         ManaCost::SelfManaValue => "its mana value".to_string(),
+        ManaCost::HostManaCost => "the attached permanent's mana cost".to_string(),
         ManaCost::SelfManaCostReduced { reduction } => {
             format!("its mana cost reduced by {{{reduction}}}")
         }

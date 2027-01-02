@@ -449,10 +449,12 @@ pub fn add_mana_cost(base: &ManaCost, extra: &ManaCost) -> ManaCost {
         (ManaCost::NoCost, other)
         | (ManaCost::SelfManaCost, other)
         | (ManaCost::SelfManaValue, other)
+        | (ManaCost::HostManaCost, other)
         | (ManaCost::SelfManaCostReduced { .. }, other) => other.clone(),
         (other, ManaCost::NoCost)
         | (other, ManaCost::SelfManaCost)
         | (other, ManaCost::SelfManaValue)
+        | (other, ManaCost::HostManaCost)
         | (other, ManaCost::SelfManaCostReduced { .. }) => other.clone(),
         (
             ManaCost::Cost {

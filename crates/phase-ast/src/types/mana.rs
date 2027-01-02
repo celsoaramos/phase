@@ -317,6 +317,8 @@ pub struct ManaForX {
 pub struct CostSymbols {
     /// CR 107.4c: the cost has at least one colorless mana symbol `{C}`.
     pub colorless: bool,
+    /// CR 702.24a: the cost is a cumulative upkeep cost.
+    pub cumulative_upkeep: bool,
 }
 
 impl CostSymbols {
@@ -325,6 +327,7 @@ impl CostSymbols {
     pub fn of(cost: &ManaCost) -> Self {
         Self {
             colorless: cost.has_colorless_symbol(),
+            cumulative_upkeep: false,
         }
     }
 }
@@ -1171,7 +1174,11 @@ impl ManaRestriction {
                 ability_tag,
                 ..
             } => self.allows_activation(source_types, source_subtypes, *ability_tag),
-            PaymentContext::Effect(_) => match self {
+            PaymentContext::Effect(cost_symbols) => match self {
+                // CR 702.24a: a cumulative upkeep cost is paid as its trigger resolves.
+                ManaRestriction::OnlyForTaggedActivation(AbilityTag::CumulativeUpkeep) => {
+                    cost_symbols.cumulative_upkeep
+                }
                 ManaRestriction::CannotCastSpellFromZone(_) => true,
                 ManaRestriction::OnlyForTypeSpellsOrAbilities { ability, .. } => match ability {
                     AbilityActivationScope::AnyNonSpellPayment => true,
@@ -2174,6 +2181,9 @@ pub enum ManaCost {
     /// The card's own mana value (CR 202.3), as generic mana only — used for
     /// "encore {X}, where X is its mana value" (Sliver Gravemother class).
     SelfManaValue,
+    /// The mana cost of the permanent this Aura or Equipment is attached to ("Pay enchanted
+    /// creature's mana cost" — Merseine). A placeholder like `SelfManaCost`.
+    HostManaCost,
     /// The card's own mana cost reduced by `reduction` generic mana — used for
     /// granted alt-cost keywords whose cost is "its mana cost reduced by {N}"
     /// (Dream Devourer foretell = MV−2, Aminatou miracle = MV−4).
@@ -2233,6 +2243,7 @@ impl ManaCost {
         match self {
             ManaCost::SelfManaCost
             | ManaCost::SelfManaValue
+            | ManaCost::HostManaCost
             | ManaCost::SelfManaCostReduced { .. } => true,
             ManaCost::NoCost | ManaCost::Cost { .. } => false,
         }
@@ -2246,6 +2257,7 @@ impl ManaCost {
             ManaCost::Cost { shards, generic } => shards.is_empty() && *generic == 0,
             ManaCost::SelfManaCost
             | ManaCost::SelfManaValue
+            | ManaCost::HostManaCost
             | ManaCost::SelfManaCostReduced { .. } => false,
         }
     }
@@ -2279,6 +2291,7 @@ impl ManaCost {
             ManaCost::NoCost
             | ManaCost::SelfManaCost
             | ManaCost::SelfManaValue
+            | ManaCost::HostManaCost
             | ManaCost::SelfManaCostReduced { .. } => 0,
             ManaCost::Cost { shards, generic } => {
                 let shard_total: u32 = shards.iter().map(|s| s.mana_value_contribution()).sum();
@@ -2366,6 +2379,7 @@ impl ManaCost {
             ManaCost::NoCost
             | ManaCost::SelfManaCost
             | ManaCost::SelfManaValue
+            | ManaCost::HostManaCost
             | ManaCost::SelfManaCostReduced { .. } => self.clone(),
         }
     }
@@ -2383,6 +2397,7 @@ impl ManaCost {
             ManaCost::NoCost
             | ManaCost::SelfManaCost
             | ManaCost::SelfManaValue
+            | ManaCost::HostManaCost
             | ManaCost::SelfManaCostReduced { .. } => false,
             ManaCost::Cost { shards, .. } => {
                 shards.iter().any(|s| matches!(s, ManaCostShard::Colorless))
@@ -2395,6 +2410,7 @@ impl ManaCost {
             ManaCost::NoCost
             | ManaCost::SelfManaCost
             | ManaCost::SelfManaValue
+            | ManaCost::HostManaCost
             | ManaCost::SelfManaCostReduced { .. } => false,
             ManaCost::Cost { shards, .. } => shards.iter().any(|s| matches!(s, ManaCostShard::X)),
         }
@@ -2427,6 +2443,7 @@ impl ManaCost {
             ManaCost::NoCost
             | ManaCost::SelfManaCost
             | ManaCost::SelfManaValue
+            | ManaCost::HostManaCost
             | ManaCost::SelfManaCostReduced { .. } => 0,
         }
     }
@@ -2463,6 +2480,7 @@ impl ManaCost {
             ManaCost::NoCost
             | ManaCost::SelfManaCost
             | ManaCost::SelfManaValue
+            | ManaCost::HostManaCost
             | ManaCost::SelfManaCostReduced { .. } => 0,
             ManaCost::Cost { shards, .. } => shards
                 .iter()

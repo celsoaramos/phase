@@ -830,7 +830,10 @@ fn parse_remaining_state_presence_conditions(input: &str) -> OracleResult<'_, St
         parse_there_are_counters_on_source,
         // CR 105.2 + CR 611.3a: "<color> is the most common color among all
         // permanents [or is tied for most common]" (Invasion Djinn cycle).
-        parse_color_is_most_common_among_permanents_condition,
+        alt((
+            parse_color_is_most_common_among_permanents_condition,
+            parse_chosen_color_leads_condition,
+        )),
         parse_remaining_state_presence_conditions_tail,
     ))
     .parse(input)
@@ -920,6 +923,63 @@ fn parse_color_is_most_common_among_permanents_condition(
             ],
         },
     ))
+}
+
+/// CR 105.2 + CR 607.2d: "the chosen color is the most common color among nontoken permanents the
+/// chosen player controls but isn't tied for most common" (Call to Arms).
+fn parse_chosen_color_leads_condition(input: &str) -> OracleResult<'_, StaticCondition> {
+    value(
+        (),
+        tag(
+            "the chosen color is the most common color among nontoken permanents the chosen \
+             player controls but isn't tied for most common",
+        ),
+    )
+    .map(|()| chosen_color_leads_condition())
+    .parse(input)
+}
+
+/// Some color has more permanents than each other color, and it is the chosen one: every permanent
+/// of a color that leads alone is also of the chosen color only if they are the same color.
+pub(crate) fn chosen_color_leads_condition() -> StaticCondition {
+    use crate::types::mana::ManaColor;
+    let count = |properties: Vec<FilterProp>| QuantityExpr::Ref {
+        qty: QuantityRef::ObjectCount {
+            filter: TargetFilter::Typed(
+                TypedFilter::permanent()
+                    .controller(ControllerRef::SourceChosenPlayer)
+                    .properties([vec![FilterProp::NonToken], properties].concat()),
+            ),
+        },
+    };
+    let of = |color| FilterProp::HasColor { color };
+    let compare = |lhs, comparator, rhs| StaticCondition::QuantityComparison {
+        lhs,
+        comparator,
+        rhs,
+    };
+    let leads = |color: ManaColor| {
+        let mut conditions: Vec<StaticCondition> = ManaColor::ALL
+            .into_iter()
+            .filter(|other| *other != color)
+            .map(|other| {
+                compare(
+                    count(vec![of(color)]),
+                    Comparator::GT,
+                    count(vec![of(other)]),
+                )
+            })
+            .collect();
+        conditions.push(compare(
+            count(vec![of(color), FilterProp::IsChosenColor]),
+            Comparator::EQ,
+            count(vec![of(color)]),
+        ));
+        StaticCondition::And { conditions }
+    };
+    StaticCondition::Or {
+        conditions: ManaColor::ALL.into_iter().map(leads).collect(),
+    }
 }
 
 /// Keeps the remaining state-presence grammar below nom's tuple-arity limit

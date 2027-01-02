@@ -2888,6 +2888,63 @@ fn parse_keyword_grant_from_exiled_object_static(text: &str) -> Option<Vec<Stati
     ))
 }
 
+/// CR 611.3a + CR 702 (Escaped Shapeshifter): "As long as an opponent controls a creature with
+/// <K0> not named <name>, ~ has <K0>. The same is true for <K1>, …, and protection from any
+/// color." Each keyword is its own conditional grant, and "protection from any color" is one for
+/// each color (CR 702.16a).
+fn parse_keyword_grant_from_opponents_creature_static(text: &str) -> Option<Vec<StaticDefinition>> {
+    use crate::parser::oracle_nom::primitives::parse_keyword_name;
+    let lower = text.to_lowercase();
+    let ((name, keywords), _) = nom_on_lower(text, &lower, |i| {
+        let (i, _) = tag("as long as an opponent controls a creature with ").parse(i)?;
+        let (i, held) = parse_keyword_name(i)?;
+        let (i, _) = tag(" not named ").parse(i)?;
+        let (i, name) = take_until(", ~ has ").parse(i)?;
+        let (i, _) = tag(", ~ has ").parse(i)?;
+        let (i, gained) = parse_keyword_name(i)?;
+        if held != gained {
+            return Err(super::oracle_nom::error::oracle_err(i));
+        }
+        let (i, _) = tag(". the same is true for ").parse(i)?;
+        let (i, mut listed) = separated_list1(tag(", "), |i| parse_keyword_name(i)).parse(i)?;
+        let (i, _) = (tag(", and protection from any color"), opt(tag(".")), eof).parse(i)?;
+        listed.insert(0, held);
+        Ok((
+            i,
+            (
+                name.to_string(),
+                listed.iter().map(|k| k.to_string()).collect::<Vec<_>>(),
+            ),
+        ))
+    })?;
+    let mut keywords = keywords
+        .iter()
+        .map(|keyword| keyword.parse::<Keyword>().ok())
+        .collect::<Option<Vec<_>>>()?;
+    keywords.extend(
+        crate::types::mana::ManaColor::ALL.into_iter().map(|color| {
+            Keyword::Protection(crate::types::keywords::ProtectionTarget::Color(color))
+        }),
+    );
+    Some(per_keyword_conditional_grants(
+        &TargetFilter::SelfRef,
+        keywords,
+        text,
+        |keyword| {
+            TargetFilter::Typed(
+                TypedFilter::creature()
+                    .controller(ControllerRef::Opponent)
+                    .properties(vec![
+                        FilterProp::WithKeyword { value: keyword },
+                        FilterProp::Not {
+                            prop: Box::new(FilterProp::Named { name: name.clone() }),
+                        },
+                    ]),
+            )
+        },
+    ))
+}
+
 /// CR 611.3a: Build one INDEPENDENT conditional keyword grant per listed keyword.
 /// `subject` is what receives the keyword ([`TargetFilter::SelfRef`] for
 /// "~"/"this creature", an `EquippedBy`/`EnchantedBy` filter for an attached
@@ -4542,6 +4599,9 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     // the shared condition on the first keyword only (the observed bug: the grant
     // applies unconditionally to every keyword).
     if let Some(defs) = parse_keyword_grant_from_exiled_object_static(&stripped) {
+        return defs;
+    }
+    if let Some(defs) = parse_keyword_grant_from_opponents_creature_static(&stripped) {
         return defs;
     }
 

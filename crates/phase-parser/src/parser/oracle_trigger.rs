@@ -9421,6 +9421,20 @@ fn parse_unless_they_chosen_object_put(branch: &str) -> Option<AbilityCost> {
     if branch.is_empty() {
         return None;
     }
+    // CR 608.2c: "a card from their hand on top of their library" (Tainted Specter) is the
+    // payer's own hand and library, which the cost grammar calls "your".
+    let own = all_consuming(nom::sequence::separated_pair(
+        take_until::<_, _, OracleError<'_>>(" from their hand on "),
+        tag(" from their hand on "),
+        alt((
+            value("top of", tag("top of their library")),
+            value("the bottom of", tag("the bottom of their library")),
+        )),
+    ))
+    .parse(branch)
+    .ok()
+    .map(|(_, (cards, place))| format!("{cards} from your hand on {place} your library"));
+    let branch = own.as_deref().unwrap_or(branch);
     let cost = super::oracle_cost::parse_oracle_cost_in(
         &format!("put {branch}"),
         CostChannel::ResolutionPayment,
@@ -26088,8 +26102,31 @@ fn try_parse_special_trigger_pattern(lower: &str) -> Option<(TriggerMode, Trigge
     if let Some(result) = try_parse_population_state_trigger(lower) {
         return Some(result);
     }
+    if let Some(result) = try_parse_chosen_color_state_trigger(lower) {
+        return Some(result);
+    }
 
     None
+}
+
+/// CR 603.8: "when the chosen color isn't the most common color among nontoken permanents the
+/// chosen player controls or is tied for most common" (Call to Arms).
+fn try_parse_chosen_color_state_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefinition)> {
+    all_consuming(tag::<_, _, OracleError<'_>>(
+        "when the chosen color isn't the most common color among nontoken permanents the chosen \
+         player controls or is tied for most common",
+    ))
+    .parse(lower)
+    .ok()?;
+    let leads = static_condition_to_trigger_condition(
+        &super::oracle_nom::condition::chosen_color_leads_condition(),
+    )?;
+    let mut def = make_base();
+    def.mode = TriggerMode::StateCondition;
+    def.condition = Some(TriggerCondition::Not {
+        condition: Box::new(leads),
+    });
+    Some((TriggerMode::StateCondition, def))
 }
 
 /// CR 603.8: "whenever one or more <permanents> are on the battlefield" (City in a Bottle)

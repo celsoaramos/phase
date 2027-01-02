@@ -154,6 +154,23 @@ fn freeze_parent_damage_source(
     state: &GameState,
     ability: &ResolvedAbility,
 ) -> bool {
+    // "dealt damage by the targeted creature … would die" (Runesword) names the same object.
+    let condition_reads_it = matches!(
+        &replacement.condition,
+        Some(ReplacementCondition::DealtDamageThisTurnBySource {
+            source: TargetFilter::ParentTarget
+        })
+    );
+    if condition_reads_it {
+        let Some(id) =
+            crate::game::targeting::object_targets(&ability.live_object_targets(state)).next()
+        else {
+            return false;
+        };
+        replacement.condition = Some(ReplacementCondition::DealtDamageThisTurnBySource {
+            source: TargetFilter::SpecificObject { id },
+        });
+    }
     if !matches!(
         replacement.damage_source_filter,
         Some(TargetFilter::ParentTarget)

@@ -144,9 +144,10 @@ fn alternative_cost_spends_nothing(cost: &ManaCost) -> bool {
         // CR 601.2b: X is announced before payment, so an `{X}` alternative cost
         // spends mana whenever X ≥ 1.
         ManaCost::Cost { .. } => cost.mana_value() == 0 && !cost.has_x(),
-        ManaCost::SelfManaCost | ManaCost::SelfManaValue | ManaCost::SelfManaCostReduced { .. } => {
-            false
-        }
+        ManaCost::SelfManaCost
+        | ManaCost::SelfManaValue
+        | ManaCost::HostManaCost
+        | ManaCost::SelfManaCostReduced { .. } => false,
     }
 }
 

@@ -12617,10 +12617,9 @@ mod tests {
         );
     }
 
-    /// Honest gaps: sacrificed-Forest-style ETB snapshots (which would need a
-    /// live recount that reads 0) and flavor-text CDA tails have no live ref
-    /// and MUST remain `None` (no green-wash). Minion of the Wastes is NOT in
-    /// this class: its "life paid" ref is a pre-entry `ChosenNumber` LATCH
+    /// Honest gaps: flavor-text CDA tails have no live ref
+    /// and MUST remain `None` (no green-wash). Minion of the Wastes and Wood Elemental are NOT
+    /// in this class: what was paid or sacrificed as they entered is a `ChosenNumber` LATCH
     /// (correct by construction, not a live recount), so it parses below.
     #[test]
     fn cda_gapped_cards_remain_unparsed() {
@@ -12629,10 +12628,10 @@ mod tests {
             parse_cda_quantity("the number of cards with flavor text in your graveyards"),
             None
         );
-        // Wood Elemental — "Forests sacrificed as it entered" (ETB snapshot)
+        // Wood Elemental — "Forests sacrificed as it entered" (kept as it entered)
         assert_eq!(
             parse_cda_quantity("the number of Forests sacrificed as it entered"),
-            None
+            ref_of(QuantityRef::ChosenNumber)
         );
         // Minion of the Wastes — "the life paid as it entered" (pre-entry latch)
         assert_eq!(

@@ -737,6 +737,8 @@ pub enum KeywordKind {
     Fuse,
     /// CR 702.22: Bands with other [quality] — see `Keyword::BandsWithOther`.
     BandsWithOther,
+    /// CR 702.24: Cumulative upkeep [cost].
+    CumulativeUpkeep,
     Unknown,
 }
 
@@ -2382,6 +2384,7 @@ impl Keyword {
             Keyword::Tribute(_) => KeywordKind::Tribute,
             Keyword::Soulbond => KeywordKind::Soulbond,
             Keyword::BandsWithOther(_) => KeywordKind::BandsWithOther,
+            Keyword::CumulativeUpkeep(_) => KeywordKind::CumulativeUpkeep,
             Keyword::Unearth(_) => KeywordKind::Unearth,
             Keyword::Convoke => KeywordKind::Convoke,
             Keyword::Waterbend => KeywordKind::Waterbend,
@@ -2496,7 +2499,6 @@ impl Keyword {
             | Keyword::Casualty(_)
             | Keyword::Compleated
             | Keyword::Conspire
-            | Keyword::CumulativeUpkeep(_)
             | Keyword::Daybound
             | Keyword::Demonstrate
             | Keyword::Dethrone
@@ -2625,7 +2627,6 @@ impl Keyword {
             | Keyword::Casualty(_)
             | Keyword::Compleated
             | Keyword::Conspire
-            | Keyword::CumulativeUpkeep(_)
             | Keyword::Daybound
             | Keyword::Demonstrate
             | Keyword::Dethrone
@@ -2682,6 +2683,7 @@ impl Keyword {
             // 1:1 with their kind: the kind names this ability and no other, so a
             // kind-level presence test asks exactly what the Oracle text asks.
             Keyword::Absorb(_)
+            | Keyword::CumulativeUpkeep(_)
             | Keyword::Afflict(_)
             | Keyword::Afterlife(_)
             | Keyword::Aftermath

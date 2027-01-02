@@ -807,6 +807,7 @@ pub(crate) fn native_phyrexian_shards(cost: &ManaCost) -> Vec<(usize, ManaCostSh
         ManaCost::NoCost
         | ManaCost::SelfManaCost
         | ManaCost::SelfManaValue
+        | ManaCost::HostManaCost
         | ManaCost::SelfManaCostReduced { .. } => Vec::new(),
     }
 }
@@ -1277,6 +1278,7 @@ pub(crate) fn reduce_cost_by_pool_with_fundability(
         ManaCost::NoCost
         | ManaCost::SelfManaCost
         | ManaCost::SelfManaValue
+        | ManaCost::HostManaCost
         | ManaCost::SelfManaCostReduced { .. } => {
             #[cfg(test)]
             work_root.residual(cost);
@@ -2905,6 +2907,7 @@ fn pay_cost_with_demand_and_choices_once(
         ManaCost::NoCost
         | ManaCost::SelfManaCost
         | ManaCost::SelfManaValue
+        | ManaCost::HostManaCost
         | ManaCost::SelfManaCostReduced { .. } => Ok((Vec::new(), Vec::new())),
         ManaCost::Cost { shards, generic } => {
             let order = payment_shard_order(shards, Some(life_colors), mana_spend_permission);

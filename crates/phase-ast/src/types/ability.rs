@@ -24242,6 +24242,16 @@ pub enum RuntimeHandler {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         spared: Vec<ObjectId>,
     },
+    /// CR 701.8a + CR 105.2: destroy the two targeted creatures, which can't be regenerated,
+    /// "unless either one is a color the other isn't" (Dead Ringers): only if they are exactly
+    /// the same colors.
+    DestroyPairOfSameColors,
+    /// CR 607.2d: how many objects the instruction before acted on is kept on the source, as a
+    /// number chosen for it ("the number of Forests sacrificed as it entered" — Wood Elemental).
+    KeepCountAsChosenNumber,
+    /// "Until that player's next turn, that player plays with that card revealed in their hand
+    /// and can't play it" (Firestorm Phoenix) — the source, just returned to its owner's hand.
+    HeldRevealedUntilOwnersNextTurn,
 }
 
 /// What an instruction does to the blocks already declared this combat.
@@ -26402,19 +26412,66 @@ impl AbilityCost {
     /// a literal fails closed, because the zone pipeline would place an
     /// unevaluated depth at the bottom.
     pub fn is_self_library_position_cost(&self) -> bool {
+        self.self_library_position_origin().is_some()
+    }
+
+    /// CR 113.6m: the zone an [`Self::is_self_library_position_cost`] moves its source out of:
+    /// the printed one ("Put this card from your graveyard on the bottom of your library" —
+    /// Daniels, Temporal Agent, whose target is the source AND in that zone), otherwise the
+    /// battlefield. `None` for every other cost.
+    pub fn self_library_position_origin(&self) -> Option<Zone> {
         let AbilityCost::EffectCost { effect, .. } = self else {
-            return false;
+            return None;
         };
         let Effect::PutAtLibraryPosition {
-            target: TargetFilter::SelfRef,
+            target,
             count: QuantityExpr::Fixed { value: 1 },
             position,
             arranger: _,
         } = effect.as_ref()
         else {
-            return false;
+            return None;
         };
-        position.is_fixed_placement()
+        if !position.is_fixed_placement() {
+            return None;
+        }
+        match target {
+            TargetFilter::SelfRef => Some(Zone::Battlefield),
+            TargetFilter::And { filters } => match filters.as_slice() {
+                [TargetFilter::SelfRef, TargetFilter::Typed(typed)] => {
+                    match typed.properties.as_slice() {
+                        [FilterProp::InZone { zone }] if typed.type_filters.is_empty() => {
+                            Some(*zone)
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// CR 113.6m: "put this card from `origin` on `position` of your library" as a cost, the
+    /// shape [`Self::self_library_position_origin`] reads.
+    pub fn self_library_position_from(origin: Zone, position: LibraryPosition) -> AbilityCost {
+        AbilityCost::EffectCost {
+            effect: Box::new(Effect::PutAtLibraryPosition {
+                target: TargetFilter::And {
+                    filters: vec![
+                        TargetFilter::SelfRef,
+                        TargetFilter::Typed(
+                            TypedFilter::default()
+                                .properties(vec![FilterProp::InZone { zone: origin }]),
+                        ),
+                    ],
+                },
+                count: QuantityExpr::Fixed { value: 1 },
+                position,
+                arranger: None,
+            }),
+            constraint: None,
+        }
     }
 
     /// CR 118.3 + CR 115.10a: Single recognizer for an effect-as-cost whose
@@ -45064,6 +45121,11 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
             RuntimeHandler::ExileHandByTurns { .. } => "RuntimeHandled:ExileHandByTurns",
             RuntimeHandler::ShieldObjects { .. } => "RuntimeHandled:ShieldObjects",
             RuntimeHandler::SpareByTapping { .. } => "RuntimeHandled:SpareByTapping",
+            RuntimeHandler::DestroyPairOfSameColors => "RuntimeHandled:DestroyPairOfSameColors",
+            RuntimeHandler::KeepCountAsChosenNumber => "RuntimeHandled:KeepCountAsChosenNumber",
+            RuntimeHandler::HeldRevealedUntilOwnersNextTurn => {
+                "RuntimeHandled:HeldRevealedUntilOwnersNextTurn"
+            }
         },
         Effect::Learn => "Learn",
         Effect::Forage => "Forage",
@@ -47364,7 +47426,7 @@ struct LegacyOriginDroppedCost {
 /// battlefield. Such a definition reaches a game from a `card-data.json` kept
 /// on a server's data volume across an upgrade, from a restored save, or from
 /// a copy's serialized abilities. So every decode rewrites the twin to the
-/// current parse: the strict-failure leg. One row per legacy shape; the
+/// current parse: the leg with its origin. One row per legacy shape; the
 /// Navigator line is deliberately absent.
 const LEGACY_ORIGIN_DROPPED_ACTIVATION_COSTS: &[LegacyOriginDroppedCost] = &[
     LegacyOriginDroppedCost {
@@ -47398,10 +47460,7 @@ const LEGACY_ORIGIN_DROPPED_ACTIVATION_COSTS: &[LegacyOriginDroppedCost] = &[
                         generic: 2,
                     },
                 },
-                AbilityCost::Unimplemented {
-                    description: "Put this card from your graveyard on the bottom of your library"
-                        .to_string(),
-                },
+                AbilityCost::self_library_position_from(Zone::Graveyard, LibraryPosition::Bottom),
             ],
         },
     },
@@ -47457,10 +47516,10 @@ mod legacy_origin_dropped_cost_tests {
     }
 
     /// F1-U1: the released Daniels definition decodes to the current
-    /// strict-failure cost, nothing else changes, nesting is reached, and the
+    /// cost, which names its origin, nothing else changes, nesting is reached, and the
     /// repair is idempotent.
     #[test]
-    fn released_daniels_cost_decodes_to_the_current_strict_failure() {
+    fn released_daniels_cost_decodes_to_the_current_cost() {
         let current = (row().current)();
         let released = json(RELEASED_DANIELS_ABILITY);
         let decoded = decode(released.clone());

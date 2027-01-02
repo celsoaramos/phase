@@ -29,6 +29,7 @@ pub fn mana_cost_text(cost: &ManaCost) -> String {
         ManaCost::NoCost
         | ManaCost::SelfManaCost
         | ManaCost::SelfManaValue
+        | ManaCost::HostManaCost
         | ManaCost::SelfManaCostReduced { .. } => String::new(),
     }
 }

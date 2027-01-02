@@ -683,6 +683,7 @@ pub(crate) fn bind_named_choice(
                         | ChoiceType::CreatureType { .. }
                         | ChoiceType::CardType { .. }
                         | ChoiceType::BasicLandType
+                        | ChoiceType::NumberRange { .. }
                         | ChoiceType::Color { .. }
                         | ChoiceType::Keyword { .. }
                         | ChoiceType::Player { .. }
@@ -1072,6 +1073,10 @@ fn apply_choice_attributes(
     }
     if matches!(choice_type, ChoiceType::CounterKind { .. }) {
         destination.retain(|attribute| !matches!(attribute, ChosenAttribute::Counter(_)));
+    }
+    // CR 607.2d: "the last chosen number" (Shapeshifter) — a new number replaces the old one.
+    if matches!(choice_type, ChoiceType::NumberRange { .. }) {
+        destination.retain(|attribute| !matches!(attribute, ChosenAttribute::Number(_)));
     }
     // CR 607.2d + CR 608.2d + CR 400.7: A source's chosen colours now ACCUMULATE
     // rather than replace, because three distinct rules concepts read this list

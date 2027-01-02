@@ -2631,6 +2631,7 @@ fn mana_payment_direct_actions(
                     ManaCost::NoCost
                     | ManaCost::SelfManaCost
                     | ManaCost::SelfManaValue
+                    | ManaCost::HostManaCost
                     | ManaCost::SelfManaCostReduced { .. } => None,
                 });
             let waterbend_taps_remaining = match mode {
@@ -6458,6 +6459,7 @@ fn mana_cost_symbols(cost: &ManaCost) -> Vec<String> {
         }
         ManaCost::SelfManaCost => vec!["SelfManaCost".to_string()],
         ManaCost::SelfManaValue => vec!["SelfManaValue".to_string()],
+        ManaCost::HostManaCost => vec!["HostManaCost".to_string()],
         ManaCost::SelfManaCostReduced { reduction } => {
             vec![format!("SelfManaCostReduced:{reduction}")]
         }

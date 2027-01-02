@@ -22463,6 +22463,7 @@ fn auto_tap_mana_sources_inner(
         ManaCost::NoCost
         | ManaCost::SelfManaCost
         | ManaCost::SelfManaValue
+        | ManaCost::HostManaCost
         | ManaCost::SelfManaCostReduced { .. } => return,
         ManaCost::Cost { shards, generic } if shards.is_empty() && *generic == 0 => return,
         ManaCost::Cost { .. } => {}

@@ -4241,7 +4241,7 @@ fn persist_color_choices(def: &mut AbilityDefinition) {
     }
 }
 
-fn persist_number_choices(def: &mut AbilityDefinition) {
+pub(crate) fn persist_number_choices(def: &mut AbilityDefinition) {
     if let Effect::Choose {
         choice_type: ChoiceType::NumberRange { .. },
         persist,
@@ -82734,7 +82734,9 @@ pub(super) fn parse_unless_payment(lower: &str) -> Option<AbilityCost> {
     // CR 118.12a + CR 121.3a: "unless its controller has you draw a card"
     // (Decoy Gambit) — the controller may have the spell's controller draw
     // instead of the primary effect.
-    if let Some(cost) = parse_unless_have_you_draw_cost(after_unless) {
+    if let Some((cost, TargetFilter::ParentTargetController)) =
+        parse_unless_have_you_draw_cost(after_unless)
+    {
         return Some(cost);
     }
     // CR 118.12a + CR 701.9a + CR 109.4: "unless its controller discards their
@@ -83196,12 +83198,22 @@ fn parse_unless_have_deal_damage_cost(after_unless: &str) -> Option<(AbilityCost
 /// a card" (Decoy Gambit) — the targeted permanent's controller may have the
 /// spell's controller draw instead of the primary effect. "You" is the printed
 /// controller (`OriginalController`), not the payer.
-fn parse_unless_have_you_draw_cost(after_unless: &str) -> Option<AbilityCost> {
-    let (rest, _) = alt((
-        tag::<_, _, OracleError<'_>>("that creature's controller has "),
-        tag("its controller has "),
-        tag("that permanent's controller has "),
-        tag("that spell's controller has "),
+fn parse_unless_have_you_draw_cost(after_unless: &str) -> Option<(AbilityCost, TargetFilter)> {
+    let (rest, payer) = alt((
+        value(
+            TargetFilter::ParentTargetController,
+            alt((
+                tag::<_, _, OracleError<'_>>("that creature's controller has "),
+                tag("its controller has "),
+                tag("that permanent's controller has "),
+                tag("that spell's controller has "),
+            )),
+        ),
+        // Every opponent is asked in APNAP order; the first to accept is the one (Development).
+        value(
+            TargetFilter::Opponent,
+            alt((tag("any opponent has "), tag("an opponent has "))),
+        ),
     ))
     .parse(after_unless)
     .ok()?;
@@ -83211,13 +83223,16 @@ fn parse_unless_have_you_draw_cost(after_unless: &str) -> Option<AbilityCost> {
     ))
     .parse(rest)
     .ok()?;
-    Some(AbilityCost::EffectCost {
-        effect: Box::new(Effect::Draw {
-            count: QuantityExpr::Fixed { value: 1 },
-            target: TargetFilter::OriginalController,
-        }),
-        constraint: None,
-    })
+    Some((
+        AbilityCost::EffectCost {
+            effect: Box::new(Effect::Draw {
+                count: QuantityExpr::Fixed { value: 1 },
+                target: TargetFilter::OriginalController,
+            }),
+            constraint: None,
+        },
+        payer,
+    ))
 }
 
 /// CR 608.2c + CR 118.12a: after "choose an opponent at random." the anaphoric
@@ -83468,7 +83483,7 @@ fn extract_resolution_unless_pay_modifier_raw(
             let cleaned = text[..before_unless.len()].trim().to_string();
             return (cleaned, Some(UnlessPayModifier { cost, payer }));
         }
-        if let Some(cost) = parse_unless_have_you_draw_cost(after_unless_lower) {
+        if let Some((cost, payer)) = parse_unless_have_you_draw_cost(after_unless_lower) {
             // Slice the ORIGINAL text at the (untrimmed) `unless` offset, then trim.
             // `before_unless` is a slice of the byte-length-preserving mask, so its
             // masked quote spans became spaces; trimming it FIRST would collapse a
@@ -83476,13 +83491,7 @@ fn extract_resolution_unless_pay_modifier_raw(
             // preceding word. The mask preserves byte length, so `.len()` indexes
             // the original text exactly.
             let cleaned = text[..before_unless.len()].trim().to_string();
-            return (
-                cleaned,
-                Some(UnlessPayModifier {
-                    cost,
-                    payer: TargetFilter::ParentTargetController,
-                }),
-            );
+            return (cleaned, Some(UnlessPayModifier { cost, payer }));
         }
         if let Some(alt_cost) =
             crate::parser::oracle_trigger::parse_unless_they_alt_cost_chain(after_unless_lower)

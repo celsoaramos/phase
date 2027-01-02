@@ -58,7 +58,7 @@ created card definitions.
   `EffectCost{PutAtLibraryPosition{SelfRef, Fixed 1, Bottom}}` with no origin,
   the shape of Timestream Navigator's battlefield cost. `AbilityDefinition`'s
   decoder rewrites that exact description-and-cost pair to the current
-  strict-failure leg. So a `card-data.json` kept on a data volume, a restored
+  leg, which names the graveyard. So a `card-data.json` kept on a data volume, a restored
   save, or a copy's serialized abilities cannot pay it from the battlefield
   (CR 113.6m).
 - **Added in:** 0.144.0.

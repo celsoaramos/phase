@@ -1315,7 +1315,11 @@ pub fn parse_scry_look_count_ref(input: &str) -> OracleResult<'_, QuantityRef> {
 /// `QuantityRef::ChosenNumber` reads `ChosenAttribute::Number` off the source
 /// object (game/quantity.rs), which is where the choice is recorded.
 fn parse_chosen_number_ref(input: &str) -> OracleResult<'_, QuantityRef> {
-    value(QuantityRef::ChosenNumber, tag("the chosen number")).parse(input)
+    value(
+        QuantityRef::ChosenNumber,
+        alt((tag("the chosen number"), tag("the last chosen number"))),
+    )
+    .parse(input)
 }
 
 /// CR 614.12a + CR 400.7: "the life paid as ~ entered" — the amount paid for
@@ -1329,7 +1333,16 @@ fn parse_life_paid_as_entered_ref(input: &str) -> OracleResult<'_, QuantityRef> 
     value(
         QuantityRef::ChosenNumber,
         (
-            tag("the life paid as "),
+            alt((
+                tag("the life paid as "),
+                // CR 607.2d: "the number of Forests sacrificed as it entered" (Wood Elemental) is
+                // kept the same way.
+                nom::combinator::recognize((
+                    tag("the number of "),
+                    nom::character::complete::alpha1,
+                    tag(" sacrificed as "),
+                )),
+            )),
             alt((
                 tag("this artifact"),
                 tag("this creature"),

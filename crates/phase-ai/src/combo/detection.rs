@@ -48,6 +48,7 @@ impl ComboDetector for StructuralComboDetector {
                 ManaCost::NoCost
                 | ManaCost::SelfManaCost
                 | ManaCost::SelfManaValue
+                | ManaCost::HostManaCost
                 | ManaCost::SelfManaCostReduced { .. } => true,
                 ManaCost::Cost { .. } => cost_bearing_source(line, state, ai).is_some_and(|src| {
                     can_pay_cost_after_auto_tap(state, ai, src, &line.mana_cost)

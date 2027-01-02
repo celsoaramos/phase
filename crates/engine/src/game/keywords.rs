@@ -690,6 +690,15 @@ pub(crate) fn resolve_keyword_mana_cost(
             .get(&object_id)
             .map(|obj| obj.mana_cost.clone())
             .unwrap_or(ManaCost::NoCost),
+        // CR 301.5 + CR 303.4: "enchanted creature's mana cost" reads the permanent the source is
+        // attached to.
+        ManaCost::HostManaCost => state
+            .objects
+            .get(&object_id)
+            .and_then(|obj| obj.attached_to.as_ref()?.as_object())
+            .and_then(|host| state.objects.get(&host))
+            .map(|host| host.mana_cost.clone())
+            .unwrap_or(ManaCost::NoCost),
         // CR 202.3: Mana value is a single number; keyword costs bound to mana
         // value resolve to that much generic mana, not the card's colored cost.
         ManaCost::SelfManaValue => state
@@ -724,10 +733,12 @@ pub(crate) fn self_mana_cost_is_unpayable(
     cost: &ManaCost,
 ) -> bool {
     match cost {
-        ManaCost::SelfManaCost | ManaCost::SelfManaCostReduced { .. } => matches!(
-            resolve_keyword_mana_cost(state, object_id, cost),
-            ManaCost::NoCost
-        ),
+        ManaCost::SelfManaCost | ManaCost::HostManaCost | ManaCost::SelfManaCostReduced { .. } => {
+            matches!(
+                resolve_keyword_mana_cost(state, object_id, cost),
+                ManaCost::NoCost
+            )
+        }
         // A concrete cost is payable as written; `SelfManaValue` concretizes to
         // the recipient's mana value, which is 0 for a no-mana-cost object.
         ManaCost::NoCost | ManaCost::Cost { .. } | ManaCost::SelfManaValue => false,
@@ -744,6 +755,14 @@ pub(crate) fn resolve_self_mana_in_ability_cost(
     cost: &AbilityCost,
 ) -> AbilityCost {
     match cost {
+        // CR 118.6: a cost based on the mana cost of an object with no mana cost is unpayable,
+        // not free.
+        AbilityCost::Mana {
+            cost: host @ ManaCost::HostManaCost,
+        } if self_mana_cost_is_unpayable(state, source_id, host) => {
+            // A choice among no costs: nothing pays it.
+            AbilityCost::OneOf { costs: Vec::new() }
+        }
         AbilityCost::Mana { cost: mana } => AbilityCost::Mana {
             cost: resolve_keyword_mana_cost(state, source_id, mana),
         },

@@ -1424,6 +1424,7 @@ export type ManaCost =
   | { type: "Cost"; shards: ManaCostShard[]; generic: number }
   | { type: "SelfManaCost" }
   | { type: "SelfManaValue" }
+  | { type: "HostManaCost" }
   | { type: "SelfManaCostReduced"; reduction: number };
 
 /**

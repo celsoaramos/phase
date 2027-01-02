@@ -2007,6 +2007,20 @@ pub fn parse_mana_spend_restriction(
         ));
     }
 
+    // CR 702.24a: "spend this mana only to pay cumulative upkeep costs" (Adarkar Unicorn)
+    if nom_on_lower(base, &base_lower, |i| {
+        value((), all_consuming(tag("to pay cumulative upkeep costs"))).parse(i)
+    })
+    .is_some()
+    {
+        return Some((
+            vec![ManaSpendRestriction::ActivateTagged(
+                AbilityTag::CumulativeUpkeep,
+            )],
+            vec![],
+        ));
+    }
+
     // "spend this mana only to activate abilities" -- activation-only
     if nom_on_lower(base, &base_lower, |i| {
         value((), tag("to activate abilities")).parse(i)

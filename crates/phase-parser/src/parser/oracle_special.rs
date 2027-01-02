@@ -473,7 +473,7 @@ pub(super) fn parse_printed_escape_line(line: &str) -> Option<Keyword> {
 /// counters on it". Without the rider the line is an ordinary graveyard permission.
 pub(super) fn parse_printed_escape_with_counters_line(
     line: &str,
-) -> Option<(Keyword, crate::types::ability::ReplacementDefinition)> {
+) -> Option<(Keyword, super::oracle_ir::replacement::ReplacementIr)> {
     let res: nom::IResult<&str, (&str, &str), OracleError<'_>> = nom::sequence::preceded(
         (
             tag_no_case("you may cast "),
@@ -501,8 +501,16 @@ pub(super) fn parse_printed_escape_with_counters_line(
         return None;
     };
     let rider = format!("This creature escapes with {counters}");
-    let replacement = super::oracle_replacement::parse_replacement_line(&rider, "~")?;
-    Some((Keyword::Escape(EscapeCost::Mana(cost)), replacement))
+    let replacement = super::oracle_replacement::parse_replacement_line_ir(&rider, "~")?;
+    // A bare-mana escape is what an unread cost looks like to the engine, so the cost says that
+    // nothing follows the mana.
+    let cost = AbilityCost::Composite {
+        costs: vec![
+            AbilityCost::Mana { cost },
+            AbilityCost::Composite { costs: Vec::new() },
+        ],
+    };
+    Some((Keyword::Escape(EscapeCost::NonMana(cost)), replacement))
 }
 
 pub(super) fn parse_harmonize_keyword(line: &str) -> Option<Keyword> {

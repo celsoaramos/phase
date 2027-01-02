@@ -4927,6 +4927,8 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                 || has_delayed_copy_cleanup
                 || is_resolution_flip_count(qty))
                 && clause_ir.parsed.sub_ability.is_none()
+                // CR 118.12a: each time may be averted on its own (Development).
+                && clause_ir.unless_pay.is_none()
                 && try_fold_token_repeat_into_count(def.effect.as_mut(), qty)
             {
                 // CR 111.1 + CR 616.1: bare "for each X, create a token" folded

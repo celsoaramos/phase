@@ -9,14 +9,15 @@ use nom::Parser;
 use crate::parser::oracle_ir::ast::ParsedEffectClause;
 use crate::parser::oracle_nom::bridge::nom_on_lower;
 use crate::parser::oracle_nom::duration::parse_duration;
-use crate::parser::oracle_nom::error::OracleResult;
+use crate::parser::oracle_nom::error::{oracle_err, OracleResult};
 use crate::parser::oracle_target::parse_target;
 use crate::parser::oracle_util::{parse_singular_creature_subtype, TextPair};
 use crate::types::ability::{
     AbilityDefinition, AbilityKind, ChoiceType, ContinuousEffectOnset, ContinuousModification,
-    ControllerRef, Duration, Effect, StaticDefinition, TargetFilter, TargetSelectionMode,
-    TextSubstitution, TextSubstitutionSpec, TextWordDomain,
+    ControllerRef, Duration, Effect, FilterProp, StaticDefinition, TargetFilter,
+    TargetSelectionMode, TextSubstitution, TextSubstitutionSpec, TextWordDomain,
 };
+use crate::types::keywords::{Keyword, KeywordKind};
 
 /// CR 612.2: the word class named by "one <class> with another".
 fn parse_word_class(input: &str) -> OracleResult<'_, TextWordDomain> {
@@ -70,7 +71,24 @@ fn parse_creature_type_with_printed(input: &str) -> OracleResult<'_, WordChoice>
 
 fn parse_text_change(input: &str) -> OracleResult<'_, TextChange> {
     let (rest, _) = tag("change the text of ").parse(input)?;
-    let (target, rest) = parse_target(rest);
+    let (mut target, rest) = parse_target(rest);
+    // CR 702.24a: a target's missing cumulative upkeep (Balduvian Shaman).
+    // The target grammar reads the keyword's first word and leaves " upkeep".
+    let (rest, bare) = opt(tag(" upkeep")).parse(rest)?;
+    if bare.is_some() {
+        let TargetFilter::Typed(typed) = &mut target else {
+            return Err(oracle_err(rest));
+        };
+        let Some(FilterProp::WithoutKeyword {
+            value: Keyword::CumulativeUpkeep(_),
+        }) = typed.properties.pop()
+        else {
+            return Err(oracle_err(rest));
+        };
+        typed.properties.push(FilterProp::WithoutKeywordKind {
+            value: KeywordKind::CumulativeUpkeep,
+        });
+    }
     let (rest, _) = tag(" by replacing all instances of ").parse(rest)?;
     let (rest, choice) =
         alt((parse_paired_word_classes, parse_creature_type_with_printed)).parse(rest)?;

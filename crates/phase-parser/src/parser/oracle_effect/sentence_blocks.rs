@@ -159,6 +159,10 @@ pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefiniti
         .or_else(|| later_unless_paid_before(&lower, kind))
         .or_else(|| mana_of_a_hybrid_symbol(&lower, kind))
         .or_else(|| spared_by_tapping(&lower, kind))
+        .or_else(|| destroy_a_matching_pair(&lower, kind))
+        .or_else(|| a_sword_whose_victims_are_exiled(&lower, kind))
+        .or_else(|| held_revealed_in_hand(&lower, kind))
+        .or_else(|| a_card_back_or_everyone_hurt(&lower, kind))
         .or_else(|| one_spell_paid_with_any_mana(&lower, kind))
         .or_else(|| reborn_for_the_blocked(&lower, kind))
         .or_else(|| each_arranges_the_others_library(&lower, kind))
@@ -4583,6 +4587,158 @@ fn one_spell_paid_with_any_mana(lower: &str, kind: AbilityKind) -> Option<Abilit
             },
             None,
         )
+    })
+}
+
+/// "Target player discards a card unless they put a card from their hand on top of their library.
+/// If that player discards a card this way, ~ deals 1 damage to each creature and each player."
+/// (Tainted Specter) — CR 118.12a. An empty hand discards nothing, so the damage asks for the
+/// discarded card rather than whether the discard was carried out.
+fn a_card_back_or_everyone_hurt(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming(nom::sequence::separated_pair(
+        recognize((
+            tag("target player discards a card unless they put a card from their hand "),
+            tag("on top of their library"),
+        )),
+        (
+            clause_joint,
+            tag("if that player discards a card this way, "),
+        ),
+        recognize((
+            itself,
+            tag(" deals 1 damage to each creature and each player"),
+        )),
+    ))
+    .parse(lower);
+    let (_, (discard, damage)) = parsed.ok()?;
+    let mut damage = parse_effect_chain(damage, kind);
+    damage.condition = Some(AbilityCondition::DiscardedCardMatchesFilter {
+        filter: TargetFilter::Typed(TypedFilter::card()),
+    });
+    let mut definition = parse_effect_chain(discard, kind);
+    definition.sub_ability = Some(Box::new(damage));
+    Some(definition)
+}
+
+/// "Until that player's next turn, that player plays with that card revealed in their hand and
+/// can't play it." (Firestorm Phoenix)
+fn held_revealed_in_hand(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        opt(tag("until that player's next turn, ")),
+        tag("that player plays with that card revealed in their hand"),
+        clause_joint,
+        tag("can't play it"),
+    ))
+    .parse(lower);
+    parsed.ok()?;
+    Some(step(
+        kind,
+        Effect::RuntimeHandled {
+            handler: RuntimeHandler::HeldRevealedUntilOwnersNextTurn,
+        },
+        None,
+    ))
+}
+
+/// "Target attacking creature gets +2/+0 until end of turn. When that creature leaves the
+/// battlefield this turn, sacrifice ~. If the creature deals damage to a creature this turn, the
+/// creature dealt damage can't be regenerated this turn. If a creature dealt damage by the
+/// targeted creature would die this turn, exile that creature instead." (Runesword) — CR 701.15,
+/// CR 614.1a.
+fn a_sword_whose_victims_are_exiled(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming(terminated(
+        recognize((
+            tag("target attacking creature gets +2/+0 until end of turn"),
+            clause_joint,
+            tag("when that creature leaves the battlefield this turn, sacrifice "),
+            itself,
+        )),
+        (
+            clause_joint,
+            tag("if the creature deals damage to a creature this turn, "),
+            tag("the creature dealt damage can't be regenerated this turn"),
+            clause_joint,
+            tag("if a creature dealt damage by the targeted creature would die this turn, "),
+            tag("exile that creature instead"),
+        ),
+    ))
+    .parse(lower);
+    let (_, pump) = parsed.ok()?;
+    let mut definition = parse_effect_chain(pump, kind);
+    let no_regeneration = Effect::GenericEffect {
+        static_abilities: vec![StaticDefinition::continuous()
+            .affected(TargetFilter::ParentTarget)
+            .modifications(vec![ContinuousModification::GrantStaticAbility {
+                definition: Box::new(
+                    StaticDefinition::new(StaticMode::ItsVictimsCantRegenerate)
+                        .affected(TargetFilter::SelfRef),
+                ),
+            }])],
+        duration: Some(Duration::UntilEndOfTurn),
+        target: None,
+        end_cost: None,
+    };
+    let exile = Effect::AddTargetReplacement {
+        replacement: Box::new(
+            ReplacementDefinition::new(ReplacementEvent::Moved)
+                .valid_card(TargetFilter::Typed(TypedFilter::creature().properties(
+                    vec![FilterProp::InZone {
+                        zone: Zone::Battlefield,
+                    }],
+                )))
+                .destination_zone(Zone::Graveyard)
+                .condition(ReplacementCondition::DealtDamageThisTurnBySource {
+                    source: TargetFilter::ParentTarget,
+                })
+                .expiry(RestrictionExpiry::EndOfTurn)
+                .execute(AbilityDefinition::new(
+                    AbilityKind::Spell,
+                    move_to(Zone::Exile, TargetFilter::SelfRef, None),
+                )),
+        ),
+        target: TargetFilter::None,
+    };
+    let mut tail = &mut definition;
+    while tail.sub_ability.is_some() {
+        tail = tail.sub_ability.as_deref_mut()?;
+    }
+    tail.sub_ability = Some(Box::new(step(
+        kind,
+        no_regeneration,
+        Some(step(kind, exile, None)),
+    )));
+    Some(definition)
+}
+
+/// "Destroy two target nonblack creatures unless either one is a color the other isn't. They
+/// can't be regenerated." (Dead Ringers)
+fn destroy_a_matching_pair(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    says_in_turn(
+        lower,
+        &[
+            "destroy two target nonblack creatures unless either one is a color the other isn't",
+            "they can't be regenerated",
+        ],
+    )
+    .then(|| {
+        step(
+            kind,
+            Effect::TargetOnly {
+                target: TargetFilter::Typed(TypedFilter::creature().properties(vec![
+                    FilterProp::NotColor {
+                        color: crate::types::mana::ManaColor::Black,
+                    },
+                ])),
+            },
+            Some(step(
+                kind,
+                Effect::RuntimeHandled {
+                    handler: RuntimeHandler::DestroyPairOfSameColors,
+                },
+                None,
+            )),
+        )
+        .multi_target(MultiTargetSpec::exact(QuantityExpr::Fixed { value: 2 }))
     })
 }
 

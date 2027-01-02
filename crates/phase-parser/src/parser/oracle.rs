@@ -352,11 +352,11 @@ fn parse_replacement_sentence_sequence_ir(
     // each creature card exiled this way", Mimeoplasm, Revered One) reads that
     // instruction's result, so the sentences are one ability, never
     // independent replacements: the line is read whole.
-    if sentences
-        .iter()
-        .skip(1)
-        .any(|sentence| scan_contains(&sentence.to_lowercase(), "this way"))
-    {
+    if sentences.iter().skip(1).any(|sentence| {
+        let sentence = sentence.to_lowercase();
+        // "that many" reads the sentence before it the same way (Shimatsu the Bloodcloaked).
+        scan_contains(&sentence, "this way") || scan_contains(&sentence, "that many")
+    }) {
         return Ok(None);
     }
 
@@ -4742,6 +4742,34 @@ fn detect_linked_choice_persisted_player(
     }
 }
 
+/// CR 607.2d: "~'s power is equal to the last chosen number" (Shapeshifter) — every number the
+/// object's abilities choose is kept on it for the static to read.
+fn persist_numbers_read_by_statics(result: &mut ParsedAbilities) {
+    let reads_it = |modification: &ContinuousModification| match modification {
+        ContinuousModification::SetDynamicPower { value }
+        | ContinuousModification::SetDynamicToughness { value }
+        | ContinuousModification::SetPowerDynamic { value }
+        | ContinuousModification::SetToughnessDynamic { value } => {
+            value.any_ref(&mut |qty| matches!(qty, QuantityRef::ChosenNumber))
+        }
+        _ => false,
+    };
+    if !result
+        .statics
+        .iter()
+        .any(|def| def.modifications.iter().any(reads_it))
+    {
+        return;
+    }
+    for execute in result
+        .triggers
+        .iter_mut()
+        .filter_map(|trigger| trigger.execute.as_deref_mut())
+    {
+        super::oracle_effect::persist_number_choices(execute);
+    }
+}
+
 /// Flip `persist: true` on every player/opponent choice made by the linked
 /// chooser items, resolved by id.
 fn apply_linked_choice_persisted_player(
@@ -6793,6 +6821,7 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
         &trigger_ids,
         &replacement_ids,
     );
+    persist_numbers_read_by_statics(&mut result);
     apply_linked_chosen_object_readers(&mut result, &ir.relations, &ability_ids, &trigger_ids);
     apply_linked_choice_persisted_parity(
         &mut result,
@@ -10406,6 +10435,23 @@ fn parse_normalized_oracle_ir(
             // path serves both forms) to gate this ability.
             let aw_condition = strip_ability_word_with_name(cost_text)
                 .and_then(|(aw_name, _)| ability_word_to_condition(&aw_name));
+            // CR 605.1a: "{T}: Add {U} or {C}{U}." (Adarkar Unicorn) offers two outputs for one
+            // cost. They are two mana abilities with that cost, one for each output.
+            if let Some(effects) = split_uneven_colorless_mana_choice(effect_text) {
+                for effect in effects {
+                    let (ir, _) = parse_activated_ability_ir(
+                        cost_text,
+                        &effect,
+                        &format!("{cost_text}: {effect}"),
+                        card_name,
+                        Some(PrintedAbilityIndex::placeholder()),
+                        &mut ctx,
+                    );
+                    emitter.ability_ir_at_route(item_line, ir, OuterRoute::Activated);
+                }
+                i += 1;
+                continue;
+            }
             let (mut ir, _effect_text) = parse_activated_ability_ir(
                 cost_text,
                 effect_text,
@@ -11060,7 +11106,7 @@ fn parse_normalized_oracle_ir(
             super::oracle_special::parse_printed_escape_with_counters_line(&line)
         {
             emitter.keyword_at(item_line, kw);
-            emitter.replacement_at(item_line, replacement);
+            emitter.replacement_ir_at(item_line, replacement);
             i += 1;
             continue;
         }
@@ -12810,6 +12856,10 @@ fn activation_zone_from_self_cost(cost: &AbilityCost) -> Option<Zone> {
         // CR 113.6j: an ability whose cost reveals its own card from hand
         // ("Reveal this card from your hand") functions from the hand.
         AbilityCost::Reveal { filter: None, .. } => Some(Zone::Hand),
+        // CR 113.6m: "Put this card from your graveyard on the bottom of your library".
+        AbilityCost::EffectCost { .. } => cost
+            .self_library_position_origin()
+            .filter(|zone| *zone != Zone::Battlefield),
         _ => mandatory_self_exile_zone(cost).copied().flatten(),
     })
 }
@@ -12906,6 +12956,39 @@ fn non_self_exile_cost_zone(cost: &AbilityCost) -> Option<Zone> {
         } => Some(*zone),
         _ => None,
     })
+}
+
+/// "Add {U} or {C}{U}. <rest>" → ["Add {U}. <rest>", "Add {C}{U}. <rest>"]: a choice between two
+/// runs of mana symbols that differ in length and include {C}, which no single mana production
+/// describes.
+fn split_uneven_colorless_mana_choice(effect_text: &str) -> Option<[String; 2]> {
+    fn symbols(input: &str) -> OracleResult<'_, (&str, Vec<&str>)> {
+        nom::combinator::consumed(many1(alt((
+            tag("{W}"),
+            tag("{U}"),
+            tag("{B}"),
+            tag("{R}"),
+            tag("{G}"),
+            tag("{C}"),
+        ))))
+        .parse(input)
+    }
+    let (rest, ((first, first_symbols), (second, second_symbols))) = preceded(
+        tag::<_, _, OracleError<'_>>("Add "),
+        nom::sequence::separated_pair(symbols, tag(" or "), symbols),
+    )
+    .parse(effect_text)
+    .ok()?;
+    let uneven = first_symbols.len() != second_symbols.len()
+        && first_symbols
+            .iter()
+            .chain(&second_symbols)
+            .any(|symbol| *symbol == "{C}");
+    (uneven
+        && nom::character::complete::char::<_, OracleError<'_>>('.')
+            .parse(rest)
+            .is_ok())
+    .then(|| [first, second].map(|run| format!("Add {run}{rest}")))
 }
 
 fn parse_activated_ability_ir(
@@ -18019,6 +18102,41 @@ pub(super) fn strip_activated_constraints(text: &str) -> (String, ActivatedConst
                 }
                 continue;
             }
+        }
+
+        // CR 602.2: "Only the controller of the enchanted creature may activate this ability."
+        // (Merseine): any player may, if they control what the source is attached to.
+        if let Some((offset, ..)) = scan_last_at_word_boundaries_with_offset(lower.as_str(), |i| {
+            all_consuming(tag(
+                "only the controller of the enchanted creature may activate this ability",
+            ))
+            .parse(i)
+        }) {
+            constraints.activator_filter = Some(PlayerFilter::All);
+            constraints
+                .restrictions
+                .push(ActivationRestriction::RequiresCondition {
+                    condition: Some(ParsedCondition::QuantityComparison {
+                        lhs: QuantityExpr::Ref {
+                            qty: QuantityRef::ObjectCount {
+                                filter: TargetFilter::Typed(
+                                    TypedFilter::creature()
+                                        .controller(ControllerRef::ScopedPlayer)
+                                        .properties(vec![FilterProp::EnchantedBy]),
+                                ),
+                            },
+                        },
+                        comparator: Comparator::GE,
+                        rhs: QuantityExpr::Fixed { value: 1 },
+                    }),
+                });
+            remaining = remaining[..offset]
+                .trim_end_matches(|c: char| c == '.' || c == ',' || c.is_whitespace())
+                .to_string();
+            if remaining.is_empty() {
+                break;
+            }
+            continue;
         }
 
         if let Some((before, restrictions)) = split_legacy_play_this_ability_timing(&remaining) {

@@ -163,7 +163,8 @@ pub(crate) fn parse_cda_pt_equality(lower: &str, text: &str) -> Option<StaticDef
             // "their total toughness" names the power quantity's population
             // (Sutured Ghoul). An unread toughness declines the whole line
             // rather than leaving toughness undefined.
-            let toughness = rebind_their_aggregate(&qty, toughness_text)
+            let toughness = parse_minus_that_number(&qty, toughness_text)
+                .or_else(|| rebind_their_aggregate(&qty, toughness_text))
                 .or_else(|| parse_self_pt_quantity(toughness_text))?;
             modifications.push(set_toughness(toughness));
         }
@@ -195,6 +196,27 @@ fn parse_self_pt_quantity(text: &str) -> Option<QuantityExpr> {
         .filter(|(after, _)| after.is_empty())
         .map(|(_, qty)| QuantityExpr::Ref { qty })
         .or_else(|| parse_cda_quantity(text))
+}
+
+/// CR 208.2: "N minus that number" after a power quantity (Shapeshifter: "its toughness is equal
+/// to 7 minus that number").
+fn parse_minus_that_number(power: &QuantityExpr, text: &str) -> Option<QuantityExpr> {
+    let lower = text.trim().to_lowercase();
+    let (_, total) = all_consuming(terminated(
+        nom::character::complete::i32::<_, OracleError<'_>>,
+        tag(" minus that number"),
+    ))
+    .parse(lower.as_str())
+    .ok()?;
+    Some(QuantityExpr::Sum {
+        exprs: vec![
+            QuantityExpr::Fixed { value: total },
+            QuantityExpr::Multiply {
+                factor: -1,
+                inner: Box::new(power.clone()),
+            },
+        ],
+    })
 }
 
 /// CR 208.2: "their total <property>" after a power quantity aggregating a

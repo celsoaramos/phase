@@ -19409,6 +19409,38 @@ fn resolve_legacy_effect(
         Effect::RuntimeHandled {
             handler: crate::types::ability::RuntimeHandler::SpareByTapping { .. },
         } => spare_by_tapping::resolve(state, ability, events),
+        Effect::RuntimeHandled {
+            handler: crate::types::ability::RuntimeHandler::DestroyPairOfSameColors,
+        } => destroy_pair_of_same_colors(state, ability, events),
+        // CR 101.2 + CR 701.20a: the card itself, in its owner's hand.
+        Effect::RuntimeHandled {
+            handler: crate::types::ability::RuntimeHandler::HeldRevealedUntilOwnersNextTurn,
+        } => {
+            hold_revealed_until_owners_next_turn(state, ability.source_id);
+            Ok(())
+        }
+        Effect::RuntimeHandled {
+            handler: crate::types::ability::RuntimeHandler::KeepCountAsChosenNumber,
+        } => {
+            let count = crate::game::quantity::resolve_quantity(
+                state,
+                &QuantityExpr::Ref {
+                    qty: QuantityRef::PreviousEffectCount,
+                },
+                ability.controller,
+                ability.source_id,
+            );
+            if let Some(source) = state.objects.get_mut(&ability.source_id) {
+                source
+                    .chosen_attributes
+                    .retain(|kept| !matches!(kept, ChosenAttribute::Number(_)));
+                source
+                    .chosen_attributes
+                    .push(ChosenAttribute::Number(u32::try_from(count).unwrap_or(0)));
+                crate::game::layers::mark_layers_full(state);
+            }
+            Ok(())
+        }
         Effect::RuntimeHandled { .. } => Ok(()), // Handled by dedicated engine path
         Effect::Learn => learn::resolve(state, ability, events),
         Effect::BlightEffect { .. } => blight::resolve(state, ability, events),
@@ -42968,6 +43000,65 @@ fn event_outcome_was_won_by_controller(event: &GameEvent, controller: PlayerId) 
 }
 
 /// CR 701.14a: the creatures the chain put onto the battlefield fight, if there are two.
+fn hold_revealed_until_owners_next_turn(state: &mut GameState, card: ObjectId) {
+    use crate::types::ability::{
+        GameRestriction, ProhibitedActivity, RestrictionExpiry, RestrictionPlayerScope,
+    };
+    let Some(owner) = state
+        .objects
+        .get(&card)
+        .filter(|object| object.zone == Zone::Hand)
+        .map(|object| object.owner)
+    else {
+        return;
+    };
+    state.public_revealed_cards.insert(card);
+    state.restrictions.push(GameRestriction::ProhibitActivity {
+        source: card,
+        affected_players: RestrictionPlayerScope::SpecificPlayer(owner),
+        expiry: RestrictionExpiry::UntilPlayerNextTurn { player: owner },
+        activity: ProhibitedActivity::CastSpells {
+            spell_filter: Some(TargetFilter::SpecificObject { id: card }),
+        },
+    });
+}
+
+/// CR 608.2b: with one of the two no longer a legal target, whether it "is a color the other
+/// isn't" can't be determined, so nothing is destroyed.
+fn destroy_pair_of_same_colors(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    let pair: Vec<&crate::game::game_object::GameObject> = ability
+        .targets
+        .iter()
+        .filter_map(|target| match target {
+            TargetRef::Object(id) => state.objects.get(id),
+            TargetRef::Player(_) => None,
+        })
+        .filter(|object| object.zone == Zone::Battlefield)
+        .collect();
+    let [one, other] = pair.as_slice() else {
+        return Ok(());
+    };
+    let is_every_color_of = |a: &[crate::types::mana::ManaColor],
+                             b: &[crate::types::mana::ManaColor]| {
+        b.iter().all(|color| a.contains(color))
+    };
+    if !is_every_color_of(&one.color, &other.color) || !is_every_color_of(&other.color, &one.color)
+    {
+        return Ok(());
+    }
+    let mut destroy = ability.clone();
+    destroy.effect = Effect::Destroy {
+        target: TargetFilter::ParentTarget,
+        cant_regenerate: true,
+    };
+    destroy.sub_ability = None;
+    destroy::resolve(state, &destroy, events)
+}
+
 fn those_two_fight(
     state: &mut GameState,
     ability: &ResolvedAbility,

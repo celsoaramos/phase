@@ -6414,6 +6414,7 @@ fn face_colors(face: &CardFace) -> Vec<ManaColor> {
         ManaCost::NoCost
         | ManaCost::SelfManaCost
         | ManaCost::SelfManaValue
+        | ManaCost::HostManaCost
         | ManaCost::SelfManaCostReduced { .. } => false,
     })
     .collect()
@@ -14537,6 +14538,10 @@ fn matches_filter_prop(
             obj.card_types.core_types.contains(&CoreType::Creature)
                 && !combat::has_summoning_sickness(obj)
         }
+        // CR 702.16a: protection from red is not protection from blue.
+        FilterProp::WithKeyword {
+            value: value @ Keyword::Protection(_),
+        } => obj.keywords.contains(value),
         FilterProp::WithKeyword { value } => obj.has_keyword(value),
         // CR 115.1 + CR 707.10: Zada — "creature you control that the spell could target".
         FilterProp::CouldBeTargetedByTriggeringSpell => {

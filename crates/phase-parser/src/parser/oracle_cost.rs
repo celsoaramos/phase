@@ -2452,14 +2452,34 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
         return cost;
     }
 
+    // CR 118.6 + CR 202.1: "Pay enchanted creature's mana cost" (Merseine).
+    if nom_on_lower(text, &lower, |input| {
+        value(
+            (),
+            (
+                tag("pay "),
+                alt((tag("enchanted "), tag("equipped "))),
+                alt((tag("creature"), tag("permanent"), tag("artifact"))),
+                tag("'s mana cost"),
+                opt(tag(".")),
+                eof,
+            ),
+        )
+        .parse(input)
+    })
+    .is_some()
+    {
+        return AbilityCost::Mana {
+            cost: crate::types::mana::ManaCost::HostManaCost,
+        };
+    }
+
     // CR 113.6m + CR 118.3: an explicit-origin self-to-library cost (Daniels,
     // Temporal Agent's "Put this card from your graveyard on the bottom of your
-    // library") must not reach the EffectCost fallback, which would drop the
-    // origin and make the cost payable from the battlefield.
-    if nom_on_lower(text, &lower, self_library_cost_with_origin).is_some() {
-        return AbilityCost::Unimplemented {
-            description: text.to_string(),
-        };
+    // library") keeps its origin: the EffectCost fallback would drop it and make
+    // the cost payable from the battlefield.
+    if let Some((position, _)) = nom_on_lower(text, &lower, self_library_cost_with_origin) {
+        return AbilityCost::self_library_position_from(Zone::Graveyard, position);
     }
 
     // CR 118.3: Fallback — try parsing the cost text as an effect. Many
@@ -2517,23 +2537,34 @@ fn effect_cost_with_printed_constraint(
     }
 }
 
-/// functions only from that zone; `PutAtLibraryPosition` carries no origin, so
-/// the explicit-origin form is a strict failure until it does.
+/// functions only from that zone.
 ///
 /// Matches (lowercase) "put <self> from your graveyard on (top of|the bottom
 /// of) (your|its owner's) library". "from your graveyard" is the only origin
 /// printed in the class; another origin zone is added as a further `alt` arm
 /// of that leg.
-fn self_library_cost_with_origin(input: &str) -> OracleResult<'_, ()> {
-    value(
-        (),
+fn self_library_cost_with_origin(
+    input: &str,
+) -> OracleResult<'_, crate::types::ability::LibraryPosition> {
+    nom::sequence::delimited(
         (
             tag("put "),
             verify(parse_self_reference, |filter| {
                 *filter == TargetFilter::SelfRef
             }),
             tag(" from your graveyard"),
-            alt((tag(" on top of "), tag(" on the bottom of "))),
+        ),
+        alt((
+            value(
+                crate::types::ability::LibraryPosition::Top,
+                tag(" on top of "),
+            ),
+            value(
+                crate::types::ability::LibraryPosition::Bottom,
+                tag(" on the bottom of "),
+            ),
+        )),
+        (
             alt((tag("your library"), tag("its owner's library"))),
             opt(tag(".")),
             eof,
@@ -8226,11 +8257,11 @@ mod tests {
     }
 
     /// CR 113.6m + CR 118.3: Daniels, Temporal Agent's explicit-origin
-    /// self-to-library cost is a strict failure (the effect AST has no origin),
+    /// self-to-library cost keeps its origin,
     /// while Timestream Navigator's battlefield form still parses to the
     /// effect cost the shared `is_self_library_position_cost` predicate admits.
     #[test]
-    fn self_library_cost_with_origin_is_strict_failure() {
+    fn self_library_cost_keeps_its_origin() {
         let daniels = parse_oracle_cost(
             "{2}, Put this card from your graveyard on the bottom of your library",
         );
@@ -8240,8 +8271,8 @@ mod tests {
         assert!(
             costs
                 .iter()
-                .any(|c| matches!(c, AbilityCost::Unimplemented { .. })),
-            "explicit-origin self library leg must be Unimplemented: {daniels:?}"
+                .any(|c| c.self_library_position_origin() == Some(Zone::Graveyard)),
+            "the self library leg names its origin: {daniels:?}"
         );
 
         let navigator = parse_oracle_cost(

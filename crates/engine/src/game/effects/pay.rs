@@ -397,6 +397,7 @@ pub(crate) fn scale_mana_cost(base: &ManaCost, times: u32) -> ManaCost {
         ManaCost::NoCost
         | ManaCost::SelfManaCost
         | ManaCost::SelfManaValue
+        | ManaCost::HostManaCost
         | ManaCost::SelfManaCostReduced { .. } => ManaCost::zero(),
         ManaCost::Cost { .. } => base.scaled(times),
     }

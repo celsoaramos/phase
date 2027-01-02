@@ -328,6 +328,7 @@ export function formatKeywordManaCost(cost: ManaCost): string {
       return parts.join("") || "{0}";
     }
     case "SelfManaCost":
+    case "HostManaCost":
       return i18n.t("game:keywordDetail.selfManaCost");
     case "SelfManaValue":
       return i18n.t("game:keywordDetail.selfManaValue");

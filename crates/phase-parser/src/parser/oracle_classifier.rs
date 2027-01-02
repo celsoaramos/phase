@@ -1420,7 +1420,9 @@ fn is_replacement_compound_pattern(lower: &str) -> bool {
     if super::oracle_replacement::is_as_enters_roll_base_stats(lower) {
         return true;
     }
-    if super::oracle_replacement::is_as_enters_sacrifice_then_set_pt(lower) {
+    if super::oracle_replacement::is_as_enters_sacrifice_then_set_pt(lower)
+        || super::oracle_replacement::is_as_enters_sacrifice_keeping_count(lower)
+    {
         return true;
     }
     if scan_contains(lower, "tapped for mana") && scan_contains(lower, "instead") {

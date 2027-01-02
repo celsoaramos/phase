@@ -19,8 +19,7 @@
 //! > {2}, Put this card from your graveyard on the bottom of your library: You
 //! > gain 2 life.
 //!
-//! The effect AST has no slot for the "from your graveyard" origin, so that
-//! cost is parsed as a strict failure: making the Navigator's cost payable must
+//! That cost names its origin, the graveyard: making the Navigator's cost payable must
 //! not make Daniels's ability activatable from the battlefield.
 //!
 //! The Navigator rows use `add_real_card` + `rehydrate_game_from_card_db`, so
@@ -520,8 +519,8 @@ fn daniels_graveyard_cost_not_offered_from_battlefield() {
     assert!(
         costs
             .iter()
-            .any(|c| matches!(c, AbilityCost::Unimplemented { .. })),
-        "reach: the explicit-origin leg is a strict failure; got {costs:?}"
+            .any(|c| c.self_library_position_origin() == Some(Zone::Graveyard)),
+        "reach: the leg names its origin; got {costs:?}"
     );
 
     assert!(
@@ -638,11 +637,11 @@ fn add_mana(runner: &mut GameRunner, units: &[ManaType]) {
     }
 }
 
-fn has_unimplemented_leg(cost: &Option<AbilityCost>) -> bool {
+fn has_graveyard_origin_leg(cost: &Option<AbilityCost>) -> bool {
     matches!(
         cost,
         Some(AbilityCost::Composite { costs })
-            if costs.iter().any(|leg| matches!(leg, AbilityCost::Unimplemented { .. }))
+            if costs.iter().any(|leg| leg.self_library_position_origin() == Some(Zone::Graveyard))
     )
 }
 
@@ -786,8 +785,8 @@ fn restored_released_counterpart_copy_of_daniels_is_not_activatable_from_battlef
     assert_eq!(runner.state().players[0].life, life_before);
     // (3) The restored definition carries the current parse.
     assert!(
-        has_unimplemented_leg(&definition.cost),
-        "the decoded cost is the current strict-failure parse; got {:?}",
+        has_graveyard_origin_leg(&definition.cost),
+        "the decoded cost is the current parse; got {:?}",
         definition.cost
     );
 }
@@ -883,7 +882,10 @@ fn released_card_data_daniels_is_not_activatable_from_battlefield() {
                 .find(|ability| ability.kind == AbilityKind::Activated)
         })
         .and_then(|ability| ability.cost.clone());
-    assert!(has_unimplemented_leg(&current), "reach: the current parse");
+    assert!(
+        has_graveyard_origin_leg(&current),
+        "reach: the current parse"
+    );
     assert_eq!(definition.cost, current);
 }
 

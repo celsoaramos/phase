@@ -199,6 +199,9 @@ fn parse_replacement_line_inner(
     if let Some(def) = parse_as_enters_sacrifice_then_set_pt(&norm_lower, &text) {
         return Some(def);
     }
+    if let Some(def) = parse_as_enters_sacrifice_keeping_count(&norm_lower, &text) {
+        return Some(def);
+    }
     if let Some(def) = parse_as_enters_optional_action_for_counters(&norm_lower, &text) {
         return Some(def);
     }
@@ -1909,12 +1912,16 @@ fn parse_as_enters_sacrifice_for_counters(
             tag("this creature enters, "),
             tag("this permanent enters, "),
         )),
-        tag("you may "),
     )
         .parse(norm_lower)
         .ok()?;
-    let (_, (sacrifice_text, continuation)) =
-        nom_primitives::split_once_on(rest, ". if you do, ").ok()?;
+    // Choosing none is declining, so "you may … If you do" and the plain instruction (Shimatsu
+    // the Bloodcloaked) are the same choice.
+    let (rest, joint) = match tag::<_, _, OracleError<'_>>("you may ").parse(rest) {
+        Ok((rest, _)) => (rest, ". if you do, "),
+        Err(_) => (rest, ". "),
+    };
+    let (_, (sacrifice_text, continuation)) = nom_primitives::split_once_on(rest, joint).ok()?;
     if !sacrifice_text.starts_with("sacrifice any number of ") {
         return None;
     }
@@ -1996,6 +2003,63 @@ fn parse_as_enters_sacrifice_for_counters(
             .execute(execute)
             .valid_card(TargetFilter::SelfRef)
             // CR 614.1c: battlefield-entry-scoped (see destination-gate note above).
+            .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string()),
+    )
+}
+
+pub(crate) fn is_as_enters_sacrifice_keeping_count(lower: &str) -> bool {
+    parse_as_enters_sacrifice_keeping_count(lower, lower).is_some()
+}
+
+/// CR 614.1c + CR 607.2d: "As ~ enters, sacrifice any number of untapped Forests." (Wood
+/// Elemental) — the ranged sacrifice alone, whose count the object keeps for its "sacrificed as
+/// it entered" readers ([`QuantityRef::ChosenNumber`], as the life paid as it entered is kept).
+fn parse_as_enters_sacrifice_keeping_count(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (_, sacrifice_text) = all_consuming(preceded(
+        (
+            tag::<_, _, OracleError<'_>>("as "),
+            alt((
+                tag("~ enters, "),
+                tag("this creature enters, "),
+                tag("this permanent enters, "),
+            )),
+        ),
+        nom::combinator::recognize((
+            tag("sacrifice any number of "),
+            nom::bytes::complete::is_not("."),
+            opt(tag(".")),
+        )),
+    ))
+    .parse(norm_lower)
+    .ok()?;
+    let sacrifice = parse_effect_chain(sacrifice_text, AbilityKind::Spell);
+    if sacrifice.sub_ability.is_some()
+        || sacrifice.condition.is_some()
+        || !matches!(
+            &*sacrifice.effect,
+            Effect::Sacrifice {
+                count: crate::types::ability::SacrificeSelection::Count(QuantityExpr::UpTo { .. }),
+                min_count: 0,
+                ..
+            }
+        )
+    {
+        return None;
+    }
+    let execute = sacrifice.sub_ability(AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::RuntimeHandled {
+            handler: crate::types::ability::RuntimeHandler::KeepCountAsChosenNumber,
+        },
+    ));
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(execute)
+            .valid_card(TargetFilter::SelfRef)
             .destination_zone(Zone::Battlefield)
             .description(original_text.to_string()),
     )

@@ -2198,6 +2198,9 @@ fn replacement_cost_description(cost: &AbilityCost) -> String {
             }
             crate::types::mana::ManaCost::SelfManaCost => "Pay its mana cost".to_string(),
             crate::types::mana::ManaCost::SelfManaValue => "Pay its mana value".to_string(),
+            crate::types::mana::ManaCost::HostManaCost => {
+                "Pay the attached permanent's mana cost".to_string()
+            }
             crate::types::mana::ManaCost::SelfManaCostReduced { reduction } => {
                 format!("Pay its mana cost reduced by {{{reduction}}}")
             }

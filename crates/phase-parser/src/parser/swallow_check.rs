@@ -4714,7 +4714,10 @@ fn detect_dynamic_qty(
     if evidence.any::<ManaCost>(|c| {
         matches!(
             c,
-            ManaCost::SelfManaCost | ManaCost::SelfManaValue | ManaCost::SelfManaCostReduced { .. }
+            ManaCost::SelfManaCost
+                | ManaCost::SelfManaValue
+                | ManaCost::HostManaCost
+                | ManaCost::SelfManaCostReduced { .. }
         )
     }) {
         return;
@@ -7952,6 +7955,15 @@ fn detect_condition_unless(
     // both the trigger-level and the (retired) `Effect::Counter.unless_payment` encoding.
     if evidence.has_slot("unless_filter")
         || evidence.has_slot("unless_pay")
+        // "unless either one is a color the other isn't" (Dead Ringers) is the whole instruction.
+        || evidence.any_effect(|effect| {
+            matches!(
+                effect,
+                Effect::RuntimeHandled {
+                    handler: crate::types::ability::RuntimeHandler::DestroyPairOfSameColors,
+                }
+            )
+        })
         || evidence.has_slot("unless_condition")
         || has_condition_slot_besides_search_gate(evidence)
     {
@@ -8814,6 +8826,17 @@ fn detect_duration_next_turn(
         // allow-noncombinator: swallow detector marker scan on classified text
         && !cleaned.contains("until that player's next turn")
     {
+        return;
+    }
+    // The window is part of the one instruction (Firestorm Phoenix).
+    if evidence.any_effect(|effect| {
+        matches!(
+            effect,
+            Effect::RuntimeHandled {
+                handler: crate::types::ability::RuntimeHandler::HeldRevealedUntilOwnersNextTurn,
+            }
+        )
+    }) {
         return;
     }
     // CR 611.2a + CR 514.2. The three markers this replaces were, respectively: DEAD

@@ -15263,6 +15263,7 @@ pub(crate) fn compute_spend_only_on_x_generic_count(
         ManaCost::NoCost
         | ManaCost::SelfManaCost
         | ManaCost::SelfManaValue
+        | ManaCost::HostManaCost
         | ManaCost::SelfManaCostReduced { .. } => 0,
     };
     if final_generic == 0 {
@@ -15343,6 +15344,7 @@ pub(crate) fn compute_spend_only_on_x_generic_count(
         ManaCost::NoCost
         | ManaCost::SelfManaCost
         | ManaCost::SelfManaValue
+        | ManaCost::HostManaCost
         | ManaCost::SelfManaCostReduced { .. } => 0,
     };
 
@@ -15395,6 +15397,7 @@ pub(crate) fn compute_spend_only_on_x_generic_count(
         ManaCost::NoCost
         | ManaCost::SelfManaCost
         | ManaCost::SelfManaValue
+        | ManaCost::HostManaCost
         | ManaCost::SelfManaCostReduced { .. } => 0,
     };
 
@@ -15963,8 +15966,10 @@ pub(super) fn add_commander_tax(
     match cost {
         ManaCost::Cost { generic, .. } => *generic += tax,
         ManaCost::NoCost => *cost = ManaCost::generic(tax),
-        ManaCost::SelfManaCost | ManaCost::SelfManaValue | ManaCost::SelfManaCostReduced { .. } => {
-        }
+        ManaCost::SelfManaCost
+        | ManaCost::SelfManaValue
+        | ManaCost::HostManaCost
+        | ManaCost::SelfManaCostReduced { .. } => {}
     }
 }
 
@@ -18133,6 +18138,7 @@ fn apply_cost_floors(mana_cost: &mut ManaCost, floors: &[u32]) {
             }
             ManaCost::SelfManaCost
             | ManaCost::SelfManaValue
+            | ManaCost::HostManaCost
             | ManaCost::SelfManaCostReduced { .. } => {}
         }
     }
@@ -27976,6 +27982,7 @@ fn reduce_harmonize_cost_for_creature_power(cost: &ManaCost, power: u32) -> Mana
         ManaCost::NoCost
         | ManaCost::SelfManaCost
         | ManaCost::SelfManaValue
+        | ManaCost::HostManaCost
         | ManaCost::SelfManaCostReduced { .. } => cost.clone(),
     }
 }
@@ -30949,6 +30956,7 @@ fn feasibly_payable_without_x(
             crate::types::mana::ManaCost::NoCost
             | crate::types::mana::ManaCost::SelfManaCost
             | crate::types::mana::ManaCost::SelfManaValue
+            | crate::types::mana::ManaCost::HostManaCost
             | crate::types::mana::ManaCost::SelfManaCostReduced { .. },
         ) => return true,
     }
@@ -31035,6 +31043,7 @@ fn manual_mana_payment_route(
         crate::types::mana::ManaCost::NoCost
         | crate::types::mana::ManaCost::SelfManaCost
         | crate::types::mana::ManaCost::SelfManaValue
+        | crate::types::mana::ManaCost::HostManaCost
         | crate::types::mana::ManaCost::SelfManaCostReduced { .. } => {
             return ManualPaymentRoute::Feasible
         }
@@ -31248,7 +31257,7 @@ fn run_effect_auto_tap_pass(
     cost: &crate::types::mana::ManaCost,
     tap_events: &mut Vec<crate::types::events::GameEvent>,
 ) -> bool {
-    let effect_ctx = PaymentContext::Effect(crate::types::mana::CostSymbols::of(cost));
+    let effect_ctx = PaymentContext::Effect(effect_cost_symbols(simulated, cost));
     super::casting_costs::auto_tap_mana_sources_with_context(
         simulated,
         player,
@@ -31514,7 +31523,7 @@ pub(super) fn effect_payment_simulated_ceiling(
     // as the exact check's preview does.
     let settlement = super::triggers::settle_echo_bonuses_for_preview(&mut simulated, &tap_events);
     let pool = &simulated.players.iter().find(|p| p.id == payer)?.mana_pool;
-    let effect_ctx = PaymentContext::Effect(crate::types::mana::CostSymbols::of(&probe_cost));
+    let effect_ctx = PaymentContext::Effect(effect_cost_symbols(state, &probe_cost));
     let upper = u32::try_from(pool.total()).unwrap_or(u32::MAX);
     let payable_units = max_payable_units(upper, |n| {
         cost_at(n).is_some_and(|cost| {
@@ -31563,7 +31572,7 @@ pub(super) fn can_pay_effect_mana_cost_after_auto_tap(
 ) -> bool {
     let mut simulated = effect_payment_probe_state(state);
     let mut tap_events: Vec<crate::types::events::GameEvent> = Vec::new();
-    let effect_ctx = PaymentContext::Effect(crate::types::mana::CostSymbols::of(cost));
+    let effect_ctx = PaymentContext::Effect(effect_cost_symbols(state, cost));
     // CR 118.12 + CR 605.3b + CR 616.1: A pause is an in-progress payment when
     // the live payment can surface the choice and a dead end when it cannot.
     if run_effect_auto_tap_pass(&mut simulated, player, source_id, cost, &mut tap_events) {
@@ -32363,6 +32372,7 @@ pub(crate) fn waterbend_taps_remaining(state: &GameState, player: PlayerId) -> u
             ManaCost::NoCost
             | ManaCost::SelfManaCost
             | ManaCost::SelfManaValue
+            | ManaCost::HostManaCost
             | ManaCost::SelfManaCostReduced { .. },
         )
         | None => 0,
@@ -32490,7 +32500,7 @@ pub(super) fn pay_effect_mana_cost_with_resume(
         player,
         Some(source_id),
         cost,
-        PaymentContext::Effect(crate::types::mana::CostSymbols::of(cost)),
+        PaymentContext::Effect(effect_cost_symbols(state, cost)),
         resume,
         events,
     ) {
@@ -33261,6 +33271,22 @@ pub(super) fn activation_payment_context(
         }),
         ability_tag: ability.and_then(|ability| ability.ability_tag),
         mana_color_constraint,
+    }
+}
+
+/// The symbols of a cost paid as an effect resolves, and whether it is a cumulative upkeep cost
+/// (CR 702.24a): the one the player is being asked for.
+fn effect_cost_symbols(
+    state: &GameState,
+    cost: &crate::types::mana::ManaCost,
+) -> crate::types::mana::CostSymbols {
+    crate::types::mana::CostSymbols {
+        cumulative_upkeep: matches!(
+            &state.waiting_for,
+            WaitingFor::UnlessPayment { pending_effect, .. }
+                if pending_effect.ability.context.ability_tag == Some(AbilityTag::CumulativeUpkeep)
+        ),
+        ..crate::types::mana::CostSymbols::of(cost)
     }
 }
 
