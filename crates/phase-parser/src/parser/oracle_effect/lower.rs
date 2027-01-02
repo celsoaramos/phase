@@ -1390,7 +1390,10 @@ pub(super) fn attach_graveyard_redirect_rider_to_prior_cast_from_zone(
             face_down_profile: None,
             enters_modified_if: None,
         },
-        SpellStackToGraveyardReplacement::Exile => return false,
+        // The cast-this-way recognizer never produces the chosen-end redirect;
+        // it stays a gap rather than an invented rider.
+        SpellStackToGraveyardReplacement::Exile
+        | SpellStackToGraveyardReplacement::LibraryTopOrBottom => return false,
     };
     let Some(prev) = defs.last_mut() else {
         return false;

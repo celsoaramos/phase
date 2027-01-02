@@ -117,6 +117,7 @@ fn forced_retarget_of_both_mana_preserves_untouched_count_source_slot() {
             scope: RetargetScope::Single,
             forced_to: Some(TargetFilter::SpecificPlayer { id: P3 }),
             new_target: None,
+            pick: engine::types::ability::RetargetPick::Chosen,
         },
         vec![TargetRef::Object(mana_id)],
         retarget_id,
@@ -243,6 +244,7 @@ fn forced_retarget_prefers_the_slot_that_actually_changes() {
             // Force to P1 -- a player ALREADY held by slot 0 (the recipient).
             forced_to: Some(TargetFilter::SpecificPlayer { id: P1 }),
             new_target: None,
+            pick: engine::types::ability::RetargetPick::Chosen,
         },
         vec![TargetRef::Object(mana_id)],
         retarget_id,

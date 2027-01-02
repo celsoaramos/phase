@@ -722,6 +722,7 @@ fn random_up_to_modal_trigger_choosing_no_mode_is_removed() {
     };
 
     let stack_before = state.stack.len();
+    let next_id_before = state.next_object_id;
     let mut events = Vec::new();
     let paused = super::dispatch_pending_trigger_context(
         &mut state,
@@ -731,10 +732,16 @@ fn random_up_to_modal_trigger_choosing_no_mode_is_removed() {
     .paused();
 
     assert!(
-        events
+        state.next_object_id > next_id_before,
+        "reach: the random modal trigger was pushed before its modes were drawn",
+    );
+    // CR 603.3c: a trigger removed for want of a mode never finished being put
+    // onto the stack, so its withheld push is never announced.
+    assert!(
+        !events
             .iter()
             .any(|e| matches!(e, GameEvent::StackPushed { .. })),
-        "reach: the random modal trigger was pushed before its modes were drawn",
+        "a trigger removed with no mode is not announced as put onto the stack",
     );
     assert!(!paused, "a random modal trigger never pauses for its mode");
     assert_eq!(

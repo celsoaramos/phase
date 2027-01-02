@@ -2637,8 +2637,8 @@ pub fn display_land_mana_pips(
             // chosen color"), show both available mana choices.
             ManaProduction::ChosenColor {
                 fixed_alternative, ..
-            } => match (fixed_alternative, obj.chosen_color()) {
-                (None, None) => {
+            } => match (fixed_alternative, obj.chosen_mana_colors().is_empty()) {
+                (None, true) if chosen_color_preview_fallback(state, object_id) => {
                     push(&mut pips, ManaPip::OneOfColors(ManaColor::ALL.to_vec()));
                 }
                 _ => {
@@ -5242,8 +5242,7 @@ fn emit_source_rows(
             && state
                 .objects
                 .get(&object_id)
-                .and_then(|obj| obj.chosen_color())
-                .is_none() =>
+                .is_none_or(|obj| obj.chosen_mana_colors().is_empty()) =>
         {
             Vec::new()
         }
@@ -5307,7 +5306,39 @@ pub(crate) fn activation_condition_satisfied(
 /// `fixed_alternative` alongside the as-enters chosen color — both are legal
 /// outputs once the color is chosen. Pure chosen-color producers (Utopia Sprawl)
 /// with no color chosen yet fall back to all five colors so preview and
-/// mana-source analysis paths surface a non-empty set.
+/// mana-source analysis paths surface a non-empty set — off the battlefield
+/// only: a permanent whose as-enters choice named no color (Desert Cenote's
+/// "choose up to two colors") has no chosen color to make (CR 106.5).
+/// CR 106.5 + CR 614.12a: whether a chosen-color producer with no chosen color
+/// may still make any color (the color is chosen later: at activation —
+/// Nykthos — or, off the battlefield, as it enters). False for a permanent on
+/// the battlefield whose as-enters choice of "up to N colors" (Desert Cenote)
+/// could name none: that choice is already made, so no chosen color means the
+/// ability has no type to make.
+pub(crate) fn chosen_color_preview_fallback(state: &GameState, object_id: ObjectId) -> bool {
+    let Some(obj) = state.objects.get(&object_id) else {
+        return true;
+    };
+    // The entry choice is a fact of how the permanent entered, not a functioning
+    // ability, so every definition is read ungated.
+    obj.zone != Zone::Battlefield
+        || !obj.replacement_definitions.iter_all().any(|replacement| {
+            replacement.execute.as_deref().is_some_and(|execute| {
+                matches!(
+                    &*execute.effect,
+                    crate::types::ability::Effect::Choose {
+                        choice_type: crate::types::ability::ChoiceType::Colors {
+                            count: crate::types::ability::ColorChoiceCount::UpTo(_),
+                            ..
+                        },
+                        persist: true,
+                        ..
+                    }
+                )
+            })
+        })
+}
+
 pub(crate) fn chosen_color_mana_type_options(
     state: &GameState,
     object_id: ObjectId,
@@ -5317,17 +5348,23 @@ pub(crate) fn chosen_color_mana_type_options(
     if let Some(fixed) = fixed_alternative {
         options.push(mana_color_to_type(&fixed));
     }
-    if let Some(chosen) = state
+    let chosen = state
         .objects
         .get(&object_id)
-        .and_then(|obj| obj.chosen_color())
-    {
-        let chosen_type = mana_color_to_type(&chosen);
+        .map(|obj| obj.chosen_mana_colors())
+        .unwrap_or_default();
+    if chosen.is_empty() && fixed_alternative.is_none() {
+        return if chosen_color_preview_fallback(state, object_id) {
+            ManaColor::ALL.iter().map(mana_color_to_type).collect()
+        } else {
+            Vec::new()
+        };
+    }
+    for color in &chosen {
+        let chosen_type = mana_color_to_type(color);
         if !options.contains(&chosen_type) {
             options.push(chosen_type);
         }
-    } else if fixed_alternative.is_none() {
-        return ManaColor::ALL.iter().map(mana_color_to_type).collect();
     }
     options
 }

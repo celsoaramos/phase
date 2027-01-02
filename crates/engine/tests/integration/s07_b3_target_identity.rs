@@ -519,7 +519,7 @@ fn stack_entry_lifecycle(events: &[GameEvent]) -> (Vec<ObjectId>, Vec<ObjectId>)
     let mut resolved = Vec::new();
     for event in events {
         match event {
-            GameEvent::StackPushed { object_id } => pushed.push(*object_id),
+            GameEvent::StackPushed { object_id, .. } => pushed.push(*object_id),
             GameEvent::StackResolved { object_id, .. } => resolved.push(*object_id),
             _ => {}
         }

@@ -10142,6 +10142,115 @@ pub(super) fn parse_exile_one_card_from_each_graveyard(
     Some(clause)
 }
 
+/// CR 404.1 + CR 608.2c + CR 110.2a: "for each opponent, put a `<type>` card
+/// from that player's graveyard [that was put there from `<zone>` this turn]
+/// onto the battlefield under your control" (The Weaver King) — one card from
+/// EVERY graveyard of the named population, chosen by the controller as the
+/// ability resolves, then all of them put onto the battlefield under the
+/// controller's control at once. Same per-player choose + mass-move shape as
+/// [`parse_exile_one_card_from_each_graveyard`]. Nothing is targeted, so a
+/// graveyard with no matching card simply contributes none.
+pub(super) fn parse_for_each_player_put_from_graveyard(
+    lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    type E<'a> = OracleError<'a>;
+    let (after_prefix, scope) = alt((
+        value(
+            PerPlayerScope::Opponents,
+            tag::<_, _, E>("for each opponent, "),
+        ),
+        value(PerPlayerScope::AllPlayers, tag("for each player, ")),
+    ))
+    .parse(lower)
+    .ok()?;
+    let (body, _) = (
+        tag::<_, _, E>("put "),
+        alt((tag::<_, _, E>("an "), tag("a "))),
+    )
+        .parse(after_prefix)
+        .ok()?;
+    let zone_phrase = |i| tag::<_, _, E>("card from that player's graveyard").parse(i);
+    let (head, tail) = nom_primitives::scan_split_at_phrase(body, zone_phrase)?;
+    let (after_zone, _) = zone_phrase(tail).ok()?;
+    let type_phrase = head.trim_end();
+    if type_phrase.is_empty()
+        || (super::super::oracle_nom::target::parse_type_phrase, eof)
+            .parse(type_phrase)
+            .is_err()
+    {
+        return None;
+    }
+    // CR 400.7: "that was put there from their library this turn" — the card's
+    // latest move into the graveyard came from that zone this turn.
+    let (provenance, consumed) =
+        super::super::oracle_target::parse_graveyard_pool_provenance_suffix(
+            after_zone,
+            Some(Zone::Graveyard),
+        )
+        .unwrap_or_default();
+    let (after_destination, _) = tag::<_, _, E>(" onto the battlefield under your control")
+        .parse(&after_zone[consumed..])
+        .ok()?;
+    if !terminal_punctuation_only(after_destination) {
+        return None;
+    }
+    let filter = match super::search::parse_search_filter(type_phrase, ctx) {
+        TargetFilter::Typed(mut typed) => {
+            typed.properties.extend(provenance);
+            TargetFilter::Typed(typed)
+        }
+        other if provenance.is_empty() => other,
+        _ => return None,
+    };
+    let choose = Effect::ChooseFromZone {
+        count: 1,
+        zone: Zone::Graveyard,
+        additional_zones: Vec::new(),
+        zone_owner: ZoneOwner::Each(scope),
+        filter: Some(filter),
+        chooser: Chooser::Controller.into(),
+        candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Direct,
+        reciprocal_role: None,
+        gather_role: None,
+        up_to: false,
+        selection: CardSelectionMode::Chosen,
+        constraint: None,
+    };
+    // CR 110.2a + CR 608.2c: every chosen card enters under the controller's
+    // control (`ChangeZoneAll` over the tracked set the per-player choose
+    // accumulated).
+    let put_all = Effect::ChangeZoneAll {
+        actor: crate::types::ability::LibraryInstructionActor::Controller,
+        origin: Some(Zone::Graveyard),
+        destination: Zone::Battlefield,
+        target: TargetFilter::TrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0),
+        },
+        enters_under: Some(ControllerRef::You),
+        enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+        enters_attacking: false,
+        enter_with_counters: vec![],
+        conditional_enter_with_counters: vec![],
+        face_down_profile: None,
+        library_position: None,
+        library_shuffle: Default::default(),
+        random_order: false,
+        host_restriction: None,
+    };
+    let mut clause = parsed_clause(choose);
+    clause.sub_ability = Some(Box::new(AbilityDefinition::new(
+        AbilityKind::Spell,
+        put_all,
+    )));
+    Some(clause)
+}
+
+pub(super) fn is_for_each_player_put_from_graveyard(lower: &str) -> bool {
+    let mut probe = ParseContext::default();
+    parse_for_each_player_put_from_graveyard(lower, &mut probe).is_some()
+}
+
 /// CR 701.13a + CR 401.1: the count and library owner of one library object of
 /// a third-person "<player> exile[s] …" instruction, composed from the shared
 /// grammars rather than re-parsed here — one `alt` over the three forms:
@@ -11553,6 +11662,7 @@ pub(super) fn parse_utility_imperative_ast(
             }),
             "regenerate" => Some(UtilityImperativeAst::Regenerate {
                 text: text.to_string(),
+                parent_target_available: ctx.parent_target_available,
             }),
             "copy" => {
                 // CR 707.9a + CR 707.10: peel a trailing "[,] except <body>"
@@ -12745,7 +12855,10 @@ pub(super) fn lower_utility_imperative_ast(ast: UtilityImperativeAst) -> Effect 
             parent_target_available,
             object_pronoun_ref,
         } => parse_prevent_effect_with_context(&text, parent_target_available, object_pronoun_ref),
-        UtilityImperativeAst::Regenerate { text } => {
+        UtilityImperativeAst::Regenerate {
+            text,
+            parent_target_available,
+        } => {
             let lower = text.to_lowercase();
             let rest = tag::<_, _, OracleError<'_>>("regenerate ")
                 .parse(&*lower)
@@ -12769,6 +12882,12 @@ pub(super) fn lower_utility_imperative_ast(ast: UtilityImperativeAst) -> Effect 
                 EffectScope::Single
             };
             let (target, _) = parse_target(rest);
+            // Fork (MagicFinder) — CR 608.2k: with no target chosen earlier in the
+            // ability, "it" is the permanent the ability is on.
+            let target = match target {
+                TargetFilter::ParentTarget if !parent_target_available => TargetFilter::SelfRef,
+                target => target,
+            };
             Effect::Regenerate { target, scope }
         }
         UtilityImperativeAst::Copy {
@@ -24246,7 +24365,8 @@ fn object_selection_bounds(selection: ObjectSelectionCardinality) -> (u32, Optio
         ObjectSelectionCardinality::UpTo { count } => (0, Some(count)),
         ObjectSelectionCardinality::AnyNumber
         | ObjectSelectionCardinality::AtRandom { .. }
-        | ObjectSelectionCardinality::OnePerDistinct { .. } => (0, None),
+        | ObjectSelectionCardinality::OnePerDistinct { .. }
+        | ObjectSelectionCardinality::EachInOrder => (0, None),
     }
 }
 
@@ -24505,7 +24625,8 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                 ObjectSelectionCardinality::UpTo { count } => (0, Some(count), None),
                 ObjectSelectionCardinality::AnyNumber
                 | ObjectSelectionCardinality::AtRandom { .. }
-                | ObjectSelectionCardinality::OnePerDistinct { .. } => (0, None, None),
+                | ObjectSelectionCardinality::OnePerDistinct { .. }
+                | ObjectSelectionCardinality::EachInOrder => (0, None, None),
             };
             let mut clause = parsed_clause(Effect::ChooseObjectsIntoTrackedSet {
                 chooser: TargetFilter::Controller,

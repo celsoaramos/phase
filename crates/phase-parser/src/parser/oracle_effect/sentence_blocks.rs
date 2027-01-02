@@ -3699,6 +3699,7 @@ fn greatest_revealed_card_changes_targets(
             scope: RetargetScope::All,
             forced_to: None,
             new_target: None,
+            pick: crate::types::ability::RetargetPick::Chosen,
         },
         None,
     );

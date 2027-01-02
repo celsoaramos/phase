@@ -377,6 +377,12 @@ pub enum ObjectSelectionCardinality {
     OnePerDistinct {
         quality: SharedQuality,
     },
+    /// CR 608.2c + CR 608.2d: "choose <objects> one at a time until each
+    /// <object> has been chosen" (Starlight Spectacular) — the chooser chooses
+    /// every eligible object, and the order they are chosen in is the order of
+    /// the chosen set. Nothing the chooser learns changes between two picks, so
+    /// choosing them one at a time is choosing that order.
+    EachInOrder,
 }
 
 impl ObjectSelectionCardinality {
@@ -409,7 +415,7 @@ impl ObjectSelectionCardinality {
             Self::Exactly { count } | Self::UpTo { count } | Self::AtRandom { count } => {
                 Some(*count)
             }
-            Self::AnyNumber | Self::OnePerDistinct { .. } => None,
+            Self::AnyNumber | Self::OnePerDistinct { .. } | Self::EachInOrder => None,
         }
     }
 
@@ -422,9 +428,10 @@ impl ObjectSelectionCardinality {
             }
             Self::AnyNumber => true,
             Self::UpTo { count } => usize::try_from(*count).is_ok_and(|count| chosen <= count),
-            // The count depends on the objects' qualities, which the
-            // resolver publishes as the prompt's exact range.
-            Self::OnePerDistinct { .. } => true,
+            // The count depends on the objects' qualities (or on how many
+            // are eligible), which the resolver publishes as the prompt's
+            // exact range.
+            Self::OnePerDistinct { .. } | Self::EachInOrder => true,
         }
     }
 
@@ -445,6 +452,8 @@ impl ObjectSelectionCardinality {
             // Two objects either share the quality (two answers: either one)
             // or not (one answer: both); answer conservatively.
             Self::OnePerDistinct { .. } => eligible >= 2,
+            // Two or more objects can be chosen in more than one order.
+            Self::EachInOrder => eligible >= 2,
         }
     }
 
@@ -456,10 +465,13 @@ impl ObjectSelectionCardinality {
             Self::Exactly { count } => {
                 eligible > 0 && usize::try_from(*count).is_ok_and(|count| count == eligible)
             }
+            // Every object is chosen, but the order they are chosen in is
+            // the choice itself, so the selection is never filled in.
             Self::AnyNumber
             | Self::UpTo { .. }
             | Self::AtRandom { .. }
-            | Self::OnePerDistinct { .. } => false,
+            | Self::OnePerDistinct { .. }
+            | Self::EachInOrder => false,
         }
     }
 }
@@ -1581,6 +1593,25 @@ pub enum PlayerChoiceDistinctness {
     DistinctFromPriorChoices,
 }
 
+/// CR 608.2d: how many colors a `ChoiceType::Colors` prompt selects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ColorChoiceCount {
+    /// "choose two colors".
+    Exactly(u8),
+    /// "choose up to two colors" — zero is a legal answer.
+    UpTo(u8),
+}
+
+/// CR 105.1 + CR 105.2: which colors a `ChoiceType::Colors` prompt offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ColorChoicePool {
+    /// Any of the five colors.
+    AllColors,
+    /// CR 105.2: the colors of the cards in the chooser's hand ("from among
+    /// cards in your hand").
+    CardsInChoosersHand,
+}
+
 /// How the players of a top-card contest show their cards, and what a tie does.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TopCardContest {
@@ -1792,8 +1823,17 @@ pub enum ChoiceType {
         restriction: Option<Box<PlayerFilter>>,
         distinctness: PlayerChoiceDistinctness,
     },
-    /// "Choose two colors" — selects two distinct mana colors.
-    TwoColors,
+    /// CR 105.1 + CR 608.2d: a choice of distinct colors — "choose two colors"
+    /// (`Exactly(2)` from every color, serialized as the legacy unit
+    /// `"TwoColors"`) or "choose up to two colors from among cards in your
+    /// hand" (Desert Cenote: `UpTo(2)` from the colors of the chooser's hand).
+    /// Each option is one unordered set of colors, the empty set included for
+    /// an "up to" count. One chosen color persists as `ChoiceValue::Color`, two
+    /// as `ChoiceValue::TwoColors`, none as nothing.
+    Colors {
+        count: ColorChoiceCount,
+        among: ColorChoicePool,
+    },
     /// "Choose a word" — names any English word (Un-set and silver-border cards).
     Word,
     /// "Choose an artist" — selects a Magic card artist name.
@@ -1884,6 +1924,17 @@ impl ChoiceType {
     pub fn creature_type_from(options: Vec<String>) -> Self {
         Self::CreatureType { options }
     }
+
+    /// CR 105.1: "choose two colors" — exactly two distinct colors, any of the five.
+    pub fn two_colors() -> Self {
+        Self::Colors {
+            count: ColorChoiceCount::Exactly(2),
+            among: ColorChoicePool::AllColors,
+        }
+    }
+
+    /// The option label of the empty set in an "up to N colors" choice.
+    pub const NO_COLOR_LABEL: &'static str = "No color";
 
     pub fn color() -> Self {
         Self::Color {
@@ -2353,7 +2404,17 @@ impl Serialize for ChoiceType {
                     variant.end()
                 }
             }
-            Self::TwoColors => serializer.serialize_unit_variant("ChoiceType", 11, "TwoColors"),
+            Self::Colors { count, among } => {
+                if *self == Self::two_colors() {
+                    serializer.serialize_unit_variant("ChoiceType", 11, "TwoColors")
+                } else {
+                    let mut variant =
+                        serializer.serialize_struct_variant("ChoiceType", 21, "Colors", 2)?;
+                    variant.serialize_field("count", count)?;
+                    variant.serialize_field("among", among)?;
+                    variant.end()
+                }
+            }
             Self::Word => serializer.serialize_unit_variant("ChoiceType", 12, "Word"),
             Self::Artist => serializer.serialize_unit_variant("ChoiceType", 13, "Artist"),
             Self::DieResult => serializer.serialize_unit_variant("ChoiceType", 16, "DieResult"),
@@ -2472,6 +2533,10 @@ impl<'de> Deserialize<'de> for ChoiceType {
             CounterKind {
                 options: Vec<CounterKind>,
             },
+            Colors {
+                count: ColorChoiceCount,
+                among: ColorChoicePool,
+            },
         }
 
         fn default_keyword_choice_count() -> usize {
@@ -2492,7 +2557,7 @@ impl<'de> Deserialize<'de> for ChoiceType {
                 "RevealedNonlandCardName" => Ok(Self::RevealedNonlandCardName),
                 "Opponent" => Ok(Self::opponent()),
                 "Player" => Ok(Self::player()),
-                "TwoColors" => Ok(Self::TwoColors),
+                "TwoColors" => Ok(Self::two_colors()),
                 "Word" => Ok(Self::Word),
                 "Artist" => Ok(Self::Artist),
                 "DieResult" => Ok(Self::DieResult),
@@ -2520,6 +2585,7 @@ impl<'de> Deserialize<'de> for ChoiceType {
             },
             ChoiceTypeRepr::Data(data) => match data {
                 ChoiceTypeData::CreatureType { options } => Ok(Self::CreatureType { options }),
+                ChoiceTypeData::Colors { count, among } => Ok(Self::Colors { count, among }),
                 ChoiceTypeData::UnnotedCreatureType { among } => {
                     Ok(Self::UnnotedCreatureType { among })
                 }
@@ -4074,11 +4140,19 @@ impl ChoiceValue {
                 .parse::<u8>()
                 .ok()
                 .map(|id| Self::Player(PlayerId(id))),
-            ChoiceType::TwoColors => {
-                let (a, b) = value.split_once(", ")?;
-                let c1 = a.parse::<ManaColor>().ok()?;
-                let c2 = b.parse::<ManaColor>().ok()?;
-                Some(Self::TwoColors([c1, c2]))
+            // CR 105.1: a set of distinct colors, comma-joined; one color is a
+            // `Color`, two a `TwoColors`, and the empty set names no value.
+            ChoiceType::Colors { .. } => {
+                let colors = value
+                    .split(", ")
+                    .filter(|part| !part.is_empty() && *part != ChoiceType::NO_COLOR_LABEL)
+                    .map(|part| part.parse::<ManaColor>().ok())
+                    .collect::<Option<Vec<_>>>()?;
+                match colors.as_slice() {
+                    [color] => Some(Self::Color(*color)),
+                    [c1, c2] if c1 != c2 => Some(Self::TwoColors([*c1, *c2])),
+                    _ => None,
+                }
             }
             ChoiceType::Word | ChoiceType::Artist => Some(Self::Label(value.to_string())),
             // CR 706.2: a die result is a number the dice showed.
@@ -4446,6 +4520,10 @@ pub enum SpellStackToGraveyardReplacement {
     /// "put it on top/bottom of its owner's library" (Memory Lapse,
     /// Spell Crumple; Kylox's Voltstrider → bottom).
     Library { position: LibraryPosition },
+    /// CR 401.7 + CR 608.2d: "put it on your choice of the top or bottom of
+    /// its owner's library" (Hinder). The controller of the redirecting
+    /// instruction chooses the end when the redirect applies.
+    LibraryTopOrBottom,
     /// "return it to its owner's hand" / "put it into its owner's hand"
     /// (Remand).
     Hand,
@@ -5282,6 +5360,11 @@ pub enum ManaSpendRestriction {
     /// "Spend this mana only on costs that include {X}."
     /// Only permits spending on spells or abilities with {X} in their cost.
     XCostOnly,
+    /// CR 106.6 + CR 107.4c: "Spend this mana only to … pay a cost that
+    /// contains {C}" (Cultivator Drone) — the cost being paid, of a spell, an
+    /// activation or a cost paid while something resolves, has a `{C}` symbol.
+    /// Lowered to `ManaRestriction::OnlyForColorlessCosts`.
+    ColorlessCostOnly,
     /// CR 106.6 + CR 107.4b: "This mana can't be spent to pay generic mana
     /// costs" (Jegantha, the Wellspring).
     NotForGenericMana,
@@ -5418,6 +5501,9 @@ impl ManaSpendRestriction {
         match self {
             // LIVE — production coverage exists via `SpellMeta.has_x_in_cost`.
             ManaSpendRestriction::XCostOnly => true,
+            // LIVE — every payment context carries the cost's `{C}` symbol fact
+            // (`SpellMeta.cost_contains_colorless`, `CostSymbols`).
+            ManaSpendRestriction::ColorlessCostOnly => true,
             // LIVE — the payment allocator keeps the mana off generic symbols.
             ManaSpendRestriction::NotForGenericMana => true,
             // CR 708.4: gate is `meta.is_face_down`, which `build_spell_meta` now
@@ -12753,6 +12839,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::BasicLandTypeCount { .. }
         | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
@@ -13745,6 +13832,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::BasicLandTypeCount { .. }
         | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
@@ -16592,6 +16680,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::DeployedBossCount
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
@@ -17984,6 +18073,15 @@ pub enum QuantityRef {
     /// Only valid during sub-ability chain resolution; returns 0 outside that context.
     /// The caller (token resolver) is responsible for consuming the tracked set after use.
     TrackedSetSize,
+    /// CR 608.2c: how many members of the chain's tracked set were chosen
+    /// before the recipient — "for each creature chosen before it" (Starlight
+    /// Spectacular, whose creatures are chosen one at a time). An in-order
+    /// choice (`ObjectSelectionCardinality::EachInOrder`) publishes its picks
+    /// in the order they were chosen, so the recipient's position in the set
+    /// is the count. Reads the recipient only
+    /// as the identity that locates it in the set; 0 without a recipient or
+    /// when the recipient is not in the set.
+    TrackedSetMembersBeforeRecipient,
     /// CR 608.2c + CR 400.7: Count of members of the most recent tracked set that
     /// additionally satisfy the inner filter. Used for "for each nontoken creature
     /// you controlled that was destroyed this way" patterns where the tracked set
@@ -18951,6 +19049,7 @@ impl QuantityRef {
             | QuantityRef::BasicLandTypeCount { .. }
             | QuantityRef::UnlockedDoorCount { .. }
             | QuantityRef::TrackedSetSize
+            | QuantityRef::TrackedSetMembersBeforeRecipient
             | QuantityRef::FilteredTrackedSetSize { .. }
             | QuantityRef::RepeatedProcessSetSize { .. }
             | QuantityRef::ExiledFromHandThisResolution
@@ -19137,6 +19236,7 @@ impl QuantityRef {
             | QuantityRef::BasicLandTypeCount { .. }
             | QuantityRef::UnlockedDoorCount { .. }
             | QuantityRef::TrackedSetSize
+            | QuantityRef::TrackedSetMembersBeforeRecipient
             | QuantityRef::ExiledFromHandThisResolution
             // CR 608.2c: the resolution's placed-sticker record, not an object.
             | QuantityRef::NameStickerLetterCount {
@@ -19286,6 +19386,7 @@ impl QuantityRef {
             | QuantityRef::BasicLandTypeCount { .. }
             | QuantityRef::UnlockedDoorCount { .. }
             | QuantityRef::TrackedSetSize
+            | QuantityRef::TrackedSetMembersBeforeRecipient
             | QuantityRef::FilteredTrackedSetSize { .. }
             | QuantityRef::RepeatedProcessSetSize { .. }
             | QuantityRef::ExiledFromHandThisResolution
@@ -20606,7 +20707,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::TriggeringScryLookCount | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::PlayerCounter { .. } | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::PlayerEnergy { .. } | QuantityRef::CountersAmongPlayersAndPermanents
-        | QuantityRef::Variable { .. } | QuantityRef::TrackedSetSize
+        | QuantityRef::Variable { .. } | QuantityRef::TrackedSetSize | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::ExiledFromHandThisResolution | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. } | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount | QuantityRef::EventContextSourceCostX
@@ -33023,6 +33124,10 @@ pub enum Effect {
         forced_to: Option<TargetFilter>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         new_target: Option<TargetFilter>,
+        /// Who picks each new target: the chooser (the default), or the game
+        /// at random ("reselect its target at random" — Grip of Chaos).
+        #[serde(default, skip_serializing_if = "RetargetPick::is_chosen")]
+        pick: RetargetPick,
     },
     /// CR 701.40a: Manifest — put the top card of a player's library onto the
     /// battlefield face down as a 2/2 creature with no text, no name, no
@@ -35940,6 +36045,10 @@ fn quantity_ref_recipient_read_with(
             scope: CountScope::RecipientController,
             ..
         } => RecipientRead::Characteristics,
+        // CR 608.2c: "chosen before it" locates the recipient in the chosen
+        // set; which members count depends on which object it is, never on
+        // its characteristics.
+        QuantityRef::TrackedSetMembersBeforeRecipient => RecipientRead::PopulationIdentity,
         QuantityRef::HandSize { player }
         | QuantityRef::LifeTotal { player }
         | QuantityRef::GraveyardSize { player }
@@ -37196,6 +37305,23 @@ pub enum CopyRetargetPermission {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         new_target: Option<TargetFilter>,
     },
+}
+
+/// CR 115.7: who picks the new targets of an `Effect::ChangeTargets`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RetargetPick {
+    /// The effect's chooser picks them (CR 115.7a–d).
+    #[default]
+    Chosen,
+    /// "reselect its target at random" (Grip of Chaos): no player decides;
+    /// each target becomes one picked uniformly among its legal targets.
+    AtRandom,
+}
+
+impl RetargetPick {
+    pub fn is_chosen(&self) -> bool {
+        matches!(self, Self::Chosen)
+    }
 }
 
 /// CR 115.7 + CR 707.10c: which stack objects a random target reselection
@@ -41923,7 +42049,10 @@ impl Effect {
                 ..
             } => matches!(
                 countered_spell_zone,
-                Some(SpellStackToGraveyardReplacement::Library { .. })
+                Some(
+                    SpellStackToGraveyardReplacement::Library { .. }
+                        | SpellStackToGraveyardReplacement::LibraryTopOrBottom
+                )
             ),
 
             // Three legs, all required. `origin: None` means "derive the origin
@@ -43156,6 +43285,7 @@ macro_rules! define_effect_quantity_walk {
                 }
                 Some(
                     SpellStackToGraveyardReplacement::Exile
+                    | SpellStackToGraveyardReplacement::LibraryTopOrBottom
                     | SpellStackToGraveyardReplacement::Hand,
                 )
                 | None => {}
@@ -51167,6 +51297,11 @@ pub enum ReplacementCondition {
     /// Used by Stranglehold ("If a player would begin an extra turn...").
     /// Evaluated by `begin_turn_matcher` against `ProposedEvent::BeginTurn`.
     OnlyExtraTurn,
+    /// CR 500.1 + CR 614.1b: Replacement applies only to the beginning of the
+    /// named step ("If you would begin your draw step, you may skip that step
+    /// instead" — Fasting). Read against `ProposedEvent::BeginPhase::phase`;
+    /// every other event fails it. Whose step it is stays on `valid_player`.
+    BeginsStep { step: Phase },
     /// CR 614.1a + CR 111.1: Gate a `CreateToken` replacement on whether the
     /// proposed event creates a token whose subtypes overlap a fixed set.
     /// Used by Xorn ("if you would create one or more Treasure tokens, …") and
@@ -51352,6 +51487,7 @@ impl ReplacementCondition {
             | Self::LifeLossFrom { .. }
             | Self::LifeWouldFallTo { .. }
             | Self::OnlyExtraTurn
+            | Self::BeginsStep { .. }
             | Self::TokenSubtypeMatches { .. }
             | Self::TokenCoreTypeMatches { .. }
             | Self::FirstTokenCreationEachTurn { .. }

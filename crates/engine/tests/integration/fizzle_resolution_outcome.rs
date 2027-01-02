@@ -445,7 +445,7 @@ fn vandal_with_no_artifact_has_one_placement_identity_but_no_resolving_trigger()
         .iter()
         .any(|event| matches!(event, GameEvent::AbilityTriggered { .. })));
     assert!(!result.events.iter().any(
-        |event| matches!(event, GameEvent::StackPushed { object_id } if *object_id == removed[0])
+        |event| matches!(event, GameEvent::StackPushed { object_id, .. } if *object_id == removed[0])
     ));
     assert!(r.state().stack.is_empty() && r.state().pending_trigger.is_none());
     assert!(matches!(r.state().waiting_for, WaitingFor::Priority { .. }));
@@ -2250,7 +2250,7 @@ fn damage_control_crew_without_legal_modes_reports_placement_removal() {
         assert_ne!(*removed, crew);
         assert_eq!(reports(&events, *removed), [NoLegalTarget]);
         assert!(!events.iter().any(
-            |event| matches!(event, GameEvent::StackPushed {object_id} if object_id == removed)
+            |event| matches!(event, GameEvent::StackPushed { object_id, .. } if object_id == removed)
         ));
         let occurrences: Vec<_> = events
             .iter()

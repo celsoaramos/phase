@@ -3837,8 +3837,10 @@ fn restate_exile_until_found_card_and_rest(text: &str) -> Option<String> {
 /// cards into your hand"), or a choice among such moves.
 fn moves_chosen_cards(effect: &Effect) -> bool {
     match effect {
+        // CR 608.2c: moving the chosen cards of one type ("all land cards
+        // chosen this way") moves chosen cards too (Hew the Entwood).
         Effect::ChangeZoneAll {
-            target: TargetFilter::TrackedSet { .. },
+            target: TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. },
             ..
         } => true,
         Effect::ChooseOneOf { branches, .. } => {
@@ -8127,27 +8129,35 @@ fn recognize_counter_loses_abilities_rider(lower: &str) -> Option<CounterLosesAb
 /// continuation clause (Memory Lapse, Remand, Spell Crumple). Operates on
 /// lowercased text; tolerates a trailing period/whitespace. Returns the parsed
 /// [`SpellStackToGraveyardReplacement`], or `None` for an unsupported destination
-/// (Hinder's "your choice of the top or bottom") so those cards are honestly
-/// gapped rather than misparsed. "Exile it instead" also returns `None`: it
+/// so those cards are honestly gapped rather than misparsed. "Exile it instead"
+/// also returns `None`: it
 /// lowers to the `ChangeZone { Exile, ParentTarget }` rider `counter::resolve`
 /// reads (Dissipate, Transcendent Dragon).
 ///
 /// Composed from independent axes rather than enumerated as full strings:
 ///   - spell anaphor ("that spell" / "that card" / "it").
-///   - destination ("on top of its owner's library" / "on the bottom of its
-///     owner's library" / "into its owner's hand").
+///   - card anaphor after "put" ("it" / "that card").
+///   - destination ("on top of its owner's library" / "on your choice of the
+///     top or bottom of its owner's library" / "on the bottom of its owner's
+///     library" / "into its owner's hand").
 fn recognize_counter_spell_zone_redirect(lower: &str) -> Option<SpellStackToGraveyardReplacement> {
     let clause = lower.trim().trim_end_matches('.').trim_end();
     let mut parser = (
         tag::<_, _, OracleError<'_>>("if "),
         alt((tag("that spell"), tag("that card"), tag("it"))),
-        tag(" is countered this way, put it "),
+        tag(" is countered this way, put "),
+        alt((tag("it "), tag("that card "))),
         alt((
             value(
                 SpellStackToGraveyardReplacement::Library {
                     position: LibraryPosition::Top,
                 },
                 tag("on top of its owner's library"),
+            ),
+            // CR 401.7 + CR 608.2d: Hinder — the end is chosen on resolution.
+            value(
+                SpellStackToGraveyardReplacement::LibraryTopOrBottom,
+                tag("on your choice of the top or bottom of its owner's library"),
             ),
             value(
                 SpellStackToGraveyardReplacement::Library {
@@ -8166,7 +8176,7 @@ fn recognize_counter_spell_zone_redirect(lower: &str) -> Option<SpellStackToGrav
     parser
         .parse(clause)
         .ok()
-        .map(|(_, (_, _, _, destination, _, _))| destination)
+        .map(|(_, (_, _, _, _, destination, _, _))| destination)
 }
 
 /// CR 707.10c: nom parser for the "[you] may choose [a] new target[s] for
@@ -12743,7 +12753,7 @@ fn revealed_this_way_keep_head(lower: &str) -> bool {
     };
     matches!(
         parse_dig_keep_lead(before),
-        Ok((after, (_, DigKeepVerb::Put | DigKeepVerb::Return)))
+        Ok((after, (_, DigKeepVerb::Put | DigKeepVerb::Return | DigKeepVerb::Choose)))
             if alt((tag::<_, _, OracleError<'_>>("all "), tag("each ")))
                 .parse(after)
                 .is_err()
@@ -12764,10 +12774,20 @@ fn parse_revealed_this_way_keep(
     let (_, before) = take_until::<_, _, OracleError<'_>>(" revealed this way")
         .parse(lower.trim_start())
         .ok()?;
-    let (after_put, (you_may, _)) = parse_dig_keep_lead(before).ok()?;
-    destination?;
+    let (after_put, (you_may, verb)) = parse_dig_keep_lead(before).ok()?;
+    // CR 608.2c: "choose <cards> revealed this way" names the kept cards and
+    // moves none; the following instructions route the chosen cards (Hew the
+    // Entwood). A put names its destination.
+    if verb != DigKeepVerb::Choose {
+        destination?;
+    }
     let optional = you_may.is_some();
     let (filter_text, quantity) = alt((
+        // CR 107.1c: "any number of" — zero or more of them.
+        value(
+            PutCount::AnyNumber,
+            tag::<_, _, OracleError<'_>>("any number of "),
+        ),
         map(
             preceded(
                 tag::<_, _, OracleError<'_>>("up to "),
@@ -14595,10 +14615,10 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         }
         // CR 701.6a + CR 614.1a: "If that spell is countered this way, put it
         // <zone> instead of into that player's graveyard." (Memory Lapse,
-        // Remand, Spell Crumple). The `scan_contains` pre-guard mirrors the
-        // source-rider arms above; the real classification is the combinator
-        // recognizer, which returns `None` for unsupported destinations
-        // (Hinder) so those cards stay honestly gapped; "exile it instead"
+        // Remand, Spell Crumple, Hinder). The `scan_contains` pre-guard mirrors
+        // the source-rider arms above; the real classification is the combinator
+        // recognizer, which returns `None` for unsupported destinations so those
+        // cards stay honestly gapped; "exile it instead"
         // (Transcendent Dragon) also returns `None` and lowers to the exile rider.
         Effect::Counter { .. }
             if nom_primitives::scan_contains(&lower, "countered this way") => // allow-noncombinator
