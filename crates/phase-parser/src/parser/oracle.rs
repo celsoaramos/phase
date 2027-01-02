@@ -12892,6 +12892,46 @@ fn non_self_exile_cost_zone(cost: &AbilityCost) -> Option<Zone> {
     })
 }
 
+/// CR 118.3 + CR 608.2k: the description of the one object an activation cost has its payer
+/// choose ("untap a tapped land an opponent controls"), when that object is the only one the
+/// cost can record as its cost-paid object: exactly one chosen-object leg, naming one object,
+/// and no other payment component that writes the cost-paid slot. `None` otherwise, so an
+/// ambiguous "that <noun>" stays unbound.
+fn sole_chosen_cost_object(
+    cost: &AbilityCost,
+    components: &[Vec<crate::types::ability::CostCategory>],
+) -> Option<TargetFilter> {
+    let legs = match cost {
+        AbilityCost::Composite { costs } => costs.as_slice(),
+        leaf => std::slice::from_ref(leaf),
+    };
+    let mut chosen = legs
+        .iter()
+        .filter(|leg| leg.chosen_object_effect_filter().is_some());
+    let (Some(leg), None) = (chosen.next(), chosen.next()) else {
+        return None;
+    };
+    // CR 118.3: a library placement of several cards chooses several objects.
+    if let AbilityCost::EffectCost { effect, .. } = leg {
+        if let Effect::PutAtLibraryPosition {
+            count: QuantityExpr::Fixed { value },
+            ..
+        } = effect.as_ref()
+        {
+            if *value != 1 {
+                return None;
+            }
+        }
+    }
+    let other_slot_writer = components.iter().flatten().any(|category| {
+        crate::parser::oracle_effect::conditions::cost_category_binds_cost_paid_object(*category)
+    });
+    if other_slot_writer {
+        return None;
+    }
+    leg.chosen_object_effect_filter().cloned()
+}
+
 fn parse_activated_ability_ir(
     cost_text: &str,
     effect_text: &str,
@@ -12935,6 +12975,12 @@ fn parse_activated_ability_ir(
         &mut ctx.current_ability_cost_components,
         cost.component_categories(),
     );
+    // CR 118.3 + CR 608.2k: and the one object the cost has its payer choose, when it is
+    // the cost's only cost-paid object ("that land" — Benthic Explorers).
+    let prev_chosen_cost_object = std::mem::replace(
+        &mut ctx.current_ability_chosen_cost_object,
+        sole_chosen_cost_object(&cost, &ctx.current_ability_cost_components),
+    );
     // CR 707.9a: thread the activated-ability index so "except it has this
     // ability" inside the effect body resolves to RetainPrintedAbilityFromSource.
     let prev_ability_index = ctx.current_ability_index;
@@ -12949,6 +12995,7 @@ fn parse_activated_ability_ir(
 
     ctx.current_ability_exile_cost_zone = prev_exile_zone;
     ctx.current_ability_cost_components = prev_cost_components;
+    ctx.current_ability_chosen_cost_object = prev_chosen_cost_object;
     ctx.current_ability_index = prev_ability_index;
     let lowered_for_activation_zone = lower_ability_ir(&ir);
     // Three-authority precedence for the activation zone. The ORDER IS A RULES

@@ -14697,6 +14697,10 @@ pub struct ManaAbilityCostCursor {
     /// count rather than sharing one value.
     #[serde(default)]
     pub next_counter_choice: usize,
+    /// CR 118.3: how many of `PendingManaAbility::chosen_effect_objects` the cursor has
+    /// carried the chosen-object effect cost out on.
+    #[serde(default)]
+    pub next_effect_object: usize,
     /// CR 602.2b + CR 605.3b + CR 118.11: counters actually removed by this
     /// activation's counter legs so far; `Some(0)` = a counter leg removed none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -17368,6 +17372,12 @@ pub struct PendingManaAbility {
     /// Phyrexian Altar and the broader sacrifice-for-mana-by-property class.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chosen_sacrificed_battlefield: Vec<ObjectId>,
+    /// CR 118.3 + CR 605.3a: the objects the payer chose, one per leg, for this
+    /// activation's chosen-object effect cost ("untap a tapped land an opponent
+    /// controls" — Benthic Explorers). Empty until the choice is made; the effect is
+    /// carried out on them when the cost is paid.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chosen_effect_objects: Vec<ObjectId>,
     /// CR 117.1 + CR 400.7j + CR 608.2k: Public characteristics of the
     /// cost-paid object captured before it leaves its zone. Threaded into
     /// `produce_mana_from_ability` so cost-paid-object quantity refs can
@@ -64700,6 +64710,7 @@ mod tests {
                         collected_evidence: Vec::new(),
                         chosen_exiled: Vec::new(),
                         chosen_sacrificed_battlefield: Vec::new(),
+                        chosen_effect_objects: Vec::new(),
                         cost_paid_object: None,
                         cost_removed_counters: None,
                         batch_siblings: Vec::new(),
@@ -64821,6 +64832,7 @@ mod tests {
                     collected_evidence: Vec::new(),
                     chosen_exiled: Vec::new(),
                     chosen_sacrificed_battlefield: Vec::new(),
+                    chosen_effect_objects: Vec::new(),
                     cost_paid_object: None,
                     cost_removed_counters: None,
                     batch_siblings: Vec::new(),
@@ -72429,6 +72441,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                 collected_evidence: Vec::new(),
                 chosen_exiled: Vec::new(),
                 chosen_sacrificed_battlefield: Vec::new(),
+                chosen_effect_objects: Vec::new(),
                 cost_paid_object: None,
                 cost_removed_counters: None,
                 batch_siblings: Vec::new(),
@@ -77540,6 +77553,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                     collected_evidence: Vec::new(),
                     chosen_exiled: Vec::new(),
                     chosen_sacrificed_battlefield: Vec::new(),
+                    chosen_effect_objects: Vec::new(),
                     cost_paid_object: None,
                     cost_removed_counters: None,
                     batch_siblings: Vec::new(),
@@ -77807,6 +77821,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             collected_evidence: Vec::new(),
             chosen_exiled: Vec::new(),
             chosen_sacrificed_battlefield: Vec::new(),
+            chosen_effect_objects: Vec::new(),
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
@@ -77902,6 +77917,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             collected_evidence: Vec::new(),
             chosen_exiled: Vec::new(),
             chosen_sacrificed_battlefield: Vec::new(),
+            chosen_effect_objects: Vec::new(),
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
@@ -83618,6 +83634,7 @@ mod restored_exact_attack_authority_tests {
             collected_evidence: Vec::new(),
             chosen_exiled: Vec::new(),
             chosen_sacrificed_battlefield: Vec::new(),
+            chosen_effect_objects: Vec::new(),
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
@@ -85125,6 +85142,7 @@ mod announcement_in_flight_recipient_tests {
             collected_evidence: Vec::new(),
             chosen_exiled: Vec::new(),
             chosen_sacrificed_battlefield: Vec::new(),
+            chosen_effect_objects: Vec::new(),
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),

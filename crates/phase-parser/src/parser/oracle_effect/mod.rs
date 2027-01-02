@@ -77127,6 +77127,9 @@ fn parse_effect_chain_ir_body(
             // components, so "the discarded card" in any effect chunk names the
             // card discarded for the cost (Hisoka, Minamo Sensei).
             current_ability_cost_components: ctx.current_ability_cost_components.clone(),
+            // CR 118.3 + CR 608.2k: and the one object its cost has its payer choose, so
+            // "that land" in any effect chunk names it (Benthic Explorers).
+            current_ability_chosen_cost_object: ctx.current_ability_chosen_cost_object.clone(),
             parent_target_available,
             // CR 406.6 + CR 607.2a: what the EARLIER clauses of this same
             // chain publish. Over an exile producer a later singular "the

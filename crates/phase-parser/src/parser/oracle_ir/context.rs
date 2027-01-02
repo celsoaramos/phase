@@ -1249,6 +1249,13 @@ pub struct ParseContext {
     /// cost-paid object and that component has the participle's category;
     /// otherwise the participle describes an effect's action or is ambiguous.
     pub current_ability_cost_components: Vec<Vec<CostCategory>>,
+    /// CR 118.3 + CR 608.2k: the description of the one object the enclosing activated
+    /// ability's cost has its payer choose ("untap a tapped land an opponent controls" —
+    /// Benthic Explorers), when that chosen object is the only one the cost can record as
+    /// its cost-paid object. Set by `parse_activated_ability_ir` beside
+    /// `current_ability_cost_components` and restored after the ability; `None` otherwise.
+    /// "that land" in the effect names that object only while this is set.
+    pub current_ability_chosen_cost_object: Option<TargetFilter>,
     /// CR 608.2c: The current effect-chain chunk has an earlier typed object
     /// referent that `ParentTarget` can legally bind to. Standalone clause
     /// parsing leaves this false so bare "it" defaults to SelfRef instead of

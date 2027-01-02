@@ -27,7 +27,10 @@ use super::super::oracle_keyword::parse_granted_keyword_fragment;
 use super::super::oracle_quantity::{
     parse_cda_quantity_with_context, parse_event_context_quantity,
 };
-use super::super::oracle_target::{parse_cost_paid_object_reference, parse_type_phrase_folding};
+use super::super::oracle_target::{
+    parse_chosen_cost_object_demonstrative, parse_cost_paid_object_reference,
+    parse_type_phrase_folding,
+};
 use super::super::oracle_util::{
     parse_count_multiplier, parse_mana_production, parse_number, TextPair,
 };
@@ -57,15 +60,18 @@ pub(super) fn try_parse_for_each_color_mana_public(text: &str) -> Option<Effect>
 /// measures: mana *types* (colorless included) or mana *colors* (colorless
 /// excluded). Input is lowercase.
 fn parse_could_produce_head(input: &str) -> OracleResult<'_, CouldProduceMeasure> {
-    terminated(
-        preceded(
-            (tag("mana of any "), opt(tag("one "))),
-            alt((
-                value(CouldProduceMeasure::Types, tag("type")),
-                value(CouldProduceMeasure::Colors, tag("color")),
-            )),
-        ),
-        (tag(" "), opt(tag("that "))),
+    terminated(parse_could_produce_measure, (tag(" "), opt(tag("that ")))).parse(input)
+}
+
+/// CR 106.7 + CR 106.1b / CR 105.1: "mana of any [one] (type|color)", the measure
+/// of a could-produce head, without the relative "that" that may follow it.
+fn parse_could_produce_measure(input: &str) -> OracleResult<'_, CouldProduceMeasure> {
+    preceded(
+        (tag("mana of any "), opt(tag("one "))),
+        alt((
+            value(CouldProduceMeasure::Types, tag("type")),
+            value(CouldProduceMeasure::Colors, tag("color")),
+        )),
     )
     .parse(input)
 }
@@ -528,16 +534,27 @@ pub(super) fn try_parse_add_mana_effect_with_context(
         //   (and the exile-cost gate) stay in one place.
         let cost_context: &ParseContext = ctx;
         if let Some(((measure, land_filter), _)) = nom_on_lower(rest, &rest_lower, |i| {
-            (
-                parse_could_produce_head,
-                terminated(
-                    alt((parse_could_produce_census_subject, |input| {
-                        parse_cost_paid_object_reference(input, cost_context)
-                    })),
-                    tag(" could produce"),
+            alt((
+                // CR 118.3 + CR 608.2k: "that land", the land the cost untapped (Benthic
+                // Explorers) — "that" here is the demonstrative, not the head's relative.
+                (
+                    terminated(parse_could_produce_measure, tag(" ")),
+                    terminated(
+                        |input| parse_chosen_cost_object_demonstrative(input, cost_context),
+                        tag(" could produce"),
+                    ),
                 ),
-            )
-                .parse(i)
+                (
+                    parse_could_produce_head,
+                    terminated(
+                        alt((parse_could_produce_census_subject, |input| {
+                            parse_cost_paid_object_reference(input, cost_context)
+                        })),
+                        tag(" could produce"),
+                    ),
+                ),
+            ))
+            .parse(i)
         }) {
             return Some(Effect::Mana {
                 produced: ManaProduction::AnyProduceableBy {
@@ -551,9 +568,8 @@ pub(super) fn try_parse_add_mana_effect_with_context(
                 target: where_x_target,
             });
         }
-        // CR 106.7: a could-produce clause whose subject neither form names
-        // (Benthic Explorers' "that land", bound by a cost the parser does not
-        // carry) stays unparsed. Falling through would reach the any-color
+        // CR 106.7: a could-produce clause whose subject no form names ("that land"
+        // with no chosen-object cost to name) stays unparsed. Falling through would reach the any-color
         // branch below and offer every color the clause restricts.
         if nom_on_lower(rest, &rest_lower, |i| {
             value(
@@ -4205,11 +4221,11 @@ mod tests {
         assert_eq!(land_filter, TargetFilter::CostPaidObject);
     }
 
-    /// Benthic Explorers' "that land" is an `EffectCost` referent this parser
-    /// does not bind, and "the exiled card" is an effect participle unless the
-    /// ability has an exile cost. Both must stay unparsed (coverage honest-red)
-    /// rather than fall into the census or the cost-referent arm. The
-    /// sacrificed-land form on the same parser is the paired positive.
+    /// "that land" names nothing without a chosen-object cost in scope, and "the
+    /// exiled card" is an effect participle unless the ability has an exile cost.
+    /// Both must stay unparsed (coverage honest-red) rather than fall into the
+    /// census or the cost-referent arm. The sacrificed-land form on the same
+    /// parser is the paired positive.
     #[test]
     fn unbound_could_produce_referents_stay_unparsed() {
         assert!(
@@ -4222,6 +4238,36 @@ mod tests {
         );
         assert!(try_parse_add_mana_effect(
             "Add one mana of any type the exiled card could produce"
+        )
+        .is_none());
+    }
+
+    /// CR 118.3 + CR 608.2k: with the activation's chosen-object cost in scope ("untap a
+    /// tapped land an opponent controls" — Benthic Explorers), "that land" is the cost-paid
+    /// object; a cost that chose a creature does not make "that land" mean it.
+    #[test]
+    fn that_land_names_the_land_the_cost_chose() {
+        let mut ctx = ParseContext {
+            current_ability_chosen_cost_object: Some(TargetFilter::Typed(
+                TypedFilter::land().controller(ControllerRef::Opponent),
+            )),
+            ..ParseContext::default()
+        };
+        let Some(Effect::Mana {
+            produced: ManaProduction::AnyProduceableBy { land_filter, .. },
+            ..
+        }) = try_parse_add_mana_effect_with_context(
+            "Add one mana of any type that land could produce",
+            &mut ctx,
+        )
+        else {
+            panic!("that land reads the cost's chosen land");
+        };
+        assert_eq!(land_filter, TargetFilter::CostPaidObject);
+        ctx.current_ability_chosen_cost_object = Some(TargetFilter::Typed(TypedFilter::creature()));
+        assert!(try_parse_add_mana_effect_with_context(
+            "Add one mana of any type that land could produce",
+            &mut ctx,
         )
         .is_none());
     }

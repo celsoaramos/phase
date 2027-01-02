@@ -7523,7 +7523,7 @@ fn is_sole_slot_binding_cost_kind(kind: CostCategory, ctx: &ParseContext) -> boo
 /// here (`KeywordCost`), is treated as binding on purpose, so an ambiguous
 /// reference stays an honest unsupported clause rather than resolving wrong.
 /// Exhaustive match with no wildcard arm, so a new category must be classified.
-fn cost_category_binds_cost_paid_object(category: CostCategory) -> bool {
+pub(crate) fn cost_category_binds_cost_paid_object(category: CostCategory) -> bool {
     match category {
         CostCategory::ManaOnly
         | CostCategory::TapsSelf

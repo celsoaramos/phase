@@ -699,6 +699,7 @@ pub(super) fn prepare_mana_ability_excluding(
         collected_evidence: Vec::new(),
         chosen_exiled: Vec::new(),
         chosen_sacrificed_battlefield: Vec::new(),
+        chosen_effect_objects: Vec::new(),
         cost_paid_object: None,
         cost_removed_counters: None,
         batch_siblings: Vec::new(),
@@ -1741,6 +1742,7 @@ fn begin_mana_ability_activation(
             collected_evidence: Vec::new(),
             chosen_exiled: Vec::new(),
             chosen_sacrificed_battlefield: Vec::new(),
+            chosen_effect_objects: Vec::new(),
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
@@ -2518,6 +2520,78 @@ pub fn handle_sacrifice_for_mana_ability(
     let mut updated = pending.clone();
     updated.chosen_sacrificed_battlefield = chosen.to_vec();
     updated.cost_paid_object = captured;
+    continue_mana_ability_activation(state, updated, events)
+}
+
+/// CR 118.3 + CR 605.3a: The legs of a mana ability's chosen-object effect cost — the
+/// effect every leg carries out and how many objects the payer chooses. `Ok(None)` when the
+/// cost has no such leg. Legs that differ from one another, or carry a relation among the
+/// chosen objects, have no mana-ability payer and are refused.
+fn chosen_object_effect_cost_legs(
+    ability: &AbilityDefinition,
+) -> Result<Option<(&Effect, u32)>, EngineError> {
+    let Some(cost) = ability.cost.as_ref() else {
+        return Ok(None);
+    };
+    let components = match cost {
+        AbilityCost::Composite { costs } => costs.as_slice(),
+        leaf => std::slice::from_ref(leaf),
+    };
+    let mut legs = components
+        .iter()
+        .filter(|leg| leg.chosen_object_effect_filter().is_some());
+    let Some(first) = legs.next() else {
+        return Ok(None);
+    };
+    let AbilityCost::EffectCost {
+        effect,
+        constraint: None,
+    } = first
+    else {
+        return Err(EngineError::ActionNotAllowed(
+            "This mana ability cost can't be paid".to_string(),
+        ));
+    };
+    let mut count = 1u32;
+    for leg in legs {
+        if leg != first {
+            return Err(EngineError::ActionNotAllowed(
+                "This mana ability cost can't be paid".to_string(),
+            ));
+        }
+        count = count.saturating_add(1);
+    }
+    Ok(Some((effect.as_ref(), count)))
+}
+
+/// CR 118.3 + CR 605.3a + CR 608.2k: Record the object chosen for one leg of a mana
+/// ability's chosen-object effect cost. The first object chosen is the cost-paid object
+/// ("that land"), captured as the cost found it with what it could produce (CR 106.7).
+pub fn handle_effect_on_chosen_for_mana_ability(
+    state: &mut GameState,
+    legal_choices: &[ObjectId],
+    pending: &PendingManaAbility,
+    chosen: &[ObjectId],
+    events: &mut Vec<GameEvent>,
+) -> Result<WaitingFor, EngineError> {
+    let [object] = chosen else {
+        return Err(EngineError::InvalidAction(
+            "Choose exactly one object for this cost".to_string(),
+        ));
+    };
+    if !legal_choices.contains(object) {
+        return Err(EngineError::InvalidAction(
+            "That object can't be chosen for this cost".to_string(),
+        ));
+    }
+    let mut updated = pending.clone();
+    if updated.cost_paid_object.is_none() {
+        updated.cost_paid_object = state.objects.get(object).map(|paid| {
+            let lki = super::mana_sources::snapshot_with_produceable_mana_types(state, paid);
+            CostPaidObjectSnapshot::capture(paid, lki)
+        });
+    }
+    updated.chosen_effect_objects.push(*object);
     continue_mana_ability_activation(state, updated, events)
 }
 
@@ -3414,6 +3488,46 @@ pub(super) fn advance_mana_ability_activation(
         }
     }
 
+    // CR 118.3 + CR 601.2h + CR 605.3a: an effect cost on an object the payer chooses
+    // ("untap a tapped land an opponent controls" — Benthic Explorers) is chosen a leg at
+    // a time before any cost is paid; the effect is carried out on the chosen objects when
+    // the cursor pays the cost. A leg is offered only the objects after which every later
+    // leg can still be paid.
+    if let Some((effect, legs)) = chosen_object_effect_cost_legs(&ability_def)? {
+        let chosen_so_far = u32::try_from(pending.chosen_effect_objects.len()).unwrap_or(u32::MAX);
+        if chosen_so_far < legs {
+            let options = super::engine_payment_choices::next_chosen_object_leg_options(
+                state,
+                pending.player,
+                pending.source_id,
+                effect,
+                &pending.chosen_effect_objects,
+                legs,
+                None,
+            )?;
+            if options.is_empty() {
+                return Err(EngineError::ActionNotAllowed(
+                    "No object can pay this mana ability cost".to_string(),
+                ));
+            }
+            return Ok(WaitingFor::PayCost {
+                player: pending.player,
+                kind: PayCostKind::EffectOnChosen {
+                    effect: Box::new(effect.clone()),
+                    chosen: pending.chosen_effect_objects.clone(),
+                    legs,
+                    constraint: None,
+                },
+                choices: options,
+                count: 1,
+                min_count: 1,
+                resume: CostResume::ManaAbility {
+                    mana_ability: Box::new(pending),
+                },
+            });
+        }
+    }
+
     // CR 605.2 + CR 701.59: "Collect evidence N" in a (possibly composite)
     // mana-ability cost (Cryptex) requires interactively exiling graveyard
     // cards before any mana is produced. Surface the choice via the shared
@@ -3780,6 +3894,7 @@ fn mana_ability_cost_cursor(
         next_exiled: 0,
         next_sacrificed: 0,
         next_counter_choice: 0,
+        next_effect_object: 0,
         cost_removed_counters: None,
         counter_removal: None,
         selected_exile_remaining: None,
@@ -3956,6 +4071,11 @@ fn ensure_mana_ability_selection_cursor_consumed(
     if cursor.next_counter_choice != pending.chosen_counter_counts.len() {
         return Err(EngineError::InvalidAction(
             "Too many counter-count choices announced for mana ability cost".to_string(),
+        ));
+    }
+    if cursor.next_effect_object != pending.chosen_effect_objects.len() {
+        return Err(EngineError::InvalidAction(
+            "Too many objects chosen for mana ability cost".to_string(),
         ));
     }
     Ok(())
@@ -4332,6 +4452,46 @@ fn pay_mana_ability_cost_component(
                 events,
                 cost_event_start,
             )
+        }
+        // CR 118.3 + CR 601.2h: carry a chosen-object effect cost out on the object chosen
+        // for this leg, if the cost's description still admits it.
+        AbilityCost::EffectCost {
+            effect,
+            constraint: None,
+        } if cost.chosen_object_effect_filter().is_some() => {
+            let object = *pending
+                .chosen_effect_objects
+                .get(cursor.next_effect_object)
+                .ok_or_else(|| {
+                    EngineError::InvalidAction(
+                        "Missing chosen object for mana ability cost".to_string(),
+                    )
+                })?;
+            let still_admitted = super::engine_payment_choices::next_chosen_object_leg_options(
+                state,
+                pending.player,
+                pending.source_id,
+                effect,
+                &[],
+                1,
+                None,
+            )?
+            .contains(&object);
+            if !still_admitted {
+                return Err(EngineError::ActionNotAllowed(
+                    "The chosen object can no longer pay this cost".to_string(),
+                ));
+            }
+            super::engine_payment_choices::apply_chosen_object_effect(
+                state,
+                pending.player,
+                pending.source_id,
+                effect,
+                object,
+                events,
+            )?;
+            cursor.next_effect_object += 1;
+            Ok(ManaAbilityPaymentProgress::Complete)
         }
         cost if is_self_contained_mana_subcost(cost) => {
             // CR 602.2b + CR 605.3b: a fixed- or ALL-count self counter leg
@@ -7323,6 +7483,9 @@ pub(crate) fn cost_requires_object_choice(
             .as_ref()
             .and_then(collect_evidence_cost_amount)
             .is_some()
+        // CR 118.3: a chosen-object effect cost ("untap a tapped land an opponent
+        // controls") asks for its object; a refused shape is never auto-paid either.
+        || !matches!(chosen_object_effect_cost_legs(ability), Ok(None))
 }
 
 /// CR 118.3 + CR 608.2h: The objects a mana ability's exile or sacrifice cost
@@ -14499,6 +14662,7 @@ mod tests {
             collected_evidence: Vec::new(),
             chosen_exiled: Vec::new(),
             chosen_sacrificed_battlefield: Vec::new(),
+            chosen_effect_objects: Vec::new(),
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
@@ -14609,6 +14773,7 @@ mod tests {
             collected_evidence: Vec::new(),
             chosen_exiled: Vec::new(),
             chosen_sacrificed_battlefield: Vec::new(),
+            chosen_effect_objects: Vec::new(),
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
@@ -14828,6 +14993,7 @@ mod tests {
                 collected_evidence: Vec::new(),
                 chosen_exiled: Vec::new(),
                 chosen_sacrificed_battlefield: Vec::new(),
+                chosen_effect_objects: Vec::new(),
                 cost_paid_object: None,
                 cost_removed_counters: None,
                 batch_siblings: Vec::new(),
@@ -15069,6 +15235,7 @@ mod tests {
             collected_evidence: Vec::new(),
             chosen_exiled: Vec::new(),
             chosen_sacrificed_battlefield: Vec::new(),
+            chosen_effect_objects: Vec::new(),
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
@@ -15183,6 +15350,7 @@ mod tests {
             collected_evidence: Vec::new(),
             chosen_exiled: Vec::new(),
             chosen_sacrificed_battlefield: Vec::new(),
+            chosen_effect_objects: Vec::new(),
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
@@ -16329,6 +16497,7 @@ mod tests {
             collected_evidence: Vec::new(),
             chosen_exiled: Vec::new(),
             chosen_sacrificed_battlefield: Vec::new(),
+            chosen_effect_objects: Vec::new(),
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
@@ -17262,6 +17431,7 @@ mod tests {
             collected_evidence: Vec::new(),
             chosen_exiled: Vec::new(),
             chosen_sacrificed_battlefield: Vec::new(),
+            chosen_effect_objects: Vec::new(),
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
@@ -17717,6 +17887,7 @@ mod tests {
             collected_evidence: Vec::new(),
             chosen_exiled: Vec::new(),
             chosen_sacrificed_battlefield: Vec::new(),
+            chosen_effect_objects: Vec::new(),
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
@@ -18292,6 +18463,7 @@ mod tests {
             collected_evidence: Vec::new(),
             chosen_exiled: Vec::new(),
             chosen_sacrificed_battlefield: Vec::new(),
+            chosen_effect_objects: Vec::new(),
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
@@ -18374,6 +18546,7 @@ mod tests {
             collected_evidence: Vec::new(),
             chosen_exiled: Vec::new(),
             chosen_sacrificed_battlefield: Vec::new(),
+            chosen_effect_objects: Vec::new(),
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
@@ -18513,6 +18686,7 @@ mod tests {
             collected_evidence: Vec::new(),
             chosen_exiled: Vec::new(),
             chosen_sacrificed_battlefield: Vec::new(),
+            chosen_effect_objects: Vec::new(),
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
@@ -18587,6 +18761,7 @@ mod tests {
             collected_evidence: Vec::new(),
             chosen_exiled: Vec::new(),
             chosen_sacrificed_battlefield: Vec::new(),
+            chosen_effect_objects: Vec::new(),
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),
@@ -18755,6 +18930,7 @@ mod tests {
             collected_evidence: Vec::new(),
             chosen_exiled: Vec::new(),
             chosen_sacrificed_battlefield: Vec::new(),
+            chosen_effect_objects: Vec::new(),
             cost_paid_object: None,
             cost_removed_counters: None,
             batch_siblings: Vec::new(),

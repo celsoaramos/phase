@@ -13428,6 +13428,37 @@ pub(crate) fn parse_cost_paid_object_reference<'a>(
     .parse(input)
 }
 
+/// CR 118.3 + CR 608.2k: "that <noun>" naming the one object the enclosing activation's
+/// cost had its payer choose ("{T}, Untap a tapped land an opponent controls: Add one mana of
+/// any type that land could produce" — Benthic Explorers). Accepted ONLY while
+/// `ctx.current_ability_chosen_cost_object` is set and its description is of the noun's card
+/// type; otherwise `nom::Err::Error`, since "that <noun>" then names something else.
+pub(crate) fn parse_chosen_cost_object_demonstrative<'a>(
+    input: &'a str,
+    ctx: &ParseContext,
+) -> OracleResult<'a, TargetFilter> {
+    let Some(TargetFilter::Typed(described)) = ctx.current_ability_chosen_cost_object.as_ref()
+    else {
+        return Err(oracle_err(input));
+    };
+    let (rest, noun) = preceded(
+        tag("that "),
+        alt((
+            value(TypeFilter::Land, tag("land")),
+            value(TypeFilter::Creature, tag("creature")),
+            value(TypeFilter::Artifact, tag("artifact")),
+            value(TypeFilter::Enchantment, tag("enchantment")),
+            value(TypeFilter::Planeswalker, tag("planeswalker")),
+            value(TypeFilter::Permanent, tag("permanent")),
+        )),
+    )
+    .parse(input)?;
+    if !described.type_filters.contains(&noun) {
+        return Err(oracle_err(input));
+    }
+    Ok((rest, TargetFilter::CostPaidObject))
+}
+
 /// CR 608.2k: "the exiled <noun>" as a cost participle — accepted ONLY when
 /// the enclosing ability carries a non-self exile cost
 /// (`ctx.current_ability_exile_cost_zone`); otherwise `nom::Err::Error`, since

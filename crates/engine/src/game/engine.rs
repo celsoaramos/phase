@@ -16567,6 +16567,17 @@ fn apply_non_priority_pass_action(
                     &chosen,
                     &mut events,
                 )?,
+                // CR 118.3 + CR 605.3a: one leg of a mana ability's chosen-object
+                // effect cost ("untap a tapped land an opponent controls").
+                PayCostKind::EffectOnChosen { .. } => {
+                    super::mana_abilities::handle_effect_on_chosen_for_mana_ability(
+                        state,
+                        choices,
+                        pending_mana_ability,
+                        &chosen,
+                        &mut events,
+                    )?
+                }
                 // ReturnToHand, Reveal, ExileFromZone, RemoveCounter, and Behold
                 // do not have mana-ability cost handlers wired today. If a
                 // future mana ability uses one of these CR-valid cost shapes,
@@ -16583,8 +16594,7 @@ fn apply_non_priority_pass_action(
                 // `CostResume::Spell` (targeted activation), never as a mana
                 // ability — unreachable here.
                 | PayCostKind::UnattachFrom { .. }
-                | PayCostKind::Behold { .. }
-                | PayCostKind::EffectOnChosen { .. } => {
+                | PayCostKind::Behold { .. } => {
                     debug_assert!(
                         !matches!(kind, PayCostKind::UnattachFrom { .. }),
                         "UnattachFrom cost cannot resume a mana ability",

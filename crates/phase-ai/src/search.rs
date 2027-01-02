@@ -20988,6 +20988,7 @@ mod tests {
                     collected_evidence: Vec::new(),
                     chosen_exiled: Vec::new(),
                     chosen_sacrificed_battlefield: Vec::new(),
+                    chosen_effect_objects: Vec::new(),
                     cost_paid_object: None,
                     cost_removed_counters: None,
                     batch_siblings: Vec::new(),
