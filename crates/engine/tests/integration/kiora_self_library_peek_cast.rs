@@ -80,10 +80,6 @@ const THE_BELLIGERENT: &str = "Whenever The Belligerent attacks, create a Treasu
 /// mana cost with a life payment) — so this row also proves the sentence binding
 /// is not accidentally scoped to free casts.
 const GWENOM_REMORSELESS: &str = "Deathtouch, lifelink\nWhenever Gwenom attacks, until end of turn, you may look at the top card of your library any time and you may play cards from the top of your library. If you cast a spell this way, pay life equal to its mana value rather than pay its mana cost.";
-/// A duration whose printed scope is a CONJUNCTION — "Until end of turn, for as
-/// long as that card remains on top of your library". Only the first half is
-/// modelled; see the note on the test row.
-const TEMPORAL_APERTURE: &str = "{5}, {T}: Shuffle your library, then reveal the top card. Until end of turn, for as long as that card remains on top of your library, play with the top card of your library revealed and you may play that card without paying its mana cost. (If it has X in its mana cost, X is 0.)";
 
 /// Verbatim Scryfall Oracle text. The class member whose "may" is a
 /// SUBJECT-PHRASE modal ("then THEY may cast a spell from among those cards"),
@@ -391,13 +387,10 @@ fn coordinated_leading_durations_bind_to_the_cast_half() {
         // pool instead of a graveyard.
         ("The Belligerent", THE_BELLIGERENT, &["Artifact"][..]),
         ("Gwenom, Remorseless", GWENOM_REMORSELESS, &["Creature"][..]),
-        // A duration whose PRINTED scope is a conjunction ("Until end of turn,
-        // for as long as that card remains on top of your library"); only the
-        // first half is modelled. `UntilEndOfTurn` is a correct upper bound —
-        // the permission cannot outlive the turn — but it is a PARTIAL model:
-        // shuffling the library mid-turn should end the permission early and
-        // currently does not. Asserted at the bound the engine does model.
-        ("Temporal Aperture", TEMPORAL_APERTURE, &["Artifact"][..]),
+        // Temporal Aperture ("Until end of turn, for as long as that card remains
+        // on top of your library") left this list: its permission is the
+        // `PlayRevealedTopCard` handler, which checks both bounds, not a
+        // `CastFromZone` window (`leading_duration_distribution_7923`).
     ] {
         let parsed = parse(oracle, name, types);
         let Effect::CastFromZone { duration, .. } = parsed_cast_from_zone(&parsed) else {
