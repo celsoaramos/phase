@@ -4851,6 +4851,10 @@ pub enum ManaProduction {
     /// can read a union or a non-object population (First Family). This mana
     /// variant is deliberately NOT parameterized: no mana ability reads either.
     DistinctColorsAmongPermanents { filter: TargetFilter },
+    /// CR 106.1 + CR 107.4e: "Choose a hybrid symbol on a permanent you control. Add one mana of
+    /// each of its colors." (Southport Keep) — like `ChoiceAmongCombinations`, with one
+    /// combination for each distinct hybrid symbol on the permanents `filter` matches.
+    ChoiceAmongHybridSymbols { filter: TargetFilter },
     /// CR 106.1 + CR 109.1: Produce N mana of one chosen color from the distinct
     /// colors present among the objects matching `filter`: permanents, unless
     /// `filter` names another zone through `FilterProp::InZone`, as
@@ -4920,6 +4924,7 @@ macro_rules! define_mana_production_quantity_walk {
             | ManaProduction::Mixed { .. }
             | ManaProduction::ChoiceAmongExiledColors { .. }
             | ManaProduction::ChoiceAmongCombinations { .. }
+            | ManaProduction::ChoiceAmongHybridSymbols { .. }
             | ManaProduction::DistinctColorsAmongPermanents { .. }
             | ManaProduction::TriggerEventManaType
             | ManaProduction::LostThisWay => {}
@@ -5046,6 +5051,9 @@ impl<'de> serde::Deserialize<'de> for ManaProduction {
                     DistinctColorsAmongPermanents {
                         filter: TargetFilter,
                     },
+                    ChoiceAmongHybridSymbols {
+                        filter: TargetFilter,
+                    },
                     AnyOneColorAmongPermanents {
                         #[serde(default = "default_quantity_one")]
                         count: QuantityExpr,
@@ -5150,6 +5158,9 @@ impl<'de> serde::Deserialize<'de> for ManaProduction {
                     },
                     ManaProductionHelper::DistinctColorsAmongPermanents { filter } => {
                         ManaProduction::DistinctColorsAmongPermanents { filter }
+                    }
+                    ManaProductionHelper::ChoiceAmongHybridSymbols { filter } => {
+                        ManaProduction::ChoiceAmongHybridSymbols { filter }
                     }
                     ManaProductionHelper::AnyOneColorAmongPermanents {
                         count,
@@ -24198,6 +24209,26 @@ pub enum RuntimeHandler {
         shielded: TargetFilter,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         condition: Option<ReplacementCondition>,
+    },
+    /// "Each player may tap any number of `tap` they control. For each creature tapped this way,
+    /// that player chooses up to `each` `spare`. Then destroy all `spare` that weren't chosen
+    /// this way by any player." (Raiding Party) — CR 101.4. The other fields are the running
+    /// tally between one player's answer and the next.
+    SpareByTapping {
+        tap: TargetFilter,
+        spare: TargetFilter,
+        each: u32,
+        /// The players who already answered the question being asked.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        asked: Vec<PlayerId>,
+        /// What the players chose to tap, until everything is tapped at once.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        to_tap: Vec<ObjectId>,
+        /// How many each player tapped, once it is done.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tapped: Option<Vec<(PlayerId, u32)>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        spared: Vec<ObjectId>,
     },
 }
 
@@ -45020,6 +45051,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
             RuntimeHandler::PlayRevealedTopCard => "RuntimeHandled:PlayRevealedTopCard",
             RuntimeHandler::ExileHandByTurns { .. } => "RuntimeHandled:ExileHandByTurns",
             RuntimeHandler::ShieldObjects { .. } => "RuntimeHandled:ShieldObjects",
+            RuntimeHandler::SpareByTapping { .. } => "RuntimeHandled:SpareByTapping",
         },
         Effect::Learn => "Learn",
         Effect::Forage => "Forage",

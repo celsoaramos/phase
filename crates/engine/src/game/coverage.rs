@@ -3321,6 +3321,9 @@ fn fmt_mana_production(mp: &ManaProduction) -> String {
             )
         }
         ManaProduction::ChoiceAmongExiledColors { .. } => "1 of exiled cards' colors".into(),
+        ManaProduction::ChoiceAmongHybridSymbols { filter } => {
+            format!("each color of a hybrid symbol on {}", fmt_target(filter))
+        }
         ManaProduction::ChoiceAmongCombinations { options } => {
             let rendered: Vec<String> = options
                 .iter()

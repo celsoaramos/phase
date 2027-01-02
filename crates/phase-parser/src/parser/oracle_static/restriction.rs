@@ -362,6 +362,44 @@ pub(crate) fn parse_gated_self_spell_keyword(tp: &TextPair<'_>) -> Option<Static
     Some(def)
 }
 
+/// CR 113.6 + CR 201.5a: "As long as ~ is on the stack, each creature has "{T}: Prevent the next
+/// 1 damage that would be dealt to this creature by ~ this turn."" (Torrent of Lava) — a static
+/// ability that functions on the stack. The granted ability's "by ~" names the spell that grants
+/// it, not the creature that has it, so that clause is read here and the rest of the line by the
+/// ordinary grant grammar.
+#[inline(never)]
+pub(crate) fn shield_granted_from_the_stack(line: &str) -> Option<StaticDefinition> {
+    let lower = line.to_lowercase();
+    let tp = TextPair::new(line, &lower);
+    let (body, _) = tag::<_, _, OracleError<'_>>("as long as ~ is on the stack, ")
+        .parse(tp.lower)
+        .ok()?;
+    let (_, granted) = all_consuming(terminated(
+        take_until::<_, _, OracleError<'_>>(" by ~ this turn.\""),
+        (tag(" by ~ this turn.\""), opt(tag("."))),
+    ))
+    .parse(body)
+    .ok()?;
+    let start = tp.lower.len() - body.len();
+    let granted = tp.original.get(start..start + granted.len())?;
+    let mut def = super::parse_static_line(&format!("{granted} this turn.\""))?;
+    let [ContinuousModification::GrantAbility { definition }] = def.modifications.as_mut_slice()
+    else {
+        return None;
+    };
+    let Effect::PreventDamage {
+        damage_source_filter: source @ None,
+        ..
+    } = definition.effect.as_mut()
+    else {
+        return None;
+    };
+    *source = Some(TargetFilter::GrantingObject { bound: None });
+    def.active_zones = vec![Zone::Stack];
+    def.description = Some(tp.original.to_string());
+    Some(def)
+}
+
 /// CR 101.2 + CR 615.12 + CR 113.6: "If <condition>, this spell can't be
 /// countered and the damage can't be prevented." (Banefire, Demonfire) — two
 /// statics of the spell that function on the stack, both gated on the leading

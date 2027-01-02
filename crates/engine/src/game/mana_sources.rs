@@ -802,6 +802,7 @@ fn manual_selection_for_option(
             | ManaProduction::ChosenColor { .. }
             | ManaProduction::NotedType { .. }
             | ManaProduction::ChoiceAmongCombinations { .. }
+            | ManaProduction::ChoiceAmongHybridSymbols { .. }
             | ManaProduction::DistinctColorsAmongPermanents { .. }
             | ManaProduction::TriggerEventManaType
             | ManaProduction::LostThisWay => None,
@@ -2722,6 +2723,16 @@ pub fn display_land_mana_pips(
                     push(&mut pips, ManaPip::OneOfColors(union));
                 }
             }
+            ManaProduction::ChoiceAmongHybridSymbols { filter } => {
+                let colors: Vec<ManaColor> =
+                    super::effects::mana::hybrid_symbol_colors(state, None, object_id, filter)
+                        .into_iter()
+                        .filter_map(mana_type_to_color)
+                        .collect();
+                if !colors.is_empty() {
+                    push(&mut pips, ManaPip::OneOfColors(colors));
+                }
+            }
             // CR 903.4 + CR 903.4f: Defer pip color resolution to the
             // frontend, which reads `commander_color_identity` off the
             // controller. Encoding as a typed variant preserves the
@@ -3908,6 +3919,7 @@ pub(crate) fn single_color_production_count(produced: &ManaProduction) -> Option
         | ManaProduction::AnyCombinationOfObjectColors { .. }
         | ManaProduction::ChoiceAmongExiledColors { .. }
         | ManaProduction::ChoiceAmongCombinations { .. }
+        | ManaProduction::ChoiceAmongHybridSymbols { .. }
         | ManaProduction::DistinctColorsAmongPermanents { .. }
         | ManaProduction::TriggerEventManaType
         | ManaProduction::LostThisWay => None,
@@ -3975,6 +3987,15 @@ fn profile_kind_from_production(
                     .map(|combo| combo.iter().map(mana_color_to_type).collect())
                     .collect(),
             ))
+        }
+        ManaProduction::ChoiceAmongHybridSymbols { filter } => {
+            let options = super::effects::mana::hybrid_symbol_combinations(
+                state,
+                Some(resolved),
+                object_id,
+                filter,
+            );
+            (!options.is_empty()).then_some(ActivatableManaProfileKind::CombinationChoices(options))
         }
         ManaProduction::AnyOneColor { color_options, .. } => {
             // CR 106.1 + CR 608.2d: an amount that reads the color chosen for
@@ -5165,6 +5186,21 @@ fn emit_source_rows(
                 })
             })
             .collect(),
+        ManaProduction::ChoiceAmongHybridSymbols { filter } => {
+            super::effects::mana::hybrid_symbol_combinations(
+                state,
+                Some(&resolved),
+                object_id,
+                filter,
+            )
+            .into_iter()
+            .map(|types| SourceRow {
+                mana_type: types[0],
+                atomic_combination: Some(types),
+                restrictions: concrete_restrictions.clone(),
+            })
+            .collect()
+        }
         // CR 605.3b + CR 106.1a/b: Multi-mana from one activation must surface
         // as a single atomic combination so auto-tap does not plan two taps of
         // the same source (issue #2011).
@@ -5454,6 +5490,9 @@ pub fn mana_options_from_production(
                 }
             }
             out
+        }
+        ManaProduction::ChoiceAmongHybridSymbols { filter } => {
+            super::effects::mana::hybrid_symbol_colors(state, None, object_id, filter)
         }
         // CR 106.1: Mixed colorless + colored (e.g. {C}{W}, {C}{C}{R}).
         ManaProduction::Mixed {

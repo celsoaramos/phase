@@ -1931,6 +1931,16 @@ pub(crate) fn mana_choice_prompt(
                     .collect(),
             })
         }
+        // CR 605.3b + CR 107.4e: one combination for each hybrid symbol in reach.
+        ManaProduction::ChoiceAmongHybridSymbols { filter } => {
+            let options = super::effects::mana::hybrid_symbol_combinations(
+                state,
+                count_ability,
+                source_id,
+                filter,
+            );
+            (options.len() > 1).then_some(ManaChoicePrompt::Combination { options })
+        }
         ManaProduction::ChosenColor {
             fixed_alternative, ..
         } => {

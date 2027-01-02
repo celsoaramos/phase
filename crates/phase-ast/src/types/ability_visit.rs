@@ -1505,6 +1505,14 @@ fn effect(e: &$($mut_)? Effect, v: &mut impl FnMut(Symbol<'_>)) {
             quantity(amount, v);
             filter(target, v);
         }
+        Effect::PreventDamage {
+            target,
+            damage_source_filter: Some(source),
+            ..
+        } => {
+            filter(target, v);
+            filter(source, v);
+        }
         Effect::GainLife { amount, .. } => quantity(amount, v),
         Effect::RestartGame {
             exempt: Some(exempt),

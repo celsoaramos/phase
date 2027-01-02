@@ -642,6 +642,7 @@ fn project_mana_production(p: &ManaProduction) -> (Vec<(usize, i64)>, AxisMagnit
         }
         ManaProduction::ChoiceAmongExiledColors { .. }
         | ManaProduction::ChoiceAmongCombinations { .. }
+        | ManaProduction::ChoiceAmongHybridSymbols { .. }
         | ManaProduction::TriggerEventManaType
         | ManaProduction::LostThisWay => (vec![(COLORLESS_INDEX, 1)], AxisMagnitude::Fixed(1)),
         ManaProduction::DistinctColorsAmongPermanents { .. } => {

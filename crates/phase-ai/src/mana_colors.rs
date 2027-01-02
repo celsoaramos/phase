@@ -87,6 +87,7 @@ pub(crate) fn collect_mana_production_colors(
         | ManaProduction::NotedType { .. }
         | ManaProduction::AnyProduceableBy { .. }
         | ManaProduction::ChoiceAmongExiledColors { .. }
+        | ManaProduction::ChoiceAmongHybridSymbols { .. }
         | ManaProduction::AnyInCommandersColorIdentity { .. }
         | ManaProduction::DistinctColorsAmongPermanents { .. }
         | ManaProduction::AnyOneColorAmongPermanents { .. }

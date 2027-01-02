@@ -11090,6 +11090,14 @@ fn parse_normalized_oracle_ir(
         } else {
             std::borrow::Cow::Borrowed(lower.as_str())
         };
+        // CR 113.6: the prevention the line names is in the ability it grants, so it is no
+        // replacement of its own (Torrent of Lava).
+        if let Some(def) = crate::parser::oracle_static::shield_granted_from_the_stack(&static_line)
+        {
+            emitter.static_ir_at(item_line, StaticIr::from_definition(&static_line, def));
+            i += 1;
+            continue;
+        }
         if is_static_pattern(&static_classify_view) {
             if result.strive_cost.is_some() && parse_strive_cost_line(&line).is_some() {
                 i += 1;
@@ -14991,13 +14999,18 @@ fn demote_refused_granter_names(
     let mut statics = tracks.statics.iter();
     let mut replacements = tracks.replacements.iter();
     demote_granter_references(result, |node| {
-        let id = match node {
+        let id = match &node {
             DefinitionNode::Ability(_) => abilities.next(),
             DefinitionNode::Trigger(_) => triggers.next(),
             DefinitionNode::Static(_) => statics.next(),
             DefinitionNode::Replacement(_) => replacements.next(),
         };
-        id.is_some_and(refused)
+        // CR 201.5a: "by ~" in the ability a spell grants from the stack (Torrent of Lava) is
+        // read by the grant's own grammar, which binds the name the masker left alone.
+        let bound_by_its_reader = matches!(&node, DefinitionNode::Static(def)
+            if def.active_zones == [Zone::Stack]
+                && crate::types::ability_visit::nested_definitions_name_granter(def));
+        !bound_by_its_reader && id.is_some_and(refused)
     });
 }
 

@@ -69,9 +69,9 @@ use crate::types::ability::{
     BlockPairDirection, CardTypeSetSource, CastManaObjectScope, CastManaSpentMetric, ChoiceType,
     ChosenGroupId, CoinFlipRun, CombatRelation, CombatRelationSubject, CreatureTypeSource,
     DamageSource, DelayedTriggerCondition, DelayedTriggerLifetime, DistributedZoneChoice, Duration,
-    FaceDownProfile, ObjectProperty, ObjectSelectionEligibility, OpponentMayScope, PerPlayerScope,
-    PropertyAggregate, PtStat, PtValue, PtValueScope, StaticDefinition, TapStateChange,
-    TopCardContest, TriggerDefinition, TurnOrderAnchor, ZoneChoiceChooser,
+    FaceDownProfile, ManaProduction, ObjectProperty, ObjectSelectionEligibility, OpponentMayScope,
+    PerPlayerScope, PropertyAggregate, PtStat, PtValue, PtValueScope, StaticDefinition,
+    TapStateChange, TopCardContest, TriggerDefinition, TurnOrderAnchor, ZoneChoiceChooser,
 };
 use crate::types::ability::{
     ManaModification, ManaReplacementScope, PreventionAmount, ReplacedMana, ReplacementCondition,
@@ -157,6 +157,9 @@ pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefiniti
         .or_else(|| its_only_target_changes(&lower, kind))
         .or_else(|| enchanted_creature_strikes_outside_combat(&lower, kind))
         .or_else(|| later_unless_paid_before(&lower, kind))
+        .or_else(|| mana_of_a_hybrid_symbol(&lower, kind))
+        .or_else(|| spared_by_tapping(&lower, kind))
+        .or_else(|| reborn_for_the_blocked(&lower, kind))
         .or_else(|| each_arranges_the_others_library(&lower, kind))
         .or_else(|| struck_through_its_equipment(text, &lower, kind))
         .or_else(|| converts_with_a_strong_attack(text, &lower, kind))
@@ -4538,6 +4541,157 @@ fn later_unless_paid_before(lower: &str, kind: AbilityKind) -> Option<AbilityDef
             AbilityDefinition::new(kind, effect),
             None,
         ),
+        None,
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// What the players' tapped creatures spare
+// ---------------------------------------------------------------------------
+
+/// "Each player may tap any number of untapped white creatures they control. For each creature
+/// tapped this way, that player chooses up to two Plains. Then destroy all Plains that weren't
+/// chosen this way by any player." (Raiding Party) — CR 101.4.
+fn spared_by_tapping(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    says_in_turn(
+        lower,
+        &[
+            "each player may tap any number of untapped white creatures they control",
+            "for each creature tapped this way",
+            "that player chooses up to two plains",
+            "destroy all plains that weren't chosen this way by any player",
+        ],
+    )
+    .then(|| {
+        step(
+            kind,
+            Effect::RuntimeHandled {
+                handler: RuntimeHandler::SpareByTapping {
+                    tap: TargetFilter::Typed(
+                        TypedFilter::creature()
+                            .controller(ControllerRef::You)
+                            .properties(vec![
+                                FilterProp::Untapped,
+                                FilterProp::HasColor {
+                                    color: crate::types::mana::ManaColor::White,
+                                },
+                            ]),
+                    ),
+                    spare: TargetFilter::Typed(TypedFilter {
+                        type_filters: vec![TypeFilter::Subtype("Plains".to_string())],
+                        ..TypedFilter::default()
+                    }),
+                    each: 2,
+                    asked: Vec::new(),
+                    to_tap: Vec::new(),
+                    tapped: None,
+                    spared: Vec::new(),
+                },
+            },
+            None,
+        )
+    })
+}
+
+// ---------------------------------------------------------------------------
+// A life for each creature a Wall had held back
+// ---------------------------------------------------------------------------
+
+/// "Destroy all creatures that were blocked by target Wall this turn. They can't be regenerated.
+/// For each creature that died this way, put a creature card from the graveyard of the player who
+/// controlled that creature the last time it became blocked by that Wall onto the battlefield
+/// under its owner's control." (Glyph of Reincarnation) — CR 508.1a + CR 506.4: an attacking
+/// creature is controlled by the active player for as long as it attacks, so that player is the
+/// active player of the turn, and every card comes out of the one graveyard.
+fn reborn_for_the_blocked(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    if !says_in_turn(
+        lower,
+        &[
+            "destroy all creatures that were blocked by target wall this turn",
+            "they can't be regenerated",
+            "for each creature that died this way",
+            "put a creature card from the graveyard of the player who controlled that creature the last time it became blocked by that wall onto the battlefield under its owner's control",
+        ],
+    ) {
+        return None;
+    }
+    let (wall, rest) = parse_target("target wall");
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let mut reborn = parse_effect_chain(
+        "return target creature card from a graveyard to the battlefield under its owner's control",
+        kind,
+    );
+    if reborn.sub_ability.is_some() {
+        return None;
+    }
+    let Effect::ChangeZone { target, .. } = reborn.effect.as_mut() else {
+        return None;
+    };
+    *target = TargetFilter::Typed(TypedFilter::creature().properties(vec![
+        FilterProp::InZone {
+            zone: Zone::Graveyard,
+        },
+        FilterProp::Owned {
+            controller: ControllerRef::ActivePlayer,
+        },
+    ]));
+    reborn.multi_target = Some(MultiTargetSpec::exact(QuantityExpr::Ref {
+        qty: QuantityRef::FilteredTrackedSetSize {
+            filter: Box::new(TargetFilter::Typed(TypedFilter::creature())),
+            caused_by: Some(ThisWayCause::Destroyed),
+            destination: Some(Zone::Graveyard),
+        },
+    }));
+    reborn.target_choice_timing = TargetChoiceTiming::Resolution;
+    reborn.sub_link = SubAbilityLink::SequentialSibling;
+    let destroy = Effect::DestroyAll {
+        target: TargetFilter::Typed(TypedFilter::creature().properties(vec![
+            FilterProp::CombatRelation {
+                relation: CombatRelation::BlockPairing {
+                    direction: BlockPairDirection::SubjectIsBlocker,
+                    scope: Some(crate::types::ability::CombatHistoryScope::ThisTurn),
+                },
+                subject: CombatRelationSubject::ParentTarget,
+            },
+        ])),
+        cant_regenerate: true,
+    };
+    Some(step(
+        kind,
+        Effect::TargetOnly { target: wall },
+        Some(step(kind, destroy, Some(reborn))),
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// The mana of a hybrid symbol
+// ---------------------------------------------------------------------------
+
+/// "Choose a hybrid symbol on a permanent you control. Add one mana of each of its colors."
+/// (Southport Keep) — CR 107.4e + CR 605.1a: a mana ability whose choice is which pair it adds.
+fn mana_of_a_hybrid_symbol(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let (_, whose) = all_consuming(delimited(
+        tag::<_, _, OracleError<'_>>("choose a hybrid symbol on a "),
+        take_until(". add one mana"),
+        tag(". add one mana of each of its colors"),
+    ))
+    .parse(lower)
+    .ok()?;
+    let (filter, rest) = parse_type_phrase_folding(whose);
+    if !rest.trim().is_empty() || matches!(filter, TargetFilter::Any) {
+        return None;
+    }
+    Some(step(
+        kind,
+        Effect::Mana {
+            produced: ManaProduction::ChoiceAmongHybridSymbols { filter },
+            restrictions: vec![],
+            grants: vec![],
+            expiry: None,
+            target: None,
+        },
         None,
     ))
 }

@@ -1193,6 +1193,12 @@ fn resolve_mana_types_impl(
             .first()
             .map(|combo| combo.iter().map(mana_color_to_type).collect())
             .unwrap_or_default(),
+        ManaProduction::ChoiceAmongHybridSymbols { filter } => {
+            hybrid_symbol_combinations(state, ability, source_id, filter)
+                .into_iter()
+                .next()
+                .unwrap_or_default()
+        }
         // CR 106.1: Mixed colorless + colored production (e.g. {C}{W}, {C}{C}{R}).
         ManaProduction::Mixed {
             colorless_count,
@@ -1374,6 +1380,73 @@ pub(crate) fn distinct_colors_among_permanents(
             .filter_map(|id| state.objects.get(id))
             .flat_map(|obj| obj.color.iter()),
     )
+}
+
+/// CR 107.4e + CR 106.1: the mana each distinct hybrid symbol on the permanents `filter`
+/// matches stands for, one of each of its colors ("Choose a hybrid symbol on a permanent you
+/// control. Add one mana of each of its colors." — Southport Keep). The symbols are those of the
+/// mana cost and of the activation costs; {2/W} and {C/W} have one color.
+pub(crate) fn hybrid_symbol_combinations(
+    state: &GameState,
+    ability: Option<&ResolvedAbility>,
+    source_id: crate::types::identifiers::ObjectId,
+    filter: &crate::types::ability::TargetFilter,
+) -> Vec<Vec<ManaType>> {
+    use crate::game::filter::{matches_target_filter, FilterContext};
+    use crate::types::mana::ManaCost;
+    let filter_ctx = match ability {
+        Some(a) => FilterContext::from_ability(a),
+        None => FilterContext::from_source(state, source_id),
+    };
+    let mut combinations: Vec<Vec<ManaType>> = Vec::new();
+    let mut note = |cost: &ManaCost| {
+        let ManaCost::Cost { shards, .. } = cost else {
+            return;
+        };
+        for shard in shards.iter().filter(|shard| shard.is_hybrid()) {
+            let colors: Vec<ManaType> = crate::types::mana::ManaColor::ALL
+                .iter()
+                .filter(|color| shard.contributes_to(**color))
+                .map(mana_color_to_type)
+                .collect();
+            if !colors.is_empty() && !combinations.contains(&colors) {
+                combinations.push(colors);
+            }
+        }
+    };
+    for object in state
+        .battlefield
+        .iter()
+        .filter(|&&id| matches_target_filter(state, id, filter, &filter_ctx))
+        .filter_map(|id| state.objects.get(id))
+    {
+        note(&object.mana_cost);
+        for cost in object.abilities.iter().filter_map(|def| def.cost.as_ref()) {
+            if let Some((mana, _)) = crate::game::casting_costs::extract_mana_leg(cost) {
+                note(&mana);
+            }
+        }
+    }
+    combinations
+}
+
+/// Every type of mana [`hybrid_symbol_combinations`] could add, once each.
+pub(crate) fn hybrid_symbol_colors(
+    state: &GameState,
+    ability: Option<&ResolvedAbility>,
+    source_id: crate::types::identifiers::ObjectId,
+    filter: &crate::types::ability::TargetFilter,
+) -> Vec<ManaType> {
+    let mut colors: Vec<ManaType> = Vec::new();
+    for mana_type in hybrid_symbol_combinations(state, ability, source_id, filter)
+        .into_iter()
+        .flatten()
+    {
+        if !colors.contains(&mana_type) {
+            colors.push(mana_type);
+        }
+    }
+    colors
 }
 
 /// CR 605.1a + CR 406.1 + CR 610.3: Resolve the legal `ManaType` set for a

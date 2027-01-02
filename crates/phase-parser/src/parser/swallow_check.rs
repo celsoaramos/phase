@@ -10400,9 +10400,8 @@ this way, shuffle if you sang a song the whole time you were searching and shuff
             "full warning: {warning:?}"
         );
 
-        // Torrent of Lava (MIR): its "~ is on the stack" gate cannot be carried, so the
-        // route lands the line as a line-owned `Effect::unimplemented` and the
-        // per-unit suppression leaves no `Condition_AsLongAs` warning beside it.
+        // Torrent of Lava (MIR): its "~ is on the stack" gate is the zone the grant functions
+        // in, so nothing is swallowed beside it.
         let torrent = parse_named(
             "Torrent of Lava deals X damage to each creature without flying.\nAs long as \
              Torrent of Lava is on the stack, each creature has \"{T}: Prevent the next 1 \
@@ -10410,15 +10409,18 @@ this way, shuffle if you sang a song the whole time you were searching and shuff
             "Torrent of Lava",
             &["Sorcery"],
         );
-        // Reach-guard: the second line is the honest gap, owned by its line.
-        const TORRENT_GATED_LINE: &str = "As long as ~ is on the stack, each creature has \"{T}: Prevent the next 1 damage that would be dealt to ~ by ~ this turn.\"";
         assert!(
-            torrent.abilities.iter().any(|a| {
-                a.description.as_deref() == Some(TORRENT_GATED_LINE)
-                    && a.effect.unimplemented_description().is_some()
-            }),
+            torrent
+                .abilities
+                .iter()
+                .all(|a| a.effect.unimplemented_description().is_none()),
             "{:#?}",
             torrent.abilities
+        );
+        assert_eq!(torrent.statics.len(), 1, "{:#?}", torrent.statics);
+        assert_eq!(
+            torrent.statics[0].active_zones,
+            vec![crate::types::zones::Zone::Stack]
         );
         assert!(
             torrent.replacements.is_empty(),

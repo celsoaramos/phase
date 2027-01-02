@@ -23696,6 +23696,7 @@ fn fixed_free_auto_tap_source(state: &GameState, option: &ManaSourceOption) -> b
                         ..
                     }
                     | ManaProduction::ChoiceAmongCombinations { .. }
+                    | ManaProduction::ChoiceAmongHybridSymbols { .. }
             )
         )
 }
@@ -24663,6 +24664,7 @@ pub(crate) fn production_override_for_option(
     if matches!(
         produced,
         crate::types::ability::ManaProduction::ChoiceAmongCombinations { .. }
+            | crate::types::ability::ManaProduction::ChoiceAmongHybridSymbols { .. }
     ) {
         // The option also includes aura bonus units, which resolve separately.
         let combo = option.atomic_combination.as_ref()?;
@@ -24703,6 +24705,7 @@ pub(crate) fn production_override_for_option(
         | crate::types::ability::ManaProduction::Colorless { .. }
         | crate::types::ability::ManaProduction::Mixed { .. }
         | crate::types::ability::ManaProduction::ChoiceAmongCombinations { .. }
+        | crate::types::ability::ManaProduction::ChoiceAmongHybridSymbols { .. }
         | crate::types::ability::ManaProduction::DistinctColorsAmongPermanents { .. }
         // CR 106.1b + CR 106.5: like `ChosenColor { fixed_alternative: None }`,
         // the produced type is fixed by engine-set state read at production

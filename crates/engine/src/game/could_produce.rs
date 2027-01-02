@@ -1508,7 +1508,8 @@ fn production_reading(
         | ManaProduction::AnyInCommandersColorIdentity { .. }
         | ManaProduction::Mixed { .. }
         | ManaProduction::ChoiceAmongExiledColors { .. }
-        | ManaProduction::ChoiceAmongCombinations { .. } => enumerated(),
+        | ManaProduction::ChoiceAmongCombinations { .. }
+        | ManaProduction::ChoiceAmongHybridSymbols { .. } => enumerated(),
     }
 }
 

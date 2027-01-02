@@ -1933,6 +1933,57 @@ impl ManaCostShard {
         }
     }
 
+    /// CR 107.4e + CR 107.4f: whether this is a hybrid mana symbol — one that can be paid in one
+    /// of two ways, hybrid Phyrexian symbols included. {W/P} is a Phyrexian symbol only.
+    pub const fn is_hybrid(self) -> bool {
+        match self {
+            Self::White
+            | Self::Blue
+            | Self::Black
+            | Self::Red
+            | Self::Green
+            | Self::Colorless
+            | Self::Snow
+            | Self::X
+            | Self::TwoOrMoreColorSource
+            | Self::PhyrexianWhite
+            | Self::PhyrexianBlue
+            | Self::PhyrexianBlack
+            | Self::PhyrexianRed
+            | Self::PhyrexianGreen => false,
+            Self::WhiteBlue
+            | Self::WhiteBlack
+            | Self::BlueBlack
+            | Self::BlueRed
+            | Self::BlackRed
+            | Self::BlackGreen
+            | Self::RedWhite
+            | Self::RedGreen
+            | Self::GreenWhite
+            | Self::GreenBlue
+            | Self::TwoWhite
+            | Self::TwoBlue
+            | Self::TwoBlack
+            | Self::TwoRed
+            | Self::TwoGreen
+            | Self::PhyrexianWhiteBlue
+            | Self::PhyrexianWhiteBlack
+            | Self::PhyrexianBlueBlack
+            | Self::PhyrexianBlueRed
+            | Self::PhyrexianBlackRed
+            | Self::PhyrexianBlackGreen
+            | Self::PhyrexianRedWhite
+            | Self::PhyrexianRedGreen
+            | Self::PhyrexianGreenWhite
+            | Self::PhyrexianGreenBlue
+            | Self::ColorlessWhite
+            | Self::ColorlessBlue
+            | Self::ColorlessBlack
+            | Self::ColorlessRed
+            | Self::ColorlessGreen => true,
+        }
+    }
+
     /// Returns true if this shard contributes to devotion for the given color.
     /// CR 700.5: Each mana symbol that is or contains the color counts.
     /// Hybrid symbols count toward each of their colors. A single hybrid symbol

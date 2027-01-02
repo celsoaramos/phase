@@ -354,6 +354,7 @@ fn mana_production_count(
         | MP::Mixed { .. }
         | MP::ChoiceAmongExiledColors { .. }
         | MP::ChoiceAmongCombinations { .. }
+        | MP::ChoiceAmongHybridSymbols { .. }
         | MP::DistinctColorsAmongPermanents { .. }
         | MP::TriggerEventManaType
         | MP::LostThisWay => None,

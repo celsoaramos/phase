@@ -66288,6 +66288,7 @@ fn mana_production_with_count(
         | ManaProduction::Mixed { .. }
         | ManaProduction::ChoiceAmongExiledColors { .. }
         | ManaProduction::ChoiceAmongCombinations { .. }
+        | ManaProduction::ChoiceAmongHybridSymbols { .. }
         | ManaProduction::DistinctColorsAmongPermanents { .. }
         | ManaProduction::TriggerEventManaType
         | ManaProduction::LostThisWay => None,

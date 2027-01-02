@@ -6672,6 +6672,7 @@ fn lift_mana_production_quantities_to_triggering_source(produced: &mut ManaProdu
         | ManaProduction::Mixed { .. }
         | ManaProduction::ChoiceAmongExiledColors { .. }
         | ManaProduction::ChoiceAmongCombinations { .. }
+        | ManaProduction::ChoiceAmongHybridSymbols { .. }
         | ManaProduction::DistinctColorsAmongPermanents { .. }
         | ManaProduction::TriggerEventManaType
         | ManaProduction::LostThisWay => {}

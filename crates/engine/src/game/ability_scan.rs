@@ -9372,7 +9372,8 @@ fn scan_mana_production(p: &ManaProduction, mode: ScanMode) -> Axes<'_> {
         // ⛔ BOARD-AGGREGATE (color/type-from-board): self-assert OWN `sibling:true`
         // (mirror `scan_quantity_ref`; must NOT delegate the board read to the
         // `Typed` arm of `scan_target_filter`).
-        ManaProduction::DistinctColorsAmongPermanents { filter } => Axes {
+        ManaProduction::DistinctColorsAmongPermanents { filter }
+        | ManaProduction::ChoiceAmongHybridSymbols { filter } => Axes {
             event: false,
             sibling: SiblingReads::filtered(filter, CharacteristicKinds::COLOR, mode),
             projected: false,

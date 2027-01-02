@@ -285,6 +285,7 @@ pub(crate) mod simultaneous_unless;
 pub mod skip_next_step;
 pub mod skip_next_turn;
 pub mod solve_case;
+mod spare_by_tapping;
 pub mod specialize;
 pub mod speed_effects;
 pub mod spellbook;
@@ -13791,6 +13792,7 @@ fn effect_fields_read_filter_population(
             let produced_reads = match produced {
                 ManaProduction::AnyProduceableBy { land_filter, .. } => has_filter(land_filter),
                 ManaProduction::DistinctColorsAmongPermanents { filter }
+                | ManaProduction::ChoiceAmongHybridSymbols { filter }
                 | ManaProduction::AnyOneColorAmongPermanents { filter, .. } => has_filter(filter),
                 ManaProduction::Fixed { .. }
                 | ManaProduction::Colorless { .. }
@@ -19402,6 +19404,9 @@ fn resolve_legacy_effect(
         Effect::RuntimeHandled {
             handler: crate::types::ability::RuntimeHandler::ShieldObjects { .. },
         } => shield_objects::resolve(state, ability, events),
+        Effect::RuntimeHandled {
+            handler: crate::types::ability::RuntimeHandler::SpareByTapping { .. },
+        } => spare_by_tapping::resolve(state, ability, events),
         Effect::RuntimeHandled { .. } => Ok(()), // Handled by dedicated engine path
         Effect::Learn => learn::resolve(state, ability, events),
         Effect::BlightEffect { .. } => blight::resolve(state, ability, events),
