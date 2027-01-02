@@ -1215,6 +1215,99 @@ impl TriggerIndex {
         }
     }
 
+    /// [`Self::add`] for an object no bucket holds yet: whatever one of its own definitions
+    /// put there is the bucket's last entry, so no bucket is searched.
+    fn append<'a>(
+        &mut self,
+        object_id: ObjectId,
+        defs: impl Iterator<Item = &'a TriggerDefinition>,
+        synthetic_keyword_trigger: bool,
+    ) {
+        let mut unclassified = synthetic_keyword_trigger;
+        for def in defs {
+            let (keys, route_unclassified) = keys_from_trigger_def(def);
+            for key in keys {
+                let bucket = self.by_key.entry(key).or_default();
+                if bucket.last() != Some(&object_id) {
+                    bucket.push(object_id);
+                }
+            }
+            unclassified |= route_unclassified;
+        }
+        if unclassified {
+            self.unclassified.push(object_id);
+        }
+    }
+
+    /// The index after the permanents `entered` have entered the battlefield and nothing else's
+    /// triggers changed: what [`Self::rebuild_from_battlefield`] would build, without reading
+    /// the rest of the battlefield. Falls back to it whenever they aren't the last ones there.
+    pub(crate) fn settle_entered(
+        state: &mut GameState,
+        entered: &std::collections::BTreeSet<ObjectId>,
+    ) {
+        let mut last: Vec<ObjectId> = state
+            .battlefield
+            .iter()
+            .rev()
+            .copied()
+            .take_while(|id| entered.contains(id))
+            .collect();
+        let on_the_battlefield = entered
+            .iter()
+            .filter(|id| {
+                state
+                    .objects
+                    .get(id)
+                    .is_some_and(|object| object.zone == Zone::Battlefield)
+            })
+            .count();
+        let phased_in = last.iter().all(|id| {
+            state
+                .objects
+                .get(id)
+                .is_some_and(|object| !object.is_phased_out())
+        });
+        if state.trigger_index.readiness != DerivedIndexReadiness::Built
+            || last.len() != on_the_battlefield
+            || !phased_in
+        {
+            return Self::rebuild_from_battlefield(state);
+        }
+        last.reverse();
+        let mut index = std::mem::take(&mut state.trigger_index);
+        for &id in &last {
+            index.remove(id);
+        }
+        for id in last {
+            let object = &state.objects[&id];
+            index.append(
+                id,
+                object
+                    .trigger_definitions
+                    .as_slice()
+                    .iter()
+                    .map(|entry| &entry.definition),
+                has_synthetic_keyword_trigger_for(object),
+            );
+        }
+        state.trigger_index = index;
+        // Small boards are checked against the full scan, so the tests cover the shortcut.
+        #[cfg(debug_assertions)]
+        if state.battlefield.len() <= 64 {
+            let settled = state.trigger_index.clone();
+            Self::rebuild_from_battlefield(state);
+            assert_eq!(
+                (&settled.by_key, &settled.unclassified),
+                (
+                    &state.trigger_index.by_key,
+                    &state.trigger_index.unclassified
+                ),
+                "the entered permanents' triggers don't account for the whole change"
+            );
+        }
+    }
+
     /// CR 603.6c: Remove a permanent from every bucket when it leaves the
     /// battlefield.
     pub fn remove(&mut self, object_id: ObjectId) {
@@ -1247,13 +1340,14 @@ impl TriggerIndex {
                 // matcher gating in `active_trigger_definitions` runs at
                 // consult time — classification can register on the full set.
                 let synthetic = has_synthetic_keyword_trigger_for(obj);
-                let defs: SmallVec<[TriggerDefinition; 4]> = obj
-                    .trigger_definitions
-                    .as_slice()
-                    .iter()
-                    .map(|entry| entry.definition.clone())
-                    .collect();
-                fresh.add(obj_id, &defs, synthetic);
+                fresh.append(
+                    obj_id,
+                    obj.trigger_definitions
+                        .as_slice()
+                        .iter()
+                        .map(|entry| &entry.definition),
+                    synthetic,
+                );
             }
         }
         fresh.readiness = DerivedIndexReadiness::Built;
