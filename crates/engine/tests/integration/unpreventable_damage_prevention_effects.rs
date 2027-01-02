@@ -614,14 +614,11 @@ const ANGRATHS_MARAUDERS: &str = "If a source you control would deal damage to a
 /// damage.)" The bare keyword line is the harness's keyword-hint idiom.
 const FENCING_ACE: &str = "Double strike";
 
-/// A save and load of the whole game at a prompt the combat damage batch parked on.
+/// A save and load of the whole game at a prompt the combat damage batch parked on: an order
+/// prompt of its replacement pass, or a prevention rider it holds for its damage (CR 615.5).
 fn reload_at_the_combat_park(runner: &mut GameRunner) {
     assert!(
-        runner
-            .state()
-            .pending_combat_lifelink
-            .as_ref()
-            .is_some_and(|record| record.replacement.is_some()),
+        runner.state().pending_combat_lifelink.is_some(),
         "the prompt is the parked combat batch's"
     );
     let json = serde_json::to_string(runner.state()).expect("serialize at the pause");
@@ -4852,11 +4849,9 @@ fn nothing_happens_in_the_batch_after_the_game_ends() {
     assert_p1_lost_inside_the_batch(&runner, &combat.events);
     assert_nothing_after_the_game_ended(&runner, &combat.events);
     assert_eq!(life(&runner, P0), 20);
-    // strict-failure: CR 615.5 runs the Swans' rider "immediately afterward", after the whole
-    // damage event, which the game's end comes first in; the engine runs it in its own portion,
-    // before the Giant's portion ends the game, so P0 draws 2 (riders aren't held to the end of
-    // the batch, Command Zone #172).
-    assert_eq!(hand_size(&runner, P0) - hand_before, 2);
+    // CR 615.5 runs the Swans' rider "immediately afterward", after the whole damage event,
+    // which the game's end comes first in: P0 draws nothing.
+    assert_eq!(hand_size(&runner, P0) - hand_before, 0);
 }
 
 /// CR 104.1 inside the batch's lifelink gains (CR 702.15e: each source's gain is its own event):

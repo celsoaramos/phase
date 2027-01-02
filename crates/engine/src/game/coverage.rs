@@ -27,9 +27,7 @@ use crate::types::ability::Designation;
 use crate::types::ability::LabelChoiceRecord;
 use crate::types::ability::LinkedExileSelector;
 use crate::types::ability::ObjectHistoryClaim;
-use crate::types::ability::{
-    filter_contains_filter_prop, AttackDefenderMatch, CombatDamageScope, TurnWindow,
-};
+use crate::types::ability::{filter_contains_filter_prop, AttackDefenderMatch, TurnWindow};
 use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, AbilityKind, AbilityUseTally,
     ActivationRestriction, AdditionalCost, AggregateFunction, AttachmentReferent, AttackSubject,

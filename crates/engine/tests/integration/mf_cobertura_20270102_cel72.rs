@@ -168,7 +168,12 @@ fn dralnus_sacrifice_does_not_remove_another_recipients_shield_mid_batch() {
             [bears, courser]
         };
 
-        let sacrifices = fight(&mut runner, &attacks, &[(dralnu, bears)], &[armor, p1_bears]);
+        let sacrifices = fight(
+            &mut runner,
+            &attacks,
+            &[(dralnu, bears)],
+            &[armor, p1_bears],
+        );
 
         let label = format!("courser first: {courser_first}");
         assert_eq!(sacrifices, vec![(P1, 2, true)], "{label}");

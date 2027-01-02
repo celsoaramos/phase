@@ -30714,10 +30714,11 @@ pub struct PendingCombatLifelink {
     pub unpreventable_counter_riders: Vec<HeldBatchRider>,
     /// CR 510.2 + CR 614.6 + CR 615.5: the damage replacements' actions and riders this batch
     /// held while it settled its replacement choices: each substitution's action (Dralnu, Lich
-    /// Lord's sacrifice), which happens with the batch's damage, and each prevention's
-    /// additional effect (Test of Faith's counters), which follows it. Once they begin, it
-    /// holds those not yet run: one that left its prompt standing parks the batch with the
-    /// later ones here (CR 608.2c).
+    /// Lord's sacrifice), which happens with the batch's damage and runs once every choice is
+    /// made, before the damage is applied, and each prevention's additional effect (Test of
+    /// Faith's counters), which follows the damage. Once they begin, it holds those not yet
+    /// run: one that left its prompt standing parks the batch with the later ones here
+    /// (CR 608.2c).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub combat_riders: Vec<HeldBatchRider>,
     /// CR 510.4: which sub-step owns this batch. Snapshotted because
@@ -42756,8 +42757,8 @@ pub(crate) struct DamageBatchLedger {
     pub(crate) unpreventable_combat_riders: Option<Vec<HeldBatchRider>>,
     /// CR 510.2 + CR 614.6 + CR 615.5: `Some` while a combat damage batch settles its
     /// replacement choices. A damage replacement's action or rider is held here
-    /// (`replacement::hold_damage_rider`) and runs after the batch's damage, exactly as
-    /// `held_riders` does for a noncombat batch: run between the recipients' choices, a
+    /// (`replacement::hold_damage_rider`) and runs once every choice is made: an action before
+    /// the batch's damage is applied, a rider after it. Run between the recipients' choices, a
     /// substitution's action (Dralnu, Lich Lord's sacrifice) would change the board the other
     /// recipients' replacements are still chosen against.
     pub(crate) combat_riders: Option<Vec<HeldBatchRider>>,
