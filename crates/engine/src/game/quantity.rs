@@ -2253,6 +2253,8 @@ pub(crate) fn player_scope_is_source_context_previewable(scope: &PlayerScope) ->
         | PlayerScope::RecipientController
         | PlayerScope::ParentObjectTarget { .. }
         | PlayerScope::SpecificPlayer { .. }
+        // CR 603.2: a source-only preview has no triggering event to read.
+        | PlayerScope::TriggeringPlayer
         | PlayerScope::AnyTurn => false,
     }
 }
@@ -2876,6 +2878,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::BasicLandTypeCount { .. }
         | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::FilteredTrackedSetSize { .. }
         | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
@@ -3329,6 +3332,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::ZoneCardCount { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
@@ -3697,6 +3701,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::ExiledFromHandThisResolution
         // CR 123.6d + CR 123.6e: letters are counted on the name sticker itself
         // (`GameObject::stickers`), not in the object's name as changed by
@@ -4048,6 +4053,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::ZoneCardCount { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
@@ -7785,6 +7791,21 @@ fn resolve_ref(
                 .map(|(_, ids)| usize_to_i32_saturating(ids.len()))
                 .unwrap_or(0)
         }
+        // CR 608.2c: "for each creature chosen before it" — an in-order choice
+        // (`ObjectSelectionCardinality::EachInOrder`) publishes its picks in
+        // the order they were chosen, so the members before the recipient are
+        // the ones chosen before it. The set read is the one `TrackedSetSize`
+        // reads.
+        QuantityRef::TrackedSetMembersBeforeRecipient => ctx
+            .recipient
+            .and_then(|recipient| {
+                state
+                    .tracked_object_sets
+                    .iter()
+                    .max_by_key(|(id, _)| id.0)
+                    .and_then(|(_, ids)| ids.iter().position(|id| *id == recipient))
+            })
+            .map_or(0, usize_to_i32_saturating),
         // CR 608.2c + CR 400.7: Count only the members of the most recent tracked
         // set that also satisfy the inner filter. Used for "for each nontoken
         // creature you controlled that was destroyed this way" — the tracked set
@@ -9341,6 +9362,10 @@ fn scoped_players_matching<'a>(
         CountScope::SourceChosenPlayer => {
             source_chosen_player_for_context(state, &ctx).is_some_and(|player| p.id == player)
         }
+        // CR 603.2: the player the triggering event names.
+        CountScope::TriggeringPlayer => {
+            triggering_event_player(state).is_some_and(|player| p.id == player)
+        }
         CountScope::RecipientController => {
             p.id == recipient_controller_for_context(state, &ctx).unwrap_or(controller)
         }
@@ -9454,6 +9479,10 @@ fn count_scope_owner_matches(
         CountScope::SourceChosenPlayer => {
             source_chosen_player_for_context(state, &ctx).is_some_and(|player| owner == player)
         }
+        // CR 603.2: the player the triggering event names.
+        CountScope::TriggeringPlayer => {
+            triggering_event_player(state).is_some_and(|player| owner == player)
+        }
         CountScope::RecipientController => {
             owner == recipient_controller_for_context(state, &ctx).unwrap_or(controller)
         }
@@ -9510,6 +9539,10 @@ fn count_scope_actor_matches(
         CountScope::ScopedPlayer => actor == ctx.scoped_player.unwrap_or(controller),
         CountScope::SourceChosenPlayer => {
             source_chosen_player_for_context(state, &ctx).is_some_and(|player| actor == player)
+        }
+        // CR 603.2: the player the triggering event names.
+        CountScope::TriggeringPlayer => {
+            triggering_event_player(state).is_some_and(|player| actor == player)
         }
         CountScope::RecipientController => {
             actor == recipient_controller_for_context(state, &ctx).unwrap_or(controller)
@@ -12104,6 +12137,8 @@ pub(crate) fn resolve_single_player_scope(
         // CR 613.1: the player persisted on the source via an "as ~ enters,
         // choose a player" replacement (Entropic Specter, Sewer Nemesis).
         PlayerScope::SourceChosenPlayer => source_chosen_player_for_context(state, &ctx),
+        // CR 603.2 + CR 109.4: the player the triggering event names.
+        PlayerScope::TriggeringPlayer => triggering_event_player(state),
         // Aggregate scopes have no single-player reading.
         PlayerScope::Opponent { .. }
         | PlayerScope::AllPlayers { .. }
@@ -12232,6 +12267,10 @@ where
         PlayerScope::SourceChosenPlayer => source_chosen_player_for_context(state, &ctx)
             .and_then(|pid| state.players.iter().find(|p| p.id == pid))
             .map_or(0, &mut extract),
+        // CR 603.2 + CR 109.4: the player the triggering event names.
+        PlayerScope::TriggeringPlayer => triggering_event_player(state)
+            .and_then(|pid| state.players.iter().find(|p| p.id == pid))
+            .map_or(0, &mut extract),
         // CR 104.3 + CR 104.5 + CR 800.4: a player who has left the game is
         // excluded from the aggregate population, same as
         // `resolve_player_count`'s candidate loop (outside its life-history
@@ -12358,6 +12397,7 @@ where
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
         | PlayerScope::SourceChosenPlayer
+        | PlayerScope::TriggeringPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => {
             resolve_per_player_scalar(state, scope, controller, ctx, targets, ability, extract)

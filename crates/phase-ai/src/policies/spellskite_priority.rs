@@ -166,6 +166,7 @@ mod tests {
                 scope: engine::types::game_state::RetargetScope::Single,
                 forced_to: Some(TargetFilter::SelfRef),
                 new_target: None,
+                pick: engine::types::ability::RetargetPick::Chosen,
             },
         ));
         id

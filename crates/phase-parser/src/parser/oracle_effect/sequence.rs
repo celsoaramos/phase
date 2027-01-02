@@ -3041,6 +3041,9 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
     if let Some(restated) = restate_chosen_cards_and_rest(text) {
         return split_clause_sequence(&restated);
     }
+    if let Some(restated) = restate_discard_of_players_choice(text) {
+        return split_clause_sequence(&restated);
+    }
     let mut chunks = Vec::new();
     let mut current = String::new();
     let mut chars = text.chars().peekable();
@@ -3380,6 +3383,19 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
                             )
                             .parse(remainder_trimmed)
                             .is_ok();
+                        // CR 701.20e + CR 401.4: "chooses three cards from their hand
+                        // and puts them on top of their library" (Stunted Growth) is
+                        // one put instruction, so its tail stays on the choose head.
+                        let hand_choice_put_them =
+                            nom_primitives::scan_at_word_boundaries(before_lower.trim(), |input| {
+                                (super::imperative::parse_choose_cards_from_hand_head, eof)
+                                    .parse(input)
+                            })
+                            .is_some()
+                                && super::imperative::parse_and_put_chosen_hand_cards(
+                                    remainder_trimmed,
+                                )
+                                .is_ok();
                         // CR 109.5 + CR 608.2c + CR 800.4g: "you and that player each <body>"
                         // (and analogous "you and <player-noun> each <body>" compound
                         // subjects) is a SINGLE compound subject distributing the body
@@ -3566,6 +3582,22 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
                                     remainder_lower_for_loses.as_str(),
                                 )
                                 .is_ok();
+                        // CR 120.1: "deals damage to <A> and <B> equal to <amount>"
+                        // (Friendly Fire) — both recipients share the trailing amount,
+                        // so this " and " joins two recipients of one instruction, not
+                        // two instructions. Same grammar as the damage-compound
+                        // rewrite that reads the joined sentence.
+                        let shared_trailing_damage_amount =
+                            take_till::<_, _, OracleError<'_>>(|c| c == '.')
+                                .parse(remainder_lower_for_loses.as_str())
+                                .ok()
+                                .and_then(|(_, sentence)| {
+                                    super::trailing_shared_amount_damage_rewrite(&format!(
+                                        "{} and {sentence}",
+                                        before_lower.trim()
+                                    ))
+                                })
+                                .is_some();
                         // CR 705.2 + CR 608.2c: an inline coin-flip outcome ("If you
                         // win/lose the flip, <body>") governs its whole sentence, so
                         // each " and " conjunct of the body belongs to that outcome
@@ -3599,6 +3631,7 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
                         || inside_except_clause
                         || choice_partition_remainder
                         || hand_keeper_discard_rest
+                        || hand_choice_put_them
                         || compound_subject_each
                         || compound_subject_each_sticky // CR 109.5 + CR 115.1: keep the whole compound-subject body intact
                         || villainous_choice_sticky // CR 701.55a: keep the whole villainous-choice block intact
@@ -3610,6 +3643,7 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
                         || mass_exile_union_continuation
                         || loses_all_other_card_types_continuation
                         || shared_equal_to_quantity_conjunct
+                        || shared_trailing_damage_amount
                         || inside_prefix_comma_and_continuation
                         || coin_flip_outcome_body
                         || spellbook_draft_continuation;
@@ -3837,8 +3871,10 @@ fn restate_exile_until_found_card_and_rest(text: &str) -> Option<String> {
 /// cards into your hand"), or a choice among such moves.
 fn moves_chosen_cards(effect: &Effect) -> bool {
     match effect {
+        // CR 608.2c: moving the chosen cards of one type ("all land cards
+        // chosen this way") moves chosen cards too (Hew the Entwood).
         Effect::ChangeZoneAll {
-            target: TargetFilter::TrackedSet { .. },
+            target: TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. },
             ..
         } => true,
         Effect::ChooseOneOf { branches, .. } => {
@@ -3860,6 +3896,69 @@ fn moves_chosen_cards(effect: &Effect) -> bool {
 /// more, instead put the chosen cards onto the battlefield or into your hand
 /// and the rest …") is restated the same way, so the override moves only the
 /// chosen cards and the rest keep the look's placement.
+/// CR 701.9a + CR 608.2d: "… and discard a card of <player>'s choice" names
+/// who chooses the discarded card: the discarding player discards the card the
+/// named player chooses from that hand ("Reveal your hand and discard a card of
+/// target opponent's choice. Then that player reveals their hand and discards a
+/// card of your choice." — Rakdos Augermage). Restated as the choice followed
+/// by the discard of that card, the chain the parser already reads:
+///
+/// - imperative: "discard a card of X's choice" → "X chooses a card from your
+///   hand. Discard that card.";
+/// - after "<subject> reveals their hand": "discards a card of X's choice" →
+///   "X chooses a card from it. <Subject> discards that card." (the choice is
+///   made among the cards just revealed).
+fn restate_discard_of_players_choice(text: &str) -> Option<String> {
+    type E<'a> = OracleError<'a>;
+    let lower = text.to_ascii_lowercase();
+    let (start, (third_person, chooser), rest) =
+        nom_primitives::scan_at_word_boundaries_with_offset(&lower, |input| {
+            let (input, _) = tag::<_, _, E>("and ").parse(input)?;
+            let (input, third_person) =
+                alt((value(true, tag("discards ")), value(false, tag("discard ")))).parse(input)?;
+            let (input, _) = tag("a card of ").parse(input)?;
+            let (input, chooser) = alt((
+                value("Target opponent chooses", tag("target opponent's ")),
+                value("An opponent chooses", tag("an opponent's ")),
+                value("That player chooses", tag("that player's ")),
+                value("You choose", tag("your ")),
+            ))
+            .parse(input)?;
+            let (input, _) = terminated(tag("choice"), peek(alt((tag("."), eof)))).parse(input)?;
+            Ok((input, (third_person, chooser)))
+        })?;
+    // The lowering is ASCII-only, so offsets into `lower` hold in `text`.
+    let head = text[..start].trim_end();
+    let tail = &text[text.len() - rest.len()..];
+    if !third_person {
+        return Some(format!(
+            "{head}. {chooser} a card from your hand. Discard that card{tail}"
+        ));
+    }
+    // CR 608.2d: the third-person form chooses among the cards the subject just
+    // revealed; its subject is the discarding player.
+    let sentence_start = head.rfind(". ").map_or(0, |i| i + 2);
+    let sentence = &lower[sentence_start..start];
+    let (after_then, _) = opt(tag::<_, _, E>("then ")).parse(sentence).ok()?;
+    let (_, subject) = terminated(
+        take_until::<_, _, E>(" reveals their hand"),
+        (tag(" reveals their hand"), multispace0, eof),
+    )
+    .parse(after_then)
+    .ok()?;
+    if subject.is_empty() {
+        return None;
+    }
+    let subject_start = sentence_start + (sentence.len() - after_then.len());
+    let mut subject_cap = text[subject_start..subject_start + subject.len()].to_string();
+    if let Some(first) = subject_cap.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    Some(format!(
+        "{head}. {chooser} a card from it. {subject_cap} discards that card{tail}"
+    ))
+}
+
 fn restate_chosen_cards_and_rest(text: &str) -> Option<String> {
     type E<'a> = OracleError<'a>;
     fn within_sentence(s: &str) -> bool {
@@ -12743,7 +12842,7 @@ fn revealed_this_way_keep_head(lower: &str) -> bool {
     };
     matches!(
         parse_dig_keep_lead(before),
-        Ok((after, (_, DigKeepVerb::Put | DigKeepVerb::Return)))
+        Ok((after, (_, DigKeepVerb::Put | DigKeepVerb::Return | DigKeepVerb::Choose)))
             if alt((tag::<_, _, OracleError<'_>>("all "), tag("each ")))
                 .parse(after)
                 .is_err()
@@ -12764,10 +12863,20 @@ fn parse_revealed_this_way_keep(
     let (_, before) = take_until::<_, _, OracleError<'_>>(" revealed this way")
         .parse(lower.trim_start())
         .ok()?;
-    let (after_put, (you_may, _)) = parse_dig_keep_lead(before).ok()?;
-    destination?;
+    let (after_put, (you_may, verb)) = parse_dig_keep_lead(before).ok()?;
+    // CR 608.2c: "choose <cards> revealed this way" names the kept cards and
+    // moves none; the following instructions route the chosen cards (Hew the
+    // Entwood). A put names its destination.
+    if verb != DigKeepVerb::Choose {
+        destination?;
+    }
     let optional = you_may.is_some();
     let (filter_text, quantity) = alt((
+        // CR 107.1c: "any number of" — zero or more of them.
+        value(
+            PutCount::AnyNumber,
+            tag::<_, _, OracleError<'_>>("any number of "),
+        ),
         map(
             preceded(
                 tag::<_, _, OracleError<'_>>("up to "),

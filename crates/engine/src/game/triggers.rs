@@ -16342,11 +16342,19 @@ pub(crate) fn mutate_pending_trigger_entry(
 pub(crate) fn finalize_pending_trigger_entry(
     state: &mut GameState,
     source_ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
 ) -> bool {
     let entry_id = state
         .pending_trigger_entry
         .expect("finalize_pending_trigger_entry: pending_trigger_entry must be set under the push-first contract");
     if assign_pending_trigger_entry_ability(state, entry_id, source_ability) {
+        // CR 603.3c + CR 603.3d: the ability is now on the stack with its modes
+        // and targets; announce the push withheld at pause time
+        // (`withhold_pending_stack_push`).
+        events.push(GameEvent::StackPushed {
+            object_id: entry_id,
+            origin: crate::types::resolved_commands::ResolvedStackPushOrigin::Put,
+        });
         // Construction complete — transfer the exact canonical firing from the
         // pending carrier to its already-live stack entry before releasing the
         // cursor. This is not terminal ownership.
@@ -16368,6 +16376,20 @@ pub(crate) fn finalize_pending_trigger_entry(
     } else {
         // Leave the cursor set; `abandon_ceased_pending_trigger` reads it.
         false
+    }
+}
+
+/// CR 603.3c + CR 603.3d: putting a triggered ability on the stack ends only
+/// once its modes and targets are chosen. Under the push-first contract the
+/// entry is already on the stack while those choices are pending, so its
+/// `StackPushed` is held back here and emitted by
+/// [`finalize_pending_trigger_entry`] when the placement completes — a "put onto
+/// the stack" trigger (Grip of Chaos) then sees the chosen targets.
+fn withhold_pending_stack_push(events: &mut Vec<GameEvent>, entry_id: ObjectId) {
+    if let Some(index) = events.iter().rposition(
+        |event| matches!(event, GameEvent::StackPushed { object_id, .. } if *object_id == entry_id),
+    ) {
+        events.remove(index);
     }
 }
 
@@ -17039,6 +17061,7 @@ fn dispatch_pending_trigger_context_core(
                 firing,
                 causes,
             );
+            withhold_pending_stack_push(events_out, entry_id);
             state.pending_trigger_event_batch = trigger_events;
             state.pending_trigger = Some(Box::new(pending_for_state));
             state.pending_trigger_firing = Some(firing);
@@ -17223,6 +17246,7 @@ fn dispatch_pending_trigger_context_core(
                                     firing,
                                     causes,
                                 );
+                            withhold_pending_stack_push(events_out, entry_id);
                             state.pending_trigger_event_batch = trigger_events;
                             state.pending_trigger = Some(Box::new(pending_for_state));
                             state.pending_trigger_firing = Some(firing);
@@ -17269,6 +17293,7 @@ fn dispatch_pending_trigger_context_core(
                 firing,
                 causes,
             );
+            withhold_pending_stack_push(events_out, entry_id);
             state.pending_trigger_event_batch = trigger_events;
             state.pending_trigger = Some(Box::new(pending_for_state));
             state.pending_trigger_firing = Some(firing);
@@ -21045,8 +21070,9 @@ fn player_scope_unbound(scope: &PlayerScope, reader: BindingReader) -> bool {
             .as_deref()
             .is_some_and(|scope| player_scope_unbound(scope, reader)),
         // CR 508.5: the defending player. CR 508.7a: the attacked player (as
-        // declared), read through the same bound attack event.
-        PlayerScope::DefendingPlayer { .. } => match reader {
+        // declared), read through the same bound attack event. CR 603.2: the
+        // triggering player, read through the same resolution-or-detection path.
+        PlayerScope::DefendingPlayer { .. } | PlayerScope::TriggeringPlayer => match reader {
             // The fire-time reader binds the attacker through the matched event
             // (`combat::attack_defender_cr508`),
             // as the resolution does.
@@ -21301,7 +21327,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         // same resolution, published it while every seat may see its members
         // (`could_produce::performed_hand_off`); a filtered count also needs its
         // member filter decided, like every other population.
-        QuantityRef::TrackedSetSize => match reader {
+        QuantityRef::TrackedSetSize | QuantityRef::TrackedSetMembersBeforeRecipient => match reader {
             BindingReader::DelayedTriggerFireTime => true,
             BindingReader::HypotheticalResolution(bindings) => {
                 bindings.tracked_set == HypotheticalTrackedSet::Unpublished
@@ -22148,10 +22174,13 @@ fn count_scope_binding_diverges(scope: &crate::types::ability::CountScope) -> bo
         // fire-time context; fail closed.
         CountScope::AnnouncedOpponent => true,
         // CR 109.5 + CR 108.3 + CR 613.1: controller-, owner- or
-        // source-persisted keys the fire-time context carries.
+        // source-persisted keys the fire-time context carries. CR 603.2: the
+        // triggering player resolves through the resolution-or-detection path,
+        // like `ControllerRef::TriggeringPlayer`.
         CountScope::Controller
         | CountScope::Owner
         | CountScope::SourceChosenPlayer
+        | CountScope::TriggeringPlayer
         | CountScope::All
         | CountScope::Opponents => false,
     }
@@ -26847,6 +26876,17 @@ fn evaluate_trigger_condition_with_source(
                     FilterContext::from_trigger_source,
                 );
                 super::filter::matches_stack_target_filter(state, *entry, filter, &context)
+            }
+            // CR 405.1 + CR 603.4 + CR 115.9a: a stack-placement trigger reads the
+            // placed spell or ability's own stack entry ("Whenever a spell or
+            // ability is put onto the stack, if it has a single target" — Grip of
+            // Chaos).
+            Some(GameEvent::StackPushed { object_id, .. }) => {
+                let context = source_context.map_or_else(
+                    || FilterContext::from_source(state, *object_id),
+                    FilterContext::from_trigger_source,
+                );
+                super::filter::matches_stack_target_filter(state, *object_id, filter, &context)
             }
             _ => false,
         },
@@ -42939,7 +42979,9 @@ pub mod tests {
         let entry = state
             .pending_trigger_entry
             .expect("legal Impound pushed this modal trigger");
-        assert!(output
+        // CR 603.3c + CR 603.3d: the entry waits for its mode, so its push is
+        // withheld until the placement completes.
+        assert!(!output
             .iter()
             .any(|e| matches!(e, GameEvent::StackPushed { object_id, .. } if *object_id == entry)));
         // CR 800.4a / CR 724.1a: departure and ending the turn can retire
@@ -43200,6 +43242,7 @@ pub mod tests {
             provenance: None,
         };
         let stack_before = state.stack.len();
+        let next_id_before = state.next_object_id;
         let mut events_out = Vec::new();
 
         let disposition = dispatch_pending_trigger_context(
@@ -43213,11 +43256,14 @@ pub mod tests {
             .any(|event| matches!(event, GameEvent::StackResolved { .. })));
         // Reach guard: the entry was pushed before construction failed.
         assert!(
-            events_out
-                .iter()
-                .any(|event| matches!(event, GameEvent::StackPushed { .. })),
+            state.next_object_id > next_id_before,
             "the random-modal arm is reached only after the entry is pushed"
         );
+        // CR 603.3c: the dropped entry never finished its placement, so its
+        // withheld push is never announced.
+        assert!(!events_out
+            .iter()
+            .any(|event| matches!(event, GameEvent::StackPushed { .. })));
         assert!(
             matches!(disposition, TriggerDispatchDisposition::DroppedNoLegalMode),
             "construction failure after the push must drop, got {disposition:?}"

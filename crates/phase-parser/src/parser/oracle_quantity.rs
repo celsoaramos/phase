@@ -1413,8 +1413,15 @@ pub(crate) fn parse_cda_quantity_with_context(
     // and before the single-ref delegate; it only fires when the LEFT operand is
     // itself a dynamic quantity, so single refs and unparseable tails fall
     // through untouched. The runtime clamps a negative total to 0 (CR 107.1b),
-    // matching the existing "N minus inner" handling.
-    for (separator, negate) in [(" plus ", false), (" minus ", true)] {
+    // matching the existing "N minus inner" handling. "A in excess of B"
+    // (Superior Numbers: "the number of creatures you control in excess of the
+    // number of creatures target opponent controls") is the same subtraction:
+    // the excess is A minus B, and none when B is at least A (CR 107.1b).
+    for (separator, negate) in [
+        (" plus ", false),
+        (" minus ", true),
+        (" in excess of ", true),
+    ] {
         let Ok((_, (left_text, right_text))) = nom_primitives::split_once_on(text, separator)
         else {
             continue;
@@ -3355,9 +3362,11 @@ fn parse_destroyed_or_sacrificed_this_way_filter(
 /// - a generic/typeless "card" (`TypeFilter::Card` / empty) is the unfiltered
 ///   count — return `None` so it stays unsupported (Builder's Bane's bare-card
 ///   phrasings never silently count the whole set);
-/// - a controller-bearing prefix ("artifacts they controlled") expresses a
-///   per-recipient scope that a fixed tracked-set filter cannot represent, so it
-///   is rejected — Builder's Bane stays `Unimplemented` rather than mis-resolving.
+/// - a "they controlled" prefix ("artifacts they controlled", Builder's Bane)
+///   is the per-recipient scope `ControllerRef::ScopedPlayer`, read against
+///   each member's last known controller (CR 608.2h) once the consuming effect
+///   binds the recipient, as the "destroyed this way" sibling reads "creatures
+///   they controlled" (Deadly Tempest); any other controller is rejected.
 /// CR 108.2b: a "this way" count whose noun phrase (`lower` up to `remainder`)
 /// names cards ("land card put into a graveyard this way") counts only cards: a
 /// token that went there is not one (Eumidian Wastewaker's ruling: "If a player
@@ -3386,12 +3395,12 @@ fn parse_filtered_landing_zone_this_way(lower: &str) -> Option<QuantityRef> {
     // over the landing-zone verb phrases, terminated by "this way".
     let (mut filter, remainder) = crate::parser::oracle_target::parse_type_phrase_folding(lower);
 
-    // Require a specific, controller-agnostic type filter. A typeless or generic
-    // "card" filter is the unfiltered count; a controller-bearing filter is
-    // per-recipient (Builder's Bane) — both stay unsupported.
+    // Require a specific type filter, controller-agnostic or scoped to each
+    // recipient ("they controlled"). A typeless or generic "card" filter is the
+    // unfiltered count and stays unsupported.
     match &mut filter {
         TargetFilter::Typed(typed)
-            if typed.controller.is_none()
+            if matches!(typed.controller, None | Some(ControllerRef::ScopedPlayer))
                 && !typed.type_filters.is_empty()
                 && !typed
                     .type_filters
@@ -3600,6 +3609,24 @@ fn parse_filtered_among_those_cards(lower: &str) -> Option<QuantityRef> {
         caused_by: None,
         destination: None,
     })
+}
+
+/// CR 608.2c: "<type> chosen before it" (Starlight Spectacular: "Each of those
+/// creatures gets +1/+1 until end of turn for each creature chosen before it")
+/// — the members of the one-at-a-time choice made before the recipient. The
+/// noun restates the chosen objects' type; the chosen set is the population.
+fn parse_chosen_before_recipient(input: &str) -> OracleResult<'_, QuantityRef> {
+    value(
+        QuantityRef::TrackedSetMembersBeforeRecipient,
+        (
+            alt((
+                value((), nom_primitives::parse_core_type),
+                value((), tag::<_, _, OracleError<'_>>("permanent")),
+            )),
+            tag(" chosen before it"),
+        ),
+    )
+    .parse(input)
 }
 
 /// CR 400.7 + CR 608.2c: "of those cards that are still exiled" (Dragonhawk,
@@ -5016,6 +5043,10 @@ fn parse_for_each_clause_with_they_controller(
         return Some(qty);
     }
 
+    if let Ok((_, qty)) = all_consuming(parse_chosen_before_recipient).parse(lower.as_str()) {
+        return Some(qty);
+    }
+
     if let Ok((_, qty)) =
         all_consuming(parse_those_cards_sharing_quality_with_another).parse(lower.as_str())
     {
@@ -5778,6 +5809,24 @@ mod tests {
         assert_ne!(
             parse_for_each_clause("other player you attacked"),
             parse_for_each_clause("other player")
+        );
+    }
+
+    /// CR 608.2c: "<type> chosen before it" counts the members of the chosen
+    /// set ahead of the recipient, for any core type or "permanent"; a
+    /// trailing qualifier is not this count.
+    #[test]
+    fn for_each_object_chosen_before_it_reads_the_recipients_place() {
+        for head in ["creature", "artifact", "permanent"] {
+            assert_eq!(
+                parse_for_each_clause(&format!("{head} chosen before it")),
+                Some(QuantityRef::TrackedSetMembersBeforeRecipient),
+                "{head}"
+            );
+        }
+        assert_ne!(
+            parse_for_each_clause("creature chosen before it this turn"),
+            Some(QuantityRef::TrackedSetMembersBeforeRecipient)
         );
     }
 
@@ -11699,22 +11748,41 @@ mod tests {
         );
     }
 
-    /// NEGATIVE (Builder's Bane guard): a controller-bearing prefix that leaves
-    /// a `parse_type_phrase_folding` remainder must fail cleanly, not produce a
-    /// FilteredTrackedSetSize.
+    /// CR 608.2h: "artifacts they controlled that were put into a graveyard
+    /// this way" (Builder's Bane) counts, per recipient, the members that
+    /// recipient last controlled which reached a graveyard.
     #[test]
-    fn artifacts_they_controlled_put_into_graveyard_this_way_is_none() {
+    fn artifacts_they_controlled_put_into_graveyard_this_way_scopes_each_recipient() {
         let result = parse_event_context_quantity(
             "the number of artifacts they controlled that were put into a graveyard this way",
         );
-        assert!(
-            !matches!(
-                result,
-                Some(QuantityExpr::Ref {
-                    qty: QuantityRef::FilteredTrackedSetSize { .. },
-                })
+        let Some(QuantityExpr::Ref {
+            qty:
+                QuantityRef::FilteredTrackedSetSize {
+                    filter,
+                    caused_by: None,
+                    destination: Some(Zone::Graveyard),
+                },
+        }) = result
+        else {
+            panic!("expected a graveyard-bound tracked-set count, got {result:?}");
+        };
+        let TargetFilter::Typed(typed) = *filter else {
+            panic!("expected a typed filter");
+        };
+        assert_eq!(typed.controller, Some(ControllerRef::ScopedPlayer));
+        assert_eq!(typed.type_filters, vec![TypeFilter::Artifact]);
+    }
+
+    /// NEGATIVE: a fixed controller ("you controlled") is not a per-recipient
+    /// scope and stays out of the landing-zone count.
+    #[test]
+    fn artifacts_you_controlled_put_into_graveyard_this_way_is_none() {
+        assert_eq!(
+            parse_filtered_landing_zone_this_way(
+                "artifacts you controlled that were put into a graveyard this way"
             ),
-            "controller-bearing prefix must not become a clean FilteredTrackedSetSize, got {result:?}"
+            None
         );
     }
 

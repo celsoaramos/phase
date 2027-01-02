@@ -5689,6 +5689,19 @@ pub(crate) fn new_awaiting_damage_result_from_snapshots(
 
 /// CR 608.2c: Does `ability` represent a continuation portion of an already-started
 /// damage instruction (`ResumeDamageBatch` or `remaining_damage_chain` node)?
+/// CR 608.2c: whether `ability`'s next instruction is the second recipient leg
+/// of one shared-amount damage instruction ("deals damage to A and B equal to
+/// N"): both legs carry the same non-constant amount expression.
+fn next_damage_leg_shares_amount(ability: &ResolvedAbility) -> bool {
+    matches!(
+        (&ability.effect, ability.sub_ability.as_deref().map(|sub| &sub.effect)),
+        (
+            Effect::DealDamage { amount, .. },
+            Some(Effect::DealDamage { amount: next_amount, .. }),
+        ) if amount == next_amount && !matches!(amount, QuantityExpr::Fixed { .. })
+    )
+}
+
 pub(crate) fn is_damage_continuation_node(ability: &ResolvedAbility) -> bool {
     matches!(
         ability.effect,
@@ -6142,7 +6155,7 @@ fn stack_pushed_object_context_from_events(
     events: &[GameEvent],
 ) -> Option<CostPaidObjectSnapshot> {
     let mut pushed = events.iter().filter_map(|event| match event {
-        GameEvent::StackPushed { object_id } => state
+        GameEvent::StackPushed { object_id, .. } => state
             .objects
             .get(object_id)
             .map(|obj| CostPaidObjectSnapshot::capture(obj, obj.snapshot_for_mana_spent())),
@@ -11160,6 +11173,7 @@ fn declined_search_player_scope_dependency(
         | PlayerScope::TargetPlayers { .. }
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::SourceChosenPlayer
+        | PlayerScope::TriggeringPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => false,
     }
@@ -12592,6 +12606,7 @@ fn duration_outlives_declined_gate(duration: &Duration) -> bool {
             | PlayerScope::DefendingPlayer { .. }
             | PlayerScope::ParentObjectTarget { .. }
             | PlayerScope::SourceChosenPlayer
+            | PlayerScope::TriggeringPlayer
             | PlayerScope::AnyTurn
             | PlayerScope::SpecificPlayer { id: _ } => false,
         },
@@ -13901,7 +13916,8 @@ fn effect_fields_read_filter_population(
                 }
         }
         Effect::ForEachCategory { action, .. } => match action {
-            ForEachCategoryAction::PutCounter { target, .. } => has_filter(target),
+            ForEachCategoryAction::PutCounter { target, .. }
+            | ForEachCategoryAction::Choose { target } => has_filter(target),
             ForEachCategoryAction::ExileFromPool { .. } => false,
         },
         Effect::ExileFromTopUntil { player, until } => {
@@ -20673,6 +20689,7 @@ fn card_type_set_source_references_tracked_set(source: &CardTypeSetSource) -> bo
 fn quantity_ref_references_tracked_set(qty: &QuantityRef) -> bool {
     match qty {
         QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::FilteredTrackedSetSize { .. }
         | QuantityRef::RepeatedProcessSetSize { .. } => true,
         // Characteristic-set quantities can nest a tracked set in their source.
@@ -37199,8 +37216,13 @@ fn resolve_chain_body(
     // create anaphoric referents. Suppress tap capture when the parent
     // instruction is a PayCost effect.
     let allow_taps = !matches!(ability.effect, Effect::PayCost { .. });
+    // CR 608.2c: "deals damage to that creature and that player equal to the
+    // revealed card's mana value" (Friendly Fire) is one instruction whose
+    // amount is read once; the second recipient's leg reads the amount as the
+    // first leg did, so the object the first leg damaged is not its referent.
     let event_context_object =
-        parent_referent_context(state, effect_events, allow_taps, damage_records.as_deref());
+        parent_referent_context(state, effect_events, allow_taps, damage_records.as_deref())
+            .filter(|_| !next_damage_leg_shares_amount(ability));
     // CR 608.2c + CR 614.9: the direct child reads this instruction's actual
     // delivery. Other referents and independent replacement actions stay separate.
     let damage_result = damage_records
@@ -43281,7 +43303,8 @@ fn resolve_grant_next_spell_ability(
         // from a value/quantity/player-selection position.
         | PlayerScope::SpecificPlayer { .. }
         | PlayerScope::DefendingPlayer { .. }
-        | PlayerScope::SourceChosenPlayer => Some(ability.controller),
+        | PlayerScope::SourceChosenPlayer
+        | PlayerScope::TriggeringPlayer => Some(ability.controller),
         // CR 109.4 + CR 108.3: the controller/owner of the parent object target.
         PlayerScope::ParentObjectTarget { possession } => match possession {
             PossessionAxis::Controller => {
@@ -53009,10 +53032,19 @@ mod tests {
             "Second Copy".to_string(),
             Zone::Stack,
         );
-        let single = [GameEvent::StackPushed { object_id: first }];
+        let single = [GameEvent::StackPushed {
+            object_id: first,
+            origin: Default::default(),
+        }];
         let multiple = [
-            GameEvent::StackPushed { object_id: first },
-            GameEvent::StackPushed { object_id: second },
+            GameEvent::StackPushed {
+                object_id: first,
+                origin: Default::default(),
+            },
+            GameEvent::StackPushed {
+                object_id: second,
+                origin: Default::default(),
+            },
         ];
 
         assert_eq!(
@@ -79445,6 +79477,7 @@ mod tests {
         // "if you don't copy" rider must NOT fire.
         let made = [GameEvent::StackPushed {
             object_id: ObjectId(7),
+            origin: Default::default(),
         }];
         assert!(
             mandatory_parent_effect_performed(&copy, &made),

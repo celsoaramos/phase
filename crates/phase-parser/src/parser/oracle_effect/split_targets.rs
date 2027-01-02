@@ -7,6 +7,9 @@
 //! - "Choose two target creatures controlled by the same opponent. That player chooses
 //!   and sacrifices one of those creatures. Put a -1/-1 counter on the other."
 //!   (Retribution)
+//! - "Choose two target creatures controlled by the same player. Their controller
+//!   chooses and sacrifices one of them. Return the other to its owner's hand."
+//!   (Barrin's Spite)
 //!
 //! The choice hands the chosen target to the instruction after it, and the other target
 //! to the one after that, the same shape as Cannibalize's "one of those … the other".
@@ -35,14 +38,27 @@ enum PickedFate<'a> {
     Instructed(&'a str),
 }
 
-fn two_fates(input: &str) -> OracleResult<'_, (PickedFate<'_>, &str)> {
-    let (input, _) =
-        tag("choose two target creatures controlled by the same opponent. ").parse(input)?;
-    let (input, _) = tag("that player chooses ").parse(input)?;
+/// Whose two creatures: one opponent's, or any one player's.
+fn same_controller(input: &str) -> OracleResult<'_, Option<ControllerRef>> {
+    alt((
+        value(Some(ControllerRef::Opponent), tag("opponent")),
+        value(None, tag("player")),
+    ))
+    .parse(input)
+}
+
+fn two_fates(input: &str) -> OracleResult<'_, (Option<ControllerRef>, PickedFate<'_>, &str)> {
+    let (input, _) = tag("choose two target creatures controlled by the same ").parse(input)?;
+    let (input, controller) = terminated(same_controller, tag(". ")).parse(input)?;
+    let (input, _) = alt((
+        tag("that player chooses "),
+        tag("their controller chooses "),
+    ))
+    .parse(input)?;
     let (input, sacrificed) = opt(tag("and sacrifices ")).parse(input)?;
-    let (input, _) = tag("one of those creatures. ").parse(input)?;
+    let (input, _) = alt((tag("one of those creatures. "), tag("one of them. "))).parse(input)?;
     if sacrificed.is_some() {
-        return Ok(("", (PickedFate::Sacrificed, input)));
+        return Ok(("", (controller, PickedFate::Sacrificed, input)));
     }
     let (after, picked) = take_until("the other ").parse(input)?;
     let (_, picked) = terminated(
@@ -53,7 +69,7 @@ fn two_fates(input: &str) -> OracleResult<'_, (PickedFate<'_>, &str)> {
         )),
     )
     .parse(picked)?;
-    Ok(("", (PickedFate::Instructed(picked), after)))
+    Ok(("", (controller, PickedFate::Instructed(picked), after)))
 }
 
 /// An instruction about "the other", restated about "that creature".
@@ -68,14 +84,24 @@ fn restate_the_other(instruction: &str) -> Option<String> {
         (tag(" on the other"), opt(tag("."))),
     ))
     .parse(instruction);
-    let (_, instruction) = as_recipient.ok()?;
-    Some(format!("{instruction} on that creature"))
+    if let Ok((_, instruction)) = as_recipient {
+        return Some(format!("{instruction} on that creature"));
+    }
+    // "return the other to its owner's hand" (Barrin's Spite): the other as the
+    // instruction's object.
+    let as_object: OracleResult<'_, (&str, &str)> = all_consuming((
+        terminated(take_until(" the other"), tag(" the other")),
+        rest,
+    ))
+    .parse(instruction);
+    let (_, (verb, tail)) = as_object.ok()?;
+    Some(format!("{verb} that creature{tail}"))
 }
 
 /// The whole block, one sentence per element, already joined with ". ".
 pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
     let lower = text.trim().trim_end_matches('.').to_lowercase();
-    let (_, (picked, other)) = all_consuming(two_fates).parse(&lower).ok()?;
+    let (_, (controller, picked, other)) = all_consuming(two_fates).parse(&lower).ok()?;
     let mut picked = match picked {
         PickedFate::Sacrificed => AbilityDefinition::new(
             kind,
@@ -114,9 +140,10 @@ pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefiniti
     let mut announce = AbilityDefinition::new(
         kind,
         Effect::TargetOnly {
-            target: TargetFilter::Typed(
-                TypedFilter::creature().controller(ControllerRef::Opponent),
-            ),
+            target: TargetFilter::Typed(match controller {
+                Some(controller) => TypedFilter::creature().controller(controller),
+                None => TypedFilter::creature(),
+            }),
         },
     )
     .multi_target(MultiTargetSpec::fixed(2, 2));

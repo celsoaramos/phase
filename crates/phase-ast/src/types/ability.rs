@@ -377,6 +377,12 @@ pub enum ObjectSelectionCardinality {
     OnePerDistinct {
         quality: SharedQuality,
     },
+    /// CR 608.2c + CR 608.2d: "choose <objects> one at a time until each
+    /// <object> has been chosen" (Starlight Spectacular) — the chooser chooses
+    /// every eligible object, and the order they are chosen in is the order of
+    /// the chosen set. Nothing the chooser learns changes between two picks, so
+    /// choosing them one at a time is choosing that order.
+    EachInOrder,
 }
 
 impl ObjectSelectionCardinality {
@@ -409,7 +415,7 @@ impl ObjectSelectionCardinality {
             Self::Exactly { count } | Self::UpTo { count } | Self::AtRandom { count } => {
                 Some(*count)
             }
-            Self::AnyNumber | Self::OnePerDistinct { .. } => None,
+            Self::AnyNumber | Self::OnePerDistinct { .. } | Self::EachInOrder => None,
         }
     }
 
@@ -422,9 +428,10 @@ impl ObjectSelectionCardinality {
             }
             Self::AnyNumber => true,
             Self::UpTo { count } => usize::try_from(*count).is_ok_and(|count| chosen <= count),
-            // The count depends on the objects' qualities, which the
-            // resolver publishes as the prompt's exact range.
-            Self::OnePerDistinct { .. } => true,
+            // The count depends on the objects' qualities (or on how many
+            // are eligible), which the resolver publishes as the prompt's
+            // exact range.
+            Self::OnePerDistinct { .. } | Self::EachInOrder => true,
         }
     }
 
@@ -445,6 +452,8 @@ impl ObjectSelectionCardinality {
             // Two objects either share the quality (two answers: either one)
             // or not (one answer: both); answer conservatively.
             Self::OnePerDistinct { .. } => eligible >= 2,
+            // Two or more objects can be chosen in more than one order.
+            Self::EachInOrder => eligible >= 2,
         }
     }
 
@@ -456,10 +465,13 @@ impl ObjectSelectionCardinality {
             Self::Exactly { count } => {
                 eligible > 0 && usize::try_from(*count).is_ok_and(|count| count == eligible)
             }
+            // Every object is chosen, but the order they are chosen in is
+            // the choice itself, so the selection is never filled in.
             Self::AnyNumber
             | Self::UpTo { .. }
             | Self::AtRandom { .. }
-            | Self::OnePerDistinct { .. } => false,
+            | Self::OnePerDistinct { .. }
+            | Self::EachInOrder => false,
         }
     }
 }
@@ -1143,6 +1155,10 @@ pub enum IterationCategory {
     /// artifact, battle, creature, enchantment, instant, kindred, land,
     /// planeswalker, and sorcery — iterated in CR 205.2a order.
     CardType,
+    /// CR 305.6: The five basic land types — Plains, Island, Swamp, Mountain,
+    /// and Forest — iterated in that order ("choose a land of each basic land
+    /// type" — Sundering Titan).
+    BasicLandType,
 }
 
 impl IterationCategory {
@@ -1196,6 +1212,21 @@ impl IterationCategory {
                 })
             })
             .collect(),
+            // CR 305.6: the basic land types, in the order the rule lists them.
+            // An object with several basic land types matches each of their
+            // members.
+            IterationCategory::BasicLandType => BasicLandType::all()
+                .iter()
+                .map(|land_type| {
+                    TargetFilter::Typed(TypedFilter {
+                        type_filters: vec![TypeFilter::Subtype(
+                            land_type.as_subtype_str().to_string(),
+                        )],
+                        controller: None,
+                        properties: vec![],
+                    })
+                })
+                .collect(),
         }
     }
 }
@@ -1228,6 +1259,16 @@ pub enum ForEachCategoryAction {
         counter_type: crate::types::counter::CounterType,
         /// CR 122.1: Number of counters placed per member iteration.
         count: QuantityExpr,
+    },
+    /// CR 608.2c + CR 608.2d: Choose one battlefield permanent matching `target`
+    /// augmented with the bound member, for each member that has one, and
+    /// collect the picks in the chain tracked set for the next instruction —
+    /// "choose a land of each basic land type, then destroy those lands"
+    /// (Sundering Titan). One permanent may be chosen for several members when
+    /// it has several of them.
+    Choose {
+        /// Base permanent filter before the per-member restriction.
+        target: TargetFilter,
     },
 }
 
@@ -4160,6 +4201,12 @@ pub enum CountScope {
     /// the enchanted creature, not the Aura. Outside a layer evaluation the
     /// first object target stands in, as for `PlayerScope::RecipientController`.
     RecipientController,
+    /// CR 603.2 + CR 109.4: The player the triggering event names — "their
+    /// graveyard" where "they" is the subject of an each-player trigger (Oath
+    /// of Ghouls). The count-axis analogue of `PlayerScope::TriggeringPlayer`,
+    /// resolved through `quantity::triggering_event_player`; nobody when no
+    /// event names a player.
+    TriggeringPlayer,
     /// CR 508.5: the defending player of the source creature's attack — "as
     /// long as defending player has a rad counter" (Nightkin Ambusher). A
     /// proposed attack under validation (CR 508.1c) names its own defending
@@ -10171,8 +10218,13 @@ pub enum FilterProp {
     /// ordered pile matches `among` too. "The top card of your graveyard"
     /// (Soldevi Digger, Alms) uses an any-card `among`; "the top creature card
     /// of your graveyard" (Shallow Grave, Mistmoon Griffin) a creature one.
+    /// `depth` widens it to the top `depth` such cards: "one of the top two
+    /// cards of your graveyard" (Phyrexian Grimoire) matches a card with fewer
+    /// than two matching cards above it.
     TopOfGraveyard {
         among: Box<TargetFilter>,
+        #[serde(default = "default_one", skip_serializing_if = "is_one")]
+        depth: u32,
     },
     /// CR 401.2: Matches the card in a library that is topmost among the cards
     /// there matching `among` — no card above it matches `among` too. "The
@@ -12682,6 +12734,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::BasicLandTypeCount { .. }
         | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
@@ -13674,6 +13727,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::BasicLandTypeCount { .. }
         | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
@@ -15303,6 +15357,12 @@ pub enum PlayerScope {
     /// `chosen_attributes` so a CDA P/T can track e.g. the chosen player's hand
     /// or graveyard size (Entropic Specter, Sewer Nemesis).
     SourceChosenPlayer,
+    /// CR 603.2 + CR 109.4: The player the triggering event names — "they" in a
+    /// trigger whose subject is each player ("… who has more life than they do",
+    /// the Exodus Oath cycle). The player-scalar-axis analogue of
+    /// `ControllerRef::TriggeringPlayer`, resolved through the same
+    /// `quantity::triggering_event_player` authority.
+    TriggeringPlayer,
     /// CR 513.1 + CR 611.2a + CR 603.7b: turn-AGNOSTIC deadline — the referenced
     /// step's NEXT occurrence regardless of whose turn ("the next end step", e.g.
     /// Niko, Light of Hope), as opposed to `Controller` ("your next end step",
@@ -16291,6 +16351,7 @@ fn player_scope_is_selected_dependent(scope: &PlayerScope) -> bool {
         | PlayerScope::AllPlayers { .. }
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::SourceChosenPlayer
+        | PlayerScope::TriggeringPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => false,
     }
@@ -16517,6 +16578,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::DeployedBossCount
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
@@ -17909,6 +17971,15 @@ pub enum QuantityRef {
     /// Only valid during sub-ability chain resolution; returns 0 outside that context.
     /// The caller (token resolver) is responsible for consuming the tracked set after use.
     TrackedSetSize,
+    /// CR 608.2c: how many members of the chain's tracked set were chosen
+    /// before the recipient — "for each creature chosen before it" (Starlight
+    /// Spectacular, whose creatures are chosen one at a time). An in-order
+    /// choice (`ObjectSelectionCardinality::EachInOrder`) publishes its picks
+    /// in the order they were chosen, so the recipient's position in the set
+    /// is the count. Reads the recipient only
+    /// as the identity that locates it in the set; 0 without a recipient or
+    /// when the recipient is not in the set.
+    TrackedSetMembersBeforeRecipient,
     /// CR 608.2c + CR 400.7: Count of members of the most recent tracked set that
     /// additionally satisfy the inner filter. Used for "for each nontoken creature
     /// you controlled that was destroyed this way" patterns where the tracked set
@@ -18876,6 +18947,7 @@ impl QuantityRef {
             | QuantityRef::BasicLandTypeCount { .. }
             | QuantityRef::UnlockedDoorCount { .. }
             | QuantityRef::TrackedSetSize
+            | QuantityRef::TrackedSetMembersBeforeRecipient
             | QuantityRef::FilteredTrackedSetSize { .. }
             | QuantityRef::RepeatedProcessSetSize { .. }
             | QuantityRef::ExiledFromHandThisResolution
@@ -19062,6 +19134,7 @@ impl QuantityRef {
             | QuantityRef::BasicLandTypeCount { .. }
             | QuantityRef::UnlockedDoorCount { .. }
             | QuantityRef::TrackedSetSize
+            | QuantityRef::TrackedSetMembersBeforeRecipient
             | QuantityRef::ExiledFromHandThisResolution
             // CR 608.2c: the resolution's placed-sticker record, not an object.
             | QuantityRef::NameStickerLetterCount {
@@ -19211,6 +19284,7 @@ impl QuantityRef {
             | QuantityRef::BasicLandTypeCount { .. }
             | QuantityRef::UnlockedDoorCount { .. }
             | QuantityRef::TrackedSetSize
+            | QuantityRef::TrackedSetMembersBeforeRecipient
             | QuantityRef::FilteredTrackedSetSize { .. }
             | QuantityRef::RepeatedProcessSetSize { .. }
             | QuantityRef::ExiledFromHandThisResolution
@@ -20531,7 +20605,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::TriggeringScryLookCount | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::PlayerCounter { .. } | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::PlayerEnergy { .. } | QuantityRef::CountersAmongPlayersAndPermanents
-        | QuantityRef::Variable { .. } | QuantityRef::TrackedSetSize
+        | QuantityRef::Variable { .. } | QuantityRef::TrackedSetSize | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::ExiledFromHandThisResolution | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. } | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount | QuantityRef::EventContextSourceCostX
@@ -22013,6 +22087,7 @@ impl StaticMode {
             | PlayerScope::TargetPlayers { .. }
             | PlayerScope::ParentObjectTarget { .. }
             | PlayerScope::SourceChosenPlayer
+            | PlayerScope::TriggeringPlayer
             | PlayerScope::AnyTurn
             | PlayerScope::SpecificPlayer { .. } => false,
         }
@@ -32889,6 +32964,10 @@ pub enum Effect {
         forced_to: Option<TargetFilter>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         new_target: Option<TargetFilter>,
+        /// Who picks each new target: the chooser (the default), or the game
+        /// at random ("reselect its target at random" — Grip of Chaos).
+        #[serde(default, skip_serializing_if = "RetargetPick::is_chosen")]
+        pick: RetargetPick,
     },
     /// CR 701.40a: Manifest — put the top card of a player's library onto the
     /// battlefield face down as a 2/2 creature with no text, no name, no
@@ -35806,6 +35885,10 @@ fn quantity_ref_recipient_read_with(
             scope: CountScope::RecipientController,
             ..
         } => RecipientRead::Characteristics,
+        // CR 608.2c: "chosen before it" locates the recipient in the chosen
+        // set; which members count depends on which object it is, never on
+        // its characteristics.
+        QuantityRef::TrackedSetMembersBeforeRecipient => RecipientRead::PopulationIdentity,
         QuantityRef::HandSize { player }
         | QuantityRef::LifeTotal { player }
         | QuantityRef::GraveyardSize { player }
@@ -36037,6 +36120,7 @@ fn player_scope_recipient_read(scope: &PlayerScope) -> RecipientRead {
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
         | PlayerScope::SourceChosenPlayer
+        | PlayerScope::TriggeringPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => RecipientRead::Unread,
     }
@@ -36055,6 +36139,7 @@ fn single_player_scope_recipient_read(scope: &PlayerScope) -> RecipientRead {
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
         | PlayerScope::SourceChosenPlayer
+        | PlayerScope::TriggeringPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => RecipientRead::Unread,
     }
@@ -37062,6 +37147,23 @@ pub enum CopyRetargetPermission {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         new_target: Option<TargetFilter>,
     },
+}
+
+/// CR 115.7: who picks the new targets of an `Effect::ChangeTargets`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RetargetPick {
+    /// The effect's chooser picks them (CR 115.7a–d).
+    #[default]
+    Chosen,
+    /// "reselect its target at random" (Grip of Chaos): no player decides;
+    /// each target becomes one picked uniformly among its legal targets.
+    AtRandom,
+}
+
+impl RetargetPick {
+    pub fn is_chosen(&self) -> bool {
+        matches!(self, Self::Chosen)
+    }
 }
 
 /// CR 115.7 + CR 707.10c: which stack objects a random target reselection
@@ -43193,7 +43295,8 @@ macro_rules! define_effect_quantity_walk {
                 // CR 608.2c: the per-member terminal action runs inside THIS
                 // resolution, so its counter quantity is a live slot.
                 match action {
-                    ForEachCategoryAction::ExileFromPool { .. } => {}
+                    ForEachCategoryAction::ExileFromPool { .. }
+                    | ForEachCategoryAction::Choose { .. } => {}
                     ForEachCategoryAction::PutCounter { count, .. } => f(count),
                 }
             }

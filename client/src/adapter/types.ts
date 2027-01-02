@@ -4346,7 +4346,7 @@ export type GameEvent =
   | { type: "CardDrawn"; data: { player_id: PlayerId; object_id: ObjectId; nth_in_turn: number; nth_in_step: number } }
   | { type: "PermanentUntapped"; data: { object_id: ObjectId } }
   | { type: "LandPlayed"; data: { object_id: ObjectId; player_id: PlayerId; from_zone: Zone } }
-  | { type: "StackPushed"; data: { object_id: ObjectId } }
+  | { type: "StackPushed"; data: { object_id: ObjectId; origin?: "Put" | "Copy" } }
   // CR 603.2: a triggered ability triggered (pushed, or `stack_entry: null`
   // when removed during placement). Bookkeeping for observer triggers; the
   // engine never sends `causes` on the event stream, but state carriers hold it.

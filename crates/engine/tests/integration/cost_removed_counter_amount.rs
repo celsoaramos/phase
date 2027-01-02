@@ -3304,7 +3304,7 @@ fn a_child_under_a_mana_cost_root_paying_a_spell_settles_before_the_spell_resume
     assert!(
         !events.iter().any(|event| matches!(
             event,
-            GameEvent::SpellCast { object_id, .. } | GameEvent::StackPushed { object_id }
+            GameEvent::SpellCast { object_id, .. } | GameEvent::StackPushed { object_id, .. }
                 if *object_id == divination
         )),
         "Divination's payment does not finish in this action"

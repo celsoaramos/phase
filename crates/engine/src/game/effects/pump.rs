@@ -39,7 +39,24 @@ pub fn resolve(
     // subject whose target was illegal as the spell resolved gets no bonus
     // ("the creature you control gets +1/+1" when that creature was stolen in
     // response).
-    let ids = crate::game::effects::resolved_effect_object_ids(state, ability, &target_filter);
+    //
+    // CR 608.2c: "each of those creatures gets +1/+1" after a choice that
+    // paused for its answer ("choose two creatures you control") names every
+    // object the answer published. Nothing hands them to this instruction as
+    // targets across the pause, so with no objects of its own it reads the
+    // set's members on the battlefield.
+    let ids = match &target_filter {
+        TargetFilter::TrackedSet { .. }
+            if ability.targets.is_empty() && !ability.has_authoritative_empty_binding() =>
+        {
+            crate::game::effects::resolved_battlefield_population_ids(
+                state,
+                ability,
+                &target_filter,
+            )
+        }
+        _ => crate::game::effects::resolved_effect_object_ids(state, ability, &target_filter),
+    };
 
     // CR 608.2h + CR 613.4c: the pump amount is determined once, as the effect
     // resolves. When the P/T references the pumped object itself ("+X for each

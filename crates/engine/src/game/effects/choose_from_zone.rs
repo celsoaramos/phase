@@ -567,13 +567,15 @@ pub fn resolve_for_each_category(
     };
     let pool = match action {
         ForEachCategoryAction::ExileFromPool { .. } => resolve_category_pool(state, ability),
-        ForEachCategoryAction::PutCounter { target, .. } => {
+        ForEachCategoryAction::PutCounter { target, .. }
+        | ForEachCategoryAction::Choose { target } => {
             resolve_put_counter_pool(state, ability, target)
         }
     };
     super::publish_fresh_tracked_set(state, Vec::new());
     let member_filters = match action {
-        ForEachCategoryAction::PutCounter { target, .. } => category
+        ForEachCategoryAction::PutCounter { target, .. }
+        | ForEachCategoryAction::Choose { target } => category
             .member_filters()
             .into_iter()
             .map(|member| TargetFilter::And {
@@ -629,6 +631,12 @@ fn prompt_next_category_member(
             false,
             Some((counter_type.clone(), count.clone())),
         ),
+        // CR 608.2d: a bare per-member choice — mandatory when a candidate exists.
+        Effect::ForEachCategory {
+            chooser,
+            action: ForEachCategoryAction::Choose { .. },
+            ..
+        } => (Zone::Battlefield, *chooser, false, None),
         _ => {
             return Err(EffectError::MissingParam(
                 "ForEachCategoryIteration".to_string(),
@@ -660,6 +668,20 @@ fn prompt_next_category_member(
                 publish_tracked_set_unique(state, &[object_id]);
                 continue;
             }
+        }
+        // CR 608.2d: a lone candidate for a bare choice is chosen without a
+        // prompt; it joins the tracked set the next instruction reads.
+        if cards.len() == 1
+            && matches!(
+                &ability.effect,
+                Effect::ForEachCategory {
+                    action: ForEachCategoryAction::Choose { .. },
+                    ..
+                }
+            )
+        {
+            publish_tracked_set_unique(state, &cards);
+            continue;
         }
 
         // CR 608.2d: "you may exile" → 0..=1 of that member; `up_to` is true.
@@ -813,6 +835,18 @@ pub(crate) fn drain_active_per_category_zone_choice(
         if !chosen.is_empty() {
             publish_tracked_set_unique(state, chosen);
         }
+    }
+
+    // CR 608.2d: a bare per-member choice only records the pick.
+    if matches!(
+        &ability.effect,
+        Effect::ForEachCategory {
+            action: ForEachCategoryAction::Choose { .. },
+            ..
+        }
+    ) && !chosen.is_empty()
+    {
+        publish_tracked_set_unique(state, chosen);
     }
 
     let _ = prompt_next_category_member(state, &ability, &pool, remaining_member_filters, events);

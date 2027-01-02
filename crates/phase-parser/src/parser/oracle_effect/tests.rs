@@ -77222,10 +77222,11 @@ fn glimpse_of_tomorrow_keeps_aura_partition_and_rest_placement() {
         !json.contains("\"Unimplemented\""),
         "Glimpse's handled sentence must not leave an unimplemented clause: {json}"
     );
+    // CR 608.2c: "the rest" are the revealed cards still in the
+    // library after both moves; they go to the bottom in a random order.
     assert!(
         // allow-noncombinator: test assertion checks the serialized AST, not parser dispatch
-        json.contains("\"type\":\"PutAtLibraryPosition\"")
-            && json.contains("\"position\":{\"type\":\"Bottom\"}"),
+        json.contains("\"target\":{\"type\":\"LastRevealed\"},\"library_position\":{\"type\":\"Bottom\"},\"random_order\":true"),
         "Glimpse must retain the later rest-on-bottom placement: {json}"
     );
 }
@@ -83934,10 +83935,10 @@ fn assimilate_without_a_card_or_permanent_operand_stays_unimplemented() {
 #[test]
 fn possessive_search_zone_lists_remain_unimplemented() {
     const CASES: &[(&str, &str)] = &[
-        (
-            "Invasive Surgery",
-            "Counter target sorcery spell.\nDelirium — If there are four or more card types among cards in your graveyard, search the graveyard, hand, and library of that spell's controller for any number of cards with the same name as that spell, exile those cards, then that player shuffles.",
-        ),
+        // Fork: Invasive Surgery left this list — "that spell's controller"
+        // names the player whose graveyard, hand, and library are searched,
+        // and "the same name as that spell" reads the countered spell
+        // (`mf_cobertura_20270102_jog44b`).
         // Fork: Lobotomy left this list — "the chosen card" now names the card
         // its reveal choice publishes, so its mandatory "all cards" sweep lowers
         // to `ChangeZoneAll { SameNameAsParentTarget }` (never SearchLibrary).
@@ -107834,15 +107835,24 @@ fn sphinx_ambassador_search_choose_and_guarded_delivery() {
 
 /// D8 (iv): a coordinated body whose verb is a gap surfaces the BODY's gap name
 /// over the whole clause — the subject is bound, the verb is the gap. Where the verb
-/// reads and only its two actors can't be bound (Malik, Grim Manipulator's ETB, whose
-/// "secretly choose" one player can follow), the gap is the subject's.
+/// reads and only its two actors can't be bound (Malik, Grim Manipulator's ETB with
+/// a second chooser the secret choice has no seat for: "target creature's
+/// controller"), the gap is the subject's.
 #[test]
 fn coordinated_body_gap_surfaces_the_body_gap_name() {
-    for (verb, gap) in [
-        ("secretly sketch", "unrecognized_clause_head"),
-        ("secretly choose", "unbound_subject"),
+    for (subject, verb, gap) in [
+        (
+            "target opponent",
+            "secretly sketch",
+            "unrecognized_clause_head",
+        ),
+        (
+            "target creature's controller",
+            "secretly choose",
+            "unbound_subject",
+        ),
     ] {
-        let clause = format!("you and target opponent each {verb} a creature that player controls");
+        let clause = format!("you and {subject} each {verb} a creature that player controls");
         let parsed = parse_oracle_text(
             &format!("When Malik, Grim Manipulator enters, {clause}. Then those choices are revealed, and that player sacrifices those creatures.\nWhenever an opponent sacrifices a creature, you create a Treasure token."),
             "Malik, Grim Manipulator",
@@ -118247,16 +118257,9 @@ fn reveal_hand_conjunct_without_grammar_is_an_explicit_gap() {
         ),
         // Fork: Infernal Kirin left this list — inside its cast trigger "that
         // spell's mana value" reads the event spell (`ObjectManaValue { EventSource }`).
-        (
-            "Rakdos Augermage",
-            "Creature",
-            "First strike\n{T}: Reveal your hand and discard a card of target opponent's choice. Then that player reveals their hand and discards a card of your choice. Activate only as a sorcery.",
-            &["First strike"],
-            &[
-                "discard a card of target opponent's choice",
-                "discard a card of your choice",
-            ],
-        ),
+        // Fork: Rakdos Augermage left this list — "discard a card of <player>'s
+        // choice" reads as that player choosing a card from the revealed hand
+        // (`restate_discard_of_players_choice`, `mf_cobertura_20270102_jog44m`).
     ];
     for (name, card_type, text, keywords, expected) in cases {
         let keywords: Vec<String> = keywords.iter().map(|k| k.to_string()).collect();
@@ -122425,7 +122428,9 @@ fn plural_sacrifice_preserves_declared_and_immediate_routes() {
             std::ops::ControlFlow::Continue(())
         },
     );
-    assert!(immediate_sacrifice && unsupported_producer);
+    // CR 608.2d + CR 701.21a: the secret choice is read now, so the chosen
+    // creatures are sacrificed at once and nothing is left unsupported.
+    assert!(immediate_sacrifice && !unsupported_producer);
 }
 
 #[test]
@@ -124685,7 +124690,7 @@ fn domesticated_watercourse_becomes_equipment_artifact_until_end_of_turn() {
 }
 
 #[test]
-fn captain_rex_nebula_replaces_target_card_types_and_preserves_crash_land_gap() {
+fn captain_rex_nebula_becomes_a_vehicle_with_base_pt_and_crash_land_trigger() {
     let parsed = parse_card(
         r#"At the beginning of combat on your turn, choose target nonland permanent you control. Until end of turn, it becomes a Vehicle artifact with base power and toughness each equal to its mana value, and it gains crew 2 and "Crash Land — Whenever this Vehicle deals damage, roll a six-sided die. If the result is equal to this Vehicle's mana value, sacrifice this Vehicle, then it deals that much damage to any target.""#,
         "Captain Rex Nebula",
@@ -124718,18 +124723,43 @@ fn captain_rex_nebula_replaces_target_card_types_and_preserves_crash_land_gap() 
             ContinuousModification::AddSubtype { subtype },
         ] if core_types == &[CoreType::Artifact] && subtype == "Vehicle"
     )));
-    assert!(modifications.iter().any(|modification| {
-        matches!(
-            modification,
-            ContinuousModification::GrantAbility { definition }
-                if matches!(
-                    definition.effect.as_ref(),
-                    Effect::Unimplemented { name, description: Some(description) }
-                        if name == "unrecognized_clause_head"
-                            && description == "Crash Land — Whenever ~ deals damage"
-                )
-        )
-    }));
+    // CR 613.4b: base power and toughness each equal to its own mana value.
+    for modification in [
+        ContinuousModification::SetPowerDynamic {
+            value: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectManaValue {
+                    scope: ObjectScope::Recipient,
+                },
+            },
+        },
+        ContinuousModification::SetToughnessDynamic {
+            value: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectManaValue {
+                    scope: ObjectScope::Recipient,
+                },
+            },
+        },
+    ] {
+        assert!(modifications.contains(&modification), "{modifications:#?}");
+    }
+    // CR 207.2d + CR 603.1: the flavor word "Crash Land" has no rules
+    // meaning; the quoted text is a granted triggered ability.
+    assert!(
+        modifications.iter().any(|modification| {
+            matches!(
+                modification,
+                ContinuousModification::GrantTrigger { trigger }
+                    if trigger.mode == TriggerMode::DamageDone
+                        && trigger.execute.as_deref().is_some_and(|execute| {
+                            matches!(execute.effect.as_ref(), Effect::RollDie { sides: 6, .. })
+                        })
+            )
+        }),
+        "{modifications:#?}"
+    );
+    assert!(!modifications
+        .iter()
+        .any(|modification| matches!(modification, ContinuousModification::GrantAbility { .. })));
 }
 
 #[test]

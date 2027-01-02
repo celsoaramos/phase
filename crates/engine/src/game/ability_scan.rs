@@ -2653,7 +2653,8 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             // The per-category `PutCounter` target is a bounded single-object slot ⇒
             // relaxes via `target_ctx` (SnapshotOrEvent). A board-reading `Typed` filter
             // still self-vetoes inside `scan_target_filter`.
-            ForEachCategoryAction::PutCounter { target, .. } => {
+            ForEachCategoryAction::PutCounter { target, .. }
+            | ForEachCategoryAction::Choose { target } => {
                 scan_target_filter(target, target_ctx, mode)
             }
             // CR 608.2c: `ExileFromPool` reads a chain-tracked ZONE pool (library /
@@ -2870,6 +2871,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             subjects: _,
             scope: _,
             new_target,
+            pick: _,
         } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
@@ -3981,7 +3983,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_controller_ref(controller));
             acc
         }
-        QuantityRef::TrackedSetSize => Axes::NONE,
+        QuantityRef::TrackedSetSize | QuantityRef::TrackedSetMembersBeforeRecipient => Axes::NONE,
         // CR 608.2c: with a cause, the set is what one zone change, keyword action or control
         // change produced "this way", so its size scales only through that producer, whose own
         // arm carries any population read.
@@ -7776,6 +7778,15 @@ fn scan_player_scope(x: &PlayerScope) -> Axes<'_> {
             that_player: false,
         },
         PlayerScope::SourceChosenPlayer => Axes::NONE,
+        // CR 603.2: reads the triggering event, like `ControllerRef::TriggeringPlayer`.
+        PlayerScope::TriggeringPlayer => Axes {
+            event: true,
+            sibling: SiblingReads::None,
+            projected: false,
+            source_counters: false,
+            history: HistoryReads::NONE,
+            that_player: true,
+        },
         // CR 513.1: turn-agnostic end-step deadline reached via the
         // `UntilNextStepOf` duration walk — a pure timing referent, no axes.
         PlayerScope::AnyTurn => Axes::NONE,
@@ -7880,6 +7891,15 @@ fn scan_count_scope(x: &CountScope) -> Axes<'_> {
         CountScope::Owner => Axes::NONE,
         CountScope::ScopedPlayer => Axes::THAT_PLAYER,
         CountScope::SourceChosenPlayer => Axes::NONE,
+        // CR 603.2: reads the triggering event, like `ControllerRef::TriggeringPlayer`.
+        CountScope::TriggeringPlayer => Axes {
+            event: true,
+            sibling: SiblingReads::None,
+            projected: false,
+            source_counters: false,
+            history: HistoryReads::NONE,
+            that_player: true,
+        },
         CountScope::RecipientController => Axes::NONE,
         CountScope::DefendingPlayer { .. } => Axes::NONE,
         CountScope::AnnouncedOpponent => Axes::NONE,

@@ -6968,6 +6968,20 @@ fn detect_condition_if(
     if any_ability_has_conditional_mana_spell_grant(parsed) {
         return;
     }
+    // CR 608.2c + CR 701.13a: "If two or more players' cards are tied for
+    // greatest, the tied players repeat this process until the tie is broken"
+    // (Timesifter) is the top-card contest's own tie rule, which
+    // `Effect::ExileTopCardContest` carries as its repeat-among-the-tied loop,
+    // not a gate.
+    if evidence.any_effect(|e| matches!(e, Effect::ExileTopCardContest { .. }))
+        && scan_at_word_boundaries(
+            cleaned.trim_end(),
+            super::oracle_effect::top_card_contest::parse_repeat_among_tied,
+        )
+        .is_some()
+    {
+        return;
+    }
     // CR 201.2a + CR 608.2c: "you may put one of those cards onto the battlefield
     // if it has the same name as a permanent" (Mitotic Manipulation) — the gate
     // is the dig's kept-card filter, a name match against any permanent.
@@ -10057,6 +10071,34 @@ mod tests {
         assert!(
             !parsed.parse_warnings.is_empty(),
             "reach guard: the mismatched tie-break must still be reported"
+        );
+    }
+
+    /// CR 608.2c: the top-card contest's tie rule is the contest's own loop,
+    /// carried by `Effect::ExileTopCardContest` (Timesifter), not a swallowed
+    /// gate. A different tie rule is no contest, so the exemption never applies
+    /// to it.
+    #[test]
+    fn top_card_contest_tie_rule_is_not_a_swallowed_condition() {
+        const TIMESIFTER: &str = "At the beginning of each upkeep, each player exiles the top card of their library. The player who exiled the card with the greatest mana value takes an extra turn after this one. If two or more players' cards are tied for greatest, the tied players repeat this process until the tie is broken.";
+        let parsed = parse_named(TIMESIFTER, "Timesifter", &["Artifact"]);
+        assert!(
+            parsed.parse_warnings.is_empty(),
+            "{:?}",
+            parsed.parse_warnings
+        );
+        let other_rule = TIMESIFTER.replace(
+            "the tied players repeat this process until the tie is broken",
+            "you choose one of them",
+        );
+        let parsed = parse_named(&other_rule, "Timesifter", &["Artifact"]);
+        // Reach guard: without its own tie rule the text is no contest, so the
+        // exemption (keyed on the contest) cannot hide anything.
+        let json = serde_json::to_string(&parsed).expect("serialize the parse");
+        assert!(
+            // allow-noncombinator: test assertion checks the serialized AST, not parser dispatch
+            !json.contains("\"ExileTopCardContest\""),
+            "a different tie rule is not the contest: {json}"
         );
     }
 

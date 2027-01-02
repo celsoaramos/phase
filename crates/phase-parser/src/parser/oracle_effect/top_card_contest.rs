@@ -88,7 +88,7 @@ fn parse_winner_subject(input: &str) -> OracleResult<'_, ()> {
 /// "if two or more players' cards are tied for greatest, the tied players
 /// repeat this process until the tie is broken." — the tie condition and its
 /// repeat-among-the-tied instruction. Any other tie rule is a different contest.
-fn parse_repeat_among_tied(input: &str) -> OracleResult<'_, ()> {
+pub(crate) fn parse_repeat_among_tied(input: &str) -> OracleResult<'_, ()> {
     let (input, _) = tag("if two or more ").parse(input)?;
     let (input, _) = tag("players' cards").parse(input)?;
     let (input, _) = tag(" are tied for ").parse(input)?;

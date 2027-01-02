@@ -6170,7 +6170,7 @@ fn mana_spend_trigger_cast_pipeline_places_trigger_after_spell_is_cast() {
     let trigger_push_pos = result
         .events
         .iter()
-        .position(|event| matches!(event, GameEvent::StackPushed { object_id } if *object_id == trigger_entry.id))
+        .position(|event| matches!(event, GameEvent::StackPushed { object_id, .. } if *object_id == trigger_entry.id))
         .expect("trigger must be pushed after cast completion");
     assert!(
         trigger_push_pos > spell_cast_pos,

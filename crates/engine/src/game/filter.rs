@@ -4187,6 +4187,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::BasicLandTypeCount { .. }
         | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
@@ -5818,6 +5819,18 @@ fn matches_stack_entry_filter(
                 FilterProp::AbilitySourceMatches { filter } => {
                     stack_entry_source_matches(state, entry, filter, ctx)
                 }
+                // CR 115.9a: "with a single target" counts the targets the
+                // stack object was put on the stack with — a spell's or an
+                // ability's alike.
+                FilterProp::ChosenTargetCount { .. } => chosen_target_requirement(filter)
+                    .is_none_or(|count| {
+                        count.admits(
+                            &entry
+                                .ability()
+                                .map(crate::game::ability_utils::declared_targets_in_chain)
+                                .unwrap_or_default(),
+                        )
+                    }),
                 _ => {
                     state.objects.contains_key(&stack_obj_id)
                         && matches_target_filter(state, stack_obj_id, filter, ctx)
@@ -14028,8 +14041,8 @@ fn filter_count_scope_actor_matches(
         | CountScope::SourceChosenPlayer
         | CountScope::RecipientController => actor == controller,
         // CR 508.5: a filter context carries no attack, so there is no
-        // defending player to match.
-        CountScope::DefendingPlayer { .. } => false,
+        // defending player to match. CR 603.2: nor a triggering event.
+        CountScope::DefendingPlayer { .. } | CountScope::TriggeringPlayer => false,
         // CR 601.2b: a filter context carries no announcement, so no opponent was named.
         CountScope::AnnouncedOpponent => false,
         CountScope::All => true,
@@ -14639,9 +14652,9 @@ fn matches_filter_prop(
             }
         }
         // CR 404.1 + CR 404.2: the graveyard's top is the back of the pile, so
-        // this card is topmost among `among` when it matches `among` and no
-        // card after it in the pile does.
-        FilterProp::TopOfGraveyard { among } => {
+        // this card is among the top `depth` of `among` when it matches `among`
+        // and fewer than `depth` cards after it in the pile do.
+        FilterProp::TopOfGraveyard { among, depth } => {
             if obj.zone != Zone::Graveyard {
                 return false;
             }
@@ -14656,10 +14669,12 @@ fn matches_filter_prop(
                 None => FilterContext::from_source(state, source.id),
             };
             matches_target_filter(state, object_id, among, &nested_ctx)
-                && !pile
+                && pile
                     .iter()
                     .skip(index + 1)
-                    .any(|above| matches_target_filter(state, *above, among, &nested_ctx))
+                    .filter(|above| matches_target_filter(state, **above, among, &nested_ctx))
+                    .count()
+                    < (*depth).max(1) as usize
         }
         // CR 401.2: a library is ordered from the top (index 0), so this card
         // is topmost among `among` when it matches `among` and no card before

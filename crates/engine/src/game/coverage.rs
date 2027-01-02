@@ -1647,9 +1647,13 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                     format!("with {count} or more {} above it", fmt_target(filter)),
                 ),
             },
-            FilterProp::TopOfGraveyard { among } => {
-                parts.push(format!("topmost {} in its graveyard", fmt_target(among)))
-            }
+            FilterProp::TopOfGraveyard { among, depth } => match depth {
+                0 | 1 => parts.push(format!("topmost {} in its graveyard", fmt_target(among))),
+                depth => parts.push(format!(
+                    "among the top {depth} {} in its graveyard",
+                    fmt_target(among)
+                )),
+            },
             FilterProp::TopmostInLibrary { among } => {
                 parts.push(format!("topmost {} in its library", fmt_target(among)))
             }
@@ -1938,6 +1942,7 @@ fn fmt_player_scope(scope: &PlayerScope) -> String {
             reading: AttackRelationReading::AsDeclared,
         } => "the attacked player".to_string(),
         PlayerScope::SourceChosenPlayer => "the chosen player".to_string(),
+        PlayerScope::TriggeringPlayer => "the triggering player".to_string(),
         PlayerScope::AnyTurn => "any turn".to_string(),
         // CR 109.4 + CR 611.2: display label for a snapshotted duration scope.
         PlayerScope::SpecificPlayer { .. } => "that player".to_string(),
@@ -1978,6 +1983,7 @@ fn fmt_player_is_poisoned(player: &PlayerScope) -> String {
         | PlayerScope::TargetPlayers { .. }
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::SourceChosenPlayer
+        | PlayerScope::TriggeringPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
@@ -2562,6 +2568,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             None => "coin flips this way".into(),
         },
         QuantityRef::TrackedSetSize => "cards moved".into(),
+        QuantityRef::TrackedSetMembersBeforeRecipient => "chosen before it".into(),
         QuantityRef::FilteredTrackedSetSize { filter, .. }
         | QuantityRef::RepeatedProcessSetSize { filter } => {
             format!("filtered tracked set ({})", fmt_target(filter))
@@ -2868,6 +2875,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 CountScope::Controller | CountScope::Owner => "you have",
                 CountScope::ScopedPlayer => "the scoped player has",
                 CountScope::SourceChosenPlayer => "the chosen player has",
+                CountScope::TriggeringPlayer => "the triggering player has",
                 CountScope::RecipientController => "its controller has",
                 CountScope::DefendingPlayer { .. } => "defending player has",
                 CountScope::AnnouncedOpponent => "the announced opponent has",
@@ -2881,6 +2889,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 CountScope::Controller | CountScope::Owner => "you have",
                 CountScope::ScopedPlayer => "the scoped player has",
                 CountScope::SourceChosenPlayer => "the chosen player has",
+                CountScope::TriggeringPlayer => "the triggering player has",
                 CountScope::RecipientController => "its controller has",
                 CountScope::DefendingPlayer { .. } => "defending player has",
                 CountScope::AnnouncedOpponent => "the announced opponent has",
@@ -3695,6 +3704,7 @@ fn fmt_count_scope(scope: &CountScope) -> &'static str {
         CountScope::Controller | CountScope::Owner => "your",
         CountScope::ScopedPlayer => "their",
         CountScope::SourceChosenPlayer => "the chosen player's",
+        CountScope::TriggeringPlayer => "the triggering player's",
         CountScope::RecipientController => "its controller's",
         CountScope::DefendingPlayer { .. } => "defending player's",
         CountScope::AnnouncedOpponent => "an opponent's (chosen on announcement)",
@@ -5085,6 +5095,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 match category {
                     crate::types::ability::IterationCategory::Color => "color".to_string(),
                     crate::types::ability::IterationCategory::CardType => "card type".to_string(),
+                    crate::types::ability::IterationCategory::BasicLandType => {
+                        "basic land type".to_string()
+                    }
                 },
             ));
             match action {
@@ -5098,6 +5111,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 } => {
                     d.push(("target".into(), fmt_target(target)));
                     d.push(("counter_type".into(), counter_type.as_str().to_string()));
+                }
+                ForEachCategoryAction::Choose { target } => {
+                    d.push(("target".into(), fmt_target(target)));
                 }
             }
         }
@@ -5132,6 +5148,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 }
                 Some(ObjectSelectionCardinality::OnePerDistinct { quality }) => {
                     d.push(("cardinality".into(), format!("one per distinct {quality:?}")));
+                }
+                Some(ObjectSelectionCardinality::EachInOrder) => {
+                    d.push(("cardinality".into(), "each, in order".to_string()));
                 }
                 None => {}
             }
@@ -11205,7 +11224,9 @@ fn check_resolver_features(face: &CardFace, missing: &mut Vec<String>) {
         // CR 607.2a + CR 714.3a: `ChosenNumber` reads the number the source
         // persisted. A face that persists its own number choice (read ahead,
         // Squall's "choose a number") feeds the read; others may not.
-        if feat == chosen_number && face_persists_number_choice(face) {
+        if feat == chosen_number
+            && (face_persists_number_choice(face) || face_reads_number_chosen_in_ability(face))
+        {
             continue;
         }
         if support == FeatureSupport::Unhandled {
@@ -11215,6 +11236,47 @@ fn check_resolver_features(face: &CardFace, missing: &mut Vec<String>) {
             }
         }
     }
+}
+
+/// CR 608.2c + CR 608.2d: whether some ability of the face both chooses a
+/// number (`Choose { NumberRange, .. }`, persisted or not) and reads
+/// `QuantityRef::ChosenNumber` — Scrying Glass's "choose a number … the chosen
+/// number". The resolving ability's context records the answer, so a read
+/// later in the same resolution finds it.
+fn face_reads_number_chosen_in_ability(face: &CardFace) -> bool {
+    fn contains(
+        value: &serde_json::Value,
+        found: &dyn Fn(&serde_json::Map<String, serde_json::Value>) -> bool,
+    ) -> bool {
+        match value {
+            serde_json::Value::Object(map) => {
+                found(map) || map.values().any(|v| contains(v, found))
+            }
+            serde_json::Value::Array(items) => items.iter().any(|v| contains(v, found)),
+            _ => false,
+        }
+    }
+    let chooses_number = |map: &serde_json::Map<String, serde_json::Value>| {
+        map.get("type").and_then(|t| t.as_str()) == Some("Choose")
+            && map
+                .get("choice_type")
+                .is_some_and(|c| c.get("NumberRange").is_some())
+    };
+    let reads_number = |map: &serde_json::Map<String, serde_json::Value>| {
+        map.get("type").and_then(|t| t.as_str()) == Some("ChosenNumber")
+    };
+    let both = |value: serde_json::Value| {
+        contains(&value, &chooses_number) && contains(&value, &reads_number)
+    };
+    face.abilities
+        .iter()
+        .filter_map(|ability| serde_json::to_value(ability).ok())
+        .chain(
+            face.triggers
+                .iter()
+                .filter_map(|trigger| serde_json::to_value(trigger).ok()),
+        )
+        .any(both)
 }
 
 /// Whether the face has a persisted "choose a number" (`Choose { NumberRange,
@@ -13682,6 +13744,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::BasicLandTypeCount { .. }
         | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
@@ -14352,6 +14415,9 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::DieRollResults { .. } => ("DieRollResults", Handled),
         QuantityRef::CoinFlips { .. } => ("CoinFlips", Handled),
         QuantityRef::TrackedSetSize => ("TrackedSetSize", Handled),
+        QuantityRef::TrackedSetMembersBeforeRecipient => {
+            ("TrackedSetMembersBeforeRecipient", Handled)
+        }
         QuantityRef::FilteredTrackedSetSize { .. } => ("FilteredTrackedSetSize", Handled),
         QuantityRef::RepeatedProcessSetSize { .. } => ("RepeatedProcessSetSize", Handled),
         QuantityRef::ExiledFromHandThisResolution => ("ExiledFromHandThisResolution", Handled),

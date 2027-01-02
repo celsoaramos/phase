@@ -4835,15 +4835,22 @@ pub(super) fn try_parse_multi_zone_same_name_exile(
     fn run(
         input: &str,
     ) -> Result<(&str, (ControllerRef, MultiZoneExileQuantifier)), nom::Err<OracleError<'_>>> {
+        fn zone_words(input: &str) -> OracleResult<'_, &str> {
+            alt((
+                tag::<_, _, OracleError<'_>>("graveyard, hand, and library"),
+                tag("graveyard, hand and library"),
+                tag("graveyard, library, and hand"),
+                tag("hand, graveyard, and library"),
+                tag("library, graveyard, and hand"),
+            ))
+            .parse(input)
+        }
         // search <possessive> graveyard, hand, and library
+        // | search the graveyard, hand, and library of <player>
         let (input, _) = tag::<_, _, OracleError<'_>>("search ").parse(input)?;
-        let (input, owner) = parse_zone_owner_possessive(input)?;
-        let (input, _) = alt((
-            tag::<_, _, OracleError<'_>>("graveyard, hand, and library"),
-            tag("graveyard, hand and library"),
-            tag("graveyard, library, and hand"),
-            tag("hand, graveyard, and library"),
-            tag("library, graveyard, and hand"),
+        let (input, owner) = alt((
+            terminated(parse_zone_owner_possessive, zone_words),
+            preceded((tag("the "), zone_words, tag(" of ")), parse_zone_owner_of),
         ))
         .parse(input)?;
         // for <quantifier> cards with that name and exile them
@@ -4973,6 +4980,33 @@ fn parse_zone_owner_possessive(input: &str) -> OracleResult<'_, ControllerRef> {
         value(ControllerRef::Opponent, tag("target opponent's ")),
         value(ControllerRef::Opponent, tag("an opponent's ")),
         value(ControllerRef::You, tag("your ")),
+    ))
+    .parse(input)
+}
+
+/// CR 108.3 + CR 109.4: the player a post-noun "of <player>" owner phrase
+/// names — "the graveyard, hand, and library of that spell's controller"
+/// (Invasive Surgery) — as the owner axis the multi-zone filter carries: an
+/// object-relative controller or owner, or the targeted player.
+fn parse_zone_owner_of(input: &str) -> OracleResult<'_, ControllerRef> {
+    alt((
+        preceded(
+            alt((
+                tag::<_, _, OracleError<'_>>("its "),
+                tag("that spell's "),
+                tag("that card's "),
+                tag("that permanent's "),
+                tag("that creature's "),
+            )),
+            alt((
+                value(ControllerRef::ParentTargetController, tag("controller")),
+                value(ControllerRef::ParentTargetOwner, tag("owner")),
+            )),
+        ),
+        value(
+            ControllerRef::TargetPlayer,
+            alt((tag("that player"), tag("target player"))),
+        ),
     ))
     .parse(input)
 }
@@ -7374,6 +7408,56 @@ fn parse_choose_cards_from_hand_to_look(lower: &str) -> Option<HandRevealImperat
         card_filter: TargetFilter::None,
         cardinality: ObjectSelectionCardinality::SINGLE,
     })
+}
+
+/// CR 701.20e + CR 401.4: the head "choose[s] <N> card[s] from <hand>" of
+/// "<player> chooses three cards from their hand and puts them on top of their
+/// library in any order" (Stunted Growth). Returns the count phrase and the hand
+/// phrase as written, so the instruction can be read as the plain "put <N>
+/// cards from <hand> …" it means. Shared with the clause splitter, which keeps
+/// the "and puts them …" tail on this head.
+pub(super) fn parse_choose_cards_from_hand_head(input: &str) -> OracleResult<'_, (&str, &str)> {
+    let (input, _) = (tag("choose"), opt(tag("s")), tag(" ")).parse(input)?;
+    let (input, count) = recognize((
+        nom_quantity::parse_quantity_expr_number,
+        tag(" card"),
+        opt(tag("s")),
+    ))
+    .parse(input)?;
+    let (input, _) = tag(" from ").parse(input)?;
+    let (input, hand) =
+        alt((tag("their hand"), tag("his or her hand"), tag("your hand"))).parse(input)?;
+    Ok((input, (count, hand)))
+}
+
+/// The tail "[and ]put[s] them|it" of a [`parse_choose_cards_from_hand_head`]
+/// instruction.
+pub(super) fn parse_and_put_chosen_hand_cards(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            opt(tag(" and ")),
+            alt((tag("puts"), tag("put"))),
+            alt((tag(" them"), tag(" it"))),
+        ),
+    )
+    .parse(input)
+}
+
+/// CR 701.20e + CR 401.4: "choose[s] <N> cards from <hand> and put[s] them
+/// <placement>" is the instruction "put[s] <N> cards from <hand> <placement>":
+/// the hand's owner chooses the cards that move, and no one else sees them. The
+/// choice is the one the put already asks of that player, so the clause is read
+/// through the put parser rather than as a hand look followed by an anaphoric
+/// put.
+pub(super) fn choose_hand_cards_then_put_rewrite(lower: &str) -> Option<String> {
+    let (placement, ((count, hand), ())) = (
+        parse_choose_cards_from_hand_head,
+        parse_and_put_chosen_hand_cards,
+    )
+        .parse(lower.trim())
+        .ok()?;
+    Some(format!("put {count} from {hand}{placement}"))
 }
 
 pub(super) fn parse_choose_hand_keepers(
@@ -10135,6 +10219,115 @@ pub(super) fn parse_exile_one_card_from_each_graveyard(
         exile_all,
     )));
     Some(clause)
+}
+
+/// CR 404.1 + CR 608.2c + CR 110.2a: "for each opponent, put a `<type>` card
+/// from that player's graveyard [that was put there from `<zone>` this turn]
+/// onto the battlefield under your control" (The Weaver King) — one card from
+/// EVERY graveyard of the named population, chosen by the controller as the
+/// ability resolves, then all of them put onto the battlefield under the
+/// controller's control at once. Same per-player choose + mass-move shape as
+/// [`parse_exile_one_card_from_each_graveyard`]. Nothing is targeted, so a
+/// graveyard with no matching card simply contributes none.
+pub(super) fn parse_for_each_player_put_from_graveyard(
+    lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    type E<'a> = OracleError<'a>;
+    let (after_prefix, scope) = alt((
+        value(
+            PerPlayerScope::Opponents,
+            tag::<_, _, E>("for each opponent, "),
+        ),
+        value(PerPlayerScope::AllPlayers, tag("for each player, ")),
+    ))
+    .parse(lower)
+    .ok()?;
+    let (body, _) = (
+        tag::<_, _, E>("put "),
+        alt((tag::<_, _, E>("an "), tag("a "))),
+    )
+        .parse(after_prefix)
+        .ok()?;
+    let zone_phrase = |i| tag::<_, _, E>("card from that player's graveyard").parse(i);
+    let (head, tail) = nom_primitives::scan_split_at_phrase(body, zone_phrase)?;
+    let (after_zone, _) = zone_phrase(tail).ok()?;
+    let type_phrase = head.trim_end();
+    if type_phrase.is_empty()
+        || (super::super::oracle_nom::target::parse_type_phrase, eof)
+            .parse(type_phrase)
+            .is_err()
+    {
+        return None;
+    }
+    // CR 400.7: "that was put there from their library this turn" — the card's
+    // latest move into the graveyard came from that zone this turn.
+    let (provenance, consumed) =
+        super::super::oracle_target::parse_graveyard_pool_provenance_suffix(
+            after_zone,
+            Some(Zone::Graveyard),
+        )
+        .unwrap_or_default();
+    let (after_destination, _) = tag::<_, _, E>(" onto the battlefield under your control")
+        .parse(&after_zone[consumed..])
+        .ok()?;
+    if !terminal_punctuation_only(after_destination) {
+        return None;
+    }
+    let filter = match super::search::parse_search_filter(type_phrase, ctx) {
+        TargetFilter::Typed(mut typed) => {
+            typed.properties.extend(provenance);
+            TargetFilter::Typed(typed)
+        }
+        other if provenance.is_empty() => other,
+        _ => return None,
+    };
+    let choose = Effect::ChooseFromZone {
+        count: 1,
+        zone: Zone::Graveyard,
+        additional_zones: Vec::new(),
+        zone_owner: ZoneOwner::Each(scope),
+        filter: Some(filter),
+        chooser: Chooser::Controller.into(),
+        candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Direct,
+        reciprocal_role: None,
+        gather_role: None,
+        up_to: false,
+        selection: CardSelectionMode::Chosen,
+        constraint: None,
+    };
+    // CR 110.2a + CR 608.2c: every chosen card enters under the controller's
+    // control (`ChangeZoneAll` over the tracked set the per-player choose
+    // accumulated).
+    let put_all = Effect::ChangeZoneAll {
+        actor: crate::types::ability::LibraryInstructionActor::Controller,
+        origin: Some(Zone::Graveyard),
+        destination: Zone::Battlefield,
+        target: TargetFilter::TrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0),
+        },
+        enters_under: Some(ControllerRef::You),
+        enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+        enters_attacking: false,
+        enter_with_counters: vec![],
+        conditional_enter_with_counters: vec![],
+        face_down_profile: None,
+        library_position: None,
+        library_shuffle: Default::default(),
+        random_order: false,
+        host_restriction: None,
+    };
+    let mut clause = parsed_clause(choose);
+    clause.sub_ability = Some(Box::new(AbilityDefinition::new(
+        AbilityKind::Spell,
+        put_all,
+    )));
+    Some(clause)
+}
+
+pub(super) fn is_for_each_player_put_from_graveyard(lower: &str) -> bool {
+    let mut probe = ParseContext::default();
+    parse_for_each_player_put_from_graveyard(lower, &mut probe).is_some()
 }
 
 /// CR 701.13a + CR 401.1: the count and library owner of one library object of
@@ -24264,7 +24457,8 @@ fn object_selection_bounds(selection: ObjectSelectionCardinality) -> (u32, Optio
         ObjectSelectionCardinality::UpTo { count } => (0, Some(count)),
         ObjectSelectionCardinality::AnyNumber
         | ObjectSelectionCardinality::AtRandom { .. }
-        | ObjectSelectionCardinality::OnePerDistinct { .. } => (0, None),
+        | ObjectSelectionCardinality::OnePerDistinct { .. }
+        | ObjectSelectionCardinality::EachInOrder => (0, None),
     }
 }
 
@@ -24523,7 +24717,8 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                 ObjectSelectionCardinality::UpTo { count } => (0, Some(count), None),
                 ObjectSelectionCardinality::AnyNumber
                 | ObjectSelectionCardinality::AtRandom { .. }
-                | ObjectSelectionCardinality::OnePerDistinct { .. } => (0, None, None),
+                | ObjectSelectionCardinality::OnePerDistinct { .. }
+                | ObjectSelectionCardinality::EachInOrder => (0, None, None),
             };
             let mut clause = parsed_clause(Effect::ChooseObjectsIntoTrackedSet {
                 chooser: TargetFilter::Controller,
@@ -35234,8 +35429,8 @@ mod tests {
     /// remainder continues the target noun phrase keeps its `TargetOnly`
     /// declaration, so later "that player" / "it" readers keep it as their
     /// antecedent, and the remainder is reported as a `TargetFallback` coverage
-    /// gap instead of being dropped silently. One verbatim printed clause per
-    /// recognizer arm that a printed card still reaches: a triggered "who".
+    /// gap instead of being dropped silently. No printed card reaches the
+    /// triggered "who" arm any longer, so a synthetic clause pins it.
     ///
     /// Reach guards: Daretti's −6 reaches the same fallback with an empty
     /// remainder, keeps its cross-zone `TargetOnly` and reports nothing;
@@ -35265,13 +35460,17 @@ mod tests {
             // player predicate read at activation, so it leaves no remainder.
             // Fork: Trial of Agony's "controlled by the same opponent" is a constraint
             // on the two targets, so it leaves no remainder.
+            // Fork: the Exodus Oath cycle's comparisons ("more life than they
+            // do", "whose graveyard has fewer creature cards in it than their
+            // graveyard does") are now player predicates, so no printed card
+            // reaches the triggered arm; this synthetic clause keeps it pinned.
             (
-                "Oath of Mages",
-                "At the beginning of each player's upkeep, that player chooses target player who has more life than they do and is their opponent. The first player may have this enchantment deal 1 damage to the second player.",
+                "Partial Oath Clause",
+                "At the beginning of each player's upkeep, that player chooses target player who controls more creatures than they do and controls a Forest. The first player may draw a card.",
                 strings(&[]),
                 strings(&["Enchantment"]),
                 strings(&[]),
-                "who has more life than they do and is their opponent",
+                "who controls more creatures than they do and controls a Forest",
             ),
         ] {
             let parsed = parse_oracle_text(text, name, &keywords, &types, &subtypes);
