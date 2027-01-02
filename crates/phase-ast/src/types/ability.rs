@@ -5410,9 +5410,10 @@ pub enum ManaSpendRestriction {
     /// mapping it to the inclusion reading.
     SpellFromZone(ZoneSpend),
     /// CR 106.6 + CR 601.2a: "This mana can't be spent to cast spells from
-    /// [zone]." Unlike `SpellFromZone(NotFrom)`, this prohibits one class of
+    /// [zone]" — or, with no zone, "can't be spent to cast spells" (Thran
+    /// Turbine). Unlike `SpellFromZone(NotFrom)`, this prohibits a class of
     /// spell cast without restricting ability, effect, or special-action costs.
-    CannotCastSpellFromZone(Zone),
+    CannotCastSpellFromZone(Option<Zone>),
     /// CR 106.6 + CR 116.2m + CR 709.5e: "Spend this mana only to unlock
     /// [a ]door[s]" — the special-action half of a spend restriction. A leaf of
     /// the [`ManaSpendRestriction::Any`] disjunction (Smoky Lounge: "cast Room
@@ -59221,7 +59222,10 @@ mod tests {
             polarity: ZoneSpendPolarity::From,
         })
         .is_coverage_supported());
-        assert!(ManaSpendRestriction::CannotCastSpellFromZone(Zone::Hand).is_coverage_supported());
+        assert!(
+            ManaSpendRestriction::CannotCastSpellFromZone(Some(Zone::Hand)).is_coverage_supported()
+        );
+        assert!(ManaSpendRestriction::CannotCastSpellFromZone(None).is_coverage_supported());
         assert!(ManaSpendRestriction::UnlockDoor.is_coverage_supported());
         // CR 116.2b + CR 702.37e: the paid `GameAction::TurnFaceUp` handler makes
         // the turn-face-up special-action gate satisfiable.

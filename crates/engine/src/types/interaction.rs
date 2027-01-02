@@ -447,6 +447,8 @@ pub enum InteractionManaRestriction {
     CannotCastSpellFromZone {
         zone: InteractionZoneCode,
     },
+    /// CR 106.6: "This mana can't be spent to cast spells" — no spell at all.
+    CannotCastSpells,
     OnlyForFaceDownSpell,
     OnlyForSpellProperty {
         property: InteractionManaSpellProperty,

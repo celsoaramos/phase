@@ -39,7 +39,7 @@ fn not_from_hand_restriction() -> ManaRestriction {
 /// Karolina Dean: this mana cannot pay for the one forbidden cast class, but
 /// remains unrestricted for non-cast payments.
 fn cannot_cast_from_hand_restriction() -> ManaRestriction {
-    ManaRestriction::CannotCastSpellFromZone(Zone::Hand)
+    ManaRestriction::CannotCastSpellFromZone(Some(Zone::Hand))
 }
 
 fn spell_cast_from(zone: Zone) -> SpellMeta {
@@ -255,7 +255,7 @@ fn karolina_restriction_drives_the_production_cast_payment_pipeline() {
             assert_eq!(pool.count_color(color), 1);
         }
         assert!(pool.units().all(|unit| {
-            unit.restrictions == vec![ManaRestriction::CannotCastSpellFromZone(Zone::Hand)]
+            unit.restrictions == vec![ManaRestriction::CannotCastSpellFromZone(Some(Zone::Hand))]
         }));
         (game, spell)
     };

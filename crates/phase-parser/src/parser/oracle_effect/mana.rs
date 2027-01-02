@@ -1797,12 +1797,21 @@ fn parse_negative_mana_spend_restriction(lower: &str) -> Option<ManaSpendRestric
 
     if let Some((zone, polarity)) = parse_spell_from_zone(rest) {
         return match polarity {
-            ZoneSpendPolarity::From => Some(ManaSpendRestriction::CannotCastSpellFromZone(zone)),
+            ZoneSpendPolarity::From => {
+                Some(ManaSpendRestriction::CannotCastSpellFromZone(Some(zone)))
+            }
             ZoneSpendPolarity::NotFrom => None,
         };
     }
 
     let rest_lower = rest.to_lowercase();
+    // CR 106.6: "this mana can't be spent to cast spells" (Thran Turbine) names
+    // no zone or type — the prohibition covers every spell cast.
+    if nom_on_lower(rest, &rest_lower, |i| value((), tag("spells")).parse(i))
+        .is_some_and(|(_, tail)| tail.trim().is_empty())
+    {
+        return Some(ManaSpendRestriction::CannotCastSpellFromZone(None));
+    }
     let (_, rest) = nom_on_lower(rest, &rest_lower, |i| {
         let (i, _) = opt(nom_primitives::parse_article).parse(i)?;
         value((), alt((tag("non-"), tag("non")))).parse(i)
@@ -5723,7 +5732,9 @@ mod tests {
 
     #[test]
     fn negated_spell_from_zone_lowers_to_cast_prohibition_once() {
-        let expected = vec![ManaSpendRestriction::CannotCastSpellFromZone(Zone::Hand)];
+        let expected = vec![ManaSpendRestriction::CannotCastSpellFromZone(Some(
+            Zone::Hand,
+        ))];
 
         for text in [
             "this mana can't be spent to cast spells from your hand",
@@ -5746,6 +5757,26 @@ mod tests {
                 "already-negative and trailing-tail shapes must remain unsupported: {hostile}"
             );
         }
+    }
+
+    /// CR 106.6: with no zone or type named, the prohibition covers every
+    /// spell (Thran Turbine); a trailing tail keeps the clause unsupported.
+    #[test]
+    fn negated_spells_without_zone_prohibit_every_cast() {
+        for text in [
+            "this mana can't be spent to cast spells.",
+            "this mana can\u{2019}t be spent to cast spells",
+        ] {
+            assert_eq!(
+                parse_mana_spend_restriction(text).map(|(restrictions, _)| restrictions),
+                Some(vec![ManaSpendRestriction::CannotCastSpellFromZone(None)]),
+                "{text}"
+            );
+        }
+        assert_eq!(
+            parse_mana_spend_restriction("this mana can't be spent to cast spells nonsense"),
+            None
+        );
     }
 
     // CR 106.6 + CR 107.3 + CR 202.3: Troyan, Gutsy Explorer — any-type

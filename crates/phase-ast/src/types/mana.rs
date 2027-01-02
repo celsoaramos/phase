@@ -738,9 +738,12 @@ pub enum ManaRestriction {
     /// for backward compatibility, mapping it to the inclusion reading.
     OnlyForSpellFromZone(ZoneSpend),
     /// CR 106.6 + CR 601.2g-h: This mana cannot pay for a spell cast from the
-    /// named zone. It remains unrestricted for every non-cast payment context.
-    /// A spell whose origin is unknown is rejected conservatively.
-    CannotCastSpellFromZone(Zone),
+    /// named zone, or, with no zone, for any spell ("This mana can't be spent
+    /// to cast spells", Thran Turbine). It remains unrestricted for every
+    /// non-cast payment context. A spell whose origin is unknown is rejected
+    /// conservatively. `Some(zone)` serializes as the bare zone, so the
+    /// zone-named form keeps its wire shape.
+    CannotCastSpellFromZone(Option<Zone>),
     /// CR 106.6 + CR 708.4: "Spend this mana only to cast face-down spells"
     /// (Tin Street Gossip). Gates spending on whether the spell is being CAST
     /// face down (morph/disguise/cloak), consulting `SpellMeta.is_face_down`.
@@ -1034,9 +1037,10 @@ impl ManaRestriction {
                     ZoneSpendPolarity::NotFrom => origin.is_not_from(zs.zone),
                 })
             }
-            ManaRestriction::CannotCastSpellFromZone(zone) => meta
-                .cast_origin
-                .is_some_and(|origin| origin.is_not_from(*zone)),
+            ManaRestriction::CannotCastSpellFromZone(zone) => zone.is_some_and(|zone| {
+                meta.cast_origin
+                    .is_some_and(|origin| origin.is_not_from(zone))
+            }),
             // CR 708.4: Face-down-spell-gated spend. The eligibility predicate is
             // `meta.is_face_down` — a spell qualifies only when it is being CAST
             // face down (morph/disguise/cloak); normal face-up casts are
@@ -4458,7 +4462,7 @@ mod tests {
         );
         assert!(!from_exile.allows_spell(&outside));
         assert!(not_from_hand.allows_spell(&outside));
-        assert!(ManaRestriction::CannotCastSpellFromZone(Zone::Hand).allows_spell(&outside));
+        assert!(ManaRestriction::CannotCastSpellFromZone(Some(Zone::Hand)).allows_spell(&outside));
         assert!(!keyword_from_exile.allows_spell(&SpellMeta {
             keyword_kinds: vec![KeywordKind::Flashback],
             ..outside.clone()
@@ -4510,9 +4514,37 @@ mod tests {
         );
     }
 
+    /// CR 106.6: "This mana can't be spent to cast spells" (no zone) refuses
+    /// every spell, wherever it is cast from, and leaves activations, effect
+    /// costs and special actions payable.
+    #[test]
+    fn cannot_cast_any_spell_refuses_every_cast_only() {
+        let restriction = ManaRestriction::CannotCastSpellFromZone(None);
+        for origin in [
+            None,
+            Some(CastProvenance::Zone(Zone::Hand)),
+            Some(CastProvenance::Zone(Zone::Graveyard)),
+            Some(CastProvenance::OutsideGame),
+        ] {
+            let meta = SpellMeta {
+                cast_origin: origin,
+                ..SpellMeta::default()
+            };
+            assert!(!restriction.allows_spell(&meta), "{origin:?}");
+        }
+        assert!(restriction.allows_activation(&[], &[], None));
+        assert!(restriction.allows_special_action(SpecialAction::Plot));
+        let json = serde_json::to_string(&restriction).unwrap();
+        assert_eq!(json, r#"{"CannotCastSpellFromZone":null}"#);
+        assert_eq!(
+            serde_json::from_str::<ManaRestriction>(&json).unwrap(),
+            restriction
+        );
+    }
+
     #[test]
     fn cannot_cast_from_zone_restriction_serde_round_trips() {
-        let restriction = ManaRestriction::CannotCastSpellFromZone(Zone::Hand);
+        let restriction = ManaRestriction::CannotCastSpellFromZone(Some(Zone::Hand));
         let json = serde_json::to_string(&restriction).unwrap();
         assert_eq!(json, r#"{"CannotCastSpellFromZone":"Hand"}"#);
         assert_eq!(

@@ -24916,7 +24916,9 @@ fn karolina_dean_mana_carries_cast_from_hand_prohibition() {
     };
     assert_eq!(
         restrictions,
-        &[ManaSpendRestriction::CannotCastSpellFromZone(Zone::Hand)]
+        &[ManaSpendRestriction::CannotCastSpellFromZone(Some(
+            Zone::Hand
+        ))]
     );
 }
 

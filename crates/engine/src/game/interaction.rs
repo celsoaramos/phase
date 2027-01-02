@@ -6272,10 +6272,13 @@ fn interaction_mana_restriction(restriction: &ManaRestriction) -> InteractionMan
                 },
             }
         }
-        ManaRestriction::CannotCastSpellFromZone(zone) => {
+        ManaRestriction::CannotCastSpellFromZone(Some(zone)) => {
             InteractionManaRestriction::CannotCastSpellFromZone {
                 zone: zone_code(*zone),
             }
+        }
+        ManaRestriction::CannotCastSpellFromZone(None) => {
+            InteractionManaRestriction::CannotCastSpells
         }
         ManaRestriction::OnlyForFaceDownSpell => InteractionManaRestriction::OnlyForFaceDownSpell,
         ManaRestriction::OnlyForSpellProperty(property) => {
@@ -10683,6 +10686,7 @@ fn bound_outbound_mana_restriction(
         | InteractionManaRestriction::OnlyForXCosts
         | InteractionManaRestriction::OnlyForColorlessCosts
         | InteractionManaRestriction::OnlyForFaceDownSpell
+        | InteractionManaRestriction::CannotCastSpells
         // CR 106.6: the payload is a fieldless enum, not a variable-length string.
         | InteractionManaRestriction::OnlyForSpellProperty { .. }
         | InteractionManaRestriction::Impossible
@@ -13272,9 +13276,21 @@ mod tests {
     }
 
     #[test]
-    fn cannot_cast_from_zone_projection_is_lossless() {
+    fn cannot_cast_any_spell_projection_is_its_own_variant() {
         let projection =
-            interaction_mana_restriction(&ManaRestriction::CannotCastSpellFromZone(Zone::Hand));
+            interaction_mana_restriction(&ManaRestriction::CannotCastSpellFromZone(None));
+        assert_eq!(projection, InteractionManaRestriction::CannotCastSpells);
+        assert_eq!(
+            serde_json::to_value(&projection).unwrap(),
+            serde_json::json!({ "type": "cannotCastSpells" })
+        );
+    }
+
+    #[test]
+    fn cannot_cast_from_zone_projection_is_lossless() {
+        let projection = interaction_mana_restriction(&ManaRestriction::CannotCastSpellFromZone(
+            Some(Zone::Hand),
+        ));
         assert_eq!(
             projection,
             InteractionManaRestriction::CannotCastSpellFromZone {
