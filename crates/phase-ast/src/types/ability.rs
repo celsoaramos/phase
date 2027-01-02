@@ -41605,6 +41605,9 @@ impl Effect {
                 }
             }
 
+            // CR 111.11: "target opponent creates a Baneslayer Angel token" (Balefang) names
+            // its creator in `owner`, as the shared accessor reads it.
+            Effect::CreateTokenCopyFromPool { owner, .. } => Some(owner),
             Effect::Token {
                 owner,
                 attach_to,
@@ -41775,7 +41778,6 @@ impl Effect {
             Effect::StartYourEngines { .. }
             | Effect::SwapChosenLabels { .. }
             | Effect::RevealChosenNumbers { .. }
-            | Effect::CreateTokenCopyFromPool { .. }
             | Effect::Myriad
             | Effect::Encore
             | Effect::Meld { .. }

@@ -4515,15 +4515,15 @@ fn later_unless_paid_before(lower: &str, kind: AbilityKind) -> Option<AbilityDef
     };
     Some(step(
         kind,
-        Effect::CreateDelayedTrigger {
-            condition: DelayedTriggerCondition::AtNextPhaseOf {
+        Effect::create_delayed_trigger(
+            DelayedTriggerCondition::AtNextPhaseOf {
                 phase,
                 player,
                 unless_paid_before: Some(BeforehandPayment { cost, payer }),
             },
-            effect: Box::new(AbilityDefinition::new(kind, effect)),
-            uses_tracked_set: false,
-        },
+            AbilityDefinition::new(kind, effect),
+            None,
+        ),
         None,
     ))
 }
@@ -5110,15 +5110,15 @@ fn back_under_the_targets_control(lower: &str, kind: AbilityKind) -> Option<Abil
     }
     choose.sub_ability = Some(Box::new(step(
         kind,
-        Effect::CreateDelayedTrigger {
-            condition: DelayedTriggerCondition::AtNextPhaseOf {
+        Effect::create_delayed_trigger(
+            DelayedTriggerCondition::AtNextPhaseOf {
                 phase: Phase::Upkeep,
                 player: TargetFilter::Player,
                 unless_paid_before: None,
             },
-            effect: Box::new(AbilityDefinition::new(kind, back)),
-            uses_tracked_set: false,
-        },
+            AbilityDefinition::new(kind, back),
+            None,
+        ),
         None,
     )));
     Some(choose)
@@ -5335,14 +5335,16 @@ fn twins_leave_together(lower: &str, kind: AbilityKind) -> Option<AbilityDefinit
 
 /// The two delayed triggers that tie the token just created to the ability's source.
 pub(crate) fn token_and_source_leave_together(kind: AbilityKind) -> AbilityDefinition {
-    let when_leaves = |who: TargetFilter, then: Effect| Effect::CreateDelayedTrigger {
-        condition: DelayedTriggerCondition::WhenLeavesPlayFiltered {
-            filter: who,
-            // CR 603.7b: no stated duration.
-            lifetime: DelayedTriggerLifetime::Persistent,
-        },
-        effect: Box::new(AbilityDefinition::new(kind, then)),
-        uses_tracked_set: false,
+    let when_leaves = |who: TargetFilter, then: Effect| {
+        Effect::create_delayed_trigger(
+            DelayedTriggerCondition::WhenLeavesPlayFiltered {
+                filter: who,
+                // CR 603.7b: no stated duration.
+                lifetime: DelayedTriggerLifetime::Persistent,
+            },
+            AbilityDefinition::new(kind, then),
+            None,
+        )
     };
     let exile = move_to(
         Zone::Exile,
@@ -5629,15 +5631,17 @@ fn its_victims_return(lower: &str, kind: AbilityKind) -> Option<AbilityDefinitio
         back,
         Some(step(
             kind,
-            Effect::CreateDelayedTrigger {
-                condition: DelayedTriggerCondition::WhenNextEvent {
+            // CR 603.7c: the sacrifice names the creatures the return just put onto the
+            // battlefield, the creating instruction's set.
+            Effect::create_delayed_trigger(
+                DelayedTriggerCondition::WhenNextEvent {
                     trigger: Box::new(lost),
                     or_trigger: Some(Box::new(left)),
                     lifetime: DelayedTriggerLifetime::Persistent,
                 },
-                effect: Box::new(AbilityDefinition::new(kind, sacrifice)),
-                uses_tracked_set: true,
-            },
+                AbilityDefinition::new(kind, sacrifice),
+                Some(TrackedSetId(0)),
+            ),
             None,
         )),
     ))
