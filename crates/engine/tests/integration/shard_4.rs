@@ -576,7 +576,6 @@ mod mf_cobertura_20270101_dan12;
 mod mf_cobertura_20270101_dan13;
 mod mf_cobertura_20270101_dan14;
 mod mf_cobertura_20270101_dan16;
-mod mf_cobertura_20270101_cel68;
 mod mf_cobertura_20270101_dan17;
 mod mf_cobertura_20270101_dan18;
 mod mf_cobertura_20270101_dan18_descarte;
