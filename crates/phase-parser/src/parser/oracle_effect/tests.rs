@@ -107689,15 +107689,24 @@ fn sphinx_ambassador_search_choose_and_guarded_delivery() {
 
 /// D8 (iv): a coordinated body whose verb is a gap surfaces the BODY's gap name
 /// over the whole clause — the subject is bound, the verb is the gap. Where the verb
-/// reads and only its two actors can't be bound (Malik, Grim Manipulator's ETB, whose
-/// "secretly choose" one player can follow), the gap is the subject's.
+/// reads and only its two actors can't be bound (Malik, Grim Manipulator's ETB with
+/// a second chooser the secret choice has no seat for: "target creature's
+/// controller"), the gap is the subject's.
 #[test]
 fn coordinated_body_gap_surfaces_the_body_gap_name() {
-    for (verb, gap) in [
-        ("secretly sketch", "unrecognized_clause_head"),
-        ("secretly choose", "unbound_subject"),
+    for (subject, verb, gap) in [
+        (
+            "target opponent",
+            "secretly sketch",
+            "unrecognized_clause_head",
+        ),
+        (
+            "target creature's controller",
+            "secretly choose",
+            "unbound_subject",
+        ),
     ] {
-        let clause = format!("you and target opponent each {verb} a creature that player controls");
+        let clause = format!("you and {subject} each {verb} a creature that player controls");
         let parsed = parse_oracle_text(
             &format!("When Malik, Grim Manipulator enters, {clause}. Then those choices are revealed, and that player sacrifices those creatures.\nWhenever an opponent sacrifices a creature, you create a Treasure token."),
             "Malik, Grim Manipulator",
@@ -122276,7 +122285,9 @@ fn plural_sacrifice_preserves_declared_and_immediate_routes() {
             std::ops::ControlFlow::Continue(())
         },
     );
-    assert!(immediate_sacrifice && unsupported_producer);
+    // CR 608.2d + CR 701.21a: the secret choice is read now, so the chosen
+    // creatures are sacrificed at once and nothing is left unsupported.
+    assert!(immediate_sacrifice && !unsupported_producer);
 }
 
 #[test]

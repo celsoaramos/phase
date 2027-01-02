@@ -52,7 +52,7 @@ use super::oracle_ir::context::ParseContext;
 use super::oracle_ir::history_provenance::{InstructionStep, Lowered, PendingHistory};
 use super::oracle_ir::trigger::VoteIr;
 use super::oracle_keyword::parse_granted_keyword_fragment;
-use super::oracle_target::parse_target;
+use super::oracle_target::{parse_target, parse_target_with_ctx};
 use super::oracle_util::SELF_REF_TYPE_PHRASES;
 
 /// Detect and parse the entire Council's-dilemma vote block into typed trigger
@@ -937,7 +937,19 @@ fn parse_object_vote_block(
         };
     // Strip a leading article so `parse_target` sees the bare descriptor.
     let candidate_phrase = strip_leading_article(choice_text.trim());
-    let (candidate_filter, rest) = parse_target(candidate_phrase);
+    // CR 115.1 + CR 608.2c: "you and target opponent each secretly choose a
+    // creature that player controls" (Malik, Grim Manipulator) — "that
+    // player" is the targeted chooser, read from the declared player target.
+    let (candidate_filter, rest) = match voter_scope {
+        VoterScope::ControllerAndTargetPlayer => parse_target_with_ctx(
+            candidate_phrase,
+            &mut ParseContext {
+                relative_player_scope: Some(ControllerRef::TargetPlayer),
+                ..ParseContext::default()
+            },
+        ),
+        _ => parse_target(candidate_phrase),
+    };
     if !rest.trim().is_empty() {
         // The candidate phrase was not fully classified — do not mis-parse.
         return None;
@@ -965,6 +977,23 @@ fn parse_object_vote_block(
         }
         None => (input, None),
     };
+
+    // CR 701.38b + CR 608.2c: "Then those choices are revealed, and that
+    // player sacrifices those creatures" (Malik, Grim Manipulator) — every
+    // object that was chosen undergoes the instruction once, however many
+    // choosers chose it.
+    if let Some(outcome) = parse_chosen_objects_outcome(input, kind) {
+        return Some(object_vote_ir(
+            outcome,
+            VoteTally::PerVote,
+            candidate_filter,
+            ballot,
+            starting_with,
+            voter_scope,
+            visibility,
+            no_votes,
+        ));
+    }
 
     // CR 701.38b + CR 608.2c: "For each <noun> with one or more votes,
     // <body>" (Trap the Trespassers) — every candidate that got a vote
@@ -1119,6 +1148,42 @@ fn bind_object_outcome_to_voted_object(outcome: &mut AbilityDefinition) -> Optio
         link = node.sub_ability.as_deref_mut();
     }
     Some(())
+}
+
+/// CR 701.38b + CR 608.2c: the instruction joined to the reveal of a secret
+/// object choice ("…, and that player sacrifices those creatures."), as the
+/// whole remaining text. "Those <objects>" names the chosen objects; each is
+/// injected in turn as the template's target, which the instruction reads as
+/// its parent's target, so a chosen permanent is sacrificed by its own
+/// controller (CR 701.21a).
+fn parse_chosen_objects_outcome(input: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let (body, _) = (
+        opt(tag::<_, _, OracleError<'_>>(",")),
+        opt(tag(" ")),
+        tag_no_case("and "),
+    )
+        .parse(input.trim_start())
+        .ok()?;
+    let (sentence, rest) = read_sentence(body);
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let mut outcome = parse_effect_chain_with_context_and_provenance(
+        sentence,
+        kind,
+        &mut ParseContext::default(),
+    )
+    .value;
+    if outcome.sub_ability.is_some()
+        || !matches!(
+            outcome.effect.target_filter(),
+            Some(TargetFilter::TrackedSet { .. })
+        )
+    {
+        return None;
+    }
+    *outcome.effect.target_filter_mut()? = TargetFilter::ParentTarget;
+    Some(outcome)
 }
 
 /// CR 701.38b: an object vote whose winners each undergo `outcome_template`,

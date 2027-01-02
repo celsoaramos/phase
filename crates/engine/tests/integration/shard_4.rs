@@ -570,6 +570,7 @@ mod mf_cobertura_20270101_jog41;
 mod mf_cobertura_20270101_jog42;
 mod mf_cobertura_20270101_jog42b;
 mod mf_cobertura_20270101_jog42c;
+mod mf_cobertura_20270101_jog42d;
 mod mf_dice_rolls;
 mod mf_field_reports_alt_costs;
 mod mf_fireweaver_tapped_artifact_tokens;
