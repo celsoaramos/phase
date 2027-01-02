@@ -23827,11 +23827,10 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         assert!(obj.has_unimplemented_mechanics());
     }
 
-    /// CR 603.10a + CR 704.5n: Rhuk's deferred dies leg must surface as an
-    /// engine-visible gap, not as a silently supported ordinary Attach — the
-    /// coverage authority reads the trigger's effect, never the PR prose.
+    /// CR 603.10a + CR 704.5n: Rhuk's dies leg looks back at what was attached to the creature
+    /// that died, so it is supported and is not an ordinary Attach.
     #[test]
-    fn rhuk_dies_leg_reports_the_departure_attachment_gap() {
+    fn rhuk_dies_leg_reads_the_departure_attachments() {
         let parsed = crate::parser::oracle::parse_oracle_text(
             "Trample, haste\nWhenever an equipped creature you control other than Rhuk attacks or dies, you may attach all Equipment attached to that creature to Rhuk.",
             "Rhuk, Hexgold Nabber",
@@ -23844,10 +23843,14 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         face.abilities = parsed.abilities;
         face.triggers = parsed.triggers;
         let gaps = super::card_face_gaps(&face);
+        assert!(gaps.is_empty(), "both legs are supported: {gaps:?}");
+        let looks_back = face.triggers.iter().any(|trigger| {
+            trigger.mode == crate::types::triggers::TriggerMode::ChangesZone
+                && format!("{:?}", trigger.execute).contains("WasAttachedToEventObject")
+        });
         assert!(
-            gaps.iter()
-                .any(|gap| gap.contains("departure_attachment_relation")),
-            "the deferred dies leg must be an engine-visible gap: {gaps:?}"
+            looks_back,
+            "the dies leg reads the departed creature's attachments"
         );
     }
 
