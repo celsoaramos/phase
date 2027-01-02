@@ -7300,6 +7300,9 @@ pub(crate) fn install_floating_damage_replacement(
     {
         shield.source_object = Some(source_id);
     }
+    if crate::game::tapped_land_mana::lets_choose_color(&shield).is_some() {
+        crate::game::layers::mark_layers_full(state);
+    }
     state.pending_damage_replacements.push(shield);
 }
 

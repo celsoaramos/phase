@@ -54184,6 +54184,11 @@ pub enum ManaModification {
     /// CR 106.12b + CR 614.1a: Multiply the amount of mana produced while
     /// preserving its type and restrictions.
     Multiply { factor: u32 },
+    /// CR 106.12b + CR 614.1a: "it produces [one] mana of a color of your choice instead of any
+    /// other type [and amount]" (Pulse of Llanowar; `single`, Harvest Mage). The choice belongs
+    /// to the tapped land's mana ability, so the layer pass reads it into that ability
+    /// (`game::tapped_land_mana`) and the production itself passes through.
+    ColorOfYourChoice { single: bool },
 }
 
 fn default_mana_collapse_threshold() -> u32 {

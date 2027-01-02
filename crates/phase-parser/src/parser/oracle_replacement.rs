@@ -22415,6 +22415,9 @@ pub(crate) fn parse_tapped_land_mana_rewrite(norm_lower: &str) -> Option<Replace
     if let Some(collapsed) = parse_collapsed_land_mana(norm_lower) {
         return Some(collapsed);
     }
+    if let Some(chosen) = parse_land_mana_of_your_choice(norm_lower) {
+        return Some(chosen);
+    }
     let (rest, (_, tapper, _)) = (
         opt(tag::<_, _, OracleError<'_>>("if ")),
         alt((
@@ -22493,6 +22496,52 @@ fn parse_collapsed_land_mana(norm_lower: &str) -> Option<ReplacementDefinition> 
             })
             .mana_replacement_scope(ManaReplacementScope::TappedForMana)
             .valid_card(TargetFilter::Typed(TypedFilter::land())),
+    )
+}
+
+/// CR 106.12b + CR 614.1a: "if you tap a land for mana, it produces one mana of a color of your
+/// choice instead of any other type and amount" (Harvest Mage); "if a basic land you control is
+/// tapped for mana, it produces mana of a color of your choice instead of any other type" (Pulse
+/// of Llanowar).
+fn parse_land_mana_of_your_choice(norm_lower: &str) -> Option<ReplacementDefinition> {
+    let basic = |input| -> OracleResult<'_, bool> {
+        let (input, _) = tag("a ").parse(input)?;
+        let (input, basic) = opt(tag("basic ")).parse(input)?;
+        let (input, _) = tag("land").parse(input)?;
+        Ok((input, basic.is_some()))
+    };
+    let parsed: OracleResult<'_, _> = all_consuming((
+        preceded(
+            opt(tag("if ")),
+            alt((
+                delimited(tag("you tap "), basic, tag(" for mana")),
+                terminated(basic, tag(" you control is tapped for mana")),
+            )),
+        ),
+        delimited(
+            tag(", it produces "),
+            alt((value(true, tag("one mana")), value(false, tag("mana")))),
+            tag(" of a color of your choice instead of any other type"),
+        ),
+        opt(tag(" and amount")),
+        opt(char('.')),
+    ))
+    .parse(norm_lower.trim());
+    let (_, (basic, single, amount, _)) = parsed.ok()?;
+    if single != amount.is_some() {
+        return None;
+    }
+    let mut land = TypedFilter::land().controller(ControllerRef::You);
+    if basic {
+        land = land.properties(vec![FilterProp::HasSupertype {
+            value: Supertype::Basic,
+        }]);
+    }
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::ProduceMana)
+            .mana_modification(ManaModification::ColorOfYourChoice { single })
+            .mana_replacement_scope(ManaReplacementScope::TappedForMana)
+            .valid_card(TargetFilter::Typed(land)),
     )
 }
 

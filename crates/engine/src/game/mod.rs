@@ -216,6 +216,7 @@ pub mod stickers;
 #[path = "stickers_tests.rs"]
 mod stickers_tests;
 pub mod takeback;
+pub(crate) mod tapped_land_mana;
 pub mod target_occurrences;
 pub mod targeting;
 pub mod text_substitution;

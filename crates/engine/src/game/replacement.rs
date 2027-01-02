@@ -7568,6 +7568,8 @@ fn produce_mana_gates_hold(repl_def: &ReplacementDefinition, event: &ProposedEve
         }
         // CR 614.1a: "for two or more mana" reads the whole production.
         Some(ManaModification::CollapseTo { at_least, .. }) => count >= at_least,
+        // Already in the tapped land's own ability.
+        Some(ManaModification::ColorOfYourChoice { .. }) => false,
         Some(ManaModification::Multiply { .. }) | None => true,
     }
 }
@@ -7638,7 +7640,11 @@ fn apply_mana_modification(
         Some(ManaModification::CollapseTo { .. }) => (mana_type, count),
         // CR 608.2d: the installing resolution freezes the chosen color into
         // `ReplaceWith`; an unfrozen form changes nothing.
-        Some(ManaModification::ReplaceWithChosenColor { .. }) | None => (mana_type, count),
+        Some(
+            ManaModification::ReplaceWithChosenColor { .. }
+            | ManaModification::ColorOfYourChoice { .. },
+        )
+        | None => (mana_type, count),
     }
 }
 
@@ -7825,6 +7831,7 @@ fn produced_mana_types_applying_all(
             Some(ManaModification::CollapseTo { .. })
             // A parse-only or unfrozen definition passes production through.
             | Some(ManaModification::ReplaceWithChosenColor { .. })
+            | Some(ManaModification::ColorOfYourChoice { .. })
             | None => {}
         }
     }
@@ -18122,6 +18129,7 @@ fn mana_commute_class(modification: &crate::types::ability::ManaModification) ->
         ManaModification::Multiply { .. } => CommuteClass::Multiplicative,
         ManaModification::ReplaceWith { .. }
         | ManaModification::CollapseTo { .. }
+        | ManaModification::ColorOfYourChoice { .. }
         | ManaModification::ReplaceWithChosenColor { .. } => CommuteClass::NonCommuting,
     }
 }

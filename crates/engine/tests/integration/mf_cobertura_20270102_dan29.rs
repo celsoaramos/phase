@@ -4,7 +4,7 @@
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::ChosenAttribute;
 use engine::types::actions::GameAction;
-use engine::types::game_state::{CastPaymentMode, WaitingFor};
+use engine::types::game_state::{CastPaymentMode, ManaChoice, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::{Keyword, ProtectionTarget};
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType};
@@ -768,4 +768,138 @@ fn shimatsu_counts_what_it_ate() {
         assert_eq!(zone(&runner, id), Zone::Graveyard);
     }
     assert_eq!(stats(&runner, shimatsu), (Some(2), Some(2)));
+}
+
+const HARVEST_MAGE: &str = "{G}, {T}, Discard a card: Until end of turn, if you tap a land for mana, it produces one mana of a color of your choice instead of any other type and amount.";
+
+fn tap_for(runner: &mut GameRunner, land: ObjectId, color: ManaColor) {
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: land,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("vira o terreno");
+    play_until(
+        runner,
+        |runner| matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
+        |runner| match &runner.state().waiting_for {
+            WaitingFor::ChooseManaColor { .. } => Some(GameAction::ChooseManaColor {
+                choice: ManaChoice::SingleColor(color.into()),
+                count: 1,
+            }),
+            _ => None,
+        },
+    );
+}
+
+/// CR 106.12b: qualquer terreno seu dá uma mana só, da cor escolhida a cada vez, também o que
+/// entra depois; os dos outros não mudam, e no turno seguinte tudo volta ao normal.
+#[test]
+fn harvest_mage_turns_each_land_into_one_mana_of_any_color() {
+    let mut scenario = game();
+    let mage = scenario
+        .add_creature_from_oracle(P0, "Harvest Mage", 1, 1, HARVEST_MAGE)
+        .id();
+    let mountain = scenario.add_basic_land(P0, ManaColor::Red);
+    let tomb = scenario
+        .add_land_from_oracle(P0, "Old Tomb", "{T}: Add {C}{C}.")
+        .id();
+    let theirs = scenario.add_basic_land(P1, ManaColor::Red);
+    let later = scenario
+        .add_land_to_hand(P0, "Quiet Grove")
+        .from_oracle_text("{T}: Add {G}.")
+        .id();
+    scenario.add_card_to_hand(P0, "Spare Card");
+    let mut runner = scenario.build();
+    give(&mut runner, P0, pool(ManaType::Green, 1));
+    assert!(activate(&mut runner, mage, 0));
+    settle(&mut runner, |runner| match &runner.state().waiting_for {
+        WaitingFor::PayCost { choices, .. } => Some(GameAction::SelectCards {
+            cards: choices
+                .iter()
+                .copied()
+                .filter(|card| *card != later)
+                .collect(),
+        }),
+        _ => None,
+    });
+    runner
+        .act(GameAction::PlayLand {
+            object_id: later,
+            card_id: runner.state().objects[&later].card_id,
+        })
+        .expect("joga o terreno");
+    for (land, color, mana) in [
+        (mountain, ManaColor::Blue, ManaType::Blue),
+        (tomb, ManaColor::White, ManaType::White),
+        (later, ManaColor::Black, ManaType::Black),
+    ] {
+        tap_for(&mut runner, land, color);
+        let pool = &runner.state().players[0].mana_pool;
+        assert_eq!(pool.count_color(mana), 1, "{color:?}");
+    }
+    assert_eq!(runner.state().players[0].mana_pool.total(), 3);
+    play_until(
+        &mut runner,
+        |runner| matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == P1),
+        |_| None,
+    );
+    tap_for(&mut runner, theirs, ManaColor::Blue);
+    let theirs = &runner.state().players[1].mana_pool;
+    assert_eq!((theirs.total(), theirs.count_color(ManaType::Red)), (1, 1));
+    play_until(&mut runner, at(P1, Phase::PreCombatMain), |_| None);
+    play_until(&mut runner, at(P0, Phase::PreCombatMain), |_| None);
+    tap_for(&mut runner, mountain, ManaColor::Blue);
+    tap_for(&mut runner, tomb, ManaColor::Blue);
+    let pool = &runner.state().players[0].mana_pool;
+    assert_eq!(
+        (
+            pool.total(),
+            pool.count_color(ManaType::Red),
+            pool.count_color(ManaType::Colorless)
+        ),
+        (3, 1, 2)
+    );
+}
+
+/// CR 106.12b: só os terrenos básicos de quem controla o encantamento, e só enquanto ele está lá.
+#[test]
+fn pulse_of_llanowar_frees_the_color_of_basic_lands() {
+    let mut scenario = game();
+    let pulse = scenario
+        .add_enchantment_to_hand_from_oracle(P0, "Pulse of Llanowar", "If a basic land you control is tapped for mana, it produces mana of a color of your choice instead of any other type.")
+        .id();
+    let lands = [
+        scenario.add_basic_land(P0, ManaColor::Red),
+        scenario.add_basic_land(P0, ManaColor::Red),
+    ];
+    let tomb = scenario
+        .add_land_from_oracle(P0, "Old Tomb", "{T}: Add {C}{C}.")
+        .id();
+    let blue = scenario
+        .add_spell_to_hand_from_oracle(P0, "Blue Word", true, "You gain 1 life.")
+        .with_mana_cost(cost(0, vec![ManaCostShard::Blue]))
+        .id();
+    let mut runner = scenario.build();
+    assert!(!castable(&runner, blue));
+    cast(&mut runner, pulse);
+    settle(&mut runner, |_| None);
+    assert!(castable(&runner, blue), "a montanha serve para o azul");
+    tap_for(&mut runner, lands[0], ManaColor::Blue);
+    tap_for(&mut runner, tomb, ManaColor::Blue);
+    let pool = &runner.state().players[0].mana_pool;
+    assert_eq!(
+        (
+            pool.count_color(ManaType::Blue),
+            pool.count_color(ManaType::Colorless)
+        ),
+        (1, 2)
+    );
+    let mut events = Vec::new();
+    engine::game::zones::move_to_zone(runner.state_mut(), pulse, Zone::Graveyard, &mut events);
+    engine::game::layers::flush_layers(runner.state_mut());
+    tap_for(&mut runner, lands[1], ManaColor::Blue);
+    let pool = &runner.state().players[0].mana_pool;
+    assert_eq!(pool.count_color(ManaType::Red), 1);
 }

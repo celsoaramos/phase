@@ -4814,6 +4814,13 @@ fn finish_cleanup_actions(state: &mut GameState, events: &mut Vec<GameEvent>) {
         )
     };
     expire_end_of_turn_replacement_definitions(state, expires_at_eot);
+    if state
+        .pending_damage_replacements
+        .iter()
+        .any(|r| expires_at_eot(r) && super::tapped_land_mana::lets_choose_color(r).is_some())
+    {
+        super::layers::mark_layers_full(state);
+    }
     state
         .pending_damage_replacements
         .retain(|r| !expires_at_eot(r));

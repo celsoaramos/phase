@@ -4707,6 +4707,7 @@ fn derive_layer_characteristics(state: &mut GameState) -> Vec<ObjectId> {
         // state (Archetype cycle, Arcane Lighthouse).
         if *layer == Layer::Ability {
             apply_cant_have_keyword_denials(state, None);
+            super::tapped_land_mana::apply(state, &bf_ids);
         }
 
         // CR 613.4c: P/T counters modify power/toughness in layer 7c. Counters
@@ -6875,6 +6876,18 @@ fn prepare_incremental_flush(
         }
     }
 
+    // CR 106.12b: a permanent that changes what other lands produce reaches them all.
+    if entered_ids.iter().any(|id| {
+        state.objects.get(id).is_some_and(|object| {
+            object
+                .replacement_definitions
+                .iter_all()
+                .any(|definition| super::tapped_land_mana::lets_choose_color(definition).is_some())
+        })
+    }) {
+        return None;
+    }
+
     let recipient_ids = incremental_recipient_ids(state, entered_ids);
 
     // CR 613.1: Match the full-pass binding point for generator discovery. A
@@ -8625,6 +8638,7 @@ fn apply_layers_incremental(
         // reset and re-derived in this pass.
         if *layer == Layer::Ability {
             apply_cant_have_keyword_denials(state, Some(&recipient_ids));
+            super::tapped_land_mana::apply(state, &recipient_vec);
         }
         // CR 613.4c: P/T counters modify power/toughness in layer 7c, before the
         // 7d switch (CR 613.4d). The CounterPT bucket carries no continuous
