@@ -7064,6 +7064,7 @@ pub(super) fn match_upkeep_cost_paid(
         player,
         source_id,
         keyword,
+        ..
     } = event
     else {
         return false;

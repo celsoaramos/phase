@@ -5822,6 +5822,8 @@ fn draw_is_substituted_away(
 ///   (CR 614.6), so a `ChangeZone` head has no destination to redirect: Out of
 ///   the Tombs' "instead return a creature card from your graveyard to the
 ///   battlefield" IS the substitute, not a modification of the draw.
+/// - A turn or a step that would begin moves no object: "If you do, untap this artifact"
+///   (Time Vault) is what follows the skip (CR 614.10b), not how something enters.
 ///
 /// Every site that splits a branch into folded modifiers and residual work
 /// (mandatory stash, optional accept, auto-choice identity) asks this, so they
@@ -5833,8 +5835,12 @@ fn branch_folds_no_link_into_event(
     branch_ability: Option<&AbilityDefinition>,
     proposed: &ProposedEvent,
 ) -> bool {
-    matches!(proposed, ProposedEvent::Damage { .. })
-        || draw_is_substituted_away(state, rid, repl_def, branch_ability, proposed)
+    matches!(
+        proposed,
+        ProposedEvent::Damage { .. }
+            | ProposedEvent::BeginTurn { .. }
+            | ProposedEvent::BeginPhase { .. }
+    ) || draw_is_substituted_away(state, rid, repl_def, branch_ability, proposed)
 }
 
 // --- 4b. Scry ---
@@ -14232,8 +14238,14 @@ pub(crate) fn begin_turn_would_be_prevented(
     is_extra_turn: bool,
 ) -> bool {
     let proposed = ProposedEvent::begin_turn(player, is_extra_turn);
-    let registry = replacement_registry();
-    !find_applicable_replacements(state, &proposed, registry).is_empty()
+    // CR 614.1b: "you may skip that turn instead" (Time Vault) is the player's answer, which
+    // no projection knows: the turn is shown as taken.
+    find_applicable_replacements(state, &proposed, replacement_registry())
+        .into_iter()
+        .any(|rid| {
+            replacement_definition_for_id(state, rid)
+                .is_none_or(|def| !replacement_mode_is_optional(&def.mode))
+        })
 }
 
 /// Test the same proposed beginning the scheduler will submit, without using

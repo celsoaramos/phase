@@ -1639,6 +1639,10 @@ pub(super) fn handle_unless_payment(
     let mut payment_failed = !pay;
     let post_action_event_start = None;
     let payment_event_start = events.len();
+    // CR 118.12: what an earlier cost of this source was paid with isn't spent on this one.
+    if let Some(object) = state.objects.get_mut(&pending_effect.source_id) {
+        object.mana_spent_on_effect_cost.clear();
+    }
     if pay {
         if fixed_unless_blight_count(&cost).is_some() {
             if let UnlessSelectionPrep::Prompt(mut prompt) = prepare_unless_selection_payment(
@@ -3700,7 +3704,7 @@ pub(crate) fn finish_successful_unless_payment(
     let mut report = pending_effect.terminal_report.take();
     state.cost_payment_failed_flag = false;
     clear_echo_due_for_echo_payment(state, &pending_effect);
-    note_paid_upkeep_cost(&pending_effect, events);
+    note_paid_upkeep_cost(state, &pending_effect, events);
     if let Some(payer) = pending_effect.ability.context.unless_waterbender.take() {
         // CR 701.67c: paying a waterbend cost is waterbending, whatever paid it.
         crate::game::bending::record_bending(
@@ -3971,6 +3975,7 @@ pub(crate) fn payment_outcome_condition(condition: &AbilityCondition) -> bool {
 /// Every successful unless payment settles here exactly once, so the event is
 /// emitted once per paid upkeep cost.
 fn note_paid_upkeep_cost(
+    state: &mut GameState,
     pending_effect: &crate::types::ability::ResolvedAbility,
     events: &mut Vec<GameEvent>,
 ) {
@@ -3985,6 +3990,11 @@ fn note_paid_upkeep_cost(
         player: pending_effect.controller,
         source_id: pending_effect.source_id,
         keyword,
+        mana_spent: state
+            .objects
+            .get_mut(&pending_effect.source_id)
+            .map(|object| std::mem::take(&mut object.mana_spent_on_effect_cost))
+            .unwrap_or_default(),
     });
 }
 

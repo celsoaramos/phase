@@ -4484,7 +4484,13 @@ fn later_unless_paid_before(lower: &str, kind: AbilityKind) -> Option<AbilityDef
             tag("that player or that planeswalker's controller pays "),
         ))
         .parse(input)?;
-        let (input, cost) = nom_primitives::parse_mana_cost(input)?;
+        // The block is read in lowercase, and mana symbols are printed in capitals.
+        let (input, symbols) =
+            recognize(many1(delimited(char('{'), is_not("{}"), char('}')))).parse(input)?;
+        let printed = symbols.to_uppercase();
+        let (_, cost) = all_consuming(nom_primitives::parse_mana_cost)
+            .parse(printed.as_str())
+            .map_err(|_| oracle_err(input))?;
         let (input, _) = (tag(" before that "), opt(tag("draw ")), tag("step")).parse(input)?;
         Ok((input, (penalty, phase, cost)))
     }

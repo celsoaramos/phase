@@ -2364,6 +2364,12 @@ pub struct GameObject {
         skip_serializing_if = "crate::types::ability::ActivationManaSpend::is_empty"
     )]
     pub mana_spent_to_activate: crate::types::ability::ActivationManaSpend,
+    /// CR 106.3 + CR 118.12: the types of the mana that paid the latest cost one of this
+    /// object's abilities asked while resolving, one entry for each mana. A bridge like
+    /// `mana_spent_to_activate`: the payment's own event drains it ("for each {B} or {R} spent
+    /// this way" — Balduvian Fallen), and the next such payment starts over.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mana_spent_on_effect_cost: Vec<crate::types::mana::ManaType>,
 }
 
 /// CR 104.4b compile-time totality guard for `objects_content_eq`/`object_content_eq`
@@ -2614,6 +2620,8 @@ fn _gameobject_partition_is_total(o: &GameObject) {
         // synchronously by `push_ability_entry` into the resolving
         // `ResolvedAbility`'s own `noted_mana_payment` snapshot (§5.2c).
         mana_spent_to_activate: _,
+        // The same class, for a cost paid while an ability resolves.
+        mana_spent_on_effect_cost: _,
         // Horde-deck-token provenance: compared in `object_content_eq`
         // (fail-closed — the flag flips alongside the zone change on reveal,
         // and rarity is immutable display info).
@@ -4087,6 +4095,7 @@ impl GameObject {
             mana_spent_source_snapshots: Vec::new(),
             phase_status: PhaseStatus::PhasedIn,
             mana_spent_to_activate: crate::types::ability::ActivationManaSpend::default(),
+            mana_spent_on_effect_cost: Vec::new(),
         }
     }
 

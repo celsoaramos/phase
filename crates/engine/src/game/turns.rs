@@ -372,7 +372,7 @@ pub fn advance_phase(state: &mut GameState, events: &mut Vec<GameEvent>) {
                 debug_assert_eq!(state.phase, successor);
                 debug_assert_eq!(state.waiting_for, *waiting_for);
                 debug_assert_eq!(
-                    state.pending_phase_transition_progress.as_ref(),
+                    state.pending_phase_transition_progress.as_deref(),
                     Some(progress.as_ref())
                 );
             }
@@ -472,7 +472,11 @@ fn advance_phase_hop(state: &mut GameState, events: &mut Vec<GameEvent>) -> Phas
     // (CR 614.10) are handled inside `start_next_turn` — the per-phase
     // pipeline below runs only for within-turn phase advances.
     if turn_ends {
-        start_next_turn(state, events);
+        let outgoing = state.active_player;
+        if let TurnStart::AwaitingChoice { player, extra_turn } = start_next_turn(state, events) {
+            park_turn_begin_choice(state, next, removed, player, extra_turn, outgoing);
+            return PhaseHop::Entry(Box::new(PhaseEntryOutcome::AwaitingBeginChoice));
+        }
     } else {
         match propose_step_begin(state, next, events) {
             ReplacementResult::Prevented => {
@@ -548,19 +552,125 @@ fn park_phase_begin_choice(
     scheduled: Option<ExtraPhase>,
     player: PlayerId,
 ) {
-    use crate::types::game_state::{PhaseTransitionDrainState, PhaseTransitionProgress};
+    park_begin_choice(
+        state,
+        next,
+        scheduled,
+        player,
+        crate::types::game_state::PhaseTransitionDrainState::AwaitingBeginChoice,
+    );
+}
+
+/// CR 614.1b + CR 614.10: hold the boundary into `next`, the first step of the turn `player`
+/// may skip, on that player's answer.
+fn park_turn_begin_choice(
+    state: &mut GameState,
+    next: Phase,
+    scheduled: Option<ExtraPhase>,
+    player: PlayerId,
+    extra_turn: Option<ExtraTurnId>,
+    outgoing: PlayerId,
+) {
+    park_begin_choice(
+        state,
+        next,
+        scheduled,
+        player,
+        crate::types::game_state::PhaseTransitionDrainState::AwaitingTurnChoice {
+            extra_turn,
+            outgoing,
+        },
+    );
+}
+
+fn park_begin_choice(
+    state: &mut GameState,
+    next: Phase,
+    scheduled: Option<ExtraPhase>,
+    player: PlayerId,
+    drain_state: crate::types::game_state::PhaseTransitionDrainState,
+) {
+    use crate::types::game_state::PhaseTransitionProgress;
 
     state.waiting_for = replacement::replacement_choice_waiting_for(player, state);
-    state.pending_phase_transition_progress = Some(PhaseTransitionProgress {
+    state.pending_phase_transition_progress = Some(Box::new(PhaseTransitionProgress {
         remaining_players: std::collections::VecDeque::new(),
         next_phase: next,
         previous_phase: Some(state.phase),
         owed_life_loss: std::collections::VecDeque::new(),
         in_flight_life_loss: None,
         entering_cleanup: false,
-        drain_state: PhaseTransitionDrainState::AwaitingBeginChoice,
+        drain_state,
         scheduled_begin: scheduled,
-    });
+    }));
+}
+
+/// CR 614.10: finish the turn boundary [`park_turn_begin_choice`] held, with the answered
+/// replacement pipeline's `result`. A skipped turn gives way to the next one, which may ask
+/// again. Returns the beat the game rests on.
+pub(super) fn resume_turn_begin_choice(
+    state: &mut GameState,
+    result: ReplacementResult,
+    events: &mut Vec<GameEvent>,
+) -> WaitingFor {
+    use crate::types::game_state::PhaseTransitionDrainState;
+
+    let Some(progress) = state.pending_phase_transition_progress.take() else {
+        debug_assert!(false, "a BeginTurn choice resumed with no parked boundary");
+        return state.waiting_for.clone();
+    };
+    let PhaseTransitionDrainState::AwaitingTurnChoice {
+        extra_turn,
+        outgoing,
+    } = progress.drain_state
+    else {
+        debug_assert!(
+            false,
+            "a BeginTurn choice resumed a boundary of another kind"
+        );
+        state.pending_phase_transition_progress = Some(progress);
+        return state.waiting_for.clone();
+    };
+    state.waiting_for = WaitingFor::Priority {
+        player: state.active_player,
+    };
+    let started = match result {
+        ReplacementResult::Prevented => {
+            retire_skipped_turn(state, extra_turn);
+            begin_next_turn(state, outgoing, events)
+        }
+        ReplacementResult::Execute(_) | ReplacementResult::NeedsChoice(_) => {
+            debug_assert!(matches!(result, ReplacementResult::Execute(_)));
+            commit_next_turn(state, outgoing, extra_turn, events);
+            TurnStart::Begun
+        }
+    };
+    let next = progress.next_phase;
+    match started {
+        TurnStart::AwaitingChoice { player, extra_turn } => {
+            park_turn_begin_choice(
+                state,
+                next,
+                progress.scheduled_begin,
+                player,
+                extra_turn,
+                outgoing,
+            );
+            return state.waiting_for.clone();
+        }
+        TurnStart::Begun => {
+            begin_scheduled_step(
+                state,
+                next,
+                progress.scheduled_begin,
+                events,
+                Some(outgoing),
+            );
+        }
+    }
+    // CR 117.3a: as for a step held on a choice, the turn interpreter still owes the
+    // triggers of the step that began.
+    resume_deferred_step_triggers(state, events).unwrap_or_else(|| state.waiting_for.clone())
 }
 
 /// CR 616.1: finish the transition [`park_phase_begin_choice`] held, with the
@@ -631,6 +741,12 @@ pub(super) fn resume_abandoned_phase_transition(
                 result => resume_phase_begin_choice(state, result, events),
             };
         }
+        // CR 800.4k: the turn of a player who has left the game doesn't begin; the
+        // boundary passes to the next player.
+        PhaseTransitionDrainState::AwaitingTurnChoice { .. } => {
+            state.waiting_for =
+                resume_turn_begin_choice(state, ReplacementResult::Prevented, events);
+        }
         // CR 500.5 + CR 117.3a: the remaining players' pools empty, then the step
         // begins and its beginning triggers are put on the stack before the
         // active player receives priority.
@@ -656,8 +772,11 @@ pub(super) fn abandon_phase_begin_choice(state: &mut GameState, phase: Phase) {
         .as_ref()
         .is_some_and(|progress| {
             progress.next_phase == phase
-                && progress.drain_state
-                    == crate::types::game_state::PhaseTransitionDrainState::AwaitingBeginChoice
+                && matches!(
+                    progress.drain_state,
+                    crate::types::game_state::PhaseTransitionDrainState::AwaitingBeginChoice
+                        | crate::types::game_state::PhaseTransitionDrainState::AwaitingTurnChoice { .. }
+                )
         });
     if parked {
         state.pending_phase_transition_progress = None;
@@ -1016,8 +1135,8 @@ fn enter_phase(
     // `ManaPool::clear_expired_retention_markers`.
     let entering_cleanup = next == Phase::Cleanup;
 
-    state.pending_phase_transition_progress =
-        Some(crate::types::game_state::PhaseTransitionProgress {
+    state.pending_phase_transition_progress = Some(Box::new(
+        crate::types::game_state::PhaseTransitionProgress {
             remaining_players: VecDeque::from(match apnap_anchor {
                 // `SpecificPlayer` and NOT `None`: with `None` the anchor
                 // argument is ignored and the order falls back to the ACTIVE
@@ -1041,7 +1160,8 @@ fn enter_phase(
             entering_cleanup,
             drain_state: crate::types::game_state::PhaseTransitionDrainState::Ready,
             scheduled_begin: None,
-        });
+        },
+    ));
     drain_pending_phase_transition_progress(state, events);
     // CR 106.4 + CR 514.3a: mana-loss observers belong to cleanup's waiting batch,
     // even though their events precede PhaseChanged. Park this segment before a
@@ -1054,7 +1174,7 @@ fn enter_phase(
         Some(progress) => PhaseEntryOutcome::Paused {
             successor: next,
             waiting_for: Box::new(state.waiting_for.clone()),
-            progress: Box::new(progress),
+            progress,
         },
         None => PhaseEntryOutcome::Entered { successor: next },
     }
@@ -2196,7 +2316,7 @@ pub fn projected_turn_order(state: &GameState, max_slots: usize) -> Vec<PlayerId
 }
 
 /// Begin the next player's turn (CR 500.1 / CR 101.4 seat order).
-pub fn start_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
+pub fn start_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) -> TurnStart {
     assert!(
         state.stack.is_empty()
             && state.resolution_stack.is_empty()
@@ -2216,12 +2336,38 @@ pub fn start_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     // the most spells any one of its active players cast before a skipped turn (CR 500.11 +
     // CR 614.10) restarts the boundary below with another `active_player`.
     day_night::record_previous_turn(state);
-    begin_next_turn(state, events);
+    begin_next_turn(state, state.active_player, events)
+}
+
+/// How a turn boundary ended: with the next turn begun, or held on the player who may skip it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnStart {
+    Begun,
+    /// CR 614.1b + CR 614.10: "you may skip that turn instead" — the answered choice resumes
+    /// through [`resume_turn_begin_choice`].
+    AwaitingChoice {
+        player: PlayerId,
+        extra_turn: Option<ExtraTurnId>,
+    },
+}
+
+/// CR 614.10a + CR 603.7a: a skipped granted turn is never begun, so nothing bound to it can
+/// ever happen.
+fn retire_skipped_turn(state: &mut GameState, extra_turn: Option<ExtraTurnId>) {
+    if let Some(skipped) = extra_turn {
+        retire_granted_turn_triggers(state, skipped);
+        retire_granted_turn_transients(state, skipped);
+        retire_granted_turn_restrictions(state, skipped);
+    }
 }
 
 /// The turn boundary after [`start_next_turn`]'s check and day/night record. A skipped turn
 /// (CR 614.10) restarts here, so the record keeps naming the turn that actually ended.
-fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
+fn begin_next_turn(
+    state: &mut GameState,
+    ended: PlayerId,
+    events: &mut Vec<GameEvent>,
+) -> TurnStart {
     // CR 805.4b: defensively drop any stale draw-step queue entries. The
     // queue is normally drained to empty before a turn ends, but a turn
     // ended early (e.g. `Effect::EndTheTurn` — Time Stop, Obeka) could in
@@ -2297,15 +2443,9 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     let idx = skip_player.0 as usize;
     if idx < state.turns_to_skip.len() && state.turns_to_skip[idx] > 0 {
         state.turns_to_skip[idx] -= 1;
-        // CR 614.10a + CR 603.7a: a skipped granted turn is never begun, so a
-        // trigger bound to it can never fire.
-        if let Some(skipped) = extra_turn {
-            retire_granted_turn_triggers(state, skipped);
-            retire_granted_turn_transients(state, skipped);
-            retire_granted_turn_restrictions(state, skipped);
-        }
+        retire_skipped_turn(state, extra_turn);
         // Recursively start the next turn (skipping this one entirely).
-        return begin_next_turn(state, events);
+        return begin_next_turn(state, ended, events);
     }
 
     // CR 614.1b + CR 614.10: Route turn-start through the replacement pipeline so
@@ -2316,30 +2456,30 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     match replacement::replace_event(state, proposed, events) {
         ReplacementResult::Prevented => {
             // CR 614.10: Turn skipped entirely — restart for the next player.
-            // CR 614.10a + CR 603.7a: as with the counter skip above, a trigger
-            // bound to the skipped granted turn can never fire.
-            if let Some(skipped) = extra_turn {
-                retire_granted_turn_triggers(state, skipped);
-                retire_granted_turn_transients(state, skipped);
-                retire_granted_turn_restrictions(state, skipped);
-            }
-            return begin_next_turn(state, events);
+            retire_skipped_turn(state, extra_turn);
+            begin_next_turn(state, ended, events)
         }
         ReplacementResult::Execute(_) => {
-            // Normal path — turn proceeds.
+            commit_next_turn(state, ended, extra_turn, events);
+            TurnStart::Begun
         }
-        ReplacementResult::NeedsChoice(_) => {
-            // CR 614.1b: Skip replacements are mandatory — no Optional BeginTurn
-            // replacement should ever reach here. If a parser bug routes one here,
-            // clear the pending choice and proceed rather than stalling turn flow.
-            state.pending_replacement = None;
-            debug_assert!(
-                false,
-                "BeginTurn replacement unexpectedly returned NeedsChoice"
-            );
-        }
+        // CR 614.1b: "you may skip that turn instead" (Time Vault), or several skips
+        // competing for the same turn (CR 616.1).
+        ReplacementResult::NeedsChoice(player) => TurnStart::AwaitingChoice { player, extra_turn },
     }
+}
 
+/// The turn [`begin_next_turn`] selected begins: no replacement skipped it.
+///
+/// `ended` is the active player of the turn that ended, whatever was skipped in between.
+fn commit_next_turn(
+    state: &mut GameState,
+    ended: PlayerId,
+    extra_turn: Option<ExtraTurnId>,
+    events: &mut Vec<GameEvent>,
+) {
+    let idx =
+        super::topology::normalize_shared_turn_recipient(state, state.active_player).0 as usize;
     // CR 500.7 + CR 603.7a: the turn has committed (past both skip returns), so
     // a granted extra turn is now the turn in progress. A legacy entry saved
     // without an id names no minted turn and binds nothing.
@@ -2643,7 +2783,7 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     // every recipient's "since your last turn ended" window restarts empty.
     // Other players' windows keep accumulating. Degrades to the completed
     // player alone when the format has no shared team turns.
-    let window_reset_key = completed_turn_key;
+    let window_reset_key = super::topology::normalize_shared_turn_recipient(state, ended);
     let window_reset: Vec<PlayerId> = state
         .players
         .iter()
@@ -16287,8 +16427,8 @@ card into your hand at the beginning of your next end step.";
     #[test]
     fn a_deferred_empty_pool_loss_still_names_its_cause_on_resume() {
         let mut state = GameState::new_two_player(42);
-        state.pending_phase_transition_progress =
-            Some(crate::types::game_state::PhaseTransitionProgress {
+        state.pending_phase_transition_progress = Some(Box::new(
+            crate::types::game_state::PhaseTransitionProgress {
                 remaining_players: VecDeque::new(),
                 next_phase: Phase::Untap,
                 previous_phase: Some(Phase::Cleanup),
@@ -16301,7 +16441,8 @@ card into your hand at the beginning of your next end step.";
                 entering_cleanup: false,
                 drain_state: crate::types::game_state::PhaseTransitionDrainState::Ready,
                 scheduled_begin: None,
-            });
+            },
+        ));
 
         // A replacement effect may have changed what was actually lost, so the
         // event must carry the pipeline's number (1), not the parked one (2).
@@ -16882,7 +17023,7 @@ card into your hand at the beginning of your next end step.";
     fn phase_begin_abandonment_retires_only_its_unanswered_transition() {
         let mut state = setup();
         state.phase = Phase::EndCombat;
-        state.pending_phase_transition_progress = Some(PhaseTransitionProgress {
+        state.pending_phase_transition_progress = Some(Box::new(PhaseTransitionProgress {
             remaining_players: std::collections::VecDeque::new(),
             next_phase: Phase::BeginCombat,
             previous_phase: Some(Phase::EndCombat),
@@ -16891,7 +17032,7 @@ card into your hand at the beginning of your next end step.";
             entering_cleanup: false,
             drain_state: PhaseTransitionDrainState::AwaitingBeginChoice,
             scheduled_begin: None,
-        });
+        }));
 
         abandon_phase_begin_choice(&mut state, Phase::Upkeep);
         assert!(state.pending_phase_transition_progress.is_some());

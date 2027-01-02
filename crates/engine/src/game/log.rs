@@ -2543,6 +2543,7 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
             player,
             source_id,
             keyword,
+            ..
         } => vec![
             player_seg(state, *player),
             text(" pays "),

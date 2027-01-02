@@ -410,6 +410,7 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
             | CastManaObjectScope::AbilityTarget
             | CastManaObjectScope::ResolvingActivation
             | CastManaObjectScope::TriggeringActivation
+            | CastManaObjectScope::TriggeringUpkeepPayment
             | CastManaObjectScope::CastingSpell => false,
         },
         QuantityRef::Power { .. }

@@ -37764,7 +37764,7 @@ declare_game_state! {
     /// `pending_continuation` as a resume primitive across pipeline pauses
     /// (CR 616.1e iteration).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pending_phase_transition_progress: Option<PhaseTransitionProgress>,
+    pub pending_phase_transition_progress: Option<Box<PhaseTransitionProgress>>,
 
     /// Transient: set to the phase whose beginning-of-step triggers still need
     /// to run when `auto_advance` returns early because
@@ -43017,6 +43017,17 @@ pub enum PhaseTransitionDrainState {
     /// phase with skips of different scope pending). The answer, not this drain,
     /// finishes the transition (`turns::resume_phase_begin_choice`).
     AwaitingBeginChoice,
+    /// CR 614.1b + CR 614.10: the turn `next_phase` opens has not begun: the player whose
+    /// turn it would be is choosing whether to skip it ("you may skip that turn instead").
+    /// The answer finishes the boundary (`turns::resume_turn_begin_choice`).
+    AwaitingTurnChoice {
+        /// The granted extra turn that would begin, `None` for a natural one.
+        #[serde(default)]
+        extra_turn: Option<ExtraTurnId>,
+        /// The active player of the turn that ended: the step-end events of the boundary
+        /// are ordered from that player (CR 101.4).
+        outgoing: PlayerId,
+    },
 }
 
 /// Why an empty-pool event is costing a player life. Two independent causes

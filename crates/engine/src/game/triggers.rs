@@ -21268,7 +21268,9 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
                 // cast; neither reader does.
                 CastManaObjectScope::CastingSpell => true,
                 // CR 602.2b + CR 603.2: the activation named by the matched event.
-                CastManaObjectScope::TriggeringActivation => match reader {
+                // CR 702.24a + CR 603.2: and the payment named by it.
+                CastManaObjectScope::TriggeringActivation
+                | CastManaObjectScope::TriggeringUpkeepPayment => match reader {
                     BindingReader::DelayedTriggerFireTime => false,
                     BindingReader::HypotheticalResolution(_) => true,
                 },

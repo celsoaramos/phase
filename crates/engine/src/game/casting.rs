@@ -32682,6 +32682,14 @@ fn pay_non_cast_mana_cost(
     if !spent_units.is_empty() && mana_payment::has_unspent_mana_continuous_effects(state) {
         state.layers_dirty.mark_full();
     }
+    // CR 106.3: what paid a cost asked while an ability resolves, for "spent this way".
+    if matches!(ctx, PaymentContext::Effect(_)) {
+        if let Some(object) = source_id.and_then(|id| state.objects.get_mut(&id)) {
+            object
+                .mana_spent_on_effect_cost
+                .extend(spent_units.iter().map(|unit| unit.color));
+        }
+    }
 
     let life_amounts = life_payments
         .iter()

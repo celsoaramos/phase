@@ -21923,7 +21923,8 @@ fn parse_event_substitution_replacement(
 }
 
 /// CR 614.1b + CR 614.10 + CR 500.11: "If you would begin your [step], you may
-/// skip that step instead. If you do, [effect]." (Fasting). The beginning of
+/// skip that step instead. If you do, [effect]." (Fasting), and "If you would begin your
+/// turn while ~ is tapped, you may skip that turn instead. …" (Time Vault). The beginning of
 /// the controller's named step is replaced with nothing — the step is skipped —
 /// and accepting the "you may" runs the "if you do" effect, which happens only
 /// when the skip does. Without "you may" the skip is mandatory. A body the
@@ -21934,20 +21935,49 @@ fn parse_begin_step_skip_replacement(
     norm_lower: &str,
     original_text: &str,
 ) -> Option<ReplacementDefinition> {
-    let (rest, (step, optional)) = (
+    let (rest, ((event, condition), optional)) = preceded(
         tag::<_, _, OracleError<'_>>("if you would begin your "),
-        super::oracle_static::parse_step_name_nom,
-        tag(", "),
-        opt(tag("you may ")),
-        tag("skip that step instead"),
-        opt(char('.')),
-        multispace0,
+        alt((
+            (
+                tag("turn while ~ is "),
+                alt((value(true, tag("tapped")), value(false, tag("untapped")))),
+                tag(", "),
+                opt(tag("you may ")),
+                tag("skip that turn instead"),
+            )
+                .map(|(_, tapped, _, may, _)| {
+                    (
+                        (
+                            ReplacementEvent::BeginTurn,
+                            ReplacementCondition::SourceTappedState { tapped },
+                        ),
+                        may.is_some(),
+                    )
+                }),
+            (
+                super::oracle_static::parse_step_name_nom,
+                tag(", "),
+                opt(tag("you may ")),
+                tag("skip that step instead"),
+            )
+                .map(|(step, _, may, _)| {
+                    (
+                        (
+                            ReplacementEvent::BeginPhase,
+                            ReplacementCondition::BeginsStep { step },
+                        ),
+                        may.is_some(),
+                    )
+                }),
+        )),
     )
-        .map(|(_, step, _, may, _, _, _)| (step, may.is_some()))
-        .parse(norm_lower)
+    .parse(norm_lower)
+    .ok()?;
+    let (rest, _) = (opt(char::<_, OracleError<'_>>('.')), multispace0)
+        .parse(rest)
         .ok()?;
-    let mut def = ReplacementDefinition::new(ReplacementEvent::BeginPhase)
-        .condition(ReplacementCondition::BeginsStep { step })
+    let mut def = ReplacementDefinition::new(event)
+        .condition(condition)
         .description(original_text.to_string());
     def.valid_player = Some(ReplacementPlayerScope::You);
     if optional {

@@ -2265,6 +2265,10 @@ pub enum GameEvent {
         player: PlayerId,
         source_id: ObjectId,
         keyword: crate::types::triggers::UpkeepCostKeyword,
+        /// CR 106.3: the types of the mana that paid it, one entry for each mana —
+        /// "for each {B} or {R} spent this way" (Balduvian Fallen).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        mana_spent: Vec<crate::types::mana::ManaType>,
     },
     BecomesTarget {
         target: TargetRef,

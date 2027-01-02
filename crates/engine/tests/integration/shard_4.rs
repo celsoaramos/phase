@@ -598,6 +598,7 @@ mod mf_cobertura_20270101_mec58;
 mod mf_cobertura_20270101_mec59;
 mod mf_cobertura_20270102_cel70;
 mod mf_cobertura_20270102_cel71;
+mod mf_cobertura_20270102_dan25;
 mod mf_cobertura_20270102_jog44a;
 mod mf_cobertura_20270102_jog44b;
 mod mf_cobertura_20270102_jog44c;

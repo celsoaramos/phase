@@ -3536,20 +3536,22 @@ fn trigger_depends_on_departure_attachment_relation(def: &TriggerDefinition) -> 
 /// CR 603.10a: "attach all Equipment attached to that creature to ~" once the creature has
 /// died: the Equipment is what was attached to it as it left.
 fn read_attachments_as_they_were(ability: &mut AbilityDefinition) {
-    if let Effect::Attach { attachment, .. } = ability.effect.as_mut() {
-        if let TargetFilter::Typed(typed) = attachment {
-            for prop in &mut typed.properties {
-                let on_the_departed = matches!(
-                    prop,
-                    FilterProp::AttachedTo {
-                        to: crate::types::ability::AttachmentReferent::Host { filter },
-                    } if matches!(filter.as_ref(), TargetFilter::TriggeringSource)
-                );
-                if on_the_departed {
-                    *prop = FilterProp::History {
-                        claim: crate::types::ability::ObjectHistoryClaim::WasAttachedToEventObject,
-                    };
-                }
+    if let Effect::Attach {
+        attachment: TargetFilter::Typed(typed),
+        ..
+    } = ability.effect.as_mut()
+    {
+        for prop in &mut typed.properties {
+            let on_the_departed = matches!(
+                prop,
+                FilterProp::AttachedTo {
+                    to: crate::types::ability::AttachmentReferent::Host { filter },
+                } if matches!(filter.as_ref(), TargetFilter::TriggeringSource)
+            );
+            if on_the_departed {
+                *prop = FilterProp::History {
+                    claim: crate::types::ability::ObjectHistoryClaim::WasAttachedToEventObject,
+                };
             }
         }
     }

@@ -3869,6 +3869,34 @@ fn split_for_each_ceiling(clause: &str) -> Option<(&str, i32)> {
     Some((counted, i32::try_from(ceiling).ok()?))
 }
 
+/// CR 106.3 + CR 702.24a: "{B} or {R} spent this way" (Balduvian Fallen) — one for each mana
+/// of any of those colors that paid the upkeep cost the trigger event names. No other printed
+/// text counts mana "spent this way".
+fn parse_upkeep_mana_spent_for_each(clause: &str) -> Option<QuantityExpr> {
+    let (_, colors) = all_consuming(terminated(
+        nom::multi::separated_list1(
+            tag(" or "),
+            crate::parser::oracle_effect::conditions::parse_basic_colored_mana_symbol,
+        ),
+        tag::<_, _, OracleError<'_>>(" spent this way"),
+    ))
+    .parse(clause)
+    .ok()?;
+    let mut spent: Vec<QuantityExpr> = colors
+        .into_iter()
+        .map(|color| QuantityExpr::Ref {
+            qty: QuantityRef::ManaSpentToCast {
+                scope: crate::types::ability::CastManaObjectScope::TriggeringUpkeepPayment,
+                metric: crate::types::ability::CastManaSpentMetric::OfColor { color },
+            },
+        })
+        .collect();
+    if spent.len() == 1 {
+        return spent.pop();
+    }
+    Some(QuantityExpr::Sum { exprs: spent })
+}
+
 fn parse_for_each_clause_expr_with_parser(
     clause: &str,
     parse_clause: impl Fn(&str) -> Option<QuantityRef> + Copy,
@@ -3894,6 +3922,10 @@ fn parse_for_each_clause_expr_with_parser(
     }
 
     if let Some(expr) = parse_mana_group_spent_for_each(clause) {
+        return Some(expr);
+    }
+
+    if let Some(expr) = parse_upkeep_mana_spent_for_each(&clause.to_lowercase()) {
         return Some(expr);
     }
 

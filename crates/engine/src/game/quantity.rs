@@ -6207,9 +6207,9 @@ fn cast_object_for_scope(
         }),
         // CR 602.2b: an activation's payment record is read by its caller, not
         // through an object.
-        CastManaObjectScope::ResolvingActivation | CastManaObjectScope::TriggeringActivation => {
-            None
-        }
+        CastManaObjectScope::ResolvingActivation
+        | CastManaObjectScope::TriggeringActivation
+        | CastManaObjectScope::TriggeringUpkeepPayment => None,
         // CR 601.2f: the spell whose cost is being determined, carried only by
         // cost-modifier resolution (`QuantityContext::spell`).
         CastManaObjectScope::CastingSpell => ctx.spell,
@@ -8000,6 +8000,29 @@ fn resolve_ref(
                         detection.as_ref().or(state.current_trigger_event.as_ref()),
                     );
                     resolve_activation_mana_spent_metric(state, activation, metric, &filter_ctx)
+                });
+            }
+            // CR 702.24a + CR 603.2: the payment the trigger event names is recorded on it.
+            if matches!(scope, CastManaObjectScope::TriggeringUpkeepPayment) {
+                return DETECTION_TRIGGER_EVENT.with(|slot| {
+                    let detection = slot.borrow();
+                    let Some(GameEvent::UpkeepCostPaid { mana_spent, .. }) =
+                        detection.as_ref().or(state.current_trigger_event.as_ref())
+                    else {
+                        return 0;
+                    };
+                    let mut colors = crate::types::mana::ColoredManaCount::default();
+                    for mana_type in mana_spent {
+                        colors.add_type(*mana_type);
+                    }
+                    mana_spent_metric(
+                        state,
+                        metric,
+                        &filter_ctx,
+                        u32::try_from(mana_spent.len()).unwrap_or(u32::MAX),
+                        &colors,
+                        &[],
+                    )
                 });
             }
             cast_object_for_scope(state, *scope, &ctx, targets)

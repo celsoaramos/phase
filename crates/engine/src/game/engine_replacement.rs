@@ -2309,10 +2309,15 @@ fn handle_replacement_choice_inner(
         .as_ref()
         .map(|paused| &paused.expected_event)
         .or(parked_non_zone_boundary.as_ref());
-    let parked_phase_begin = state
-        .pending_replacement
-        .as_ref()
-        .is_some_and(|pending| matches!(pending.proposed, ProposedEvent::BeginPhase { .. }));
+    let parked_phase_begin =
+        state
+            .pending_replacement
+            .as_ref()
+            .and_then(|pending| match pending.proposed {
+                ProposedEvent::BeginPhase { .. } => Some(ReplacementEvent::BeginPhase),
+                ProposedEvent::BeginTurn { .. } => Some(ReplacementEvent::BeginTurn),
+                _ => None,
+            });
     // CR 616.1f + CR 603.6d: the re-scan after an answered ordering choice on an
     // as-enters roll reads the same pre-entry board as its proposal. (A token
     // substitute answers a CreateToken park, never a roll, so no resume check
@@ -2413,16 +2418,17 @@ fn handle_replacement_choice_inner(
     }
     // CR 616.1: the answer settles whether the parked step begins; the phase
     // transition that asked owns what follows.
-    if parked_phase_begin
-        && !matches!(
+    if let Some(begins) = parked_phase_begin.filter(|_| {
+        !matches!(
             result,
             super::replacement::ReplacementResult::NeedsChoice(_)
         )
-    {
+    }) {
         // CR 614.1b + CR 614.6: an accepted skip's "if you do" action happens as
         // the step is skipped, before the turn moves past it ("If you would begin
         // your draw step, you may skip that step instead. If you do, you gain 2
-        // life." — Fasting). Like the "lose the game … instead" substitute, it
+        // life." — Fasting; "you may skip that turn instead. If you do, untap this
+        // artifact." — Time Vault). Like the "lose the game … instead" substitute, it
         // runs to completion here: the turn's transition has no frame to wait
         // behind a prompt the action could raise.
         if matches!(result, super::replacement::ReplacementResult::Prevented)
@@ -2432,7 +2438,7 @@ fn handle_replacement_choice_inner(
                 state,
                 None,
                 None,
-                Some(ReplacementEvent::BeginPhase),
+                Some(begins.clone()),
                 events,
             );
             debug_assert!(
@@ -2440,9 +2446,11 @@ fn handle_replacement_choice_inner(
                 "a skipped step's rider must not pause the phase transition: {paused:?}"
             );
         }
-        return Ok(super::turns::resume_phase_begin_choice(
-            state, result, events,
-        ));
+        return Ok(if begins == ReplacementEvent::BeginTurn {
+            super::turns::resume_turn_begin_choice(state, result, events)
+        } else {
+            super::turns::resume_phase_begin_choice(state, result, events)
+        });
     }
     match result {
         super::replacement::ReplacementResult::Execute(event) => {
@@ -3282,15 +3290,13 @@ fn handle_replacement_choice_inner(
                         }
                     }
                 }
-                // CR 614.1b + CR 614.10: BeginTurn replacements are mandatory skip
-                // effects that never set `replacement_choice_waiting_for` (see
-                // `turns.rs` — NeedsChoice on these is treated as a bug), and a
-                // BeginPhase choice resumes its transition before this match. Arms are
+                // CR 614.1b + CR 614.10: a BeginTurn or BeginPhase choice resumes its
+                // parked transition before this match. Arms are
                 // present for exhaustiveness; reaching them is an engine error.
                 ProposedEvent::BeginTurn { .. } => {
                     debug_assert!(
                         false,
-                        "handle_replacement_choice: BeginTurn is a mandatory-skip replacement and should never surface as a choice"
+                        "handle_replacement_choice: a BeginTurn choice resumes through its parked boundary"
                     );
                 }
                 ProposedEvent::BeginPhase { .. } => {
