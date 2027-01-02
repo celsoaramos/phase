@@ -1890,7 +1890,7 @@ fn veterans_voice_boosts_another_creature() {
 /// O oponente diz o número; você escolhe entre a vida e o resto das permanentes dele.
 #[test]
 fn choice_of_damnations_takes_life_or_all_but_that_many() {
-    for (number, life) in [(3, true), (1, false), (5, false)] {
+    for (number, life) in [(3, true), (1, false), (5, false), (0, false), (0, true)] {
         let mut scenario = GameScenario::new_n_player(3, 7);
         scenario.at_phase(Phase::PreCombatMain);
         libraries(&mut scenario, &[P0, P1, P2]);
