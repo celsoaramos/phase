@@ -124547,7 +124547,7 @@ fn domesticated_watercourse_becomes_equipment_artifact_until_end_of_turn() {
 }
 
 #[test]
-fn captain_rex_nebula_replaces_target_card_types_and_preserves_crash_land_gap() {
+fn captain_rex_nebula_becomes_a_vehicle_with_base_pt_and_crash_land_trigger() {
     let parsed = parse_card(
         r#"At the beginning of combat on your turn, choose target nonland permanent you control. Until end of turn, it becomes a Vehicle artifact with base power and toughness each equal to its mana value, and it gains crew 2 and "Crash Land — Whenever this Vehicle deals damage, roll a six-sided die. If the result is equal to this Vehicle's mana value, sacrifice this Vehicle, then it deals that much damage to any target.""#,
         "Captain Rex Nebula",
@@ -124580,18 +124580,43 @@ fn captain_rex_nebula_replaces_target_card_types_and_preserves_crash_land_gap() 
             ContinuousModification::AddSubtype { subtype },
         ] if core_types == &[CoreType::Artifact] && subtype == "Vehicle"
     )));
-    assert!(modifications.iter().any(|modification| {
-        matches!(
-            modification,
-            ContinuousModification::GrantAbility { definition }
-                if matches!(
-                    definition.effect.as_ref(),
-                    Effect::Unimplemented { name, description: Some(description) }
-                        if name == "unrecognized_clause_head"
-                            && description == "Crash Land — Whenever ~ deals damage"
-                )
-        )
-    }));
+    // CR 613.4b: base power and toughness each equal to its own mana value.
+    for modification in [
+        ContinuousModification::SetPowerDynamic {
+            value: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectManaValue {
+                    scope: ObjectScope::Recipient,
+                },
+            },
+        },
+        ContinuousModification::SetToughnessDynamic {
+            value: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectManaValue {
+                    scope: ObjectScope::Recipient,
+                },
+            },
+        },
+    ] {
+        assert!(modifications.contains(&modification), "{modifications:#?}");
+    }
+    // CR 207.2d + CR 603.1: the flavor word "Crash Land" has no rules
+    // meaning; the quoted text is a granted triggered ability.
+    assert!(
+        modifications.iter().any(|modification| {
+            matches!(
+                modification,
+                ContinuousModification::GrantTrigger { trigger }
+                    if trigger.mode == TriggerMode::DamageDone
+                        && trigger.execute.as_deref().is_some_and(|execute| {
+                            matches!(execute.effect.as_ref(), Effect::RollDie { sides: 6, .. })
+                        })
+            )
+        }),
+        "{modifications:#?}"
+    );
+    assert!(!modifications
+        .iter()
+        .any(|modification| matches!(modification, ContinuousModification::GrantAbility { .. })));
 }
 
 #[test]
