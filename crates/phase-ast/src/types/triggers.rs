@@ -429,6 +429,7 @@ impl UpkeepCostKeyword {
             AbilityTag::Echo => Some(Self::Echo),
             AbilityTag::Boast
             | AbilityTag::Evolve
+            | AbilityTag::Training
             | AbilityTag::Exhaust
             | AbilityTag::Outlast
             | AbilityTag::Cycling
@@ -823,6 +824,10 @@ pub enum TriggerMode {
     RolledDie,
     RolledDieOnce,
     FlippedCoin,
+    /// "Whenever you discard one or more cards at random, select one or more targets at
+    /// random, choose one or more modes at random, flip one or more coins, or roll one or
+    /// more dice" (Chira, All In).
+    ActsAtRandom,
     Clashed,
 
     // Day/night — CR 731 (Day and Night)
@@ -1111,6 +1116,7 @@ impl TriggerMode {
             | TriggerMode::RolledDie
             | TriggerMode::RolledDieOnce
             | TriggerMode::FlippedCoin
+            | TriggerMode::ActsAtRandom
             | TriggerMode::Clashed
             | TriggerMode::DayTimeChanges
             | TriggerMode::ClassLevelGained
@@ -1315,6 +1321,7 @@ impl FromStr for TriggerMode {
             "FightOnce" => TriggerMode::FightOnce,
             "Firebend" => TriggerMode::Firebend,
             "FlippedCoin" => TriggerMode::FlippedCoin,
+            "ActsAtRandom" => TriggerMode::ActsAtRandom,
             "Forage" => TriggerMode::Forage,
             "Foretell" => TriggerMode::Foretell,
             "FullyUnlock" => TriggerMode::FullyUnlock,
@@ -1897,6 +1904,7 @@ mod tests {
             "FightOnce",
             "Firebend",
             "FlippedCoin",
+            "ActsAtRandom",
             "Forage",
             "Foretell",
             "FullyUnlock",

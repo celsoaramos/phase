@@ -5075,7 +5075,9 @@ pub(crate) fn parse_static_line_inner(
     // --- "the \"legend rule\" doesn't apply [to <scope> you control]" (CR 704.5j) ---
     // Mirror Gallery (global), Sakashima of a Thousand Faces / Mirror Box
     // ("permanents you control"), Sliver Gravemother / Spider-Verse (subtype).
-    if let Some(def) = parse_legend_rule_exemption(&tp, &text) {
+    if let Some(def) = parse_legend_rule_exemption_by_count(&tp, &text)
+        .or_else(|| parse_legend_rule_exemption(&tp, &text))
+    {
         return Some(def);
     }
 

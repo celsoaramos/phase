@@ -11452,7 +11452,19 @@ fn defers_conditional_target_selection(sub: &ResolvedAbility) -> bool {
                     origin: Some(Zone::Hand),
                     ..
                 }
-            ))
+            )
+            // CR 700.2d + CR 601.2c: a mode that ends in a choice made as it
+            // resolves (Obscura Confluence's "returns a creature card") does not
+            // hide the targets of the modes chosen after it.
+            && !another_mode_follows(sub))
+}
+
+/// CR 700.2: whether a later chosen mode is chained below `node`.
+fn another_mode_follows(node: &ResolvedAbility) -> bool {
+    std::iter::successors(node.sub_ability.as_deref(), |next| {
+        next.sub_ability.as_deref()
+    })
+    .any(|next| next.modal_instruction_ordinal.is_some())
 }
 
 /// CR 601.2b + CR 601.2c: whether `sub` is gated on an additional cost that the
@@ -15111,6 +15123,12 @@ fn node_slot_filters(ability: &ResolvedAbility) -> NodeSlotFilters {
         } else if let Some(src) = damage_replacement_source_slot_filter(&ability.effect) {
             lead.push(src.clone());
         }
+    }
+
+    // An announced copy recipient is slot 0, before what it becomes a copy of (Saheeli, Sublime
+    // Artificer).
+    if stack_timing {
+        lead.extend(become_copy_recipient_slot_filter(&ability.effect).cloned());
     }
 
     // Arm 2 — paired-subject. Returns here, exactly as the cast path does.

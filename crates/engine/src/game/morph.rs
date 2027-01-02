@@ -1675,6 +1675,7 @@ mod tests {
                 reduction: Box::new(CostReduction {
                     mode: crate::types::statics::CostModifyMode::Reduce,
                     amount_per: 1,
+                    symbols: Vec::new(),
                     count: QuantityExpr::Ref {
                         qty: QuantityRef::ZoneCardCount {
                             zone: ZoneRef::Graveyard,

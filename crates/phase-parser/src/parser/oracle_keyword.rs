@@ -2189,6 +2189,7 @@ fn parse_disguise_keyword_line(text: &str) -> Option<Keyword> {
         reduction: Box::new(CostReduction {
             mode: crate::types::statics::CostModifyMode::Reduce,
             amount_per,
+            symbols: Vec::new(),
             count: QuantityExpr::Ref { qty },
             condition: None,
         }),

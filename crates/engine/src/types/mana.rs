@@ -643,6 +643,7 @@ fn ability_tag_rank(value: AbilityTag) -> u8 {
     match value {
         AbilityTag::Boast => 0,
         AbilityTag::Evolve => 1,
+        AbilityTag::Training => 1,
         AbilityTag::Exhaust => 2,
         AbilityTag::Outlast => 3,
         AbilityTag::Cycling => 4,

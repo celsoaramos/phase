@@ -4289,6 +4289,7 @@ pub(crate) fn extract_source_from_event(
         GameEvent::VehicleCrewed { vehicle_id, .. } => Some(*vehicle_id),
         GameEvent::Saddled { mount_id, .. } => Some(*mount_id),
         GameEvent::Evolved { object_id } => Some(*object_id),
+        GameEvent::Trained { object_id } => Some(*object_id),
         // Un-card Gotcha: "that card" is the card being returned.
         GameEvent::GotchaSaid { returns, .. } => Some(returns.reference.object_id),
         // Un-card touch: "it" is the object that was touched.
@@ -4425,6 +4426,15 @@ pub(crate) fn extract_target_object_from_event(
             old_target: TargetRef::Object(id),
             ..
         } => Some(*id),
+        // CR 509.3b + CR 509.3d: the creature a qualified block trigger names
+        // beside its subject — the attacker when the subject blocks, the blocker
+        // when the subject becomes blocked. Several pairs name no single one.
+        GameEvent::BlockersDeclared { assignments, .. } => {
+            let mut attackers = assignments.iter().map(|(_, attacker)| *attacker);
+            let first = attackers.next()?;
+            attackers.all(|attacker| attacker == first).then_some(first)
+        }
+        GameEvent::AttackerBecameBlockedByFilteredBlocker { blocker, .. } => Some(*blocker),
         GameEvent::DamageDealt {
             target: TargetRef::Player(_),
             ..
@@ -4486,6 +4496,7 @@ pub(crate) fn extract_target_object_from_event(
         | GameEvent::SagaChapterAbilityResolved { .. }
         | GameEvent::ObjectIntensified { .. }
         | GameEvent::Evolved { .. }
+        | GameEvent::Trained { .. }
         | GameEvent::UnTellPerformed { .. }
         | GameEvent::PhraseSaid { .. }
         | GameEvent::GotchaSaid { .. }
@@ -4503,9 +4514,7 @@ pub(crate) fn extract_target_object_from_event(
         | GameEvent::Unattached { .. }
         | GameEvent::ContinuousEffectEnded { .. }
         | GameEvent::AttackersDeclared { .. }
-        | GameEvent::BlockersDeclared { .. }
         | GameEvent::AttackerBecameBlocked { .. }
-        | GameEvent::AttackerBecameBlockedByFilteredBlocker { .. }
         | GameEvent::CombatTaxPaid { .. }
         | GameEvent::CombatTaxDeclined { .. }
         | GameEvent::OptionalEffectDeclined { .. }
@@ -4545,6 +4554,7 @@ pub(crate) fn extract_target_object_from_event(
         | GameEvent::DieRolled { .. }
         | GameEvent::DieRollIgnored { .. }
         | GameEvent::StartingPlayerContest { .. }
+        | GameEvent::ActedAtRandom { .. }
         | GameEvent::CoinFlipped { .. }
         | GameEvent::RingTemptsYou { .. }
         | GameEvent::RoomEntered { .. }

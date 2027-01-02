@@ -146,30 +146,46 @@ fn declared_death_watch_slot(condition: &DelayedTriggerCondition) -> Option<usiz
     (**trigger == expected).then_some(index)
 }
 
-/// CR 603.7c: "a planeswalker of that type" is fixed as the delayed trigger is
-/// created, so a second choice the same turn (double strike) leaves it alone.
-fn bind_chosen_planeswalker_type(
+/// CR 603.7c: "a planeswalker of that type" and "a creature spell of that type" are fixed as
+/// the delayed trigger is created, so a second choice the same turn (double strike, another
+/// chapter) leaves it alone.
+fn bind_chosen_type(
     condition: &mut DelayedTriggerCondition,
     choice: Option<&crate::types::ability::ChoiceValue>,
 ) {
     use crate::types::ability::{ChoiceValue, FilterProp, TypeFilter};
+    fn bind(filter: &mut TargetFilter, prop: &FilterProp, chosen: &str) {
+        match filter {
+            TargetFilter::Typed(filter) => {
+                let before = filter.properties.len();
+                filter.properties.retain(|held| held != prop);
+                if filter.properties.len() != before {
+                    filter
+                        .type_filters
+                        .push(TypeFilter::Subtype(chosen.to_string()));
+                }
+            }
+            TargetFilter::And { filters } | TargetFilter::Or { filters } => {
+                filters.iter_mut().for_each(|f| bind(f, prop, chosen));
+            }
+            _ => {}
+        }
+    }
     let (
-        DelayedTriggerCondition::WheneverEvent { trigger, .. },
-        Some(ChoiceValue::PlaneswalkerType(chosen)),
+        DelayedTriggerCondition::WheneverEvent { trigger, .. }
+        | DelayedTriggerCondition::WhenNextEvent { trigger, .. },
+        Some(choice),
     ) = (condition, choice)
     else {
         return;
     };
-    if let Some(TargetFilter::Typed(filter)) = trigger.valid_card.as_mut() {
-        let before = filter.properties.len();
-        filter
-            .properties
-            .retain(|prop| !matches!(prop, FilterProp::IsChosenPlaneswalkerType));
-        if filter.properties.len() != before {
-            filter
-                .type_filters
-                .push(TypeFilter::Subtype(chosen.clone()));
-        }
+    let (prop, chosen) = match choice {
+        ChoiceValue::PlaneswalkerType(chosen) => (FilterProp::IsChosenPlaneswalkerType, chosen),
+        ChoiceValue::CreatureType(chosen) => (FilterProp::IsChosenCreatureType, chosen),
+        _ => return,
+    };
+    if let Some(filter) = trigger.valid_card.as_mut() {
+        bind(filter, &prop, chosen);
     }
 }
 
@@ -272,7 +288,7 @@ pub fn resolve(
     // CR 603.7a: the origin is the parsed condition and effect, before any binder rewrites them,
     // so each resolution of one creating ability makes the same delayed ability.
     let parsed_origin = (condition.clone(), (*effect_def.effect).clone());
-    bind_chosen_planeswalker_type(&mut condition, state.last_named_choice.as_ref());
+    bind_chosen_type(&mut condition, state.last_named_choice.as_ref());
     let delayed_watch_incarnation = if let Some(index) = declared_death_watch_slot(&condition) {
         // CR 400.7 + CR 603.7c: The ID-level read can succeed for an inherited
         // operand after a blink. Check this exact declaration's pin as well.

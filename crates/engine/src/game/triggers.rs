@@ -423,9 +423,9 @@ fn ward_cost_to_ability_cost(ward_cost: &WardCost) -> AbilityCost {
         WardCost::Sacrifice { count, filter } => {
             AbilityCost::Sacrifice(SacrificeCost::count(filter.clone(), *count))
         }
-        // CR 702.21a + CR 701.67: Waterbend ward cost maps to mana payment.
-        // Full tap-to-help semantics deferred to waterbend cost integration.
-        WardCost::Waterbend(mana_cost) => AbilityCost::Mana {
+        // CR 702.21a + CR 701.67a: the payer may tap artifacts and creatures for
+        // the generic mana of a waterbend ward.
+        WardCost::Waterbend(mana_cost) => AbilityCost::Waterbend {
             cost: mana_cost.clone(),
         },
         // CR 702.21a + CR 118.3: A compound ward cost ("Ward—{2}, Pay 2 life.")
@@ -5970,7 +5970,7 @@ enum DepartureAdmission {
 impl DepartureAdmission {
     fn for_context(context: &TriggerSourceContext) -> Self {
         let mut keys = crate::game::trigger_index::Keys::new();
-        for entry in &context.trigger_entries {
+        for entry in context.trigger_entries.iter() {
             let (entry_keys, unclassified) =
                 crate::game::trigger_index::keys_from_trigger_def(entry.definition());
             if unclassified {
@@ -13436,6 +13436,7 @@ fn as_enters_roller(roll: &GameEvent) -> Option<ObjectId> {
         | GameEvent::SagaChapterAbilityResolved { .. }
         | GameEvent::ObjectIntensified { .. }
         | GameEvent::Evolved { .. }
+        | GameEvent::Trained { .. }
         | GameEvent::UnTellPerformed { .. }
         | GameEvent::PhraseSaid { .. }
         | GameEvent::GotchaSaid { .. }
@@ -13492,6 +13493,7 @@ fn as_enters_roller(roll: &GameEvent) -> Option<ObjectId> {
         | GameEvent::EnduringStoryGained { .. }
         | GameEvent::DieRollIgnored { .. }
         | GameEvent::StartingPlayerContest { .. }
+        | GameEvent::ActedAtRandom { .. }
         | GameEvent::CoinFlipped { .. }
         | GameEvent::RingTemptsYou { .. }
         | GameEvent::RoomEntered { .. }
@@ -16620,6 +16622,14 @@ fn prepare_trigger_targets(state: &GameState, trigger: &PendingTrigger) -> Prepa
                 return PreparedTriggerTargets::NeedsFallbackPush;
             }
             let mut events = Vec::new();
+            if matches!(
+                prepared_trigger.ability.target_selection_mode,
+                crate::types::ability::TargetSelectionMode::Random
+            ) {
+                events.push(GameEvent::ActedAtRandom {
+                    player_id: prepared_trigger.controller,
+                });
+            }
             super::casting::emit_targeting_events(
                 &prepared_state,
                 &super::ability_utils::declared_targets_in_chain(&prepared_trigger.ability),
@@ -46230,7 +46240,7 @@ pub mod tests {
         // Waterbend
         let waterbend = WardCost::Waterbend(ManaCost::generic(4));
         let result = ward_cost_to_ability_cost(&waterbend);
-        assert!(matches!(result, AbilityCost::Mana { cost } if cost == ManaCost::generic(4)));
+        assert!(matches!(result, AbilityCost::Waterbend { cost } if cost == ManaCost::generic(4)));
 
         // CR 702.21a + CR 118.3: a compound ward cost joins every leg into the
         // AND-composed `Composite` (Captain Howler, Sea Scourge: "Ward—{2},

@@ -2889,7 +2889,7 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::ReduceAbilityCost { .. }
         | StaticMode::ReduceActionCost { .. }
         | StaticMode::SpecialActionAnyTurn { .. }
-        | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor | StaticMode::AttackAsThoughHaste | StaticMode::ExilesInsteadOfCountering | StaticMode::CastFromLibraryWhileSearching
+        | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor | StaticMode::AttackAsThoughHaste | StaticMode::ExilesInsteadOfCountering | StaticMode::AssignsNegativePowerAsPositive | StaticMode::AssignsDamageOfAttackersAtYou | StaticMode::RevealEachDraw | StaticMode::CastFromLibraryWhileSearching
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantPayCost { .. }

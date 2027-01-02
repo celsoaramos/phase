@@ -1119,7 +1119,7 @@ fn extrapolate_lets_an_opponent_pick_between_two_cards() {
                 let choice = match asked.len() {
                     0 => "Quiet Moon".to_string(),
                     1 => {
-                        assert!(!options.contains(&"Quiet Moon".to_string()));
+                        assert!(options.iter().all(|option| option != "Quiet Moon"));
                         "Quiet Sun".to_string()
                     }
                     2 => "2".to_string(),

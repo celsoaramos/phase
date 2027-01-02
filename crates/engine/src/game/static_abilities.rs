@@ -3411,6 +3411,7 @@ pub fn object_crew_power_contribution(
     };
     let mut base = obj.power.unwrap_or(0);
     let mut delta = 0;
+    let mut multiple = 1;
     for def in super::functioning_abilities::active_static_definitions(state, obj) {
         if let StaticMode::CrewContribution { kind, actions } = &def.mode {
             if !actions.contains(&action) {
@@ -3421,10 +3422,11 @@ pub fn object_crew_power_contribution(
                     base = obj.toughness.unwrap_or(0);
                 }
                 CrewContributionKind::PowerDelta { delta: d } => delta += *d,
+                CrewContributionKind::PowerMultiple { factor } => multiple *= *factor,
             }
         }
     }
-    (base + delta).max(0)
+    base.saturating_mul(multiple).saturating_add(delta).max(0)
 }
 
 /// Check if a static ability named `name` applies to a specific object

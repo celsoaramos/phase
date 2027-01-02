@@ -1302,7 +1302,7 @@ pub struct TriggerSourceContext {
     /// Live Layer-6 entries copied without allocating or reconstructing occurrence
     /// identity. `TriggerDefinitionRef` is derived from `identity` plus each entry.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub trigger_entries: Vec<TriggerEntry>,
+    pub trigger_entries: Arc<Vec<TriggerEntry>>,
     /// Layer timestamp and battlefield-entry order needed by trigger ordering.
     pub timestamp: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2466,7 +2466,7 @@ pub struct ZoneChangeRecord {
     /// from the live object before the look-back trigger scan, so the zone-change
     /// record carries the exact LKI trigger multiset.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub trigger_definitions: Vec<TriggerEntry>,
+    pub trigger_definitions: Arc<Vec<TriggerEntry>>,
     /// The complete source projection captured at the same authority as this
     /// record. Real records own the exact pre-change source authority. Legacy
     /// hand-built or deserialized records may leave this absent; only
@@ -2817,7 +2817,7 @@ impl From<ZoneChangeRecordWire> for ZoneChangeRecord {
             subtypes,
             supertypes,
             keywords,
-            trigger_definitions,
+            trigger_definitions: Arc::new(trigger_definitions),
             trigger_source_context,
             departure_copy,
             power,
@@ -3470,7 +3470,7 @@ impl ZoneChangeRecord {
             subtypes: Vec::new(),
             supertypes: Vec::new(),
             keywords: Vec::new(),
-            trigger_definitions: Vec::new(),
+            trigger_definitions: Default::default(),
             trigger_source_context: None,
             departure_copy: None,
             power: None,
@@ -12072,6 +12072,17 @@ pub struct DigSecondKeepPrompt {
     pub library_owner: PlayerId,
 }
 
+/// CR 702.49a: what the ninja's entry needs from the activation that returned `returned`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NinjutsuEntry {
+    pub player: PlayerId,
+    pub ninjutsu_obj_id: ObjectId,
+    pub cast_variant: CastVariantPaid,
+    pub defending_player: PlayerId,
+    pub attack_target: AttackTarget,
+    pub returned: ObjectId,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BatchCompletion {
     /// CR 701.6a + CR 608.2f: every physical victim was countered before
@@ -12464,6 +12475,10 @@ pub enum BatchCompletion {
         defending_player: PlayerId,
         attack_target: AttackTarget,
     },
+    /// CR 702.49a + CR 903.9b: the attacker a ninjutsu activation returns is a
+    /// commander whose owner may put it into the command zone instead; the ninja
+    /// enters once that is settled.
+    NinjutsuReturned { entry: NinjutsuEntry },
     /// CR 701.51 + CR 616.1: An Attraction being opened paused on a
     /// battlefield-entry replacement-ordering choice (Kismet / Frozen Aether
     /// class enter-tapped effects). Defer the paused Attraction's open
@@ -20456,7 +20471,7 @@ fn migrate_persisted_zone_change_trigger_record(
                 );
             }
             if has_legacy_entries {
-                if !entries.iter().zip(&context.trigger_entries).all(
+                if !entries.iter().zip(context.trigger_entries.iter()).all(
                     |(record_entry, context_entry)| {
                         record_entry.definition == context_entry.definition
                     },
@@ -20466,9 +20481,9 @@ fn migrate_persisted_zone_change_trigger_record(
                             .to_string(),
                     );
                 }
-                context.trigger_entries
+                Arc::unwrap_or_clone(context.trigger_entries)
             } else {
-                if entries != context.trigger_entries {
+                if entries != *context.trigger_entries {
                     return Err(
                         "zone-change record trigger occurrence does not match its source context"
                             .to_string(),
@@ -39919,6 +39934,7 @@ fn visit_batch_completion_chains<'a>(
         | BatchCompletion::DigPriorLookRestComplete { .. }
         | BatchCompletion::RemoveExileLinks { .. }
         | BatchCompletion::NinjutsuPlacement { .. }
+        | BatchCompletion::NinjutsuReturned { .. }
         | BatchCompletion::AttractionOpenRemainder { .. }
         | BatchCompletion::ContraptionAssembleRemainder { .. }
         | BatchCompletion::SearchFoundZoneDelivery { .. }
@@ -50773,6 +50789,7 @@ impl GameState {
                 | GameEvent::SagaChapterAbilityResolved { .. }
                 | GameEvent::ObjectIntensified { .. }
                 | GameEvent::Evolved { .. }
+                | GameEvent::Trained { .. }
                 | GameEvent::Explored { .. }
                 | GameEvent::UnTellPerformed { .. }
                 | GameEvent::PhraseSaid { .. }
@@ -50832,6 +50849,7 @@ impl GameState {
                 | GameEvent::DieRolled { .. }
                 | GameEvent::DieRollIgnored { .. }
                 | GameEvent::StartingPlayerContest { .. }
+                | GameEvent::ActedAtRandom { .. }
                 | GameEvent::CoinFlipped { .. }
                 | GameEvent::RingTemptsYou { .. }
                 | GameEvent::RoomEntered { .. }
@@ -50944,7 +50962,7 @@ impl GameState {
             attachment_incarnations(attachments, incarnations);
             linked_exile_incarnations(linked_exile_snapshot, incarnations);
             block_pair_incarnations(block_pairs, incarnations);
-            for entry in trigger_definitions {
+            for entry in Arc::make_mut(trigger_definitions) {
                 trigger_entry_incarnations(entry, minted_by, incarnations, grant_generations);
             }
             // CR 506.3 + CR 400.7 + CR 603.10a: the attack target this object was
@@ -51030,7 +51048,7 @@ impl GameState {
             lki_incarnations(lki, incarnations);
             attachment_incarnations(attachments, incarnations);
             linked_exile_incarnations(linked_exile_snapshot, incarnations);
-            for entry in trigger_entries {
+            for entry in Arc::make_mut(trigger_entries) {
                 trigger_entry_incarnations(
                     entry,
                     reference.object_id,
@@ -51172,6 +51190,7 @@ impl GameState {
                 | GameEvent::SagaChapterAbilityResolved { .. }
                 | GameEvent::ObjectIntensified { .. }
                 | GameEvent::Evolved { .. }
+                | GameEvent::Trained { .. }
                 | GameEvent::Explored { .. }
                 | GameEvent::UnTellPerformed { .. }
                 | GameEvent::PhraseSaid { .. }
@@ -51233,6 +51252,7 @@ impl GameState {
                 | GameEvent::DieRolled { .. }
                 | GameEvent::DieRollIgnored { .. }
                 | GameEvent::StartingPlayerContest { .. }
+                | GameEvent::ActedAtRandom { .. }
                 | GameEvent::CoinFlipped { .. }
                 | GameEvent::RingTemptsYou { .. }
                 | GameEvent::RoomEntered { .. }
@@ -51365,6 +51385,7 @@ impl GameState {
                 | GameEvent::CounterAdded { .. }
                 | GameEvent::ObjectIntensified { .. }
                 | GameEvent::Evolved { .. }
+                | GameEvent::Trained { .. }
                 | GameEvent::Explored { .. }
                 | GameEvent::UnTellPerformed { .. }
                 | GameEvent::PhraseSaid { .. }
@@ -51424,6 +51445,7 @@ impl GameState {
                 | GameEvent::DieRolled { .. }
                 | GameEvent::DieRollIgnored { .. }
                 | GameEvent::StartingPlayerContest { .. }
+                | GameEvent::ActedAtRandom { .. }
                 | GameEvent::CoinFlipped { .. }
                 | GameEvent::RingTemptsYou { .. }
                 | GameEvent::RoomEntered { .. }
@@ -69812,12 +69834,12 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             }
             CarrierKind::FrameGrantedEntry => {
                 let mut record = zone_change_record_naming(&state, x, live);
-                record.trigger_definitions = vec![TriggerEntry::new(
+                record.trigger_definitions = Arc::new(vec![TriggerEntry::new(
                     TriggerDefinitionOccurrenceRef::Granted {
                         grant_instance: TriggerGrantInstanceRef(named),
                     },
                     crate::types::ability::TriggerDefinition::new(TriggerMode::Attacks),
-                )];
+                )]);
                 state.return_result_frames.insert(
                     ReturnResultOccurrenceId(1),
                     BTreeMap::from([(
@@ -70873,12 +70895,12 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
     fn normalize_for_loop_ranks_record_trigger_entries() {
         let granted = |live: u64, generation: u64| {
             with_zone_change_record(live, |record| {
-                record.trigger_definitions = vec![TriggerEntry::new(
+                record.trigger_definitions = Arc::new(vec![TriggerEntry::new(
                     TriggerDefinitionOccurrenceRef::Granted {
                         grant_instance: TriggerGrantInstanceRef(generation),
                     },
                     crate::types::ability::TriggerDefinition::new(TriggerMode::Attacks),
-                )];
+                )]);
             })
         };
         let early = granted(3, 7);
@@ -70890,13 +70912,13 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
         );
         let printed = |live: u64, printed_index: usize| {
             with_zone_change_record(live, |record| {
-                record.trigger_definitions = vec![TriggerEntry::new(
+                record.trigger_definitions = Arc::new(vec![TriggerEntry::new(
                     TriggerDefinitionOccurrenceRef::Printed {
                         base_set: TriggerBaseSetInstanceRef::INITIAL,
                         printed_index,
                     },
                     crate::types::ability::TriggerDefinition::new(TriggerMode::Attacks),
-                )];
+                )]);
             })
         };
         assert!(
@@ -70906,14 +70928,14 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
         // An `ExpandedGrant` provider is an incarnation pin, not a generation.
         let expanded = |live: u64, provider: u64| {
             with_zone_change_record(live, |record| {
-                record.trigger_definitions = vec![TriggerEntry::new(
+                record.trigger_definitions = Arc::new(vec![TriggerEntry::new(
                     TriggerDefinitionOccurrenceRef::ExpandedGrant {
                         grant_instance: TriggerGrantInstanceRef(1),
                         provider: Box::new(printed_ref_pinning(record.object_id, provider, 0)),
                         provider_output_index: 0,
                     },
                     crate::types::ability::TriggerDefinition::new(TriggerMode::Attacks),
-                )];
+                )]);
             })
         };
         assert!(
@@ -70938,17 +70960,19 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
         // different position once a newer grant exists beside it in the same record.
         let pool = |generations: &[u64]| {
             with_zone_change_record(3, |record| {
-                record.trigger_definitions = generations
-                    .iter()
-                    .map(|&generation| {
-                        TriggerEntry::new(
-                            TriggerDefinitionOccurrenceRef::Granted {
-                                grant_instance: TriggerGrantInstanceRef(generation),
-                            },
-                            crate::types::ability::TriggerDefinition::new(TriggerMode::Attacks),
-                        )
-                    })
-                    .collect();
+                record.trigger_definitions = Arc::new(
+                    generations
+                        .iter()
+                        .map(|&generation| {
+                            TriggerEntry::new(
+                                TriggerDefinitionOccurrenceRef::Granted {
+                                    grant_instance: TriggerGrantInstanceRef(generation),
+                                },
+                                crate::types::ability::TriggerDefinition::new(TriggerMode::Attacks),
+                            )
+                        })
+                        .collect(),
+                );
             })
         };
         assert!(
@@ -70967,13 +70991,13 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                     InstructionResult::ZoneChanges(records) => records.as_mut_slice(),
                     InstructionResult::Choice(_) => &mut [],
                 }) {
-                    record.trigger_definitions = vec![TriggerEntry::new(
+                    record.trigger_definitions = Arc::new(vec![TriggerEntry::new(
                         TriggerDefinitionOccurrenceRef::Printed {
                             base_set: TriggerBaseSetInstanceRef::INITIAL,
                             printed_index,
                         },
                         crate::types::ability::TriggerDefinition::new(TriggerMode::Attacks),
-                    )];
+                    )]);
                 }
             }
             state
@@ -70985,7 +71009,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                 InstructionResult::ZoneChanges(records) => records.as_mut_slice(),
                 InstructionResult::Choice(_) => &mut [],
             }) {
-                record.trigger_definitions.clear();
+                Arc::make_mut(&mut record.trigger_definitions).clear();
             }
         }
         assert!(

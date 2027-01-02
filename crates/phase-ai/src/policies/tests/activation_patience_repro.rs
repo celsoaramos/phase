@@ -2837,6 +2837,7 @@ fn a_cost_modification_the_hand_sizes_is_held_but_not_lent() {
         Some(Some(CostReduction {
             mode: CostModifyMode::Reduce,
             amount_per: 2,
+            symbols: Vec::new(),
             count: QuantityExpr::Fixed { value: 1 },
             condition: Some(ParsedCondition::QuantityComparison {
                 lhs: QuantityExpr::Ref {
@@ -2873,6 +2874,7 @@ fn a_cost_modification_the_hand_sizes_is_held_but_not_lent() {
                         Some(CostReduction {
                             mode: CostModifyMode::Raise,
                             amount_per: 1,
+                            symbols,
                             count: QuantityExpr::Ref {
                                 qty: QuantityRef::ZoneCardCount {
                                     zone: ZoneRef::Hand,
@@ -2880,7 +2882,7 @@ fn a_cost_modification_the_hand_sizes_is_held_but_not_lent() {
                                 }
                             },
                             condition: None,
-                        })
+                        }) if symbols.is_empty()
                     )
             },
             phase,

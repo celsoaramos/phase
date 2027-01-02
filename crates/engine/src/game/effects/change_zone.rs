@@ -1893,6 +1893,22 @@ pub(super) fn resolve_with_arrivals(
     arrivals: &mut Option<Vec<crate::types::ability::BattlefieldArrival>>,
     parked_group: &mut Option<crate::types::identifiers::LogicalZoneChangeGroupId>,
 ) -> Result<Option<EffectResolutionResult>, EffectError> {
+    // CR 608.2c: "target player returns a creature card from their graveyard" — "their" is the
+    // player the instruction names, when nothing bound it before (the instruction follows
+    // another one: Obscura Confluence).
+    let bound = match &ability.effect {
+        Effect::ChangeZone {
+            actor: crate::types::ability::LibraryInstructionActor::Player { .. },
+            ..
+        } if ability.scoped_player.is_none() => {
+            let performer = instruction_performer(state, ability, ability.controller);
+            let mut bound = ability.clone();
+            bound.scoped_player = Some(performer);
+            Some(bound)
+        }
+        _ => None,
+    };
+    let ability = bound.as_ref().unwrap_or(ability);
     if let Some((result_id, spec)) = &ability.reads_return_result {
         use crate::types::{ability::InstructionResultRead, game_state::InstructionResult};
         let result = state

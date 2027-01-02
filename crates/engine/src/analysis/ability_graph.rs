@@ -1432,6 +1432,7 @@ fn trigger_axis(trig: &TriggerDefinition) -> Option<AxisKey> {
         | TriggerMode::RolledDie
         | TriggerMode::RolledDieOnce
         | TriggerMode::FlippedCoin
+        | TriggerMode::ActsAtRandom
         | TriggerMode::Clashed
         | TriggerMode::DayTimeChanges
         | TriggerMode::ClassLevelGained

@@ -92,6 +92,7 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         // zone_change_clause_matches / check_trigger_condition respectively.
         TriggerMode::ChangesZone | TriggerMode::Evolve => silent_as_entry(match_changes_zone),
         TriggerMode::Evolved => silent(match_evolved),
+        TriggerMode::Trains => silent(match_trains),
         TriggerMode::GotchaSaid => silent(match_gotcha_said),
         TriggerMode::Touched => silent(match_touched),
         TriggerMode::ChangesZoneAll => silent_as_entry(match_changes_zone_all),
@@ -212,6 +213,7 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         TriggerMode::BecomeMonarch => silent(match_become_monarch),
         TriggerMode::RolledDie | TriggerMode::RolledDieOnce => silent(match_rolled_die),
         TriggerMode::FlippedCoin => silent(match_flipped_coin),
+        TriggerMode::ActsAtRandom => silent(match_acts_at_random),
         TriggerMode::Clashed => silent(match_clash),
         TriggerMode::Vote => silent(match_vote_resolved),
         TriggerMode::RingTemptsYou => silent(match_ring_tempts_you),
@@ -301,7 +303,6 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         | TriggerMode::Mentored
         | TriggerMode::Proliferate
         | TriggerMode::SeekAll
-        | TriggerMode::Trains
         | TriggerMode::VisitAttraction => silent(match_visit_attraction),
         TriggerMode::CrankContraption => silent(match_crank_contraption),
         TriggerMode::Specializes => silent(match_specializes),
@@ -535,6 +536,7 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
 
     // CR 705: Coin flipping triggers
     r.insert(TriggerMode::FlippedCoin, match_flipped_coin);
+    r.insert(TriggerMode::ActsAtRandom, match_acts_at_random);
 
     // CR 701.30: Clash trigger
     r.insert(TriggerMode::Clashed, match_clash);
@@ -715,7 +717,7 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
         // TriggerMode::SetInMotion — moved to real matcher above
         // TriggerMode::Specializes — moved to real matcher above
         // TriggerMode::Stationed — moved to real matcher below
-        TriggerMode::Trains,
+        // TriggerMode::Trains — moved to real matcher below
         // TriggerMode::VisitAttraction — moved to real matcher above
         // TriggerMode::BecomesCrewed — moved to real matcher below
         // TriggerMode::BecomesPlotted — moved to real matcher above
@@ -742,6 +744,7 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
     // CR 702.100b: "Whenever [a creature] evolves" fires only when the
     // evolve ability's resolution actually put one or more +1/+1 counters on it.
     r.insert(TriggerMode::Evolved, match_evolved);
+    r.insert(TriggerMode::Trains, match_trains);
     r.insert(TriggerMode::GotchaSaid, match_gotcha_said);
     r.insert(TriggerMode::Touched, match_touched);
 
@@ -1475,6 +1478,7 @@ fn count_matching_trigger_event_subjects(
         | GameEvent::TokenCreated { object_id, .. }
         | GameEvent::CreatureDestroyed { object_id, .. }
         | GameEvent::Evolved { object_id }
+        | GameEvent::Trained { object_id }
         | GameEvent::PermanentSacrificed { object_id, .. }
         | GameEvent::ControllerChanged { object_id, .. }
         | GameEvent::PermanentTapped { object_id, .. }
@@ -1634,6 +1638,7 @@ fn count_matching_trigger_event_subjects(
         // CR 706.6: an ignored (dropped) die carries no object subject and is
         // never a rules roll.
         | GameEvent::DieRollIgnored { .. }
+        | GameEvent::ActedAtRandom { .. }
         | GameEvent::CoinFlipped { .. }
         | GameEvent::RingTemptsYou { .. }
         | GameEvent::RoomEntered { .. }
@@ -3634,6 +3639,17 @@ pub(super) fn match_evolved(
     } else {
         false
     }
+}
+
+/// CR 702.149c: "whenever this creature trains".
+pub(super) fn match_trains(
+    event: &GameEvent,
+    trigger: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    state: &GameState,
+) -> bool {
+    matches!(event, GameEvent::Trained { object_id }
+        if valid_card_matches(trigger, state, *object_id, source_context))
 }
 
 /// Un-card Gotcha (no CR entry): the "When you do" reflexive trigger fires on the
@@ -6510,6 +6526,24 @@ pub(super) fn match_flipped_coin(
         valid_player_matches(trigger, state, *player_id, source_context)
     } else {
         false
+    }
+}
+
+/// CR 701.9b + CR 705.1 + CR 706.1: a random discard, a random choice of targets or modes, a
+/// coin flip or a die roll by the named player (Chira, All In).
+pub(super) fn match_acts_at_random(
+    event: &GameEvent,
+    trigger: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    state: &GameState,
+) -> bool {
+    match event {
+        GameEvent::ActedAtRandom { player_id }
+        | GameEvent::CoinFlipped { player_id, .. }
+        | GameEvent::DieRolled { player_id, .. } => {
+            valid_player_matches(trigger, state, *player_id, source_context)
+        }
+        _ => false,
     }
 }
 

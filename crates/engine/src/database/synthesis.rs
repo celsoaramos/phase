@@ -6762,7 +6762,7 @@ fn training_higher_power_coattacker_filter() -> TargetFilter {
 /// existing co-attacker counter parameterized with the power filter, so no new
 /// condition variant is introduced.
 fn build_training_trigger() -> TriggerDefinition {
-    let execute = AbilityDefinition::new(
+    let mut execute = AbilityDefinition::new(
         AbilityKind::Spell,
         Effect::PutCounter {
             counter_type: CounterType::Plus1Plus1,
@@ -6771,6 +6771,8 @@ fn build_training_trigger() -> TriggerDefinition {
         },
     )
     .description("CR 702.149a: Training — put a +1/+1 counter on this creature".to_string());
+    // CR 702.149c: "trains" reads which ability put the counters there.
+    execute.ability_tag = Some(AbilityTag::Training);
 
     TriggerDefinition::new(TriggerMode::Attacks)
         .valid_card(TargetFilter::SelfRef)

@@ -143,7 +143,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // registry-keyed (SpecialAction is open value space).
             | StaticMode::ReduceActionCost { .. }
             | StaticMode::SpecialActionAnyTurn { .. }
-            | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor | StaticMode::AttackAsThoughHaste | StaticMode::ExilesInsteadOfCountering
+            | StaticMode::ExhaustAsUnactivated | StaticMode::KeepsLastLoyaltyFromDamage | StaticMode::ExtraPlanarDie | StaticMode::SpaceSculptor | StaticMode::AttackAsThoughHaste | StaticMode::ExilesInsteadOfCountering | StaticMode::AssignsNegativePowerAsPositive | StaticMode::AssignsDamageOfAttackersAtYou | StaticMode::RevealEachDraw
             // CR 700.5a: runtime enforcement is `devotion::count_devotion`, which
             // adds every functioning increase applying to the counted player.
             // Not registry-keyed.
@@ -6955,6 +6955,9 @@ fn fmt_modification(m: &crate::types::ability::ContinuousModification) -> String
             }
             crate::types::ability::TextSubstitutionSpec::ChosenReplaced { with, .. } => {
                 format!("substitute chosen text word with {with}")
+            }
+            crate::types::ability::TextSubstitutionSpec::ChosenCreatureTypes => {
+                "substitute one chosen creature type with another".into()
             }
         },
         ContinuousModification::SetRulesText { .. } => "set rules text".into(),
@@ -16473,6 +16476,10 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                     // from <zone>" (Bad Wolf Bay). AddRestriction carries no
                     // description string, so match the source prose here to keep
                     // the semantic-audit from flagging a false positive.
+                    // CR 701.38: Illusion of Choice.
+                    GameRestriction::VotesChosenBy { .. } => {
+                        effective_lower.contains("how each player votes")
+                    }
                     GameRestriction::CantEnterBattlefieldFrom { .. } => {
                         effective_lower.contains("can't enter")
                             && (effective_lower.contains("from exile")

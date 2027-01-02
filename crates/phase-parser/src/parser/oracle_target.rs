@@ -13208,6 +13208,16 @@ pub(crate) fn parse_shared_quality_reference<'a>(
         return Ok((rest, filter));
     }
 
+    // CR 702.29a: "the cycled card" (Unpredictable Cyclone) is the card discarded to cycle.
+    if let Ok((rest, filter)) = value(
+        TargetFilter::CostPaidObject,
+        tag::<_, _, OracleError<'_>>("the cycled card"),
+    )
+    .parse(input)
+    {
+        return Ok((rest, filter));
+    }
+
     if let Ok((rest, filter)) = value(
         TargetFilter::ParentTarget,
         tag::<_, _, OracleError<'_>>("the discarded card"),

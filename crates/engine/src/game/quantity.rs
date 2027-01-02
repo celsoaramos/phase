@@ -8264,10 +8264,11 @@ fn resolve_ref(
             }
         }
         // CR 603.2 + CR 603.3: A trigger's spell event fixes the upper bound
-        // for "before it this turn" counts. The per-player journal is ordered
+        // for "before it this turn" counts. Each per-player journal is ordered
         // by cast time, so records strictly before that spell's own record are
         // the printed population even if players cast responses before this
-        // triggered ability resolves.
+        // triggered ability resolves. Between two players' journals the turn-wide
+        // ordinal of the cast decides (CR 601.2i).
         QuantityRef::SpellsCastBeforeTriggeringSpell { scope, ref filter } => {
             let Some(crate::types::events::GameEvent::SpellCast {
                 object_id: triggering_spell,
@@ -8276,22 +8277,37 @@ fn resolve_ref(
             else {
                 return 0;
             };
-            let Some((records, boundary)) =
-                scoped_players(state, scope, ctx, controller).find_map(|player| {
-                    let records = state.spells_cast_this_turn_by_player.get(&player.id)?;
+            let journals: Vec<_> = scoped_players(state, scope, ctx, controller)
+                .filter_map(|player| state.spells_cast_this_turn_by_player.get(&player.id))
+                .collect();
+            let Some((caster, boundary)) =
+                journals.iter().enumerate().find_map(|(index, records)| {
                     records
                         .iter()
                         .rposition(|record| record.spell_object_id == Some(*triggering_spell))
-                        .map(|boundary| (records, boundary))
+                        .map(|boundary| (index, boundary))
                 })
             else {
                 return 0;
             };
+            let triggering_ordinal = journals[caster][boundary].turn_ordinal;
             usize_to_i32_saturating(
-                records
+                journals
                     .iter()
-                    .take(boundary)
-                    .filter(|record| {
+                    .enumerate()
+                    .flat_map(|(index, records)| {
+                        records
+                            .iter()
+                            .enumerate()
+                            .filter(move |(position, record)| {
+                                if index == caster {
+                                    *position < boundary
+                                } else {
+                                    record.turn_ordinal < triggering_ordinal
+                                }
+                            })
+                    })
+                    .filter(|(_, record)| {
                         filter.as_ref().is_none_or(|filter| {
                             spell_record_matches_filter(
                                 record,

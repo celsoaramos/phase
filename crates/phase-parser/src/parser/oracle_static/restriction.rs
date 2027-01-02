@@ -104,6 +104,47 @@ pub(crate) fn parse_state_based_action_exemption(
     )
 }
 
+/// CR 704.5j: "If there are exactly two permanents named X on the battlefield, the \"legend
+/// rule\" doesn't apply to them." (Brothers Yamazaki) — every player's permanents count.
+pub(crate) fn parse_legend_rule_exemption_by_count(
+    tp: &TextPair<'_>,
+    text: &str,
+) -> Option<StaticDefinition> {
+    let parsed: OracleResult<'_, (u32, &str)> = all_consuming(terminated(
+        (
+            preceded(tag("if there are exactly "), nom_primitives::parse_number),
+            preceded(
+                tag(" permanents named "),
+                take_until(" on the battlefield, "),
+            ),
+        ),
+        (
+            tag(" on the battlefield, the \"legend rule\" doesn't apply to them"),
+            opt(tag(".")),
+        ),
+    ))
+    .parse(tp.lower.trim());
+    let (_, (count, name)) = parsed.ok()?;
+    let start = name.as_ptr() as usize - tp.lower.as_ptr() as usize;
+    let named = TargetFilter::Typed(TypedFilter::permanent().properties(vec![FilterProp::Named {
+        name: tp.original[start..start + name.len()].to_string(),
+    }]));
+    Some(
+        StaticDefinition::new(StaticMode::LegendRuleDoesntApply)
+            .affected(named.clone())
+            .condition(StaticCondition::QuantityComparison {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::ObjectCount { filter: named },
+                },
+                comparator: Comparator::EQ,
+                rhs: QuantityExpr::Fixed {
+                    value: i32::try_from(count).ok()?,
+                },
+            })
+            .description(text.to_string()),
+    )
+}
+
 /// CR 704.5j: Parse a "the \"legend rule\" doesn't apply [to <scope> you control]"
 /// static-ability line into a `LegendRuleDoesntApply` definition.
 ///
@@ -113,8 +154,7 @@ pub(crate) fn parse_state_based_action_exemption(
 ///   controller-scoped `affected` filter derived from `<scope>`.
 ///
 /// Anchored on the canonical opening, so conditional / compound forms that do
-/// not begin with the exemption clause — "If there are exactly two permanents
-/// named …" (Brothers Yamazaki), "As long as you control …" (Mothers Yamazaki),
+/// not begin with the exemption clause — "As long as you control …" (Mothers Yamazaki),
 /// "Numot … have vigilance and haste, and the legend rule doesn't apply to
 /// them" (The Herald of Numot) — fall through and remain Unimplemented rather
 /// than being misparsed.

@@ -229,6 +229,59 @@ pub(crate) fn publish_controller_changed(
         evidence,
     });
 }
+
+/// CR 611.2b + CR 603.7c: "for as long as that Aura is attached to it" (Eriette, the Beguiler)
+/// names the two objects of the attachment event, so the duration is fixed on them as the
+/// effect begins; the event is gone by the time the duration is read again.
+fn bound_to_attachment_event(state: &GameState, duration: Duration) -> Duration {
+    use crate::types::ability::{
+        AttachmentReferent, FilterProp, QuantityExpr, QuantityRef, StaticCondition, TargetRef,
+    };
+    let Some(GameEvent::Attached {
+        attachment_id,
+        target: TargetRef::Object(host),
+    }) = state.current_trigger_event.as_ref()
+    else {
+        return duration;
+    };
+    let mut duration = duration;
+    if let Duration::ForAsLongAs {
+        condition:
+            StaticCondition::QuantityComparison {
+                lhs:
+                    QuantityExpr::Ref {
+                        qty:
+                            QuantityRef::ObjectCount {
+                                filter: TargetFilter::And { filters },
+                            },
+                    },
+                ..
+            },
+    } = &mut duration
+    {
+        for filter in filters {
+            match filter {
+                TargetFilter::TriggeringSource => {
+                    *filter = TargetFilter::SpecificObject { id: *attachment_id };
+                }
+                TargetFilter::Typed(typed) => {
+                    for prop in &mut typed.properties {
+                        if let FilterProp::AttachedTo {
+                            to: AttachmentReferent::Host { filter },
+                        } = prop
+                        {
+                            if **filter == TargetFilter::EventTarget {
+                                **filter = TargetFilter::SpecificObject { id: *host };
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    duration
+}
 /// CR 613.3: GainControl creates a transient continuous effect that changes the
 /// target permanent's controller through the layer system (Layer 2).
 ///
@@ -241,7 +294,10 @@ pub fn resolve(
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
     // CR 613.1b: Layer 2 — control-changing effects are applied.
-    let duration = ability.duration.clone().unwrap_or(Duration::Permanent);
+    let duration = bound_to_attachment_event(
+        state,
+        ability.duration.clone().unwrap_or(Duration::Permanent),
+    );
 
     let Effect::GainControl { target } = &ability.effect else {
         return Err(EffectError::InvalidParam(

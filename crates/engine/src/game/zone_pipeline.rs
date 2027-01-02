@@ -7718,6 +7718,7 @@ fn settle_batch_owner(
             | BatchCompletion::DigPriorLookRestComplete { .. }
             | BatchCompletion::RemoveExileLinks { .. }
             | BatchCompletion::NinjutsuPlacement { .. }
+            | BatchCompletion::NinjutsuReturned { .. }
             | BatchCompletion::AttractionOpenRemainder { .. }
             | BatchCompletion::ContraptionAssembleRemainder { .. }
             | BatchCompletion::LibrarySearchDeliverySettled { .. }

@@ -3701,6 +3701,16 @@ pub(crate) fn finish_successful_unless_payment(
     state.cost_payment_failed_flag = false;
     clear_echo_due_for_echo_payment(state, &pending_effect);
     note_paid_upkeep_cost(&pending_effect, events);
+    if let Some(payer) = pending_effect.ability.context.unless_waterbender.take() {
+        // CR 701.67c: paying a waterbend cost is waterbending, whatever paid it.
+        crate::game::bending::record_bending(
+            state,
+            events,
+            crate::types::events::BendingType::Water,
+            pending_effect.source_id,
+            payer,
+        );
+    }
     // Consume this prompt before the child starts: an unchanged old prompt is
     // not a pause, while a new inner unless payment must retain its authority.
     if matches!(

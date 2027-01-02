@@ -3139,7 +3139,7 @@ fn validate_exact_keep_on_top_selection(
 /// the validation boundary: a foreign id or a duplicate would corrupt the
 /// library `retain`+`insert` (relocating or duplicating a card), so reject both
 /// here. Mirrors the order-agnostic subset semantics of `selection_mismatch`.
-fn validate_keep_on_top_selection(
+pub(crate) fn validate_keep_on_top_selection(
     selection: &[ObjectId],
     looked_at: &[ObjectId],
 ) -> Result<(), EngineError> {
@@ -14551,6 +14551,11 @@ pub(crate) fn run_batch_completion(
                 attack_target,
                 events,
             );
+            crate::game::zone_pipeline::BatchMoveResult::Done
+        }
+        // CR 702.49a + CR 903.9b: the returned commander went where its owner chose.
+        BatchCompletion::NinjutsuReturned { entry } => {
+            crate::game::keywords::enter_by_ninjutsu(state, entry, events);
             crate::game::zone_pipeline::BatchMoveResult::Done
         }
         // CR 701.51 + CR 616.1: the paused Attraction's entry resolved — finish

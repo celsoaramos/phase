@@ -637,8 +637,8 @@ fn hama_casts_the_exiled_card_on_your_turn_by_waterbending() {
 
 const BOARDING: &str = "Whenever you roll a die, you may reveal the top card of your library. Do this only once each turn. Whenever you reveal a card with mana value less than the result this way, you may exile it. If you do, you may play it this turn.";
 
-/// CR 706.2: só a carta de valor de mana menor que o resultado vai ao exílio; revelar conta uma
-/// vez por turno.
+/// CR 706.2 + CR 603.12: só a carta de valor de mana menor que o resultado vai ao exílio, por uma
+/// habilidade própria na pilha, que dá para responder; revelar conta uma vez por turno.
 #[test]
 fn priority_boarding_measures_the_card_against_the_roll() {
     for (value, leaves) in [(0, true), (20, false)] {
@@ -653,16 +653,21 @@ fn priority_boarding_measures_the_card_against_the_roll() {
             .with_mana_cost(mana(value, vec![]))
             .id();
         let mut runner = scenario.build();
-        let mut offers = 0;
+        let (mut offers, mut answerable) = (0, false);
         assert!(activate(&mut runner, die, 0));
         settle(&mut runner, |runner| match &runner.state().waiting_for {
             WaitingFor::OptionalEffectChoice { .. } => {
                 offers += 1;
                 accept()
             }
+            WaitingFor::Priority { .. } => {
+                answerable |= offers == 1 && !runner.state().stack.is_empty();
+                None
+            }
             _ => None,
         });
         assert_eq!(offers, if leaves { 2 } else { 1 });
+        assert_eq!(answerable, leaves);
         assert_eq!(
             zone(&runner, bear),
             if leaves { Zone::Exile } else { Zone::Library }

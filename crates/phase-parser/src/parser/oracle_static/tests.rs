@@ -16673,29 +16673,49 @@ fn static_cant_cause_forced_action_discard_or_sacrifice() {
     );
 }
 
+/// CR 704.5j + CR 604.1: the conditional form exempts exactly the permanents its condition
+/// counts, and only while the condition holds.
+#[test]
+fn static_legend_rule_keeps_the_condition_it_is_printed_with() {
+    let def = parse_static_line(
+        "If there are exactly two permanents named Brothers Yamazaki on the battlefield, the \"legend rule\" doesn't apply to them.",
+    )
+    .expect("conditional exemption");
+    assert_eq!(def.mode, StaticMode::LegendRuleDoesntApply);
+    let Some(StaticCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount { filter },
+        },
+        comparator: Comparator::EQ,
+        rhs: QuantityExpr::Fixed { value: 2 },
+    }) = &def.condition
+    else {
+        panic!("expected an exact count, got {:?}", def.condition);
+    };
+    assert_eq!(Some(filter), def.affected.as_ref());
+}
+
 #[test]
 fn static_legend_rule_defers_unparseable_scopes() {
     // CR 704.5j: scopes this parser cannot resolve precisely, and conditional
     // forms, must NOT be emitted as a LegendRuleDoesntApply static — they are
     // deferred (left Unimplemented), never misparsed into a no-op exemption.
     for text in [
-            // Bare pronoun scope with no concrete filter — must defer, not be
-            // emitted as a no-op exemption.
-            "The \"legend rule\" doesn't apply to them.",
-            // Conditional form that doesn't begin with the exemption clause.
-            "If there are exactly two permanents named Brothers Yamazaki on the battlefield, the \"legend rule\" doesn't apply to them.",
-        ] {
-            assert!(
-                !matches!(
-                    parse_static_line(text),
-                    Some(StaticDefinition {
-                        mode: StaticMode::LegendRuleDoesntApply,
-                        ..
-                    })
-                ),
-                "scope must be deferred, not misparsed: {text}"
-            );
-        }
+        // Bare pronoun scope with no concrete filter — must defer, not be
+        // emitted as a no-op exemption.
+        "The \"legend rule\" doesn't apply to them.",
+    ] {
+        assert!(
+            !matches!(
+                parse_static_line(text),
+                Some(StaticDefinition {
+                    mode: StaticMode::LegendRuleDoesntApply,
+                    ..
+                })
+            ),
+            "scope must be deferred, not misparsed: {text}"
+        );
+    }
 }
 
 #[test]

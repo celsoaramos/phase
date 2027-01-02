@@ -52,6 +52,7 @@ fn board(lhs: QuantityRef) -> (GameRunner, ObjectId, ObjectId) {
     let rider = CostReduction {
         mode: CostModifyMode::Reduce,
         amount_per: 2,
+        symbols: Vec::new(),
         count: QuantityExpr::Fixed { value: 1 },
         condition: Some(ParsedCondition::QuantityVsEachOpponent {
             lhs,

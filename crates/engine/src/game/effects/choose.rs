@@ -1287,6 +1287,12 @@ pub(crate) fn compute_options(
         ChoiceType::UnnotedCreatureType { among } => {
             let mut types = match among {
                 CreatureTypeSource::All => state.all_creature_types.clone(),
+                CreatureTypeSource::NonWall => state
+                    .all_creature_types
+                    .iter()
+                    .filter(|name| *name != "Wall")
+                    .cloned()
+                    .collect(),
                 CreatureTypeSource::TriggeringObject => triggering_creature_types(state),
             };
             if let Some(source) = state.objects.get(&source_id) {

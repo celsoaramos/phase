@@ -819,7 +819,8 @@ fn complete_end_combat_teardown(state: &mut GameState) {
         match r {
             GameRestriction::DamagePreventionDisabled { expiry, .. }
             | GameRestriction::ProhibitActivity { expiry, .. }
-            | GameRestriction::CantEnterBattlefieldFrom { expiry, .. } => {
+            | GameRestriction::CantEnterBattlefieldFrom { expiry, .. }
+            | GameRestriction::VotesChosenBy { expiry, .. } => {
                 !matches!(expiry, RestrictionExpiry::EndOfCombat)
             }
         }
@@ -3347,7 +3348,8 @@ fn expire_next_turn_durations(state: &mut GameState, active: PlayerId) {
         // Not untap-anchored — CantEnterBattlefieldFrom expires at cleanup
         // (CR 514.2), handled in the end-of-turn retain below.
         GameRestriction::DamagePreventionDisabled { .. }
-        | GameRestriction::CantEnterBattlefieldFrom { .. } => true,
+        | GameRestriction::CantEnterBattlefieldFrom { .. }
+        | GameRestriction::VotesChosenBy { .. } => true,
     });
 }
 
@@ -4743,7 +4745,8 @@ fn finish_cleanup_actions(state: &mut GameState, events: &mut Vec<GameEvent>) {
         match r {
             GameRestriction::DamagePreventionDisabled { expiry, .. }
             | GameRestriction::ProhibitActivity { expiry, .. }
-            | GameRestriction::CantEnterBattlefieldFrom { expiry, .. } => {
+            | GameRestriction::CantEnterBattlefieldFrom { expiry, .. }
+            | GameRestriction::VotesChosenBy { expiry, .. } => {
                 !matches!(expiry, RestrictionExpiry::EndOfTurn)
                     && !matches!(
                         expiry,
@@ -4990,6 +4993,9 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::SpaceSculptor
         | StaticMode::AttackAsThoughHaste
         | StaticMode::ExilesInsteadOfCountering
+        | StaticMode::AssignsNegativePowerAsPositive
+        | StaticMode::AssignsDamageOfAttackersAtYou
+        | StaticMode::RevealEachDraw
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantPayCost { .. }
@@ -13370,7 +13376,8 @@ card into your hand at the beginning of your next end step.";
             .filter_map(|restriction| match restriction {
                 GameRestriction::ProhibitActivity { expiry, .. } => Some(expiry.clone()),
                 GameRestriction::DamagePreventionDisabled { .. }
-                | GameRestriction::CantEnterBattlefieldFrom { .. } => None,
+                | GameRestriction::CantEnterBattlefieldFrom { .. }
+                | GameRestriction::VotesChosenBy { .. } => None,
             })
             .collect();
         let until_next_turn = |expiry: &Option<RestrictionExpiry>| {

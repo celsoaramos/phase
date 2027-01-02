@@ -5997,6 +5997,42 @@ fn try_parse_whenever_this_turn_from<'a>(
 /// mana cost"). When both shapes contribute a filter, the result is an `And` composition.
 ///
 /// Returns `None` when the payload contains unrecognized text or has no "spell" boundary.
+/// CR 607.2d: a next-cast payload that names an earlier choice — "a creature spell of that
+/// type" (Long List of the Ents), "a spell with the chosen name" (Medomai's Prophecy).
+fn chosen_quality_of_next_spell(modifier: &str) -> Option<TargetFilter> {
+    let chosen: OracleResult<'_, TargetFilter> = all_consuming(alt((
+        value(
+            TargetFilter::Typed(
+                TypedFilter::default().properties(vec![FilterProp::IsChosenCreatureType]),
+            ),
+            alt((tag("of that type"), tag("of the chosen type"))),
+        ),
+        value(TargetFilter::HasChosenName, tag("with the chosen name")),
+    )))
+    .parse(modifier);
+    chosen.ok().map(|(_, filter)| filter)
+}
+
+/// "When you cast a spell with the chosen name for the first time this turn, <effect>"
+/// (Medomai's Prophecy) is the one-shot next-cast delayed trigger with its count spelled
+/// out. Reads it in the "when you next cast" order.
+fn first_cast_this_turn_as_next_cast(tp: &TextPair) -> Option<String> {
+    let parsed: OracleResult<'_, (&str, &str)> = (
+        preceded(
+            tag("when you cast "),
+            take_until(" for the first time this turn, "),
+        ),
+        preceded(
+            tag(" for the first time this turn, "),
+            nom::combinator::rest,
+        ),
+    )
+        .parse(tp.lower);
+    let (_, (spell, effect)) = parsed.ok()?;
+    let effect = &tp.original[tp.original.len() - effect.len()..];
+    Some(format!("When you next cast {spell} this turn, {effect}"))
+}
+
 fn extract_when_next_spell_filter(payload: &str) -> Option<TargetFilter> {
     let payload = payload.trim();
     // Bare "spell" — any spell. (Kept for completeness; this shape is not
@@ -6034,6 +6070,8 @@ fn extract_when_next_spell_filter(payload: &str) -> Option<TargetFilter> {
 
     let post_filter = if post.is_empty() {
         None
+    } else if let Some(filter) = chosen_quality_of_next_spell(post) {
+        Some(filter)
     } else {
         // Unknown post-spell modifier → reject the whole pattern rather than
         // silently dropping it. The caller falls through to other parsers.
@@ -6497,6 +6535,11 @@ fn try_parse_enters_this_way_counter_rider_clause(
 /// - "When you next cast a spell with {X} in its mana cost this turn, you draw a card and gain half X life, rounded down." (Brass Infiniscope)
 fn try_parse_when_next_event(tp: TextPair) -> Option<ParsedEffectClause> {
     use crate::types::triggers::TriggerMode;
+
+    if let Some(next_cast) = first_cast_this_turn_as_next_cast(&tp) {
+        let lower = next_cast.to_lowercase();
+        return try_parse_when_next_event(TextPair::new(&next_cast, &lower));
+    }
 
     // CR 603.7: the SAME one-shot next-cast delayed trigger is printed with two word
     // orders, and they are grammar variants of one clause, not two clauses:
@@ -22462,7 +22505,7 @@ fn try_parse_perpetual_modify_pt_single(tp: TextPair, ctx: &ParseContext) -> Opt
         let (rest, (power_delta, toughness_delta)) =
             nom_primitives::parse_pt_modifier(rest).ok()?;
         return tail_done(rest).then_some(Effect::ApplyPerpetual {
-            target: TargetFilter::ParentTarget,
+            target: that_card_after_seek(&lower["that ".len()..], ctx),
             modification: crate::types::ability::PerpetualModification::ModifyPowerToughness {
                 power: QuantityExpr::Fixed { value: power_delta },
                 toughness: QuantityExpr::Fixed {
@@ -22499,7 +22542,13 @@ fn try_parse_perpetual_modify_pt_single(tp: TextPair, ctx: &ParseContext) -> Opt
             (rest, Vec::new())
         };
         return tail_done(rest).then_some(Effect::ApplyPerpetual {
-            target: TargetFilter::ParentTarget,
+            target: if prior_clause_is_seek(ctx) {
+                TargetFilter::TrackedSet {
+                    id: crate::types::identifiers::TrackedSetId(0),
+                }
+            } else {
+                TargetFilter::ParentTarget
+            },
             modification: crate::types::ability::PerpetualModification::ModifyPowerToughness {
                 power: QuantityExpr::Fixed { value: power_delta },
                 toughness: QuantityExpr::Fixed {
@@ -22623,7 +22672,7 @@ fn parse_perpetual_self_subject<'a>(
         ))
         .parse(rest)
         .ok()?;
-        return Some((rest, TargetFilter::ParentTarget));
+        return Some((rest, that_card_after_seek(after_that, ctx)));
     }
 
     // Anaphoric back-reference: "it perpetually gains ...".
@@ -22671,6 +22720,12 @@ fn parse_perpetual_self_subject<'a>(
         // rather than a wrong install.
         let target = match counter::counter_anaphor_created_token_binding("it", ctx) {
             Some(target) => target,
+            // CR 608.2c: after a seek the sought card is the chain's published
+            // set — the referent "those cards" names (Circadian Struggle) —
+            // so a bare "it" binds there too (Thought Rattle).
+            None if prior_clause_is_seek(ctx) => TargetFilter::TrackedSet {
+                id: crate::types::identifiers::TrackedSetId(0),
+            },
             None if ctx.parent_target_available || ctx.chosen_tracked_set_pending() => {
                 TargetFilter::ParentTarget
             }
@@ -22751,6 +22806,33 @@ fn parse_perpetual_self_subject<'a>(
     Some((rest, TargetFilter::Any))
 }
 
+/// CR 608.2c + Alchemy "seek" (digital-only, no CR entry): whether the clause right before
+/// this one in the chain is a seek, whose sought cards the engine publishes as
+/// the chain set (`Effect::publishes_direct_tracked_set`). A following bare
+/// "it" names the sought card, as "that card" already does.
+fn prior_clause_is_seek(ctx: &ParseContext) -> bool {
+    ctx.prior_clause_publishes_tracked_set && ctx.prior_clause_is_seek
+}
+
+/// CR 608.2c: the referent of "that card" in "that card perpetually …". Right
+/// after a seek it is the sought card — the chain's published set, which a
+/// `ParentTarget` never reaches at resolution (Hardened Bonds: "seek a
+/// creature card. That card perpetually gets +1/+1."). Every other noun, and
+/// every other antecedent, keeps the parent target.
+fn that_card_after_seek(after_that: &str, ctx: &ParseContext) -> TargetFilter {
+    if prior_clause_is_seek(ctx)
+        && tag::<_, _, OracleError<'_>>("card ")
+            .parse(after_that)
+            .is_ok()
+    {
+        TargetFilter::TrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0),
+        }
+    } else {
+        TargetFilter::ParentTarget
+    }
+}
+
 /// Cost-grant-only bound pronoun form: "It perpetually gains ...".
 ///
 /// Standalone "it" must not silently fall back to the source. It is accepted
@@ -22762,7 +22844,14 @@ fn parse_bound_it_perpetual_gain_cost_subject<'a>(
     lower: &'a str,
     ctx: &ParseContext,
 ) -> Option<&'a str> {
-    if !(ctx.parent_target_available || ctx.chosen_tracked_set_pending()) {
+    // CR 608.2c: a seek right before ("Seek a Rat card. It perpetually gains
+    // …", Thought Rattle) publishes the sought card as the chain set — the same
+    // antecedent the "That card perpetually …" form binds through
+    // `ParentTarget`.
+    if !(ctx.parent_target_available
+        || ctx.chosen_tracked_set_pending()
+        || prior_clause_is_seek(ctx))
+    {
         return None;
     }
 
@@ -23000,8 +23089,17 @@ fn try_parse_perpetual_modify_cost(tp: TextPair, ctx: &ParseContext) -> Option<E
         // was written for. Checked first so a genuine chain-created referent
         // always wins; falls through to the existing ParentTarget binding
         // otherwise, leaving every currently-passing case unchanged.
-        let target = counter::counter_anaphor_created_token_binding("it", ctx)
-            .unwrap_or(TargetFilter::ParentTarget);
+        let target = counter::counter_anaphor_created_token_binding("it", ctx).unwrap_or(
+            // CR 608.2c: the sought card is the chain's published set (see
+            // `prior_clause_is_seek`).
+            if prior_clause_is_seek(ctx) {
+                TargetFilter::TrackedSet {
+                    id: crate::types::identifiers::TrackedSetId(0),
+                }
+            } else {
+                TargetFilter::ParentTarget
+            },
+        );
         (bound_rest, target)
     } else {
         parse_perpetual_self_subject(tp.lower, ctx)?
@@ -25979,7 +26077,15 @@ fn try_parse_next_matches_until(input: &str) -> Option<UntilCondition> {
     // Extract the filter from "nonland card", "creature card", etc. The
     // downstream `parse_target` call does the actual filter parsing with
     // combinators; this is just punctuation/suffix cleanup on the chunk.
-    let filter_text = rest.trim_end_matches('.').trim_end_matches(" card"); // allow-noncombinator: structural punctuation cleanup on isolated filter chunk
+    let phrase = rest.trim_end_matches('.');
+    let bare = phrase.trim_end_matches(" card"); // allow-noncombinator: structural punctuation cleanup on isolated filter chunk
+                                                 // "a card that shares a card type with the cycled card": the last "card" belongs to the
+                                                 // reference, not to the exiled card's own noun.
+    let own_noun_earlier = nom_primitives::scan_at_word_boundaries(bare, |i| {
+        tag::<_, _, OracleError<'_>>("card that ").parse(i)
+    })
+    .is_some();
+    let filter_text = if own_noun_earlier { phrase } else { bare };
 
     let filter = if filter_text == "nonland" {
         TargetFilter::Typed(
@@ -44680,6 +44786,29 @@ fn chain_plural_player_group(clauses: &[ClauseIr]) -> Option<ChosenGroupId> {
 /// Malamet is the standing proof the shape is real —
 /// `lower::rekey_counter_slot_in_chain` must re-key to `Some(0)` precisely
 /// because its condition node has its own local target.
+/// CR 608.2c + CR 112.1: whether the nearest earlier same-chain clause that
+/// names a target declared a stack spell ("Choose target spell.",
+/// Undersimplify). Same walk discipline as `chain_declared_object_target`: a
+/// gating condition blocks, an anaphor already bound to the target passes on.
+fn chain_declares_stack_spell_target(clauses: &[ClauseIr]) -> bool {
+    for prev in clauses.iter().rev() {
+        if prev.condition.as_ref().is_some_and(|condition| {
+            !condition.is_affirmative_reflexive_gate() && !condition.is_casting_condition()
+        }) {
+            return false;
+        }
+        match prev.parsed.effect.target_filter() {
+            Some(TargetFilter::ParentTarget) => continue,
+            Some(TargetFilter::StackSpell) => {
+                return matches!(prev.parsed.effect, Effect::TargetOnly { .. })
+                    || extract_target_filter_from_effect(&prev.parsed.effect).is_some()
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
 fn chain_declared_object_target(clauses: &[ClauseIr]) -> Option<&TargetFilter> {
     chain_declared_object_target_clause(clauses).map(|(_, filter)| filter)
 }
@@ -71155,6 +71284,7 @@ fn clause_from_pile_def(def: AbilityDefinition) -> ParsedEffectClause {
     ParsedEffectClause {
         sub_ability: def.sub_ability,
         condition: def.condition,
+        duration: def.duration,
         optional: def.optional,
         ..parsed_clause(*def.effect)
     }
@@ -71797,6 +71927,8 @@ fn parse_effect_chain_ir_body(
         // pushed so far, so none of the body's early `continue` paths can leave
         // a stale antecedent for the next chunk.
         ctx.chain_declared_object_target = chain_declared_object_target(builder.clauses()).cloned();
+        ctx.chain_declared_stack_spell_target = ctx.chain_declared_object_target.is_none()
+            && chain_declares_stack_spell_target(builder.clauses());
         ctx.chain_declared_slots = seeded_declared_slot_registry(
             spell_line_slot_seed.as_ref(),
             chain_declared_slot_registry(builder.clauses()),
@@ -76197,6 +76329,10 @@ fn parse_effect_chain_ir_body(
                 .clauses()
                 .last()
                 .is_some_and(|clause| clause_publishes_tracked_set_from_resolution(&clause.parsed)),
+            prior_clause_is_seek: builder
+                .clauses()
+                .last()
+                .is_some_and(|clause| matches!(clause.parsed.effect, Effect::Seek { .. })),
             // CR 608.2c + CR 400.7: seed the zone published by an earlier
             // "choose card(s) in <zone>" producer so this chunk's "put those
             // cards onto the battlefield" anaphor binds its `TrackedSet` move to

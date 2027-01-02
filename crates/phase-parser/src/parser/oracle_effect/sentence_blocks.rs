@@ -133,6 +133,13 @@ pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefiniti
         .or_else(|| blocked_only_in_their_sector(&lower, kind))
         .or_else(|| to_the_sector_of_your_choice(text, &lower, kind))
         .or_else(|| draw_for_each_noted_type(text, &lower, kind))
+        .or_else(|| highest_life_wins(text, &lower, kind))
+        .or_else(|| swept_with_its_source(text, &lower, kind))
+        .or_else(|| lands_of_one_type_become_another(&lower, kind))
+        .or_else(|| one_creature_type_for_another(text, &lower, kind))
+        .or_else(|| votes_chosen_for_everyone(text, &lower, kind))
+        .or_else(|| announced_x_becomes(&lower, kind))
+        .or_else(|| control_while_attached(&lower, kind))
     {
         return Some(block);
     }
@@ -2324,8 +2331,7 @@ fn top_portion_search(lower: &str, kind: AbilityKind) -> Option<AbilityDefinitio
 
 /// "Reveal the top card of your library. Whenever you reveal a card with mana value less than
 /// the result this way, you may exile it. If you do, you may play it this turn." (Priority
-/// Boarding) — CR 706.2: "the result" is that of the roll the ability triggered on. The second
-/// "whenever" names nothing but this reveal, so it gates the exile on the revealed card.
+/// Boarding) — CR 706.2: "the result" is that of the roll the ability triggered on.
 fn revealed_below_the_result(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
     let parsed: OracleResult<'_, _> = all_consuming((
         recognize((
@@ -2353,15 +2359,21 @@ fn revealed_below_the_result(lower: &str, kind: AbilityKind) -> Option<AbilityDe
     {
         return None;
     }
-    offered.condition = Some(AbilityCondition::RevealedHasCardType {
-        card_types: Vec::new(),
-        additional_filter: Some(FilterProp::Cmc {
-            comparator: Comparator::LT,
-            value: QuantityExpr::Ref {
-                qty: QuantityRef::EventContextAmount,
+    // CR 603.12: "whenever you reveal … this way" is a reflexive trigger, on the stack by itself.
+    offered.condition = Some(AbilityCondition::And {
+        conditions: vec![
+            AbilityCondition::WhenYouDo,
+            AbilityCondition::RevealedHasCardType {
+                card_types: Vec::new(),
+                additional_filter: Some(FilterProp::Cmc {
+                    comparator: Comparator::LT,
+                    value: QuantityExpr::Ref {
+                        qty: QuantityRef::EventContextAmount,
+                    },
+                }),
+                subtype_filter: None,
             },
-        }),
-        subtype_filter: None,
+        ],
     });
     Some(block)
 }
@@ -3671,4 +3683,317 @@ fn cast_a_copy_of_the_noted_card(lower: &str, kind: AbilityKind) -> Option<Abili
     );
     cast.optional = true;
     Some(cast)
+}
+
+// ---------------------------------------------------------------------------
+// A countdown that ends the game for the player with the most life
+// ---------------------------------------------------------------------------
+
+/// "<Remove a counter>. If there are no <kind> counters on ~, the player with the highest life
+/// total wins the game. If two or more players are tied for highest life total, the game is a
+/// draw." (Celestial Convergence) — CR 104.2b + CR 104.4c: which ending applies is read once
+/// the counter is gone.
+fn highest_life_wins(text: &str, lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        take_until(". if there are no "),
+        delimited(
+            tag(". if there are no "),
+            take_until(" counters on ~, "),
+            tag(" counters on ~, "),
+        ),
+        tag("the player with the highest life total wins the game. "),
+        tag("if two or more players are tied for highest life total, the game is a draw"),
+    ))
+    .parse(lower);
+    let (_, (first, counter, ..)) = parsed.ok()?;
+    let mut block = parse_effect_chain(&text[..first.len()], kind);
+    if block.sub_ability.is_some() {
+        return None;
+    }
+    let life = |player| QuantityRef::LifeTotal { player };
+    let leaders = || PlayerFilter::PlayerAttribute {
+        relation: crate::types::ability::PlayerRelation::All,
+        attr: Box::new(life(PlayerScope::ScopedPlayer)),
+        comparator: Comparator::GE,
+        value: Box::new(QuantityExpr::Ref {
+            qty: life(PlayerScope::AllPlayers {
+                aggregate: AggregateFunction::Max,
+                exclude: None,
+            }),
+        }),
+    };
+    let check = |qty, comparator, value| AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref { qty },
+        comparator,
+        rhs: QuantityExpr::Fixed { value },
+    };
+    let ending = |comparator| {
+        Some(AbilityCondition::And {
+            conditions: vec![
+                check(
+                    QuantityRef::CountersOn {
+                        scope: ObjectScope::Source,
+                        counter_type: Some(crate::types::counter::parse_counter_type(counter)),
+                    },
+                    Comparator::EQ,
+                    0,
+                ),
+                check(
+                    QuantityRef::PlayerCount { filter: leaders() },
+                    comparator,
+                    1,
+                ),
+            ],
+        })
+    };
+    let mut draw = step(kind, Effect::GameIsDraw, None);
+    draw.condition = ending(Comparator::GT);
+    let mut win = step(
+        kind,
+        Effect::WinTheGame {
+            target: Some(TargetFilter::Controller),
+        },
+        Some(draw),
+    );
+    win.condition = ending(Comparator::EQ);
+    win.player_scope = Some(leaders());
+    block.sub_ability = Some(Box::new(win));
+    Some(block)
+}
+
+// ---------------------------------------------------------------------------
+// One sweep over the battlefield and the graveyards
+// ---------------------------------------------------------------------------
+
+/// "Exile ~, all <permanents> with <quality>, and all <cards> in graveyards with <the same
+/// quality>" (Sphere of Annihilation) — CR 608.2f: one move, so the source and everything it
+/// measures leave together.
+fn swept_with_its_source(text: &str, lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        recognize((tag("exile ~"), clause_joint, tag("all "))),
+        take_until(" with "),
+        alt((take_until(", and all "), take_until(". all "))),
+        alt((tag(", and all "), tag(". all "))),
+        take_until(" cards in graveyards"),
+        tag(" cards in graveyards"),
+        rest,
+    ))
+    .parse(lower);
+    let (_, (head, permanents, quality, _, cards, _, same_quality)) = parsed.ok()?;
+    if quality != same_quality {
+        return None;
+    }
+    let types = |phrase: &str| parse_type_phrase_folding(phrase).0;
+    if types(permanents) != types(cards) {
+        return None;
+    }
+    let end = head.len() + permanents.len() + quality.len();
+    let (mut swept, tail) = parse_type_phrase_folding(&text[head.len()..end]);
+    if !tail.trim().is_empty() {
+        return None;
+    }
+    let TargetFilter::Or { filters } = &mut swept else {
+        return None;
+    };
+    for filter in filters.iter_mut() {
+        let TargetFilter::Typed(filter) = filter else {
+            return None;
+        };
+        filter.properties.push(FilterProp::InAnyZone {
+            zones: vec![Zone::Battlefield, Zone::Graveyard],
+        });
+    }
+    filters.push(TargetFilter::SelfRef);
+    Some(step(kind, move_all(Zone::Exile, swept, None), None))
+}
+
+// ---------------------------------------------------------------------------
+// Lands of one type made another
+// ---------------------------------------------------------------------------
+
+/// "Choose a land type and a basic land type. Each land of the first chosen type becomes the
+/// second chosen type until end of turn." (Vision Charm) — CR 305.7. One player makes both
+/// choices, so the basic type is asked first and kept by the spell, and the land type is the
+/// last answer as the lands are found.
+fn lands_of_one_type_become_another(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("choose a land type and a basic land type"),
+        clause_joint,
+        tag("each land of the first chosen type becomes the second chosen type until end of turn"),
+    ))
+    .parse(lower);
+    parsed.ok()?;
+    let mut change = parse_effect_chain("lands you control gain flying until end of turn", kind);
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = &mut *change.effect
+    else {
+        return None;
+    };
+    let [lands] = static_abilities.as_mut_slice() else {
+        return None;
+    };
+    lands.affected = Some(TargetFilter::Typed(
+        TypedFilter::new(TypeFilter::Land).properties(vec![FilterProp::IsChosenLandType]),
+    ));
+    lands.modifications = vec![ContinuousModification::SetChosenBasicLandType];
+    lands.description = None;
+    let choose = |choice_type, persist, next| {
+        step(
+            kind,
+            Effect::Choose {
+                choice_type,
+                persist,
+                selection: Default::default(),
+                chooser: ControllerRef::You,
+            },
+            Some(next),
+        )
+    };
+    let land_type = choose(ChoiceType::LandType, false, change);
+    Some(choose(ChoiceType::BasicLandType, true, land_type))
+}
+
+// ---------------------------------------------------------------------------
+// One creature type written in place of another
+// ---------------------------------------------------------------------------
+
+/// "Change the text of <target> by replacing all instances of one creature type with another.
+/// The new creature type can't be Wall." (Artificial Evolution) — CR 612.2 + CR 608.2d: the
+/// type replaced is named first and kept by the spell; the new one is any other but Wall.
+fn one_creature_type_for_another(
+    text: &str,
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("change the text of "),
+        take_until(" by replacing all instances of one creature type with another"),
+        tag(" by replacing all instances of one creature type with another"),
+        clause_joint,
+        tag("the new creature type can't be wall"),
+    ))
+    .parse(lower);
+    let (_, (head, changed, ..)) = parsed.ok()?;
+    let (target, unread) = parse_target(&text[head.len()..head.len() + changed.len()]);
+    if !unread.trim().is_empty() {
+        return None;
+    }
+    let apply = Effect::GenericEffect {
+        static_abilities: vec![crate::types::ability::StaticDefinition::continuous()
+            .affected(TargetFilter::ParentTarget)
+            .modifications(vec![ContinuousModification::SubstituteTextWord {
+                substitution: crate::types::ability::TextSubstitutionSpec::ChosenCreatureTypes,
+            }])
+            .description(text.to_string())],
+        duration: Some(crate::types::ability::Duration::Permanent),
+        target: Some(target),
+        end_cost: None,
+    };
+    let mut apply = step(kind, apply, None);
+    apply.duration = Some(crate::types::ability::Duration::Permanent);
+    let choose = |choice_type, persist, next| {
+        step(
+            kind,
+            Effect::Choose {
+                choice_type,
+                persist,
+                selection: Default::default(),
+                chooser: ControllerRef::You,
+            },
+            Some(next),
+        )
+    };
+    let with = ChoiceType::UnnotedCreatureType {
+        among: CreatureTypeSource::NonWall,
+    };
+    let replaced = ChoiceType::CreatureType { options: vec![] };
+    Some(choose(replaced, true, choose(with, false, apply)))
+}
+
+/// "You choose how each player votes this turn. <rest>" (Illusion of Choice) — CR 701.38.
+fn votes_chosen_for_everyone(
+    text: &str,
+    lower: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("you choose how each player votes this turn"),
+        opt(preceded(tag(". "), rest)),
+    ))
+    .parse(lower);
+    let (_, (_, after)) = parsed.ok()?;
+    let after =
+        after.map(|after: &str| parse_effect_chain(&text[text.len() - after.len()..], kind));
+    Some(step(
+        kind,
+        Effect::AddRestriction {
+            restriction: crate::types::ability::GameRestriction::VotesChosenBy {
+                // Filled in as the effect resolves.
+                source: crate::types::identifiers::ObjectId(0),
+                expiry: crate::types::ability::RestrictionExpiry::EndOfTurn,
+                chooser: None,
+            },
+        },
+        after,
+    ))
+}
+
+/// "Have the value of X become 5." (Glava, Five-Advents Mage) — CR 107.3: the X of the spell
+/// or ability that triggered this one.
+fn announced_x_becomes(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, u32> = all_consuming(preceded(
+        (opt(tag("you may ")), tag("have the value of x become ")),
+        nom_primitives::parse_number,
+    ))
+    .parse(lower);
+    let modification = crate::types::ability::XModification::SetTo {
+        value: parsed.ok()?.1,
+    };
+    let mut block = step(kind, Effect::ModifyAnnouncedX { modification }, None);
+    block.optional = nom_primitives::scan_contains(lower, "you may");
+    Some(block)
+}
+
+/// "Gain control of that permanent for as long as that Aura is attached to it." (Eriette, the
+/// Beguiler) — CR 611.2b: the two objects of the attachment event, fixed as the effect begins.
+fn control_while_attached(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming((
+        tag("gain control of that "),
+        alt((tag("permanent"), tag("creature"))),
+        tag(" for as long as that "),
+        alt((tag("aura"), tag("equipment"))),
+        tag(" is attached to it"),
+    ))
+    .parse(lower);
+    parsed.ok()?;
+    let attached = TargetFilter::And {
+        filters: vec![
+            TargetFilter::TriggeringSource,
+            TargetFilter::Typed(TypedFilter::permanent().properties(vec![
+                FilterProp::AttachedTo {
+                    to: crate::types::ability::AttachmentReferent::Host {
+                        filter: Box::new(TargetFilter::EventTarget),
+                    },
+                },
+            ])),
+        ],
+    };
+    let mut control = step(
+        kind,
+        Effect::GainControl {
+            target: TargetFilter::EventTarget,
+        },
+        None,
+    );
+    control.duration = Some(crate::types::ability::Duration::ForAsLongAs {
+        condition: crate::types::ability::StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount { filter: attached },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        },
+    });
+    Some(control)
 }

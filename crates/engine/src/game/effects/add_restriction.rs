@@ -103,6 +103,12 @@ fn fill_runtime_fields(
         | GameRestriction::CantEnterBattlefieldFrom { source, .. } => {
             *source = ability.source_id;
         }
+        GameRestriction::VotesChosenBy {
+            source, chooser, ..
+        } => {
+            *source = ability.source_id;
+            *chooser = Some(original_controller);
+        }
     }
 
     // CR 101.2: "only N more spells this turn" counts from the spells the
@@ -263,7 +269,8 @@ fn fill_runtime_fields(
         // CantEnterBattlefieldFrom has no acting-player scope (it prohibits an
         // object zone transition, CR 614.1d), so there is nothing to lower here.
         GameRestriction::DamagePreventionDisabled { .. }
-        | GameRestriction::CantEnterBattlefieldFrom { .. } => {}
+        | GameRestriction::CantEnterBattlefieldFrom { .. }
+        | GameRestriction::VotesChosenBy { .. } => {}
     }
 
     // CR 201.2 + CR 611.2c: "can't cast spells with the same name as that
@@ -454,7 +461,8 @@ fn fill_runtime_fields(
         // CantEnterBattlefieldFrom, so there is no duration to lower — same as
         // DamagePreventionDisabled.
         GameRestriction::DamagePreventionDisabled { .. }
-        | GameRestriction::CantEnterBattlefieldFrom { .. } => {}
+        | GameRestriction::CantEnterBattlefieldFrom { .. }
+        | GameRestriction::VotesChosenBy { .. } => {}
     }
     true
 }

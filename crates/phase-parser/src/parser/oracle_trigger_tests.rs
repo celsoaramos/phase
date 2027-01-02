@@ -14000,7 +14000,8 @@ fn trigger_blocks_or_becomes_blocked_bare_no_combat_filter() {
 /// CR 509.1h + CR 509.3d: compound mode WITH a blocker/attacker qualifier
 /// (Mammoth Harness) — the "or becomes blocked by a creature" remainder must no
 /// longer be silently dropped, and "the other creature" must reach the subject
-/// parser as a `ParentTarget` grant.
+/// parser as a grant to the event's target: an Aura's `ParentTarget` binds to
+/// its host (`mf_relatos_20270101_14` plays both sides of the block).
 #[test]
 fn trigger_blocks_or_becomes_blocked_filtered_mammoth_harness() {
     let def = parse_trigger_line(
@@ -14020,7 +14021,7 @@ fn trigger_blocks_or_becomes_blocked_filtered_mammoth_harness() {
         .as_deref()
         .expect("Mammoth Harness body must lower to an execute ability");
     // "the other creature gains first strike" — the granted keyword targets the
-    // per-firing opposite creature (ParentTarget), never the enchanted host.
+    // per-firing opposite creature (EventTarget), never the enchanted host.
     // Reverting the subject.rs "the other <type>" arm degrades this to
     // Effect::Unimplemented (the fallback for an unrecognized subject phrase).
     assert!(
@@ -14031,8 +14032,8 @@ fn trigger_blocks_or_becomes_blocked_filtered_mammoth_harness() {
         Effect::GenericEffect { target, .. } => {
             assert_eq!(
                 *target,
-                Some(TargetFilter::ParentTarget),
-                "the keyword grant must apply to the OTHER creature (ParentTarget), not the host"
+                Some(TargetFilter::EventTarget),
+                "the keyword grant must apply to the OTHER creature of the pair, not the host"
             );
         }
         other => panic!("expected a targeted GenericEffect grant, got {other:?}"),
@@ -36650,7 +36651,7 @@ fn as_enters_or_face_up_stays_replacement_not_trigger() {
         &[],
     );
     assert!(parsed.triggers.is_empty());
-    assert_eq!(parsed.replacements.len(), 1);
+    assert_eq!(parsed.replacements.len(), 2);
 
     let parsed = parse_oracle_text(
         "As this creature enters or is turned face up, put X +1/+1 counters on it, where X is the number of other creatures you control.",
@@ -47747,10 +47748,9 @@ fn bill_potts_halves_share_one_once_each_turn_counter() {
 }
 
 /// Glava: the spell half gains its "{X} in its mana cost" qualifier (it fired on
-/// every permanent spell before); "Do this only once each turn" (CR 603.2h)
-/// keeps the activation half strict.
+/// every permanent spell before), and both halves change the X of what triggered them.
 #[test]
-fn glava_spell_half_keeps_its_x_qualifier_and_activation_half_is_strict() {
+fn glava_reads_x_on_both_halves() {
     let triggers = cast_or_activate_triggers(GLAVA, "Glava, Five-Advents Mage", "Creature");
     assert_eq!(triggers.len(), 2, "{triggers:#?}");
     assert_eq!(triggers[0].mode, TriggerMode::SpellCast);
@@ -47770,11 +47770,22 @@ fn glava_spell_half_keeps_its_x_qualifier_and_activation_half_is_strict() {
         })
     );
     assert!(triggers[0].optional);
-    assert!(
-        matches!(triggers[1].mode, TriggerMode::Unknown(_)),
-        "{:?}",
-        triggers[1].mode
+    assert_eq!(triggers[1].mode, TriggerMode::AbilityActivated);
+    assert_eq!(
+        triggers[1].condition,
+        Some(TriggerCondition::ActivatedAbilityIsNonMana)
     );
+    for trigger in &triggers {
+        assert!(
+            matches!(
+                &*trigger.execute.as_deref().expect("body").effect,
+                Effect::ModifyAnnouncedX {
+                    modification: crate::types::ability::XModification::SetTo { value: 5 }
+                }
+            ),
+            "{trigger:#?}"
+        );
+    }
 }
 
 /// Neerdiv: the "or activate an ability of a card in your graveyard" leg is a trigger of
@@ -48082,18 +48093,12 @@ fn two_streams_facility_event_level_limit_is_not_shared() {
     );
 }
 
-/// The cast-or-activate split is unchanged: Glava's activation half stays a strict
-/// failure and its spell half carries no leader offset.
+/// CR 603.2h: "Do this only once each turn" is one limit over both halves of Glava's ability.
 #[test]
-fn cast_or_activate_split_keeps_its_strict_activation_half_unmarked() {
+fn cast_or_activate_split_shares_the_indicated_action_limit() {
     let triggers = cast_or_activate_triggers(GLAVA, "Glava, Five-Advents Mage", "Creature");
     assert_eq!(triggers.len(), 2, "{triggers:#?}");
-    assert!(
-        matches!(triggers[1].mode, TriggerMode::Unknown(_)),
-        "{:?}",
-        triggers[1].mode
-    );
-    assert_eq!(leader_offsets(&triggers), vec![None, None]);
+    assert_eq!(leader_offsets(&triggers), vec![None, Some(1)]);
 }
 
 // CR 603.4 + CR 722.3a: Woodwork Prodigy (FRA) front face, verbatim Oracle —

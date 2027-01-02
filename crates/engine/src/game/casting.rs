@@ -906,6 +906,29 @@ pub(crate) fn concretize_sacrifice_requirement(
     }
 }
 
+/// CR 601.2c + CR 115.1: the targets of a spell or ability being announced that its controller
+/// doesn't pick by hand: chosen at random by the game ("any target chosen at random", Goblin Test
+/// Pilot), or the only legal assignment. `None` means the controller must be asked.
+fn select_targets_without_prompt(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    target_slots: &[TargetSelectionSlot],
+    constraints: &[crate::types::game_state::TargetSelectionConstraint],
+    player: PlayerId,
+    events: &mut Vec<GameEvent>,
+) -> Result<Option<Vec<Option<TargetRef>>>, EngineError> {
+    if !matches!(
+        ability.target_selection_mode,
+        crate::types::ability::TargetSelectionMode::Random
+    ) {
+        return auto_select_targets_for_ability(state, ability, target_slots, constraints);
+    }
+    let targets =
+        super::ability_utils::random_select_targets_for_ability(state, target_slots, constraints)?;
+    events.push(GameEvent::ActedAtRandom { player_id: player });
+    Ok(Some(targets))
+}
+
 /// Emit `BecomesTarget` events for each target at target declaration.
 ///
 /// Crime commitment is deliberately separate: CR 700.13's targeting
@@ -25695,12 +25718,13 @@ fn continue_with_prepared(
             // "an opponent chooses —"). Target selection still belongs to the
             // controller (CR 115.1) — `pending_cast` keeps the caster.
             let mode_chooser = resolve_modal_chooser(state, &capped, player, prepared.object_id);
-            return Ok(WaitingFor::ModeChoice {
+            let prompt = WaitingFor::ModeChoice {
                 player: mode_chooser,
                 modal: capped,
                 pending_cast: Box::new(pending_modal),
                 unavailable_modes,
-            });
+            };
+            return super::casting_targets::mode_prompt_or_draw(state, prompt, events);
         }
 
         // CR 608.2 + CR 109.5: Use the canonical builder so the spell's full
@@ -26290,9 +26314,14 @@ fn continue_with_prepared(
             &target_slots,
             &mut target_constraints,
         );
-        if let Some(targets) =
-            auto_select_targets_for_ability(state, &resolved, &target_slots, &target_constraints)?
-        {
+        if let Some(targets) = select_targets_without_prompt(
+            state,
+            &resolved,
+            &target_slots,
+            &target_constraints,
+            player,
+            events,
+        )? {
             let mut resolved = resolved;
             assign_selected_slots_in_chain(state, &mut resolved, &targets)?;
             let event_start = events.len();
@@ -33485,6 +33514,75 @@ pub(crate) fn find_non_self_sacrifice_cost(cost: &AbilityCost) -> Option<&Sacrif
     }
 }
 
+/// CR 118.3 + CR 601.2h: whether the permanents a "{1}, Sacrifice an artifact token" cost
+/// needs are the very ones its mana would be sacrificed for (Sophia, Dogged Detective with one
+/// Treasure and nothing else). Each leg is payable alone; the whole cost isn't.
+fn sacrifice_leg_starves_mana(
+    state: &GameState,
+    player: PlayerId,
+    source_id: ObjectId,
+    cost: &AbilityCost,
+    ability_index: usize,
+    life: &ActivationLifeWindow,
+) -> bool {
+    let AbilityCost::Composite { costs } = cost else {
+        return false;
+    };
+    let Some(mana) = costs
+        .iter()
+        .find(|leg| matches!(leg, AbilityCost::Mana { cost } if !cost.is_without_paying_mana()))
+    else {
+        return false;
+    };
+    let Some(sacrifice) = find_non_self_sacrifice_cost(cost) else {
+        return false;
+    };
+    let eligible =
+        find_eligible_sacrifice_targets(state, player, source_id, None, &sacrifice.target);
+    let Some((needed, _)) = sacrifice_cost_bounds(&sacrifice.requirement, eligible.len(), None)
+    else {
+        return false;
+    };
+    let (for_mana, spare): (Vec<_>, Vec<_>) = eligible.into_iter().partition(|id| {
+        state.objects.get(id).is_some_and(|object| {
+            object.abilities.iter().any(|ability| {
+                super::mana_abilities::is_mana_ability(ability)
+                    && ability
+                        .cost
+                        .as_ref()
+                        .is_some_and(super::mana_abilities::ability_cost_sacrifices_source)
+            })
+        })
+    });
+    if spare.len() >= needed {
+        return false;
+    }
+    let held: Vec<(ObjectId, ReservedUse)> = spare
+        .into_iter()
+        .chain(for_mana)
+        .take(needed)
+        .map(|id| (id, ReservedUse::Present))
+        .collect();
+    reserved_payment_state(
+        state,
+        player,
+        &PaymentReservation {
+            life: 0,
+            objects: &held,
+        },
+    )
+    .is_some_and(|held_state| {
+        !can_pay_ability_cost_now(
+            &held_state,
+            player,
+            source_id,
+            mana,
+            Some(ability_index),
+            life,
+        )
+    })
+}
+
 /// Which battlefield-removing non-mana cost leg a composite carries. Each is a
 /// distinct CR keyword action / zone change but all remove a permanent from the
 /// battlefield (CR 701.21a Sacrifice / CR 701.13a Exile / plain bounce), so the
@@ -34492,6 +34590,7 @@ fn alternative_keyword_kind(tag: AbilityTag) -> Option<KeywordKind> {
         AbilityTag::Cycling => Some(KeywordKind::Cycling),
         AbilityTag::Boast
         | AbilityTag::Evolve
+        | AbilityTag::Training
         | AbilityTag::Exhaust
         | AbilityTag::Outlast
         | AbilityTag::Backup
@@ -37072,7 +37171,8 @@ pub(crate) fn activation_verdict(
     // Pithing-Needle / City-of-Solitude / Damping-Matrix-class static while
     // `handle_activate_ability` still permits it). Plot's timing is enforced by
     // AsSorcery in check_activation_restrictions below, outside this guard.
-    if !suspend && !is_plot_special_action(&ability_def) {
+    if !suspend && !is_plot_special_action(&ability_def) && !is_discard_special_action(&ability_def)
+    {
         // CR 602.5 + CR 603.2a: Consult active CantBeActivated statics — a player can't
         // begin to activate an ability that's prohibited from being activated. Note this
         // only affects activated abilities (CR 603.2a: triggered abilities are unaffected
@@ -37183,9 +37283,21 @@ pub(crate) fn activation_verdict(
     // CR 118.3: the resource-availability gate — the ONE evaluation.
     // CR 107.4f + CR 119.4: an automatic payment's Phyrexian life is also
     // judged in its payer's order, before any mana source is tapped.
+    // CR 601.2b + CR 602.2b: "X can't be 0" (Lair of the Hydra) — the least X the player may
+    // announce has to be payable too.
+    let least_x = ability_def.min_x_value;
+    let least_x_unpayable = least_x > 0
+        && affordability_cost
+            .as_ref()
+            .and_then(casting_costs::extract_x_mana_cost)
+            .is_some_and(|(mana, _)| {
+                casting_costs::max_x_value(state, player, &mana, Some(source_id)) < least_x
+            });
     let cost_not_payable = proved_unpayable
+        || least_x_unpayable
         || affordability_cost.as_ref().is_some_and(|cost| {
             !can_pay_ability_cost_now(state, player, source_id, cost, Some(ability_index), &life)
+                || sacrifice_leg_starves_mana(state, player, source_id, cost, ability_index, &life)
                 || (matches!(life, ActivationLifeWindow::Current)
                     && !automatic_activation_phyrexian_life_payable_now(
                         state,
@@ -38696,7 +38808,8 @@ fn activate_with_cost_carrier(
     // check_activation_restrictions (below), which stays outside this guard — so
     // skipping these gates loses no timing protection.
     let suspend = is_suspend_special_action(state.objects.get(&source_id), &ability_def);
-    if !suspend && !is_plot_special_action(&ability_def) {
+    if !suspend && !is_plot_special_action(&ability_def) && !is_discard_special_action(&ability_def)
+    {
         // CR 602.5 + CR 603.2a: Reject activation if any CantBeActivated static
         // prohibits the player from activating this permanent's activated abilities.
         // CR 605.1a: The exemption gate (Pithing Needle's "unless they're mana
@@ -40003,9 +40116,14 @@ fn activate_with_cost_carrier(
             &target_slots,
             &mut target_constraints,
         );
-        if let Some(targets) =
-            auto_select_targets_for_ability(state, &resolved, &target_slots, &target_constraints)?
-        {
+        if let Some(targets) = select_targets_without_prompt(
+            state,
+            &resolved,
+            &target_slots,
+            &target_constraints,
+            player,
+            events,
+        )? {
             let mut resolved = resolved;
             assign_selected_slots_in_chain(state, &mut resolved, &targets)?;
             // CR 602.2b + CR 601.2c: automatic target selection still
@@ -40156,6 +40274,13 @@ fn activate_with_cost_carrier(
         super::effects::grant_permission::resolve(state, &resolved, events).map_err(|e| {
             EngineError::ActionNotAllowed(format!("plot special action failed: {e}"))
         })?;
+        priority::clear_priority_passes(state);
+        return Ok(WaitingFor::Priority { player });
+    }
+
+    // CR 116.2e: the discard paid above was the whole special action. Nothing goes on the
+    // stack and no ability was activated.
+    if is_discard_special_action(&ability_def) {
         priority::clear_priority_passes(state);
         return Ok(WaitingFor::Priority { player });
     }
@@ -41342,6 +41467,22 @@ pub(crate) fn collect_activation_cost_modifiers(
         match delta {
             // CR 601.2f + CR 118.7: self-referential text uses the same
             // Reduce/Raise axis as external ability-cost statics, and is unfloored.
+            Some(RiderAmount::Exact(delta))
+                if !rider.symbols.is_empty() && rider.mode == CostModifyMode::Reduce =>
+            {
+                // CR 118.7c: a flat reduction that names colored symbols.
+                modifiers.reductions.push(CostReductionEntry {
+                    amount: ManaCost::Cost {
+                        shards: rider.symbols.clone(),
+                        generic: delta,
+                    },
+                    multiplier: 1,
+                    reach: CostReductionReach::SpillsToGeneric,
+                    provenance: ReductionProvenance::AbilityCostRider,
+                    display_name: source_name.to_string(),
+                    minimum_mana: 0,
+                });
+            }
             Some(RiderAmount::Exact(delta)) => modifiers.push(
                 rider.mode,
                 delta,
@@ -41368,6 +41509,7 @@ pub(crate) fn collect_activation_cost_modifiers(
     // (active_keyword == None) — so skipping the whole collection is equivalent to
     // skipping just the "activated" arm, and clearer.
     if !is_plot_special_action(ability_def)
+        && !is_discard_special_action(ability_def)
         && !is_suspend_special_action(state.objects.get(&source_id), ability_def)
     {
         collect_static_activated_ability_cost_modifiers(
@@ -43137,12 +43279,33 @@ enum RiderAmount {
     UnboundedByTargets,
 }
 
+/// CR 118.7b + CR 118.7c: cancel the symbols `entry` names against matching symbols of the
+/// activation cost, and return how many found none and reduce generic mana instead.
+fn cancel_symbols_in_cost(cost: &mut AbilityCost, entry: &CostReductionEntry) -> u32 {
+    fn cancel(cost: &mut AbilityCost, symbol: ManaCostShard) -> bool {
+        match cost {
+            AbilityCost::Mana {
+                cost: ManaCost::Cost { shards, .. },
+            } => shards
+                .iter()
+                .position(|shard| cost_shard_matches_reduction(*shard, symbol))
+                .map(|index| shards.remove(index))
+                .is_some(),
+            AbilityCost::Composite { costs } => costs.iter_mut().any(|sub| cancel(sub, symbol)),
+            _ => false,
+        }
+    }
+    let ManaCost::Cost { shards, .. } = &entry.amount else {
+        return 0;
+    };
+    (0..entry.multiplier)
+        .flat_map(|_| shards.iter())
+        .filter(|symbol| !cancel(cost, **symbol))
+        .count() as u32
+}
+
 /// CR 601.2f: the generic reduction one activation entry applies.
 fn activation_reduction_amount(entry: &CostReductionEntry) -> u32 {
-    debug_assert!(
-        !entry.is_order_relevant(),
-        "activation reductions are generic-only (CR 118.7a)"
-    );
     let per = match &entry.amount {
         ManaCost::Cost { generic, .. } => *generic,
         _ => 0,
@@ -43218,9 +43381,10 @@ pub(crate) fn fold_activation_cost(
         }),
     }
     for entry in ordered {
+        let unmatched = cancel_symbols_in_cost(&mut cost, entry);
         reduce_generic_in_selected_cost(
             &mut cost,
-            activation_reduction_amount(entry),
+            activation_reduction_amount(entry).saturating_add(unmatched),
             entry.minimum_mana,
             native,
         );
@@ -44380,6 +44544,21 @@ pub(super) fn effect_is_plot_grant(effect: &Effect) -> bool {
 /// gate the CR 702.170b special-action intercept in `handle_activate_ability`.
 pub(super) fn is_plot_special_action(ability_def: &AbilityDefinition) -> bool {
     effect_is_plot_grant(&ability_def.effect)
+}
+
+/// CR 116.2e: "You may discard this card any time you could cast an instant" (Circling
+/// Vultures) is a special action from the hand whose whole content is the discard: the
+/// parsed shape is a hand ability that costs the card itself and does nothing more.
+pub(super) fn is_discard_special_action(ability_def: &AbilityDefinition) -> bool {
+    matches!(&*ability_def.effect, Effect::NoOp)
+        && ability_def.activation_zone == Some(Zone::Hand)
+        && matches!(
+            &ability_def.cost,
+            Some(AbilityCost::Discard {
+                self_scope: crate::types::ability::DiscardSelfScope::SourceCard,
+                ..
+            })
+        )
 }
 
 /// CR 702.62a: how many time counters a suspend hand action puts on the card.

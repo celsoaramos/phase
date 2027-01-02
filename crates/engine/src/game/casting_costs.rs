@@ -3432,10 +3432,13 @@ fn handle_decide_kicker_cost(
     };
 
     if !pay {
+        // CR 601.2b: the answer stands for the whole cast, also when the cost is looked at
+        // again after targets are chosen.
+        if !pending.declined_kickers.contains(&variant) {
+            pending.declined_kickers.push(variant);
+        }
         if repeatability.is_repeatable() {
             pending.additional_cost_flow = None;
-        } else if !pending.declined_kickers.contains(&variant) {
-            pending.declined_kickers.push(variant);
         }
         return finish_pending_cost_or_cast(state, player, pending, events);
     }
@@ -3486,6 +3489,9 @@ fn next_kicker_option(
     };
 
     if repeatability.is_repeatable() {
+        if pending.declined_kickers.contains(&KickerVariant::First) {
+            return None;
+        }
         let cost = costs.first()?.clone();
         return Some((
             KickerVariant::First,
@@ -3515,6 +3521,32 @@ fn next_kicker_option(
     None
 }
 
+/// CR 601.2b + CR 601.2h: one more kicker beside the ones already declared and not yet paid. A
+/// spell with targets declares every kicker before it pays any (Comet Storm), so each new one
+/// is payable only together with those.
+fn cost_with_declared_kickers(pending: &PendingCast, cost: AbilityCost) -> AbilityCost {
+    let Some(AdditionalCost::Kicker { costs, .. }) = &pending.additional_cost_flow else {
+        return cost;
+    };
+    let mut all: Vec<AbilityCost> = pending
+        .declared_kickers_to_pay
+        .iter()
+        .filter_map(|variant| {
+            costs
+                .get(match variant {
+                    KickerVariant::First => 0,
+                    KickerVariant::Second => 1,
+                })
+                .cloned()
+        })
+        .collect();
+    if all.is_empty() {
+        return cost;
+    }
+    all.push(cost);
+    AbilityCost::Composite { costs: all }
+}
+
 fn next_offerable_kicker_option(
     state: &mut GameState,
     player: PlayerId,
@@ -3540,8 +3572,12 @@ fn next_offerable_kicker_option(
         preview.ability.context.additional_cost_paid = true;
         preview.ability.context.kickers_paid.push(variant);
         let prior_pending = state.pending_cast.replace(Box::new(preview));
-        let offerable =
-            additional_cost_declaration_is_offerable(state, player, pending, cost.clone());
+        let offerable = additional_cost_declaration_is_offerable(
+            state,
+            player,
+            pending,
+            cost_with_declared_kickers(pending, cost.clone()),
+        );
         state.pending_cast = prior_pending;
         if offerable? {
             return Ok(Some((variant, cost, repeatability)));
@@ -4578,12 +4614,13 @@ pub(crate) fn finish_pending_cost_or_cast(
             &pending.ability.context,
         );
         pending.target_constraints = target_constraints_from_modal(&capped);
-        return Ok(WaitingFor::ModeChoice {
+        let prompt = WaitingFor::ModeChoice {
             player,
             modal: capped,
             pending_cast: Box::new(pending),
             unavailable_modes,
-        });
+        };
+        return super::casting_targets::mode_prompt_or_draw(state, prompt, events);
     }
 
     // CR 601.2b: If a Required additional cost was deferred while an optional cost
@@ -5097,6 +5134,9 @@ pub(super) fn continue_deferred_target_selection(
     ) {
         let targets =
             random_select_targets_for_ability(state, &target_slots, &pending.target_constraints)?;
+        events.push(GameEvent::ActedAtRandom {
+            player_id: pending.ability.controller,
+        });
         let mut ability = pending.ability.clone();
         assign_selected_slots_in_chain(state, &mut ability, &targets)?;
         pending.ability = ability;
@@ -12252,6 +12292,7 @@ pub(super) fn push_activated_ability_to_stack(
                 crate::types::ability::TargetSelectionMode::Random
             ) {
                 let targets = random_select_targets_for_ability(state, &target_slots, &[])?;
+                events.push(GameEvent::ActedAtRandom { player_id: player });
                 assign_selected_slots_in_chain(state, &mut resolved, &targets)?;
                 let mut pending = pending(resolved);
                 pending.crime_candidate = super::casting::targets_commit_crime(
@@ -13161,12 +13202,13 @@ pub(super) fn begin_modal_additional_cost_declaration(
         pending.linked_exile = linked_exile;
         pending.payment_mode = payment_mode;
         pending.target_constraints = target_constraints_from_modal(&capped);
-        return Ok(WaitingFor::ModeChoice {
+        let prompt = WaitingFor::ModeChoice {
             player,
             modal: capped,
             pending_cast: Box::new(pending),
             unavailable_modes,
-        });
+        };
+        return super::casting_targets::mode_prompt_or_draw(state, prompt, events);
     };
 
     let mut pending = PendingCast::new(object_id, card_id, ability, cost);
@@ -18757,6 +18799,8 @@ pub(super) struct CostLockInput {
     pub deferred_tapped_permanents: Vec<crate::types::game_state::DeferredSpellTap>,
     pub unpaid_replicate_energy: u32,
     pub restore_face_down_in_origin_zone: Option<bool>,
+    /// CR 601.2b: kickers turned down before targets were chosen stay turned down.
+    pub declined_kickers: Vec<KickerVariant>,
 }
 
 impl CostLockInput {
@@ -18774,6 +18818,7 @@ impl CostLockInput {
             deferred_tapped_permanents: pending.deferred_tapped_permanents.clone(),
             unpaid_replicate_energy: pending.unpaid_replicate_energy,
             restore_face_down_in_origin_zone: pending.restore_face_down_in_origin_zone,
+            declined_kickers: pending.declined_kickers.clone(),
         }
     }
 
@@ -18798,6 +18843,7 @@ impl CostLockInput {
             .clone_from(&self.deferred_tapped_permanents);
         pending.unpaid_replicate_energy = self.unpaid_replicate_energy;
         pending.restore_face_down_in_origin_zone = self.restore_face_down_in_origin_zone;
+        pending.declined_kickers.clone_from(&self.declined_kickers);
     }
 }
 

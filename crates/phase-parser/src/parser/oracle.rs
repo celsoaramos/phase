@@ -7184,8 +7184,10 @@ fn trigger_is_ltb_return_with_entry_modifier(def: &TriggerDefinition) -> bool {
 /// you control" — Worldgorger Dragon). An exile with a printed duration
 /// ("until ...") is not this class.
 fn trigger_is_etb_linked_exile(def: &TriggerDefinition) -> bool {
-    def.mode == TriggerMode::ChangesZone
-        && def.destination == Some(Zone::Battlefield)
+    // CR 702.149c: an exile on "trains" (Savior of Ollenbock) supplies the same
+    // linked return.
+    let enters = def.mode == TriggerMode::ChangesZone && def.destination == Some(Zone::Battlefield);
+    (enters || def.mode == TriggerMode::Trains)
         && def.execute.as_deref().is_some_and(|ex| {
             ex.duration.is_none()
                 && matches!(
@@ -10232,6 +10234,7 @@ fn parse_normalized_oracle_ir(
                 ir.shell.cost_reduction = Some(CostReduction {
                     mode: crate::types::statics::CostModifyMode::Reduce,
                     amount_per: 1,
+                    symbols: Vec::new(),
                     count: QuantityExpr::Ref {
                         qty: QuantityRef::SelfManaValue,
                     },
@@ -10926,6 +10929,11 @@ fn parse_normalized_oracle_ir(
         // Monarch) — must run before the static parser, which reads "you may cast
         // this card from your graveyard" as a permission and declines the
         // alternative-cost rider.
+        if let Some(action) = super::oracle_cost::parse_discard_special_action(&line) {
+            emitter.ability_at(item_line, action);
+            i += 1;
+            continue;
+        }
         if let Some(kw) = super::oracle_special::parse_printed_escape_line(&line) {
             emitter.keyword_at(item_line, kw);
             i += 1;
@@ -11468,9 +11476,8 @@ fn parse_normalized_oracle_ir(
             //
             // Plan 05b U0-40: the recognizer returns typed IR nodes instead of
             // pushing into the shared scratch. Emission order reproduces
-            // `drain_result_vectors`' CATEGORY order exactly — the face-up
-            // residual (an ability) first, then the per-mode statics, then the
-            // choice replacement — because `emit_at` stamps
+            // `drain_result_vectors`' CATEGORY order exactly — the per-mode
+            // statics, then the choice replacements — because `emit_at` stamps
             // `ordinal_within_span` in emission order. Emitting directly rather
             // than draining the scratch is safe for the same reason the
             // `lower_as_enters_or_face_up_counters` site below gives: every
@@ -11480,9 +11487,6 @@ fn parse_normalized_oracle_ir(
             // below is unchanged.
             if is_as_enters_becomes_choice_pattern(&lower) {
                 if let Some(modal_ir) = lower_as_enters_becomes_choice_modal(&line) {
-                    if let Some(residual) = modal_ir.face_up_residual {
-                        emitter.ability_at(item_line, residual);
-                    }
                     emitter.emit_ir_nodes_at(item_line, modal_ir.nodes, OuterRoute::Modal);
                     if result.modal.is_some() {
                         modal_line.get_or_insert(item_line);
@@ -16852,8 +16856,17 @@ fn strip_cost_reduction_node(
         ..
     } = *sub.effect
     {
-        if let Some(reduction) = super::oracle_cost::try_parse_cost_reduction(&desc.to_lowercase())
-        {
+        let lower = desc.to_lowercase();
+        let reduction = super::oracle_cost::try_parse_cost_reduction(&lower).or_else(|| {
+            // A closing "this turn" was read as the clause's duration; it belongs to the
+            // condition ("if another creature with flying entered … this turn", Flying Drone).
+            (sub.duration == Some(Duration::UntilEndOfTurn))
+                .then(|| {
+                    super::oracle_cost::try_parse_cost_reduction(&format!("{lower} this turn"))
+                })
+                .flatten()
+        });
+        if let Some(reduction) = reduction {
             // Remove this node, promote its child (usually None).
             *slot = sub.sub_ability.take();
             return Some(reduction);

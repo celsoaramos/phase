@@ -1679,6 +1679,7 @@ fn parse_quantity_ref_inner(input: &str) -> OracleResult<'_, QuantityRef> {
     alt((
         alt((
             parse_kicker_count_number_ref,
+            parse_spells_cast_before_that_spell,
             parse_guessed_number_ref,
             parse_object_count_by_shared_quality,
             parse_chosen_number_ref,
@@ -3193,7 +3194,7 @@ fn parse_object_property_aggregate<'a>(
     ) {
         if let Ok(aggregate) = PropertyAggregate::new(
             function,
-            property.clone(),
+            property,
             CardTypeSetSource::TargetedObjects { slot: None },
         ) {
             return Ok((rest, Ok(QuantityRef::PropertyAggregate(aggregate))));
@@ -8614,6 +8615,39 @@ fn parse_for_each_recipient_attack_count(input: &str) -> OracleResult<'_, Quanti
 /// meaning.
 fn parse_for_each_spells_before_triggering_spell(input: &str) -> OracleResult<'_, QuantityRef> {
     let (rest, _) = tag("other ").parse(input)?;
+    map(
+        terminated(
+            parse_spells_of_types,
+            tag(" you've cast before it this turn"),
+        ),
+        |filter| QuantityRef::SpellsCastBeforeTriggeringSpell {
+            scope: CountScope::Controller,
+            filter: Some(filter),
+        },
+    )
+    .parse(rest)
+}
+
+/// "the number of instant and sorcery spells cast this turn before that spell" (Sentinel
+/// Tower) — every player's spells, up to the one that triggered the ability.
+fn parse_spells_cast_before_that_spell(input: &str) -> OracleResult<'_, QuantityRef> {
+    map(
+        delimited(
+            opt(tag("the number of ")),
+            parse_spells_of_types,
+            tag(" cast this turn before that spell"),
+        ),
+        |filter| QuantityRef::SpellsCastBeforeTriggeringSpell {
+            scope: CountScope::All,
+            filter: Some(filter),
+        },
+    )
+    .parse(input)
+}
+
+/// "<type> [and|or <type>] spell[s]".
+fn parse_spells_of_types(input: &str) -> OracleResult<'_, TargetFilter> {
+    let rest = input;
     let (rest, first_type) = parse_type_filter_word(rest)?;
     let (rest, second_type) = opt(preceded(
         alt((tag(" and "), tag(" or "))),
@@ -8622,7 +8656,6 @@ fn parse_for_each_spells_before_triggering_spell(input: &str) -> OracleResult<'_
     .parse(rest)?;
     let (rest, _) = tag(" spell").parse(rest)?;
     let (rest, _) = opt(tag("s")).parse(rest)?;
-    let (rest, _) = tag(" you've cast before it this turn").parse(rest)?;
     let first = TargetFilter::Typed(TypedFilter::new(first_type));
     let filter = match second_type {
         Some(second_type) => TargetFilter::Or {
@@ -8630,13 +8663,7 @@ fn parse_for_each_spells_before_triggering_spell(input: &str) -> OracleResult<'_
         },
         None => first,
     };
-    Ok((
-        rest,
-        QuantityRef::SpellsCastBeforeTriggeringSpell {
-            scope: CountScope::Controller,
-            filter: Some(filter),
-        },
-    ))
+    Ok((rest, filter))
 }
 
 /// CR 120.1 + CR 603.2c + CR 608.2c: "opponent(s) dealt damage [this way]"
@@ -9116,6 +9143,7 @@ fn parse_for_each_clause_ref_arms<'a>(
             alt((
                 parse_chroma_permanents_symbols,
                 parse_mana_symbols_in_object_mana_cost_for_each,
+                parse_mana_symbols_among_those_cards,
             )),
             // CR 205.2a: "for each card type among <population>" and "card type
             // they share with <population>" share the population grammar; nested
@@ -10036,6 +10064,30 @@ fn parse_name_sticker_set(input: &str) -> OracleResult<'_, NameStickerSet> {
         ),
     ))
     .parse(input)
+}
+
+/// CR 107.4 + CR 202.1 + CR 608.2c: "<color> mana symbol in those cards' mana costs"
+/// (Phosphorescent Feast) — the symbols summed over the cards the instruction before it
+/// set apart.
+fn parse_mana_symbols_among_those_cards(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, color) = super::primitives::parse_color(input)?;
+    let (rest, _) = (
+        tag(" mana symbol"),
+        opt(tag("s")),
+        tag(" in those cards' mana costs"),
+    )
+        .parse(rest)?;
+    let aggregate = crate::types::ability::PropertyAggregate::new(
+        AggregateFunction::Sum,
+        ObjectProperty::ManaSymbolCount(color),
+        crate::types::ability::CardTypeSetSource::TrackedSet {
+            set: Default::default(),
+            caused_by: None,
+            filter: None,
+        },
+    )
+    .map_err(|_| oracle_err(input))?;
+    Ok((rest, QuantityRef::PropertyAggregate(aggregate)))
 }
 
 /// CR 107.4 + CR 202.1: Parse

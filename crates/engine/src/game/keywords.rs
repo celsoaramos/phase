@@ -9,7 +9,7 @@ use crate::types::ability::{
     TargetFilter,
 };
 use crate::types::events::GameEvent;
-use crate::types::game_state::{CastingVariant, GameState, WaitingFor};
+use crate::types::game_state::{CastingVariant, GameState, NinjutsuEntry, WaitingFor};
 use crate::types::identifiers::{CardId, ObjectId};
 use crate::types::keywords::{
     BestowCost, BlitzCost, EmbalmCost, EmergeCost, EternalizeCost, EvokeCost, FlashbackCost,
@@ -2497,29 +2497,50 @@ pub fn activate_ninjutsu(
     // `ZoneMoveRequest::cost`, not `effect`.
     //
     // Route through the zone-change pipeline so a board-wide `Moved` "would leave
-    // the battlefield → ... instead" redirect is consulted. No DESTINATION-GATED
-    // (`destination_zone(Hand)`) Moved replacement exists in the current pool, but
-    // a `destination_zone: None` wildcard CAN match this battlefield→hand move:
-    // notably unearth (CR 702.84a, `database/unearth.rs`) installs a SelfRef
-    // "if it would leave the battlefield, exile it instead" redirect, so an
-    // unearthed attacker returned by ninjutsu is now correctly redirected to EXILE
-    // instead of hand (the raw mover this replaced silently violated CR 702.84a).
-    // The consult also future-proofs the site per the single-entry principle.
-    // Attributed to the ninja entering the battlefield. Hand destination has no
-    // counters, so a Hand-landing delivery cannot pause; a redirect to a
-    // non-pausing zone (exile) is likewise `Done`. Assert `Done` rather than
-    // discarding the result so a future reachable pause trips tests instead of
-    // silently executing past a parked prompt.
-    let return_result = zone_pipeline::move_object(
+    // the battlefield → ... instead" redirect is consulted: unearth (CR 702.84a,
+    // `database/unearth.rs`) exiles the returned attacker instead, and the owner
+    // of a returned commander may put it into the command zone instead (CR 903.9b),
+    // a choice the rest of the activation waits for. Attributed to the ninja
+    // entering the battlefield.
+    let entry = NinjutsuEntry {
+        player,
+        ninjutsu_obj_id,
+        cast_variant: variant.into(),
+        defending_player,
+        attack_target,
+        returned: creature_to_return,
+    };
+    match zone_pipeline::move_object(
         state,
         ZoneMoveRequest::cost(creature_to_return, Zone::Hand, ninjutsu_obj_id),
         events,
-    );
-    debug_assert!(
-        matches!(return_result, zone_pipeline::ZoneMoveResult::Done),
-        "ninjutsu return must not pause (Hand has no counters; redirects land in non-pausing zones today)"
-    );
+    ) {
+        zone_pipeline::ZoneMoveResult::Done => enter_by_ninjutsu(state, entry, events),
+        zone_pipeline::ZoneMoveResult::NeedsChoice(_)
+        | zone_pipeline::ZoneMoveResult::NeedsAuraAttachmentChoice => {
+            zone_pipeline::defer_completion_on_pause(
+                state,
+                crate::types::game_state::BatchCompletion::NinjutsuReturned { entry },
+            );
+        }
+    }
+    Ok(())
+}
 
+/// CR 702.49a + CR 702.49c: the ninja enters once the attacker its activation returned has left.
+pub(crate) fn enter_by_ninjutsu(
+    state: &mut GameState,
+    entry: NinjutsuEntry,
+    events: &mut Vec<GameEvent>,
+) {
+    let NinjutsuEntry {
+        player,
+        ninjutsu_obj_id,
+        cast_variant,
+        defending_player,
+        attack_target,
+        returned: creature_to_return,
+    } = entry;
     // Remove the returned creature from combat state if it was an attacker
     if let Some(combat) = state.combat.as_mut() {
         combat
@@ -2553,7 +2574,7 @@ pub fn activate_ninjutsu(
     let ninjutsu_placement = crate::types::game_state::BatchCompletion::NinjutsuPlacement {
         player,
         ninjutsu_obj_id,
-        cast_variant: variant.into(),
+        cast_variant,
         defending_player,
         attack_target,
     };
@@ -2573,13 +2594,13 @@ pub fn activate_ninjutsu(
             // `NeedsChoice` arms below.
             if ninjutsu_entry_paused_on_mid_entry_choice(state) {
                 super::zone_pipeline::defer_completion_on_pause(state, ninjutsu_placement);
-                return Ok(());
+                return;
             }
         }
         super::zone_pipeline::ZoneMoveResult::NeedsChoice(_)
         | super::zone_pipeline::ZoneMoveResult::NeedsAuraAttachmentChoice => {
             super::zone_pipeline::defer_completion_on_pause(state, ninjutsu_placement);
-            return Ok(());
+            return;
         }
     }
 
@@ -2587,13 +2608,11 @@ pub fn activate_ninjutsu(
         state,
         player,
         ninjutsu_obj_id,
-        variant.into(),
+        cast_variant,
         defending_player,
         attack_target,
         events,
     );
-
-    Ok(())
 }
 
 /// CR 614.12a + CR 707.9: True when the ninja's battlefield entry paused on an

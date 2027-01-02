@@ -343,6 +343,33 @@ fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
         })
     };
     let bids = || evidence.any_effect(|effect| matches!(effect, Effect::BidLife { .. }));
+    let casts_masked = || evidence.any_effect(|effect| matches!(effect, Effect::MaskedCast { .. }));
+    let discards_itself = || {
+        evidence.any::<AbilityCost>(|cost| {
+            matches!(
+                cost,
+                AbilityCost::Discard {
+                    self_scope: crate::types::ability::DiscardSelfScope::SourceCard,
+                    ..
+                }
+            )
+        })
+    };
+    let flashes_in = || {
+        evidence.any_static_mode(|mode| {
+            matches!(
+                mode,
+                StaticMode::CastWithAlternativeCost {
+                    timing_permission: Some(_),
+                    ..
+                }
+            )
+        })
+    };
+    let copies_for_others = || {
+        evidence
+            .any::<FilterProp>(|prop| matches!(prop, FilterProp::CouldBeTargetedByTriggeringSpell))
+    };
     let casts_copies =
         || evidence.any_effect(|effect| matches!(effect, Effect::CastCopyOfCard { .. }));
     let pays_with_library = || {
@@ -422,7 +449,7 @@ fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
     let steals_countered =
         || evidence.any_static_mode(|mode| matches!(mode, StaticMode::ExilesInsteadOfCountering));
     let commands = || evidence.any_effect(|effect| matches!(effect, Effect::CommandPlayer));
-    let restated: [(&str, &dyn Fn() -> bool); 19] = [
+    let restated: [(&str, &dyn Fn() -> bool); 25] = [
         ("the player plays that card if able", &commands),
         (
             "while doing so, the player can activate mana abilities only if they're from lands that player controls and only if mana they produce is spent to activate other mana abilities of lands the player controls and/or to play that card",
@@ -486,6 +513,27 @@ fn strip_restated_clauses(cleaned: String, evidence: &UnitEvidence) -> String {
         (
             "for each copy, the player may cast the copy without paying its mana cost",
             &casts_copies,
+        ),
+        (
+            "you may choose a creature card in your hand whose mana cost could be paid",
+            &casts_masked,
+        ),
+        ("if you do, you may cast that card face down", &casts_masked),
+        (
+            "if the creature that spell becomes as it resolves has not been turned face up and would assign or deal damage, be dealt damage, or become tapped, instead it's turned face up",
+            &casts_masked,
+        ),
+        (
+            "you may discard this card any time you could cast an instant",
+            &discards_itself,
+        ),
+        (
+            "if you cast a spell this way, you may cast it as though it had flash",
+            &flashes_in,
+        ),
+        (
+            "if that spell targets only this creature",
+            &copies_for_others,
         ),
     ];
     // allow-noncombinator: swallow detector marker scan on classified text
@@ -11391,22 +11439,21 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             only_swallow(&parsed, "Replacement_Instead")
         );
 
-        // Flitwing, Lyev Detective (MBC) — the line-scoping case. Its audit unit spans a
-        // bare keyword line and the clause line. Dropping the per-LINE scoping makes the
-        // antecedent carry "flying\n"; dropping `parse_leading_conditional_prefix` makes
-        // it keep "if ".
+        // The line-scoping case (Flitwing, Lyev Detective until its replacement was read;
+        // here Vedalken Squirrel-Whacker's). The audit unit spans a bare keyword line and
+        // the clause line. Dropping the per-LINE scoping makes the antecedent carry
+        // "flying\n"; dropping `parse_leading_conditional_prefix` makes it keep "if ".
         let parsed = parse_named(
-            "Flying\nIf you would create one or more tokens, you may create that many Clue \
-             tokens instead. (They're artifacts with \"{2}, Sacrifice this token: Draw a \
-             card.\")",
-            "Flitwing, Lyev Detective",
+            "Flying\nIf you would roll one or more six-sided dice, instead roll them and you \
+             may exchange one result with this creature's base power or base toughness.",
+            "Vedalken Squirrel-Whacker",
             &["Creature"],
         );
         let warning = only_swallow(&parsed, "Replacement_Instead");
         assert_eq!(
             warning.gap(),
             Some(&ClauseGap::Replacement {
-                antecedent: "you would create one or more tokens".to_string()
+                antecedent: "you would roll one or more six-sided dice".to_string()
             }),
             "full warning: {warning:?}"
         );
