@@ -78068,6 +78068,34 @@ fn parse_effect_chain_ir_body(
                 );
             }
         }
+        // CR 707.10 + CR 109.4: "the controller of target spell copies it"
+        // (Meletis Charlatan) — that controller, not the ability's controller,
+        // puts the copy on the stack and controls it.
+        if matches!(
+            leading_subject_application,
+            Some(SubjectApplication {
+                affected: TargetFilter::ParentTargetController,
+                target: Some(_),
+                ..
+            })
+        ) {
+            // The subject's target is announced by a `TargetOnly` head, so the
+            // copy instruction is either the clause itself or its continuation.
+            let copy = match &mut clause.effect {
+                Effect::TargetOnly { .. } => clause
+                    .sub_ability
+                    .as_deref_mut()
+                    .map(|sub| &mut *sub.effect),
+                effect => Some(effect),
+            };
+            if let Some(Effect::CopySpell {
+                copier: copier @ None,
+                ..
+            }) = copy
+            {
+                *copier = Some(ControllerRef::ParentTargetController);
+            }
+        }
         // A printed non-caster subject was already applied by
         // `lower_subject_predicate_ast` and a carried one just above; a clause with
         // neither, or whose printed subject is the caster ("you"), and no player
