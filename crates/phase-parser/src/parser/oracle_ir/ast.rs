@@ -2184,6 +2184,10 @@ pub(crate) enum UtilityImperativeAst {
     },
     Regenerate {
         text: String,
+        /// Whether an earlier clause chose a target for a bare "it" to name.
+        /// Without one the pronoun is the ability's source (CR 608.2k:
+        /// Experiment One, "Remove two +1/+1 counters from ~: Regenerate it").
+        parent_target_available: bool,
     },
     Copy {
         target: TargetFilter,

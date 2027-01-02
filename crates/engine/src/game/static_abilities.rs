@@ -485,6 +485,11 @@ pub fn build_static_registry() -> HashMap<StaticMode, StaticAbilityHandler> {
         StaticMode::Other(crate::types::statics::LIFE_PAYMENTS_EXILE_LIBRARY.into()),
         handle_rule_mod,
     );
+    // Fork (MagicFinder) — CR 201.2a: read by the name comparisons of `filter.rs`.
+    registry.insert(
+        StaticMode::Other(crate::types::statics::ALL_NONLEGENDARY_CREATURE_NAMES.into()),
+        handle_rule_mod,
+    );
 
     registry
 }

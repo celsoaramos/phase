@@ -1976,6 +1976,20 @@ pub(super) fn parse_continuous_modifications_for(
         });
     }
 
+    // Fork (MagicFinder) — CR 201.2a + CR 613.1c: "has all names of nonlegendary
+    // creature cards in addition to its name" (Spy Kit). The names are not listed:
+    // every name comparison asks the permanent for this marker.
+    if nom_primitives::scan_contains(
+        unquoted_lower.as_str(),
+        "all names of nonlegendary creature cards in addition to its name",
+    ) {
+        modifications.push(ContinuousModification::AddStaticMode {
+            mode: StaticMode::Other(
+                crate::types::statics::ALL_NONLEGENDARY_CREATURE_NAMES.to_string(),
+            ),
+        });
+    }
+
     // CR 701.60a + CR 701.60d: "can't become suspected" prohibition riding on a
     // compound static (Airtight Alibi: "Enchanted creature gets +2/+2 and can't
     // become suspected"). Confers a `CantBecomeSuspected` static onto the
