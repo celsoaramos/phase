@@ -204,6 +204,7 @@ fn tricksters_stratagem_real_card_top_branch_is_second_from_the_top_and_connives
         player,
         object_id,
         top_position,
+        ..
     } = choice.runner.state().waiting_for.clone()
     else {
         panic!(
@@ -312,6 +313,7 @@ fn tricksters_stratagem_control_magic_target_owner_chooses_owners_library() {
         player,
         object_id,
         top_position,
+        ..
     } = runner.state().waiting_for.clone()
     else {
         panic!(
@@ -467,6 +469,7 @@ fn wan_shi_tong_real_card_owner_chooses_second_from_top_and_spirit_trigger_fires
         player,
         object_id,
         top_position,
+        ..
     } = waiting
     else {
         panic!("expected TopOrBottomChoice");
@@ -603,6 +606,7 @@ fn wan_shi_tong_control_magic_target_owner_chooses_owners_library() {
         player,
         object_id,
         top_position,
+        ..
     } = waiting
     else {
         panic!("expected TopOrBottomChoice");

@@ -1644,6 +1644,7 @@ fn classify_flat_priority_action(action: &GameAction) -> FlatPriorityActionClass
         | GameAction::ReorderHand { .. }
         | GameAction::TapLandForMana { .. }
         | GameAction::ActivateManaSource { .. }
+        | GameAction::ActivatePlayerManaAbility { .. }
         | GameAction::BackToManaPayment
         | GameAction::UntapLandForMana { .. }
         | GameAction::SpendPoolMana { .. }
@@ -2793,6 +2794,25 @@ fn with_flat_legal_actions<R>(
                 },
             ]);
         }
+    }
+
+    // CR 113.1b + CR 605.3a: a mana ability the player has (Channel) can be
+    // activated whenever they could activate a mana ability — with priority or
+    // while paying mana. Like the remembered choice above it is excluded from AI
+    // candidate generation (paying life for mana is never a tactical line the
+    // planner needs), but it is a legal player action.
+    let player_mana_holder = match &state.waiting_for {
+        WaitingFor::Priority { player }
+        | WaitingFor::ManaPayment { player, .. }
+        | WaitingFor::ManaAbilityManaPayment { player, .. } => Some(*player),
+        _ => None,
+    };
+    if let Some(player) = player_mana_holder {
+        actions.extend(
+            crate::game::player_mana_abilities::activatable_player_mana_abilities(state, player)
+                .into_iter()
+                .map(|ability| GameAction::ActivatePlayerManaAbility { ability }),
+        );
     }
 
     // CR 502.3: "You may choose not to untap ~" (Seasinger, Vedalken Shackles,

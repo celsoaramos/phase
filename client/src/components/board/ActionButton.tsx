@@ -96,6 +96,17 @@ export function ActionButton() {
     s.legalActions.some((a) => a.type === "CompanionToHand"),
   );
 
+  // CR 113.1b + CR 605.3a: mana abilities the player has (Channel). The engine
+  // offers each live grant as a legal action; the client dispatches it as is.
+  const legalActions = useGameStore((s) => s.legalActions);
+  const playerManaAbilityOffers = useMemo(
+    () =>
+      legalActions.filter(
+        (a) => a.type === "ActivatePlayerManaAbility",
+      ),
+    [legalActions],
+  );
+
   // CR 116.2c: this ordered offer list is projected by the engine. Each action
   // already carries its engine-authored display name and cost, so the frontend
   // renders and dispatches it unchanged.
@@ -471,6 +482,21 @@ export function ActionButton() {
             {/* CR 116.2c: pay a continuous effect's printed termination cost.
                 No timing gate — the engine offers this at any priority window
                 for as long as the effect lives and the cost is payable. */}
+            {!isResolvingStack && playerManaAbilityOffers.map((offer, index) => (
+              <button
+                key={`player-mana-${index}`}
+                disabled={actionBlocked}
+                onClick={() => dispatchAction(offer)}
+                className={gameButtonClass({
+                  tone: "amber",
+                  size: "md",
+                  disabled: actionBlocked,
+                  className: secondaryButtonClass,
+                })}
+              >
+                {t("actionButton.activatePlayerManaAbility")}
+              </button>
+            ))}
             {!isResolvingStack && endContinuousEffectOffers.map((offer) => (
               <button
                 key={offer.data.group}
@@ -541,6 +567,21 @@ export function ActionButton() {
             {/* CR 116.2c: pay a continuous effect's printed termination cost.
                 No timing gate — the engine offers this at any priority window
                 for as long as the effect lives and the cost is payable. */}
+            {!idle && playerManaAbilityOffers.map((offer, index) => (
+              <button
+                key={`player-mana-${index}`}
+                disabled={actionBlocked}
+                onClick={() => dispatchAction(offer)}
+                className={gameButtonClass({
+                  tone: "amber",
+                  size: "md",
+                  disabled: actionBlocked,
+                  className: secondaryButtonClass,
+                })}
+              >
+                {t("actionButton.activatePlayerManaAbility")}
+              </button>
+            ))}
             {!idle &&
               endContinuousEffectOffers.map((offer) => (
                 <button

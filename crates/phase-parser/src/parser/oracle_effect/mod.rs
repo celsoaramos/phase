@@ -59209,6 +59209,33 @@ pub(crate) fn parse_card_name_choice_characteristic(lower: &str) -> Option<TypeF
 /// one "choose" ("choose a creature card name and a creature type" — Psychic
 /// Paper) can re-dispatch each conjunct through this same phrase table instead
 /// of duplicating it or reconstructing a "choose "-prefixed string.
+/// CR 105.1 + CR 608.2d: "[up to ]N colors[ from among cards in your hand]" —
+/// "choose two colors" (Seal of the Guildpact) or "choose up to two colors from
+/// among cards in your hand" (Desert Cenote).
+#[inline(never)]
+fn parse_color_set_choice(input: &str) -> OracleResult<'_, ChoiceType> {
+    use crate::types::ability::{ColorChoiceCount, ColorChoicePool};
+    let (rest, up_to) = opt(tag("up to ")).parse(input)?;
+    let (rest, count) = terminated(nom_primitives::parse_number, tag(" colors")).parse(rest)?;
+    let count = u8::try_from(count).map_err(|_| oracle_err(input))?;
+    let (rest, among) = opt(value(
+        ColorChoicePool::CardsInChoosersHand,
+        tag(" from among cards in your hand"),
+    ))
+    .parse(rest)?;
+    Ok((
+        rest,
+        ChoiceType::Colors {
+            count: if up_to.is_some() {
+                ColorChoiceCount::UpTo(count)
+            } else {
+                ColorChoiceCount::Exactly(count)
+            },
+            among: among.unwrap_or(ColorChoicePool::AllColors),
+        },
+    ))
+}
+
 pub(crate) fn parse_named_choice_object(rest: &str) -> Option<ChoiceType> {
     parse_named_choice_object_with_provenance(rest, false)
 }
@@ -59410,8 +59437,8 @@ pub(crate) fn parse_named_choice_object_with_text(
         }
     } else if tag::<_, _, E>("a player").parse(rest).is_ok() {
         Some(ChoiceType::player())
-    } else if tag::<_, _, E>("two colors").parse(rest).is_ok() {
-        Some(ChoiceType::TwoColors)
+    } else if let Ok((_, choice)) = parse_color_set_choice(rest) {
+        Some(choice)
     } else if tag::<_, _, E>("a word").parse(rest).is_ok() {
         Some(ChoiceType::Word)
     } else if tag::<_, _, E>("an artist").parse(rest).is_ok() {

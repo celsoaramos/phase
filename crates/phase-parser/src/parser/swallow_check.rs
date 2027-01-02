@@ -1049,14 +1049,13 @@ fn mana_entry_counter_grant_is_only_if_marker(stripped: &str, evidence: &UnitEvi
 }
 
 /// CR 701.6a + CR 614.1a: true when this def tree carries a typed
-/// `Effect::Counter { countered_spell_zone: Some(Library | Hand) }` — the modeled
-/// "put it <zone> instead of into that player's graveyard" redirect (Memory Lapse,
-/// Lapse of Certainty, Spell Crumple, Remand). `None` (Hinder's "your choice of top or
-/// bottom") is deliberately not a carrier, and `Some(Exile)` is pinned out so a future
-/// parser change to that shape fails loudly instead of being silently accepted.
+/// `Effect::Counter { countered_spell_zone: Some(Library | LibraryTopOrBottom | Hand) }`
+/// — the modeled "put it <zone> instead of into that player's graveyard" redirect
+/// (Memory Lapse, Lapse of Certainty, Spell Crumple, Remand, and Hinder's "your choice
+/// of the top or bottom"). `Some(Exile)` is pinned out so a future parser change to
+/// that shape fails loudly instead of being silently accepted.
 ///
-/// Declined (the warning stays): Hinder (`Counter { None }` plus a sub-ability
-/// `ChangeZone`, "your choice of top or bottom"); the exile-it-instead ETB counter card
+/// Declined (the warning stays): the exile-it-instead ETB counter card
 /// and the artifact-or-creature-onto-the-battlefield-under-your-control counter card are
 /// declined by construction (no Library/Hand slot), not fixture-tested; and
 /// a second " instead" sentence after a populated redirect (e.g. "you gain 2 life
@@ -1070,6 +1069,7 @@ fn def_tree_has_countered_spell_zone_redirect(def: &AbilityDefinition) -> bool {
         Effect::Counter {
             countered_spell_zone: Some(
                 SpellStackToGraveyardReplacement::Library { .. }
+                    | SpellStackToGraveyardReplacement::LibraryTopOrBottom
                     | SpellStackToGraveyardReplacement::Hand
             ),
             ..
@@ -1119,14 +1119,17 @@ fn any_ability_has_countered_spell_zone_redirect(parsed: &ParsedAbilities) -> bo
 /// <that player's|its owner's|their owner's> graveyard", anchored at BOTH ends of the
 /// sentence unit so no unmodelled head or tail can ride along with the typed slot.
 /// The destinations are exactly those modelled by
-/// `SpellStackToGraveyardReplacement::{Library, Hand}` (Memory Lapse / Lapse of Certainty:
-/// top of library; Spell Crumple: bottom of library; Remand: hand).
+/// `SpellStackToGraveyardReplacement::{Library, LibraryTopOrBottom, Hand}` (Memory Lapse /
+/// Lapse of Certainty: top of library; Spell Crumple: bottom of library; Hinder: your
+/// choice of the top or bottom; Remand: hand).
 fn parse_countered_spell_redirect_shape(input: &str) -> nom::IResult<&str, (), OracleError<'_>> {
     // The redirect must START the sentence: an unmodelled head ("..., you gain 2 life
     // instead of ... and put it ...") must not be swallowed by the typed slot.
-    let (rest, _) = tag("if that spell is countered this way, put it ").parse(input)?;
+    let (rest, _) = tag("if that spell is countered this way, put ").parse(input)?;
+    let (rest, _) = alt((tag("it "), tag("that card "))).parse(rest)?;
     let (rest, _) = alt((
         tag("on top of its owner's library"),
+        tag("on your choice of the top or bottom of its owner's library"),
         tag("on the bottom of its owner's library"),
         tag("into its owner's hand"),
     ))
@@ -14390,8 +14393,8 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
     }
 
     /// CR 701.6a + CR 614.1a + CR 608.2c: the typed countered-spell redirect IS the
-    /// "instead" replacement (Memory Lapse, Spell Crumple, Remand) — but only when it is
-    /// the sole " instead" clause. Declines: Hinder (`Counter{None}`), a second
+    /// "instead" replacement (Memory Lapse, Spell Crumple, Remand, Hinder) — but only when
+    /// it is the sole " instead" clause. Declines: a second
     /// unmodelled " instead" sentence, or an unmodelled same-sentence tail. The exile-it-instead
     /// and onto-battlefield counter cards are declined by construction (no Library/Hand
     /// slot), not fixture-tested.
@@ -14453,7 +14456,8 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             );
         }
 
-        // Hostile: Hinder has no modeled destination -> still warns.
+        // Hinder's chosen-end destination is modeled: the redirect discharges
+        // the "instead" warning.
         let hinder = parse_named(
             "Counter target spell. If that spell is countered this way, put that card on \
              your choice of the top or bottom of its owner's library instead of into that \
@@ -14463,10 +14467,13 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         );
         assert!(no_unimplemented(&hinder));
         assert!(
-            matches!(counter_zone(&hinder), Some(None)),
-            "Hinder: expected Counter with countered_spell_zone == None"
+            matches!(
+                counter_zone(&hinder),
+                Some(Some(SpellStackToGraveyardReplacement::LibraryTopOrBottom))
+            ),
+            "Hinder: expected Counter with the chosen-end library redirect"
         );
-        assert!(has_swallowed_detector(&hinder, "Replacement_Instead"));
+        assert!(!has_swallowed_detector(&hinder, "Replacement_Instead"));
 
         // Hostile: a second, unmodelled " instead" sentence must keep the warning even
         // though the redirect slot is populated.

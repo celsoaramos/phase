@@ -3347,9 +3347,9 @@ fn scan_spell_graveyard_replacement(
         SpellStackToGraveyardReplacement::Library { position } => {
             scan_library_position(position, mode)
         }
-        SpellStackToGraveyardReplacement::Exile | SpellStackToGraveyardReplacement::Hand => {
-            Axes::NONE
-        }
+        SpellStackToGraveyardReplacement::Exile
+        | SpellStackToGraveyardReplacement::LibraryTopOrBottom
+        | SpellStackToGraveyardReplacement::Hand => Axes::NONE,
     }
 }
 
@@ -3413,7 +3413,7 @@ fn scan_choice_type(choice: &ChoiceType, mode: ScanMode) -> Axes<'_> {
             restriction: _,
             distinctness: _,
         }
-        | ChoiceType::TwoColors
+        | ChoiceType::Colors { .. }
         | ChoiceType::Word
         | ChoiceType::Artist
         | ChoiceType::CounterKind { options: _ } => Axes::NONE,
@@ -7717,6 +7717,8 @@ fn scan_replacement_condition(x: &ReplacementCondition, mode: ScanMode) -> Axes<
         ReplacementCondition::LifeLossFrom { .. } => Axes::NONE,
         ReplacementCondition::LifeWouldFallTo { .. } => Axes::NONE,
         ReplacementCondition::OnlyExtraTurn => Axes::NONE,
+        // CR 614.1b: reads only the proposed step-begin event's phase.
+        ReplacementCondition::BeginsStep { .. } => Axes::NONE,
         ReplacementCondition::TokenSubtypeMatches { subtypes: _ } => Axes::NONE,
         ReplacementCondition::TokenCoreTypeMatches { core_types: _ } => Axes::NONE,
         ReplacementCondition::FirstTokenCreationEachTurn { active_player_req } => {

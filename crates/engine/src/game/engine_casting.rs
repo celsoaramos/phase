@@ -76,6 +76,7 @@ impl CastUndoAction {
             | GameAction::ReorderHand { .. }
             | GameAction::TapLandForMana { .. }
             | GameAction::ActivateManaSource { .. }
+            | GameAction::ActivatePlayerManaAbility { .. }
             | GameAction::BackToManaPayment
             | GameAction::SpendPoolMana { .. }
             | GameAction::UnspendPoolMana { .. }

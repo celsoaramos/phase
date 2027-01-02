@@ -4209,6 +4209,28 @@ fn permitted_mana_sources(
     Some(live.chain(departed).collect())
 }
 
+/// CR 106.6 + CR 107.4c + CR 601.2f: whether the cost paid for this spell
+/// contains `{C}` — its printed mana cost, or the total cost announced for the
+/// cast being paid (an alternative or additional cost may add the symbol). The
+/// printed cost keeps answering after part of the announced cost is paid, so
+/// the rest of a `{1}{C}` cost stays payable with the same restricted mana.
+fn spell_cost_contains_colorless(
+    state: &GameState,
+    object_id: ObjectId,
+    obj: &crate::game::game_object::GameObject,
+) -> bool {
+    obj.mana_cost.has_colorless_symbol()
+        || state
+            .live_pending_cast_owners()
+            .into_iter()
+            .filter_map(|owner| state.pending_cast_at(owner))
+            .any(|pending| {
+                pending.object_id == object_id
+                    && pending.activation_ability_index.is_none()
+                    && pending.cost.has_colorless_symbol()
+            })
+}
+
 pub(super) fn build_spell_meta(
     state: &GameState,
     caster: PlayerId,
@@ -4247,6 +4269,7 @@ pub(super) fn build_spell_meta(
         // detected from shards (mana value alone can't reveal it — X contributes 0
         // off the stack).
         has_x_in_cost: obj.mana_cost.has_x(),
+        cost_contains_colorless: spell_cost_contains_colorless(state, object_id, obj),
         // CR 708.4 + CR 702.37c / CR 702.168b: `is_face_down` means "this spell is
         // being CAST FACE DOWN" (morph/disguise — paying {3} to cast as a 2/2
         // face-down creature), NOT merely "the object has `face_down = true`".
@@ -6741,7 +6764,7 @@ pub(super) fn player_mana_spend_permission_for_payment(
     // re-derive activation-source filters against the activating permanent, and
     // spell costs fall through to spell-class and exile-cast permission checks.
     match ctx {
-        Some(PaymentContext::Effect | PaymentContext::SpecialAction(SpecialAction::Suspend)) => {
+        Some(PaymentContext::Effect(_) | PaymentContext::SpecialAction(SpecialAction::Suspend)) => {
             super::static_abilities::player_board_wide_mana_spend_permission(state, player)
                 .map(Into::into)
         }
@@ -31126,7 +31149,7 @@ fn run_effect_auto_tap_pass(
     cost: &crate::types::mana::ManaCost,
     tap_events: &mut Vec<crate::types::events::GameEvent>,
 ) -> bool {
-    let effect_ctx = PaymentContext::Effect;
+    let effect_ctx = PaymentContext::Effect(crate::types::mana::CostSymbols::of(cost));
     super::casting_costs::auto_tap_mana_sources_with_context(
         simulated,
         player,
@@ -31320,7 +31343,7 @@ pub(super) fn activate_mana_source_first(
         shards: Vec::new(),
         generic: effect_payment_pool_total(state, payer).saturating_add(1),
     };
-    let effect_ctx = PaymentContext::Effect;
+    let effect_ctx = PaymentContext::Effect(crate::types::mana::CostSymbols::default());
     super::casting_costs::auto_tap_mana_sources_with_context_excluding(
         state,
         payer,
@@ -31392,7 +31415,7 @@ pub(super) fn effect_payment_simulated_ceiling(
     // as the exact check's preview does.
     let settlement = super::triggers::settle_echo_bonuses_for_preview(&mut simulated, &tap_events);
     let pool = &simulated.players.iter().find(|p| p.id == payer)?.mana_pool;
-    let effect_ctx = PaymentContext::Effect;
+    let effect_ctx = PaymentContext::Effect(crate::types::mana::CostSymbols::of(&probe_cost));
     let upper = u32::try_from(pool.total()).unwrap_or(u32::MAX);
     let payable_units = max_payable_units(upper, |n| {
         cost_at(n).is_some_and(|cost| {
@@ -31441,7 +31464,7 @@ pub(super) fn can_pay_effect_mana_cost_after_auto_tap(
 ) -> bool {
     let mut simulated = effect_payment_probe_state(state);
     let mut tap_events: Vec<crate::types::events::GameEvent> = Vec::new();
-    let effect_ctx = PaymentContext::Effect;
+    let effect_ctx = PaymentContext::Effect(crate::types::mana::CostSymbols::of(cost));
     // CR 118.12 + CR 605.3b + CR 616.1: A pause is an in-progress payment when
     // the live payment can surface the choice and a dead end when it cannot.
     if run_effect_auto_tap_pass(&mut simulated, player, source_id, cost, &mut tap_events) {
@@ -32366,7 +32389,7 @@ pub(super) fn pay_effect_mana_cost_with_resume(
         player,
         Some(source_id),
         cost,
-        PaymentContext::Effect,
+        PaymentContext::Effect(crate::types::mana::CostSymbols::of(cost)),
         resume,
         events,
     ) {
@@ -32936,6 +32959,7 @@ pub(super) enum ActivationPaymentContext {
         ability_tag: Option<AbilityTag>,
         mana_color_constraint: ActivationManaColorConstraint,
         granted_mana_spending: Option<crate::types::ability::GrantedActivationManaSpending>,
+        cost_symbols: crate::types::mana::CostSymbols,
     },
     SpecialAction(SpecialAction),
 }
@@ -32949,12 +32973,14 @@ impl ActivationPaymentContext {
                 ability_tag,
                 mana_color_constraint,
                 granted_mana_spending,
+                cost_symbols,
             } => PaymentContext::Activation {
                 source_types,
                 source_subtypes,
                 ability_tag: *ability_tag,
                 mana_color_constraint: *mana_color_constraint,
                 granted_mana_spending: *granted_mana_spending,
+                cost_symbols: *cost_symbols,
             },
             Self::SpecialAction(action) => PaymentContext::SpecialAction(*action),
         }
@@ -33026,6 +33052,10 @@ pub(super) fn announced_activation_payment_context(
             ability_tag: snapshot.ability_tag,
             mana_color_constraint: snapshot.mana_color_constraint,
             granted_mana_spending: Some(snapshot.spending),
+            cost_symbols: index
+                .and_then(|index| activation_ability_definition(state, source, index))
+                .map(|ability| activation_cost_symbols(&ability))
+                .unwrap_or_default(),
         };
     }
     let mut live = activation_payment_context(state, source, index);
@@ -33091,6 +33121,7 @@ pub(super) fn activation_payment_context(
             ability_tag: None,
             granted_mana_spending: None,
             mana_color_constraint: ActivationManaColorConstraint::Impossible,
+            cost_symbols: crate::types::mana::CostSymbols::default(),
         };
     };
     // Use the same effective-ability lookup as activation itself: runtime-granted
@@ -33105,7 +33136,12 @@ pub(super) fn activation_payment_context(
         return ActivationPaymentContext::SpecialAction(SpecialAction::Suspend);
     }
     let mana_color_constraint = activation_mana_color_constraint(source, ability.as_ref());
+    let cost_symbols = ability
+        .as_ref()
+        .map(activation_cost_symbols)
+        .unwrap_or_default();
     ActivationPaymentContext::Ability {
+        cost_symbols,
         source_types: object_type_names(source),
         source_subtypes: mana_restriction_subtypes(state, source),
         granted_mana_spending: ability.as_ref().and_then(|ability| {
@@ -33117,6 +33153,15 @@ pub(super) fn activation_payment_context(
         ability_tag: ability.and_then(|ability| ability.ability_tag),
         mana_color_constraint,
     }
+}
+
+/// CR 106.6 + CR 107.4c + CR 602.2b: the symbols of the mana part of an
+/// activated ability's cost, as a spend restriction on the cost reads them
+/// ("pay a cost that contains {C}").
+fn activation_cost_symbols(ability: &AbilityDefinition) -> crate::types::mana::CostSymbols {
+    super::mana_abilities::mana_sub_cost_of(&ability.cost)
+        .map(crate::types::mana::CostSymbols::of)
+        .unwrap_or_default()
 }
 
 fn activation_mana_color_constraint(

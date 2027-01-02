@@ -1377,6 +1377,8 @@ export type ManaRestriction =
   | "OnlyForActivation"
   // "Spend this mana only on costs that include {X}."
   | "OnlyForXCosts"
+  // "Spend this mana only to pay a cost that contains {C}." (CR 107.4c)
+  | "OnlyForColorlessCosts"
   // "Spend this mana only on a payment satisfying any nested restriction."
   | { OnlyForAny: ManaRestriction[] }
   // "Spend this mana only on the named special action."
@@ -4143,6 +4145,12 @@ export type GameAction =
   | {
       type: "IgnoreStaticEffect";
       data: { source: ObjectId; source_name: string; cost: ManaCost };
+    }
+  // CR 113.1b + CR 605.1a: activate a mana ability the player has (Channel).
+  // `ability` names the live grant; the engine re-reads it on dispatch.
+  | {
+      type: "ActivatePlayerManaAbility";
+      data: { ability: { effect_id: number; modification: number } };
     }
   | { type: "DiscoverChoice"; data: { choice: CastChoice } }
   | { type: "GraveyardPaidCastChoice"; data: { choice: CastChoice } }

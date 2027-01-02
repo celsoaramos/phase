@@ -10635,6 +10635,12 @@ fn evaluate_replacement_condition(
                 ..
             }
         ),
+        // CR 500.1 + CR 614.1b: only the beginning of the named step; any other
+        // event (or another step's beginning) fails it.
+        ReplacementCondition::BeginsStep { step } => matches!(
+            event,
+            ProposedEvent::BeginPhase { phase, .. } if phase == step
+        ),
         // CR 614.1a + CR 111.1: "if you would create one or more <subtype> tokens" —
         // applies iff the proposed CreateToken event's spec subtypes overlap any
         // listed subtype. Non-CreateToken events never match this condition.
@@ -11823,7 +11829,10 @@ fn object_replacement_candidate_applies_on_entry_board(
     | ProposedEvent::GameLoss { player_id, .. }
     // CR 500.7 + CR 614.10: "If an opponent would begin an extra turn"
     // (Stranglehold) skips only the opponents' extra turns.
-    | ProposedEvent::BeginTurn { player_id, .. } = event
+    | ProposedEvent::BeginTurn { player_id, .. }
+    // CR 614.1b: "If you would begin your draw step" (Fasting) — the step is
+    // the active player's, so only its controller's steps are replaced.
+    | ProposedEvent::BeginPhase { player_id, .. } = event
     {
         // CR 614.1a: player-scoped replacements apply only to matching player events.
         let player_ok = match &repl_def.valid_player {
@@ -11839,7 +11848,12 @@ fn object_replacement_candidate_applies_on_entry_board(
             }
             Some(crate::types::ability::ReplacementPlayerScope::Specific(scoped)) => *player_id == *scoped,
             Some(crate::types::ability::ReplacementPlayerScope::InstallTarget) => false,
-            None => *player_id == replacement_player,
+            // A step-begin definition with no player scope names no player:
+            // it replaces every player's step, as it did before the scope was read.
+            None => {
+                matches!(event, ProposedEvent::BeginPhase { .. })
+                    || *player_id == replacement_player
+            }
         };
         if !player_ok {
             return false;

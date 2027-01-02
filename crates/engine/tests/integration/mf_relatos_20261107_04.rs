@@ -129,6 +129,7 @@ fn spell_meta(types: &[&str]) -> SpellMeta {
         color_count: None,
         colors: vec![],
         has_x_in_cost: false,
+        cost_contains_colorless: false,
         is_face_down: false,
         cant_spend_mana: false,
         mana_sources: None,
@@ -149,7 +150,7 @@ fn negative_spell_type_restriction_only_gates_spell_casts() {
     };
     assert!(negative.allows(&PaymentContext::Spell(&spell_meta(&["Artifact"]))));
     assert!(!negative.allows(&PaymentContext::Spell(&spell_meta(&["Instant"]))));
-    assert!(negative.allows(&PaymentContext::Effect));
+    assert!(negative.allows(&PaymentContext::Effect(Default::default())));
 
     // The positive "only to cast an artifact spell or to activate an ability"
     // reading keeps rejecting resolution-time payments.
@@ -157,7 +158,7 @@ fn negative_spell_type_restriction_only_gates_spell_casts() {
         spell_type: "Artifact".to_string(),
         ability: AbilityActivationScope::Any,
     };
-    assert!(!positive.allows(&PaymentContext::Effect));
+    assert!(!positive.allows(&PaymentContext::Effect(Default::default())));
     assert!(!positive.allows(&PaymentContext::Spell(&spell_meta(&["Instant"]))));
 }
 

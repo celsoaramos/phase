@@ -2419,6 +2419,27 @@ fn handle_replacement_choice_inner(
             super::replacement::ReplacementResult::NeedsChoice(_)
         )
     {
+        // CR 614.1b + CR 614.6: an accepted skip's "if you do" action happens as
+        // the step is skipped, before the turn moves past it ("If you would begin
+        // your draw step, you may skip that step instead. If you do, you gain 2
+        // life." — Fasting). Like the "lose the game … instead" substitute, it
+        // runs to completion here: the turn's transition has no frame to wait
+        // behind a prompt the action could raise.
+        if matches!(result, super::replacement::ReplacementResult::Prevented)
+            && state.has_post_replacement_drain()
+        {
+            let paused = apply_pending_post_replacement_effect(
+                state,
+                None,
+                None,
+                Some(ReplacementEvent::BeginPhase),
+                events,
+            );
+            debug_assert!(
+                paused.is_none(),
+                "a skipped step's rider must not pause the phase transition: {paused:?}"
+            );
+        }
         return Ok(super::turns::resume_phase_begin_choice(
             state, result, events,
         ));

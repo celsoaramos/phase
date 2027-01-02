@@ -14531,7 +14531,7 @@ fn choice_type_reads_filter_population(
         | ChoiceType::CardPredicate { .. }
         | ChoiceType::CardPredicateGuess { .. }
         | ChoiceType::Player { .. }
-        | ChoiceType::TwoColors
+        | ChoiceType::Colors { .. }
         | ChoiceType::Word
         | ChoiceType::Artist
         | ChoiceType::CounterKind { .. }
@@ -15280,6 +15280,7 @@ fn replacement_condition_reads_filter_population(
         | ReplacementCondition::LifeLossFrom { .. }
         | ReplacementCondition::LifeWouldFallTo { .. }
         | ReplacementCondition::OnlyExtraTurn
+        | ReplacementCondition::BeginsStep { .. }
         | ReplacementCondition::TokenSubtypeMatches { .. }
         | ReplacementCondition::TokenCoreTypeMatches { .. }
         | ReplacementCondition::FirstTokenCreationEachTurn { .. }
