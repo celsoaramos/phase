@@ -1110,6 +1110,16 @@ pub enum GameAction {
         source_name: String,
         cost: crate::types::mana::ManaCost,
     },
+    /// CR 113.1b + CR 605.1a + CR 605.3a: activate an activated mana ability the
+    /// player has ("Until end of turn, any time you could activate a mana
+    /// ability, you may pay 1 life. If you do, add {C}." — Channel). No object
+    /// has it; `ability` names the live grant, which dispatch re-reads.
+    ///
+    /// Kept after the existing action variants so their derived
+    /// `GameActionKind` ordering remains stable for deterministic replay.
+    ActivatePlayerManaAbility {
+        ability: crate::types::mana::PlayerManaAbilityRef,
+    },
 }
 
 /// One representative's explicit Resolve All decision.
@@ -2283,6 +2293,7 @@ impl GameAction {
             | Self::DeclineShortcut
             | Self::PrecastCopyShortcut { .. }
             | Self::EndContinuousEffect { .. }
+            | Self::ActivatePlayerManaAbility { .. }
             | Self::BeginResolveAll { .. }
             | Self::RespondResolveAllConsent { .. }
             | Self::RevokeResolveAllConsent { .. } => {}
@@ -2541,6 +2552,8 @@ impl GameAction {
             GameAction::ActivateAbility { source_id, .. } => Some(*source_id),
             GameAction::TapLandForMana { selection } => Some(selection.source.object_id),
             GameAction::ActivateManaSource { selection } => Some(selection.source.object_id),
+            // CR 113.1b: a player-held ability has no source object.
+            GameAction::ActivatePlayerManaAbility { .. } => None,
             GameAction::UntapLandForMana { object_id } => Some(*object_id),
             // CR 118.3a: act on a pool pip, not a battlefield object.
             GameAction::SpendPoolMana { .. } | GameAction::UnspendPoolMana { .. } => None,

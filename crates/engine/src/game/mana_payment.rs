@@ -7229,7 +7229,7 @@ mod tests {
         let second = ManaPool::from_units(
             [ManaType::Green, ManaType::Red, ManaType::Colorless].map(make_unit),
         );
-        let context = PaymentContext::Effect;
+        let context = PaymentContext::Effect(Default::default());
         let demand = [0; 5];
         let mut shared = HybridResidualMemo::new(&first, &order);
         let first_key = shared.key(
@@ -8092,10 +8092,11 @@ mod tests {
             source_subtypes: &[],
             ability_tag: None,
             granted_mana_spending: None,
+            cost_symbols: Default::default(),
             mana_color_constraint: crate::types::mana::ActivationManaColorConstraint::Unrestricted,
         };
         let reject = |_: &ManaCost| false;
-        for context in [PaymentContext::Effect, activation] {
+        for context in [PaymentContext::Effect(Default::default()), activation] {
             assert!(!continuation.has_mixed_demanded_color(&pool, Some(&context), Some(&demand)));
             assert_eq!(
                 pool.count_where(
@@ -8279,7 +8280,7 @@ mod tests {
                 },
                 ..make_unit(color)
             });
-            let context = PaymentContext::Effect;
+            let context = PaymentContext::Effect(Default::default());
             let mut pool = ManaPool::from_units(units);
             let original = pool.clone();
             let choices = choice.map(|choice| vec![choice]);
@@ -8387,7 +8388,7 @@ mod tests {
                 .collect::<Vec<_>>();
             let pool = ManaPool::from_units(units.clone());
             let original = fingerprint(&pool.units().collect::<Vec<_>>());
-            let context = PaymentContext::Effect;
+            let context = PaymentContext::Effect(Default::default());
             let permissions = crate::types::mana::CostPermissionContext {
                 max_life: 1,
                 ..Default::default()
@@ -8616,7 +8617,7 @@ mod tests {
             ];
             let meta = super::super::casting::build_spell_meta(runner.state(), P0, toluz).unwrap();
             let context = if site == 2 {
-                PaymentContext::Effect
+                PaymentContext::Effect(Default::default())
             } else {
                 PaymentContext::Spell(&meta)
             };
@@ -8883,7 +8884,7 @@ mod tests {
                 reduce_cost_by_pool(
                     &restricted,
                     &cost,
-                    Some(&PaymentContext::Effect),
+                    Some(&PaymentContext::Effect(Default::default())),
                     None,
                     None
                 ),
@@ -8920,7 +8921,7 @@ mod tests {
                 &complete_restricted,
                 &cost,
                 None,
-                Some(&PaymentContext::Effect),
+                Some(&PaymentContext::Effect(Default::default())),
                 None,
                 None,
                 crate::types::mana::LifePaymentColors::EMPTY,
@@ -8954,7 +8955,7 @@ mod tests {
                 reduce_cost_by_pool_with_fundability(
                     &pool,
                     &cost,
-                    Some(&PaymentContext::Effect),
+                    Some(&PaymentContext::Effect(Default::default())),
                     None,
                     None,
                     Some(&rejects)
@@ -10090,6 +10091,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -10121,6 +10123,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -10241,6 +10244,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -10271,6 +10275,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -10321,6 +10326,7 @@ mod tests {
             source_subtypes: &source_subtypes,
             ability_tag: None,
             granted_mana_spending: None,
+            cost_symbols: Default::default(),
             mana_color_constraint: crate::types::mana::ActivationManaColorConstraint::Unrestricted,
         };
         assert!(can_pay_for_spell(
@@ -10339,6 +10345,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -10425,6 +10432,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -10443,6 +10451,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -10458,6 +10467,7 @@ mod tests {
             source_subtypes: &[],
             ability_tag: None,
             granted_mana_spending: None,
+            cost_symbols: Default::default(),
             mana_color_constraint: crate::types::mana::ActivationManaColorConstraint::Unrestricted,
         };
         for (unit, allows_other_payments) in units {
@@ -10474,7 +10484,10 @@ mod tests {
             assert!(can_pay(PaymentContext::Spell(&artifact)));
             assert!(!can_pay(PaymentContext::Spell(&instant)));
             assert!(can_pay(activation));
-            assert_eq!(can_pay(PaymentContext::Effect), allows_other_payments);
+            assert_eq!(
+                can_pay(PaymentContext::Effect(Default::default())),
+                allows_other_payments
+            );
             assert_eq!(
                 can_pay(PaymentContext::SpecialAction(SpecialAction::UnlockDoor)),
                 allows_other_payments,
@@ -10575,6 +10588,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -10607,6 +10621,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -10662,6 +10677,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -10694,6 +10710,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -10823,6 +10840,7 @@ mod tests {
             source_subtypes: &source_subtypes,
             ability_tag: None,
             granted_mana_spending: None,
+            cost_symbols: Default::default(),
             mana_color_constraint: crate::types::mana::ActivationManaColorConstraint::Only(
                 ManaColor::Red,
             ),

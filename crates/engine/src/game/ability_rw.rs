@@ -2444,6 +2444,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         | QuantityRef::DeployedBossCount
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         // CR 608.2c: the resolution's placed-sticker record, not a frozen tag.
@@ -4346,7 +4347,7 @@ fn legacy_choice_type(choice_type: &crate::types::ability::ChoiceType) -> bool {
         | crate::types::ability::ChoiceType::CardPredicate { .. }
         | crate::types::ability::ChoiceType::CardPredicateGuess { .. }
         | crate::types::ability::ChoiceType::Player { .. }
-        | crate::types::ability::ChoiceType::TwoColors
+        | crate::types::ability::ChoiceType::Colors { .. }
         | crate::types::ability::ChoiceType::Word
         | crate::types::ability::ChoiceType::Artist
         | crate::types::ability::ChoiceType::Keyword { .. }
@@ -7675,7 +7676,7 @@ fn rw_choice_type(choice_type: &crate::types::ability::ChoiceType) -> RwProfile 
         | crate::types::ability::ChoiceType::CardPredicate { .. }
         | crate::types::ability::ChoiceType::CardPredicateGuess { .. }
         | crate::types::ability::ChoiceType::Player { .. }
-        | crate::types::ability::ChoiceType::TwoColors
+        | crate::types::ability::ChoiceType::Colors { .. }
         | crate::types::ability::ChoiceType::Word
         | crate::types::ability::ChoiceType::Artist
         | crate::types::ability::ChoiceType::Keyword { .. }
@@ -7895,6 +7896,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         // carries its own stored value ⇒ refuse batch-T1 (fail-closed).
         QuantityRef::ExiledCardPower { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ChosenNumber
         // CR 101.4 + CR 608.2d: the player-axis chosen-number read. Its producer
@@ -11658,6 +11660,7 @@ mod tests {
             scope: crate::types::game_state::RetargetScope::Single,
             forced_to: None,
             new_target: None,
+            pick: crate::types::ability::RetargetPick::Chosen,
         }));
         assert!(
             ct.writes_external.stack_shape,
@@ -11675,6 +11678,7 @@ mod tests {
                     scope: crate::types::game_state::RetargetScope::Single,
                     forced_to: None,
                     new_target: None,
+                    pick: crate::types::ability::RetargetPick::Chosen,
                 }),
                 &batch()
             ),

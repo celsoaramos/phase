@@ -1374,6 +1374,10 @@ pub const RETURNS_AS_YOU_UNTAP: &str = "ReturnsAsYouUntap";
 /// Ashiok, Wicked Manipulator).
 pub const LIFE_PAYMENTS_EXILE_LIBRARY: &str = "LifePaymentsExileLibrary";
 
+/// Fork (MagicFinder): the name of the `StaticMode::Other` a permanent has while it "has all
+/// names of nonlegendary creature cards in addition to its name" (CR 201.2a, Spy Kit).
+pub const ALL_NONLEGENDARY_CREATURE_NAMES: &str = "AllNonlegendaryCreatureNames";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StaticMode {
     Continuous,

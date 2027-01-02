@@ -2184,6 +2184,10 @@ pub(crate) enum UtilityImperativeAst {
     },
     Regenerate {
         text: String,
+        /// Whether an earlier clause chose a target for a bare "it" to name.
+        /// Without one the pronoun is the ability's source (CR 608.2k:
+        /// Experiment One, "Remove two +1/+1 counters from ~: Regenerate it").
+        parent_target_available: bool,
     },
     Copy {
         target: TargetFilter,
@@ -2210,9 +2214,7 @@ pub(crate) enum UtilityImperativeAst {
     /// rather than a parameterization of it because CR 701.27a and CR 710 are
     /// different game actions with different copiable-value semantics
     /// (CR 710.1c holds color and mana cost fixed).
-    FlipPermanent {
-        target: TargetFilter,
-    },
+    FlipPermanent { target: TargetFilter },
     Attach {
         attachment: TargetFilter,
         target: TargetFilter,
@@ -2254,9 +2256,7 @@ pub(crate) enum UtilityImperativeAst {
         target: TargetFilter,
     },
     /// CR 613.4d: Switch power and toughness.
-    SwitchPT {
-        target: TargetFilter,
-    },
+    SwitchPT { target: TargetFilter },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

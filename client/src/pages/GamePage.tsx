@@ -3947,6 +3947,8 @@ export function manaRestrictionLabel(
       return t("gamePage.manaRestrictions.onlyForTaggedActivation", restriction.data);
     case "onlyForXCosts":
       return t("gamePage.manaRestrictions.onlyForXCosts");
+    case "onlyForColorlessCosts":
+      return t("gamePage.manaRestrictions.onlyForColorlessCosts");
     case "onlyForSpellWithKeywordKind":
       return t("gamePage.manaRestrictions.onlyForSpellWithKeywordKind", restriction.data);
     case "onlyForSpellWithKeywordKindFromZone":
@@ -3989,6 +3991,7 @@ export function manaRestrictionLabel(
         notOwnedByCaster: "gamePage.manaRestrictions.spellProperty.notOwnedByCaster",
         noAbilities: "gamePage.manaRestrictions.spellProperty.noAbilities",
         withoutXInManaCost: "gamePage.manaRestrictions.spellProperty.withoutXInManaCost",
+        kicked: "gamePage.manaRestrictions.spellProperty.kicked",
       } as const satisfies Record<InteractionManaSpellProperty, ParseKeys<"game">>;
       return t("gamePage.manaRestrictions.onlyForSpellProperty", {
         property: t(propertyKeys[restriction.data.property]),

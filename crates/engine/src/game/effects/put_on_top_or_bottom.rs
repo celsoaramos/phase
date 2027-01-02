@@ -57,6 +57,7 @@ pub fn resolve(
         player: choice_player,
         object_id,
         top_position: top_position.clone(),
+        delivery: crate::types::game_state::TopOrBottomDelivery::Move,
     };
 
     Ok(())

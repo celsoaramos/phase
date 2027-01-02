@@ -1597,6 +1597,10 @@ pub fn candidate_actions_broad_with_probe(
                 | ObjectSelectionCardinality::OnePerDistinct { .. } => {
                     select_cards_variants(*player, cards, None)
                 }
+                // CR 608.2c + CR 608.2d: every card, in the order chosen.
+                ObjectSelectionCardinality::EachInOrder => {
+                    select_cards_variants(*player, cards, Some(cards.len()))
+                }
                 // CR 608.2d: "up to N" admits only the subsets no larger than N.
                 ObjectSelectionCardinality::UpTo { count } => {
                     select_cards_variants(*player, cards, None)

@@ -4248,6 +4248,9 @@ pub(crate) fn extract_source_from_event(
         } => Some(*object_id),
         GameEvent::DamageDealt { source_id, .. } => Some(*source_id),
         GameEvent::AbilityActivated { source_id, .. } => Some(*source_id),
+        // CR 405.1 + CR 608.2c: "its target" on a "whenever a spell or ability
+        // is put onto the stack" trigger (Grip of Chaos) names the stack object.
+        GameEvent::StackPushed { object_id, .. } => Some(*object_id),
         GameEvent::ZoneChanged { object_id, .. } => Some(*object_id),
         // CR 702.110b + CR 603.2: an exploit trigger's event object is the
         // sacrificed creature (the trigger's `valid_card` subject), so "the

@@ -3707,6 +3707,7 @@ fn greatest_revealed_card_changes_targets(
             scope: RetargetScope::All,
             forced_to: None,
             new_target: None,
+            pick: crate::types::ability::RetargetPick::Chosen,
         },
         None,
     );
@@ -4216,6 +4217,7 @@ fn its_only_target_changes(lower: &str, kind: AbilityKind) -> Option<AbilityDefi
             scope,
             forced_to: None,
             new_target: new,
+            pick: Default::default(),
         }
     }
     fn on_the_stack(properties: Vec<FilterProp>) -> TargetFilter {

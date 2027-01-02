@@ -172,7 +172,7 @@ fn assert_copy_put_on_stack(runner: &GameRunner, events: &[GameEvent], activated
     let copied = events
         .iter()
         .filter_map(|event| match event {
-            GameEvent::StackPushed { object_id } => Some(*object_id),
+            GameEvent::StackPushed { object_id, .. } => Some(*object_id),
             _ => None,
         })
         .any(|id| {

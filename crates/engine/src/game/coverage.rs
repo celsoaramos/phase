@@ -2585,6 +2585,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             None => "coin flips this way".into(),
         },
         QuantityRef::TrackedSetSize => "cards moved".into(),
+        QuantityRef::TrackedSetMembersBeforeRecipient => "chosen before it".into(),
         QuantityRef::FilteredTrackedSetSize { filter, .. }
         | QuantityRef::RepeatedProcessSetSize { filter } => {
             format!("filtered tracked set ({})", fmt_target(filter))
@@ -3402,7 +3403,22 @@ fn fmt_choice_type(ct: &ChoiceType) -> String {
         ChoiceType::CardPredicateGuess { .. } => "card predicate guess",
         ChoiceType::Opponent { .. } => "opponent",
         ChoiceType::Player { .. } => "player",
-        ChoiceType::TwoColors => "two colors",
+        ChoiceType::Colors { count, among } => {
+            if *ct == ChoiceType::two_colors() {
+                return "two colors".to_string();
+            }
+            let count = match count {
+                crate::types::ability::ColorChoiceCount::Exactly(n) => n.to_string(),
+                crate::types::ability::ColorChoiceCount::UpTo(n) => format!("up to {n}"),
+            };
+            let pool = match among {
+                crate::types::ability::ColorChoicePool::AllColors => "",
+                crate::types::ability::ColorChoicePool::CardsInChoosersHand => {
+                    " from among cards in hand"
+                }
+            };
+            return format!("{count} colors{pool}");
+        }
         ChoiceType::Word => "word",
         ChoiceType::Artist => "artist",
         // CR 608.2d: "choose an ability" — Urborg / Walking Sponge prompt.
@@ -4084,6 +4100,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 Some(SpellStackToGraveyardReplacement::Library {
                     position: LibraryPosition::RandomWithinTop { .. },
                 }) => d.push(("redirect".into(), "library random within top X".into())),
+                Some(SpellStackToGraveyardReplacement::LibraryTopOrBottom) => {
+                    d.push(("redirect".into(), "library top or bottom".into()))
+                }
                 Some(SpellStackToGraveyardReplacement::Hand) => {
                     d.push(("redirect".into(), "hand".into()))
                 }
@@ -5155,6 +5174,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 }
                 Some(ObjectSelectionCardinality::OnePerDistinct { quality }) => {
                     d.push(("cardinality".into(), format!("one per distinct {quality:?}")));
+                }
+                Some(ObjectSelectionCardinality::EachInOrder) => {
+                    d.push(("cardinality".into(), "each, in order".to_string()));
                 }
                 None => {}
             }
@@ -13716,6 +13738,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::BasicLandTypeCount { .. }
         | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::RepeatedProcessSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
@@ -14386,6 +14409,9 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::DieRollResults { .. } => ("DieRollResults", Handled),
         QuantityRef::CoinFlips { .. } => ("CoinFlips", Handled),
         QuantityRef::TrackedSetSize => ("TrackedSetSize", Handled),
+        QuantityRef::TrackedSetMembersBeforeRecipient => {
+            ("TrackedSetMembersBeforeRecipient", Handled)
+        }
         QuantityRef::FilteredTrackedSetSize { .. } => ("FilteredTrackedSetSize", Handled),
         QuantityRef::RepeatedProcessSetSize { .. } => ("RepeatedProcessSetSize", Handled),
         QuantityRef::ExiledFromHandThisResolution => ("ExiledFromHandThisResolution", Handled),

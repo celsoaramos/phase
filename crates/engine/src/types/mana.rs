@@ -232,6 +232,16 @@ pub struct TapsForManaSelection {
 
 /// Stable semantic selection for one currently activatable mana-source row.
 ///
+/// CR 113.1b + CR 605.1a: one activated mana ability a player has — the
+/// `modification`-th `GrantAbility` of the player-scoped continuous effect
+/// `effect_id` (Channel). The reducer re-reads the live effect, so a stale
+/// reference to an ended effect names nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct PlayerManaAbilityRef {
+    pub effect_id: u64,
+    pub modification: usize,
+}
+
 /// The action carries every field that can change legality or resolution, but
 /// the reducer never trusts those fields directly: it enumerates current live
 /// options and requires one exact semantic match before activating that live
@@ -417,6 +427,7 @@ fn cmp_mana_restriction(left: &ManaRestriction, right: &ManaRestriction) -> std:
             ManaRestriction::ConvokePayment => 19,
             ManaRestriction::OnlyForSpellProperty(_) => 20,
             ManaRestriction::NotForGenericMana => 21,
+            ManaRestriction::OnlyForColorlessCosts => 22,
         }
     }
     rank(left).cmp(&rank(right)).then_with(|| match (left, right) {
@@ -1610,6 +1621,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -1645,6 +1657,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -1683,6 +1696,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -1714,6 +1728,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -1783,6 +1798,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -1807,6 +1823,7 @@ mod tests {
             source_subtypes: &source_subtypes,
             ability_tag: None,
             granted_mana_spending: None,
+            cost_symbols: Default::default(),
             mana_color_constraint: ActivationManaColorConstraint::Only(ManaColor::Red),
         };
         let mut pool = ManaPool::from_units(vec![
@@ -1850,6 +1867,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -1868,6 +1886,7 @@ mod tests {
             color_count: None,
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -1898,6 +1917,7 @@ mod tests {
             color_count: Some(1),
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,
@@ -1915,6 +1935,7 @@ mod tests {
             color_count: Some(2),
             colors: vec![],
             has_x_in_cost: false,
+            cost_contains_colorless: false,
             is_face_down: false,
             cant_spend_mana: false,
             mana_sources: None,

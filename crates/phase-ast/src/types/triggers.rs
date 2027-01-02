@@ -564,6 +564,11 @@ pub enum TriggerMode {
     },
     SpellAbilityCast,
     SpellAbilityCopy,
+    /// CR 405.1 + CR 603.2: "Whenever a spell or ability is put onto the
+    /// stack" (Grip of Chaos) — any object put onto the stack, however it got
+    /// there: cast, activated, triggered or copied. `valid_card` filters the
+    /// stack object; the trigger's event names that stack entry.
+    PutOntoStack,
     /// CR 603.2g: Triggers when a spell or ability is countered (event must actually occur).
     Countered,
 
@@ -1016,6 +1021,7 @@ impl TriggerMode {
             | TriggerMode::AbilityResolves
             | TriggerMode::SpellAbilityCast
             | TriggerMode::SpellAbilityCopy
+            | TriggerMode::PutOntoStack
             | TriggerMode::Countered
             | TriggerMode::Attacks
             | TriggerMode::AttackersDeclared
@@ -1282,6 +1288,7 @@ impl FromStr for TriggerMode {
             "CounterTypeAddedAll" => TriggerMode::CounterTypeAddedAll,
             "CounterAddedAll" => TriggerMode::CounterAddedAll,
             "Countered" => TriggerMode::Countered,
+            "PutOntoStack" => TriggerMode::PutOntoStack,
             "CounterRemoved" => TriggerMode::CounterRemoved,
             "CounterRemovedOnce" => TriggerMode::CounterRemovedOnce,
             "CrankContraption" => TriggerMode::CrankContraption,
