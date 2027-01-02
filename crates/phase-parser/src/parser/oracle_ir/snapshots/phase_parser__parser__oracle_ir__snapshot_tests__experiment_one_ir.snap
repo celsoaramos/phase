@@ -81,7 +81,7 @@ expression: "&ir"
                   "effect": {
                     "type": "Regenerate",
                     "target": {
-                      "type": "ParentTarget"
+                      "type": "SelfRef"
                     },
                     "scope": {
                       "type": "Single"
