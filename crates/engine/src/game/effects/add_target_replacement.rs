@@ -563,6 +563,7 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
         | QuantityRef::BasicLandTypeCount { .. }
         | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
+        | QuantityRef::TrackedSetMembersBeforeRecipient
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount

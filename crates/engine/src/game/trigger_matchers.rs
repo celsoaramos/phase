@@ -12,9 +12,10 @@ use crate::types::ability::{
 use crate::types::events::{
     BoundActivationCost, ExertOrigin, GameEvent, PlayerActionKind, TriggeredAbilityOrigin,
 };
-use crate::types::game_state::{DamageRecord, GameState, TriggerSourceContext};
+use crate::types::game_state::{DamageRecord, GameState, StackEntryKind, TriggerSourceContext};
 use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use crate::types::player::PlayerId;
+use crate::types::resolved_commands::ResolvedStackPushOrigin;
 use crate::types::statics::TriggerCause;
 use crate::types::triggers::{
     AbilityLifecyclePoint, CausedAbilitySource, ControlChangeSide, PlaneswalkRole, TriggerMode,
@@ -129,6 +130,8 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         TriggerMode::BlockersDeclared => silent(match_blockers_declared),
         // CR 603.10e: countering reads a spell, never a permanent's departure.
         TriggerMode::Countered => silent(match_countered),
+        // CR 405.1: putting an object onto the stack is never a departure.
+        TriggerMode::PutOntoStack => silent(match_put_onto_stack),
         TriggerMode::CounterAdded
         | TriggerMode::CounterAddedOnce
         | TriggerMode::CounterAddedAll => silent(match_counter_added),
@@ -404,6 +407,7 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
     r.insert(TriggerMode::Blocks, match_blocks);
     r.insert(TriggerMode::BlockersDeclared, match_blockers_declared);
     r.insert(TriggerMode::Countered, match_countered);
+    r.insert(TriggerMode::PutOntoStack, match_put_onto_stack);
     r.insert(TriggerMode::CounterAdded, match_counter_added);
     r.insert(TriggerMode::CounterAddedOnce, match_counter_added);
     r.insert(TriggerMode::CounterAddedAll, match_counter_added);
@@ -3457,6 +3461,53 @@ pub(super) fn match_countered(
         )
     } else {
         false
+    }
+}
+
+/// CR 405.1 + CR 603.2: "Whenever a spell or ability is put onto the stack"
+/// (Grip of Chaos) — every stack push, whether a cast, an activation, a
+/// triggered ability's placement or a copy, tested as a stack entry against
+/// `valid_card` (a spell, an ability, or either).
+pub(super) fn match_put_onto_stack(
+    event: &GameEvent,
+    trigger: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    state: &GameState,
+) -> bool {
+    let Some(object_id) = put_onto_stack_object(event, state) else {
+        return false;
+    };
+    trigger.valid_card.as_ref().is_none_or(|filter| {
+        let ctx = super::filter::FilterContext::from_trigger_source(source_context);
+        super::filter::matches_stack_target_filter(state, object_id, filter, &ctx)
+    })
+}
+
+/// CR 405.1: the stack object `event` puts onto the stack, at the moment a
+/// "whenever a spell or ability is put onto the stack" ability triggers.
+fn put_onto_stack_object(event: &GameEvent, state: &GameState) -> Option<ObjectId> {
+    match event {
+        // CR 601.2i: such abilities trigger once the spell becomes cast, with
+        // its targets chosen — not when the card first moves to the stack.
+        GameEvent::SpellCast { object_id, .. } => Some(*object_id),
+        // CR 707.10: a copy of a spell or ability is neither cast nor
+        // activated; it is put onto the stack, and its push names it.
+        GameEvent::StackPushed {
+            object_id,
+            origin: ResolvedStackPushOrigin::Copy,
+        } => Some(*object_id),
+        // CR 602.2b + CR 603.3: an activated or triggered ability goes onto the
+        // stack as its own object; a cast spell's push is the SpellCast above.
+        GameEvent::StackPushed {
+            object_id,
+            origin: ResolvedStackPushOrigin::Put,
+        } => state
+            .stack
+            .iter()
+            .find(|entry| entry.id == *object_id)
+            .filter(|entry| !matches!(entry.kind, StackEntryKind::Spell { .. }))
+            .map(|entry| entry.id),
+        _ => None,
     }
 }
 

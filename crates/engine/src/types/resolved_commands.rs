@@ -1352,14 +1352,22 @@ pub struct ResolvedTriggerCollectionCommand {
 /// arms record the same fields (see [`ResolvedStackPushCommand`]); a copy stack
 /// entry is structurally indistinguishable from an original, so the citing rule
 /// is not recoverable from the entry alone and has to be carried.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ResolvedStackPushOrigin {
     /// CR 405.1 + CR 601.2a: an object was put onto the stack — a cast spell, or
     /// an activated or triggered ability going on without a card.
+    #[default]
     Put,
     /// CR 707.10: a *copy* of a spell or ability was put onto the stack. The
     /// copy is not cast and not activated.
     Copy,
+}
+
+impl ResolvedStackPushOrigin {
+    /// Serde skip predicate: an ordinary push keeps its historical wire shape.
+    pub fn is_put(&self) -> bool {
+        matches!(self, Self::Put)
+    }
 }
 
 /// One exact object landing on the stack.

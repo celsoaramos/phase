@@ -229,6 +229,7 @@ fn forced_same_object_id_retarget_refreshes_selected_target_pin() {
             scope: RetargetScope::Single,
             forced_to: Some(creature_target_filter.clone()),
             new_target: None,
+            pick: engine::types::ability::RetargetPick::Chosen,
         },
         vec![TargetRef::Object(stack_entry_id)],
         retarget_id,

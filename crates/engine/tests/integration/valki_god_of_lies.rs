@@ -1416,7 +1416,7 @@ fn tibalt_back_face_cast_creates_one_emblem_owned_by_caster() {
         .events()
         .iter()
         .filter_map(|event| match event {
-            GameEvent::StackPushed { object_id } => Some(*object_id),
+            GameEvent::StackPushed { object_id, .. } => Some(*object_id),
             _ => None,
         })
         .collect();
@@ -1474,7 +1474,7 @@ fn as_enters_one_shot_life_loss_applies_as_permanent_enters() {
     outcome.assert_life_delta(P1, 0);
     assert!(
         outcome.events().iter().all(
-            |event| !matches!(event, GameEvent::StackPushed { object_id } if *object_id != creature)
+            |event| !matches!(event, GameEvent::StackPushed { object_id, .. } if *object_id != creature)
         ),
         "no triggered ability was stacked"
     );
@@ -1502,7 +1502,7 @@ fn as_enters_one_shot_life_gain_applies_as_permanent_enters() {
     outcome.assert_life_delta(P1, 0);
     assert!(
         outcome.events().iter().all(
-            |event| !matches!(event, GameEvent::StackPushed { object_id } if *object_id != creature)
+            |event| !matches!(event, GameEvent::StackPushed { object_id, .. } if *object_id != creature)
         ),
         "no triggered ability was stacked"
     );

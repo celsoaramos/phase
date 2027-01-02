@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "Add QuantityRef::TrackedSetMembersBeforeRecipient and ObjectSelectionCardinality::EachInOrder for in-order object choices"
+}

@@ -699,7 +699,7 @@ fn magecraft_observes_the_completed_copy_batch() {
         .expect("the batch emits SpellCopied");
     for copy in [bolt_copy, shock_copy] {
         assert!(publication[..first_copied].iter().any(
-            |event| matches!(event, GameEvent::StackPushed { object_id } if object_id == copy)
+            |event| matches!(event, GameEvent::StackPushed { object_id, .. } if object_id == copy)
         ));
     }
     if let WaitingFor::OrderTriggers {
@@ -797,7 +797,7 @@ fn conceding_during_retarget_discards_the_staged_copy_batch() {
         .expect("P0 concedes during the second retarget");
     assert!(!concession.events.iter().any(|event| match event {
         GameEvent::SpellCopied { controller: P0, .. } => true,
-        GameEvent::StackPushed { object_id } => [bolt_copy, shock_copy].contains(object_id),
+        GameEvent::StackPushed { object_id, .. } => [bolt_copy, shock_copy].contains(object_id),
         GameEvent::AbilityTriggered { source_id, .. } => *source_id == archmage,
         _ => false,
     }));
@@ -938,7 +938,7 @@ fn commandeered_display_resumes_its_copy_batch_under_the_restored_controller() {
     // CR 800.4d + CR 707.10: the restored controller's completed copy publishes.
     assert_eq!(published_spell_copies(&events), [(P0, bolt_copy, bolt)]);
     assert!(!events.iter().any(|event| matches!(
-        event, GameEvent::StackPushed { object_id } if *object_id == abandoned_copy
+        event, GameEvent::StackPushed { object_id, .. } if *object_id == abandoned_copy
     )));
     let state = runner.state();
     assert!(!state.objects.contains_key(&abandoned_copy));
@@ -1036,7 +1036,7 @@ fn commandeered_display_copies_departed_bolt_after_the_temporary_copier_concedes
 
     assert_eq!(published_spell_copies(&events), [(P0, bolt_copy, bolt)]);
     assert!(!events.iter().any(|event| matches!(
-        event, GameEvent::StackPushed { object_id } if *object_id == abandoned_copy
+        event, GameEvent::StackPushed { object_id, .. } if *object_id == abandoned_copy
     )));
     let state = runner.state();
     assert!(!state.objects.contains_key(&abandoned_copy));
@@ -1190,7 +1190,7 @@ fn display_finishes_both_staff_copies_when_the_source_owner_concedes() {
         .expect("the batch emits SpellCopied");
     for copy_id in [first, second] {
         assert!(publication[..first_copy_event].iter().any(
-            |event| matches!(event, GameEvent::StackPushed { object_id } if *object_id == copy_id)
+            |event| matches!(event, GameEvent::StackPushed { object_id, .. } if *object_id == copy_id)
         ));
         assert_eq!(runner.state().objects[&copy_id].owner, P0);
     }

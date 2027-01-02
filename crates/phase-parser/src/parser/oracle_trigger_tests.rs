@@ -50900,13 +50900,14 @@ fn non_self_trigger_bare_its_attachment_state_is_not_rebound_to_the_source() {
     ));
 }
 
-/// CR 608.2c: "Then for each opponent, … that player's graveyard …"
+/// CR 608.2c + CR 404.1: "Then for each opponent, … that player's graveyard …"
 /// binds its anaphor to each iterated opponent. A count-only `PlayerCount`
-/// repeat cannot carry that binding, so The Weaver King's clause must keep
-/// failing closed, while Rottenmouth Viper's blight-counter repeat (a count
-/// that is not a player set) stays fully supported.
+/// repeat cannot carry that binding; The Weaver King's clause lowers to one
+/// choice from each opponent's graveyard instead, with no count repeat, while
+/// Rottenmouth Viper's blight-counter repeat (a count that is not a player
+/// set) stays fully supported.
 #[test]
-fn then_for_each_opponent_with_that_player_anaphor_fails_closed() {
+fn then_for_each_opponent_with_that_player_anaphor_chooses_from_each_graveyard() {
     let owned = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     let weaver = parse_oracle_text(
         "Shadow (This creature can block or be blocked by only creatures with shadow.)\nWhenever The Weaver King deals combat damage to a player, they mill that many cards. Then for each opponent, put a creature card from that player's graveyard that was put there from their library this turn onto the battlefield under your control.",
@@ -50917,16 +50918,26 @@ fn then_for_each_opponent_with_that_player_anaphor_fails_closed() {
     );
     assert_eq!(weaver.triggers.len(), 1, "{:?}", weaver.triggers);
     let execute = weaver.triggers[0].execute.as_deref().expect("execute");
+    assert!(!has_unimplemented(execute), "{execute:#?}");
     assert!(
-        has_unimplemented(execute),
-        "the per-opponent graveyard clause must stay an honest gap: {execute:#?}"
+        collect_definitions(execute).iter().any(|node| matches!(
+            node.effect.as_ref(),
+            Effect::ChooseFromZone {
+                zone: Zone::Graveyard,
+                zone_owner: crate::types::ability::ZoneOwner::Each(
+                    crate::types::ability::PerPlayerScope::Opponents
+                ),
+                ..
+            }
+        )),
+        "one choice from each opponent's graveyard: {execute:#?}"
     );
-    // The fail-closed gap tree carries no for-each stamp anywhere.
+    // The per-opponent population is the choice's, not a count repeat.
     assert!(
         collect_definitions(execute)
             .iter()
             .all(|node| node.repeat_timing == RepeatForTiming::Sequential),
-        "no SimultaneousInstances in the gap tree: {execute:#?}"
+        "no SimultaneousInstances in the tree: {execute:#?}"
     );
     assert_repeat_timing_invariant(execute);
 
