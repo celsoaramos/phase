@@ -1,14 +1,9 @@
 //! Cobertura de cartas, 01/01/2027: permissões com limite, substituições que olham a causa,
 //! o próximo feitiço e a próxima adaptação.
 
-use engine::game::combat::AttackTarget;
-use engine::game::deck_loading::DeckEntry;
-use engine::game::game_object::BackFaceData;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
-use engine::types::actions::{CastChoice, GameAction};
-use engine::types::card::CardFace;
-use engine::types::card_type::{CardType, CoreType};
+use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
 use engine::types::game_state::{CastPaymentMode, ExileLink, ExileLinkKind, WaitingFor};
 use engine::types::identifiers::ObjectId;
@@ -138,56 +133,6 @@ fn aim(target: TargetRef) -> Option<GameAction> {
     Some(GameAction::ChooseTarget {
         target: Some(target),
     })
-}
-
-fn to_attack(runner: &mut GameRunner, player: PlayerId) {
-    play_until(
-        runner,
-        |runner| matches!(runner.state().waiting_for, WaitingFor::DeclareAttackers { player: p, .. } if p == player),
-        |_| None,
-    );
-}
-
-fn attack(runner: &mut GameRunner, attacks: Vec<(ObjectId, AttackTarget)>) {
-    runner
-        .act(GameAction::DeclareAttackers {
-            attacks,
-            bands: vec![],
-        })
-        .expect("declares");
-}
-
-fn other_face(name: &str, core_types: Vec<CoreType>) -> BackFaceData {
-    BackFaceData {
-        is_swap_snapshot: false,
-        trigger_printed_origins: Vec::new(),
-        name: name.to_string(),
-        power: Some(4),
-        toughness: Some(4),
-        loyalty: None,
-        printed_loyalty: None,
-        defense: None,
-        card_types: CardType {
-            supertypes: vec![],
-            core_types,
-            subtypes: vec![],
-        },
-        mana_cost: ManaCost::default(),
-        keywords: vec![],
-        abilities: vec![],
-        trigger_definitions: Default::default(),
-        replacement_definitions: Default::default(),
-        static_definitions: Default::default(),
-        color: vec![],
-        printed_ref: None,
-        modal: None,
-        additional_cost: None,
-        strive_cost: None,
-        casting_restrictions: vec![],
-        casting_options: vec![],
-        layout_kind: None,
-        parse_warnings: vec![],
-    }
 }
 
 fn give(runner: &mut GameRunner, player: PlayerId, mana: Vec<ManaUnit>) {

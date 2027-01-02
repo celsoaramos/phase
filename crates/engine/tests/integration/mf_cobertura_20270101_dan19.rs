@@ -2993,3 +2993,38 @@ fn quicksilver_dragon_sends_the_spell_to_another_creature() {
         assert_eq!(zone(&runner, first) == Zone::Graveyard, !at_dragon);
     }
 }
+
+/// CR 602.2b + CR 601.2f: cada oponente perde 2, você ganha 2 uma vez só; a habilidade custa
+/// {4}{B} e fica de graça com três cartas compradas no turno, uma vez por turno.
+#[test]
+fn kami_of_jealous_thirst_is_free_after_three_draws() {
+    for (mana, drawn, works) in [(5, 2, true), (0, 2, false), (0, 3, true)] {
+        let mut scenario = GameScenario::new_n_player(3, 7);
+        scenario.at_phase(Phase::PreCombatMain);
+        libraries(&mut scenario, &[P0, P1, P2]);
+        let kami = scenario
+            .add_creature(P0, "Kami of Jealous Thirst", 1, 3)
+            .from_oracle_text(
+                "Deathtouch\n{4}{B}: Each opponent loses 2 life and you gain 2 life. This ability costs {4}{B} less to activate if you've drawn three or more cards this turn. Activate only once each turn.",
+            )
+            .id();
+        let mut runner = scenario.build();
+        runner.state_mut().players[0].cards_drawn_this_turn = drawn;
+        give(&mut runner, P0, pool(ManaType::Black, mana));
+        let life = |runner: &GameRunner| {
+            let players = &runner.state().players;
+            (players[0].life, players[1].life, players[2].life)
+        };
+        let (you, left, right) = life(&runner);
+        assert_eq!(activate(&mut runner, kami, 0), works, "{mana} {drawn}");
+        settle(&mut runner, |_| None);
+        let change = if works { 2 } else { 0 };
+        assert_eq!(
+            life(&runner),
+            (you + change, left - change, right - change),
+            "{mana} {drawn}"
+        );
+        give(&mut runner, P0, pool(ManaType::Black, 5));
+        assert_eq!(activate(&mut runner, kami, 0), !works);
+    }
+}

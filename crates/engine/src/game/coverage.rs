@@ -128,12 +128,24 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             | StaticMode::ReduceAbilityCost { .. }
             // CR 118.9 + CR 602.2b: runtime enforcement is
             // `casting::activation_cost_with_alternative_keyword_costs`, which
-            // folds active grants into the Equip/Cycling activation cost. Crew
-            // has no such hook and stays a coverage gap.
+            // folds active grants into the Equip/Cycling activation cost.
             | StaticMode::AlternativeKeywordCost {
                 keyword: crate::types::keywords::KeywordKind::Cycling
                     | crate::types::keywords::KeywordKind::Equip,
                 ..
+            }
+            // CR 118.9 + CR 702.122a: runtime enforcement is
+            // `engine::alternative_crew_payment`, which pays by removing
+            // counters from one permanent. Any other cost stays a gap.
+            | StaticMode::AlternativeKeywordCost {
+                keyword: crate::types::keywords::KeywordKind::Crew,
+                cost: AbilityCost::RemoveCounter {
+                    counter_type: crate::types::counter::CounterMatch::OfType(_),
+                    target: Some(_),
+                    selection: crate::types::ability::CounterCostSelection::SingleObject,
+                    ..
+                },
+                frequency: None,
             }
             // CR 116.2 + CR 118.7a: ReduceActionCost carries `action`
             // (SpecialAction), `mode`, and `amount`. Runtime enforcement is the
@@ -30483,10 +30495,25 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         ));
         let crew_gaps = card_face_gaps(&crew_face);
         assert!(
-            crew_gaps
+            crew_gaps.is_empty(),
+            "the counter-removal crew cost is paid at runtime: {crew_gaps:?}"
+        );
+
+        // A crew alternative the runtime has no payment for stays a gap.
+        let StaticMode::AlternativeKeywordCost { cost, .. } =
+            &mut crew_face.static_abilities[0].mode
+        else {
+            unreachable!("pushed above");
+        };
+        *cost = AbilityCost::Mana {
+            cost: ManaCost::generic(0),
+        };
+        let unpaid_gaps = card_face_gaps(&crew_face);
+        assert!(
+            unpaid_gaps
                 .iter()
                 .any(|gap| gap == "Static:AlternativeKeywordCost(Crew)"),
-            "Crew still routes through a separate special-action cost seam: {crew_gaps:?}"
+            "a mana crew alternative has no runtime payment: {unpaid_gaps:?}"
         );
     }
 
