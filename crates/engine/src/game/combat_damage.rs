@@ -4057,6 +4057,7 @@ pub(crate) fn fire_batch_prevention_riders(
                 crate::types::ability::ShieldKind::Prevention {
                     amount: crate::types::ability::PreventionAmount::Next(_)
                         | crate::types::ability::PreventionAmount::AllBut(_)
+                        | crate::types::ability::PreventionAmount::OnePerCounterRemoved
                 }
             );
         // CR 609.7: A rider referencing the prevented damage's source

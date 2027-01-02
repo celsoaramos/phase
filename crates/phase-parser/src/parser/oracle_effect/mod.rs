@@ -4224,7 +4224,7 @@ fn effect_counts_chosen_color(effect: &Effect) -> bool {
     found
 }
 
-fn persist_color_choices(def: &mut AbilityDefinition) {
+pub(crate) fn persist_color_choices(def: &mut AbilityDefinition) {
     if let Effect::Choose {
         choice_type: ChoiceType::Color { .. },
         persist,

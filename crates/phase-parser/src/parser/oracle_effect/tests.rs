@@ -49957,7 +49957,7 @@ fn mitotic_manipulation_same_name_arm_unchanged() {
                     TargetFilter::Typed(f) if f.type_filters.is_empty()
                         && f.properties.iter().any(|p| matches!(
                             p,
-                            FilterProp::NameMatchesAnyPermanent { controller: None }
+                            FilterProp::NameMatchesAnyPermanent { controller: None, nontoken: false }
                         ))
                 ),
                 "same-name filter, got {filter:?}"

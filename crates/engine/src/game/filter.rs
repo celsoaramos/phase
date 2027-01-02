@@ -4589,7 +4589,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         } => Some(controller),
         FilterProp::HasAttachment { controller, .. }
         | FilterProp::HasAnyAttachmentOf { controller, .. }
-        | FilterProp::NameMatchesAnyPermanent { controller }
+        | FilterProp::NameMatchesAnyPermanent { controller, .. }
         | FilterProp::Attacking {
             defender: controller,
             ..
@@ -14873,7 +14873,10 @@ fn matches_filter_prop(
         // Name equality is `names_shared` — the shared CR 201.2a rule — so an
         // object with no name (a face-down permanent, CR 708.2a) matches nothing,
         // "including another object with no name".
-        FilterProp::NameMatchesAnyPermanent { controller } => {
+        FilterProp::NameMatchesAnyPermanent {
+            controller,
+            nontoken,
+        } => {
             let controller_pid = controller
                 .as_ref()
                 .and_then(|controller| source_controller_ref_player(state, source, controller));
@@ -14886,6 +14889,9 @@ fn matches_filter_prop(
                 let Some(perm) = state.objects.get(perm_id) else {
                     return false;
                 };
+                if *nontoken && perm.is_token {
+                    return false;
+                }
                 let controller_ok = match (controller, controller_pid) {
                     (Some(ControllerRef::You), Some(pid)) => perm.controller == pid,
                     (Some(ControllerRef::Opponent), _) => {
@@ -26404,10 +26410,12 @@ mod tests {
         );
 
         let any_permanent = |controller: Option<ControllerRef>| {
-            TargetFilter::Typed(
-                TypedFilter::default()
-                    .properties(vec![FilterProp::NameMatchesAnyPermanent { controller }]),
-            )
+            TargetFilter::Typed(TypedFilter::default().properties(vec![
+                FilterProp::NameMatchesAnyPermanent {
+                    controller,
+                    nontoken: false,
+                },
+            ]))
         };
         let unscoped = any_permanent(None);
         let mine = any_permanent(Some(ControllerRef::You));
@@ -33921,6 +33929,7 @@ mod characteristic_read_classification_tests {
             },
             FilterProp::NameMatchesAnyPermanent {
                 controller: Some(ControllerRef::You),
+                nontoken: false,
             },
         ];
         // Indirect carriers (the `ControllerRef` sits inside a nested type, past

@@ -4742,9 +4742,22 @@ fn detect_linked_choice_persisted_player(
     }
 }
 
-/// CR 607.2d: "~'s power is equal to the last chosen number" (Shapeshifter) — every number the
-/// object's abilities choose is kept on it for the static to read.
-fn persist_numbers_read_by_statics(result: &mut ParsedAbilities) {
+/// CR 607.2d: "~'s power is equal to the last chosen number" (Shapeshifter), "by sources of the
+/// last chosen color" (Chromatic Armor) — every number or color the object's abilities choose is
+/// kept on it for the static or the shield to read.
+fn persist_choices_read_by_the_object(result: &mut ParsedAbilities) {
+    let shields_by_color = result.replacements.iter().any(|def| {
+        matches!(
+            &def.damage_source_filter,
+            Some(TargetFilter::Typed(typed))
+                if typed.properties.contains(&FilterProp::IsChosenColor)
+        )
+    });
+    if shields_by_color {
+        for ability in &mut result.abilities {
+            super::oracle_effect::persist_color_choices(ability);
+        }
+    }
     let reads_it = |modification: &ContinuousModification| match modification {
         ContinuousModification::SetDynamicPower { value }
         | ContinuousModification::SetDynamicToughness { value }
@@ -6821,7 +6834,7 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
         &trigger_ids,
         &replacement_ids,
     );
-    persist_numbers_read_by_statics(&mut result);
+    persist_choices_read_by_the_object(&mut result);
     apply_linked_chosen_object_readers(&mut result, &ir.relations, &ability_ids, &trigger_ids);
     apply_linked_choice_persisted_parity(
         &mut result,
@@ -9575,6 +9588,17 @@ fn parse_normalized_oracle_ir(
             );
             let trigger = super::oracle_trigger::parse_trigger_line(&text, card_name);
             emitter.trigger_ir_at(item_line, TriggerNodeIr::from_definition(&line, trigger));
+            i += 1;
+            continue;
+        }
+
+        // CR 106.12a: an Island gives one amount and a snow Island another (Snowfall): two
+        // triggers, one for each kind of Island.
+        if let Some(triggers) = by_kind_of_island(&lower) {
+            for text in triggers {
+                let trigger = super::oracle_trigger::parse_trigger_line(text, card_name);
+                emitter.trigger_ir_at(item_line, TriggerNodeIr::from_definition(&line, trigger));
+            }
             i += 1;
             continue;
         }
@@ -12956,6 +12980,25 @@ fn non_self_exile_cost_zone(cost: &AbilityCost) -> Option<Zone> {
         } => Some(*zone),
         _ => None,
     })
+}
+
+/// "Whenever an Island is tapped for mana, its controller may add an additional {U}. If that Island
+/// is snow, its controller may add an additional {U}{U} instead. Spend this mana only to pay
+/// cumulative upkeep costs." (Snowfall) — the offer is always taken: mana nobody spends is lost as
+/// the step ends (CR 106.4) and costs its owner nothing.
+fn by_kind_of_island(lower: &str) -> Option<[&'static str; 2]> {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("whenever an island is tapped for mana, "),
+        tag("its controller may add an additional {u}. if that island is snow, "),
+        tag("its controller may add an additional {u}{u} instead. "),
+        tag("spend this mana only to pay cumulative upkeep costs."),
+    ))
+    .parse(lower)
+    .ok()?;
+    Some([
+        "Whenever a nonsnow Island is tapped for mana, its controller adds an additional {U}. Spend this mana only to pay cumulative upkeep costs.",
+        "Whenever a snow Island is tapped for mana, its controller adds an additional {U}{U}. Spend this mana only to pay cumulative upkeep costs.",
+    ])
 }
 
 /// "Add {U} or {C}{U}. <rest>" → ["Add {U}. <rest>", "Add {C}{U}. <rest>"]: a choice between two

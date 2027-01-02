@@ -187,6 +187,12 @@ fn parse_replacement_line_inner(
     if let Some(def) = parse_as_enters_choose_host(&norm_lower, &text) {
         return Some(def);
     }
+    if let Some(def) = parse_counter_for_each_damage(&norm_lower) {
+        return Some(def.description(text.to_string()));
+    }
+    if let Some(def) = parse_enter_after_sacrificing_namesakes(&text) {
+        return Some(def);
+    }
     if let Some(def) = parse_as_enters_exchange_text_box(&norm_lower, &text) {
         return Some(def);
     }
@@ -2008,6 +2014,72 @@ fn parse_as_enters_sacrifice_for_counters(
     )
 }
 
+/// CR 615.1a + CR 122.1: "For each 1 damage that would be dealt to ~, if it has a +1/+1 counter on
+/// it, remove a +1/+1 counter from it and prevent that 1 damage." (Rock Hydra)
+pub(crate) fn parse_counter_for_each_damage(norm_lower: &str) -> Option<ReplacementDefinition> {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("for each 1 damage that would be dealt to "),
+        alt((tag("~"), tag("this creature"))),
+        tag(", if it has a +1/+1 counter on it, remove a +1/+1 counter from it and prevent that "),
+        tag("1 damage"),
+        opt(char('.')),
+    ))
+    .parse(norm_lower.trim())
+    .ok()?;
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::DamageDone)
+            .valid_card(TargetFilter::SelfRef)
+            .prevention_shield(PreventionAmount::OnePerCounterRemoved),
+    )
+}
+
+/// CR 614.1c: "If ~ would enter, instead sacrifice each other permanent named <name> you control,
+/// then put ~ onto the battlefield." (Sheltered Valley) — it still enters, after the sacrifice, so
+/// it reads as the same instruction done as it enters.
+fn parse_enter_after_sacrificing_namesakes(text: &str) -> Option<ReplacementDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming(nom::sequence::delimited(
+        (
+            alt((tag("If ~ would enter, "), tag("If this land would enter, "))),
+            tag("instead sacrifice each other permanent named "),
+        ),
+        take_until(" you control, then put "),
+        (
+            tag(" you control, then put "),
+            alt((tag("~"), tag("this land"))),
+            tag(" onto the battlefield"),
+            opt(char('.')),
+        ),
+    ))
+    .parse(text.trim());
+    let (_, name) = parsed.ok()?;
+    let namesakes = TargetFilter::Typed(
+        TypedFilter::permanent()
+            .controller(ControllerRef::You)
+            .properties(vec![
+                FilterProp::Another,
+                FilterProp::Named {
+                    name: name.to_string(),
+                },
+            ]),
+    );
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(AbilityDefinition::new(
+                AbilityKind::Spell,
+                Effect::Sacrifice {
+                    target: namesakes.clone(),
+                    count: crate::types::ability::SacrificeSelection::Count(QuantityExpr::Ref {
+                        qty: QuantityRef::ObjectCount { filter: namesakes },
+                    }),
+                    min_count: 0,
+                },
+            ))
+            .valid_card(TargetFilter::SelfRef)
+            .destination_zone(Zone::Battlefield)
+            .description(text.to_string()),
+    )
+}
+
 pub(crate) fn is_as_enters_sacrifice_keeping_count(lower: &str) -> bool {
     parse_as_enters_sacrifice_keeping_count(lower, lower).is_some()
 }
@@ -3699,6 +3771,7 @@ enum EntryChooser {
     You,
     AnOpponent,
     EachPlayer,
+    YouAndAnOpponent,
 }
 
 /// CR 608.2d: "<two or more> players" — the number of distinct players an
@@ -3757,6 +3830,10 @@ fn parse_as_enters_choose(norm_lower: &str, original_text: &str) -> Option<Repla
                     tag::<_, _, OracleError<'_>>("an opponent chooses "),
                 ),
                 value(EntryChooser::EachPlayer, tag("each player chooses ")),
+                value(
+                    EntryChooser::YouAndAnOpponent,
+                    tag("you and an opponent each choose "),
+                ),
                 value(EntryChooser::You, tag("choose ")),
             ))
             .parse(i)
@@ -3850,6 +3927,9 @@ fn parse_as_enters_choose(norm_lower: &str, original_text: &str) -> Option<Repla
             };
             match entry_chooser {
                 EntryChooser::AnOpponent => opponent_entry_choice(choice_type, selection),
+                // CR 101.4: you first, then the opponent of your choice (Null Chamber).
+                EntryChooser::YouAndAnOpponent => own_choice(choice_type.clone())
+                    .sub_ability(opponent_entry_choice(choice_type, selection)),
                 EntryChooser::You => {
                     match second_entry_choice(first_sentence(choose_object.as_ref()).trim()) {
                         Some(second) => own_choice(choice_type).sub_ability(own_choice(second)),
@@ -15513,15 +15593,17 @@ fn parse_damage_source_subject(subject: &str) -> Option<TargetFilter> {
     // CR 607.2d: "of the chosen type/color" reads the choice made by the linked
     // "choose a …" ability printed on the same object (Charm School, Prismatic
     // Ward), which the runtime reads off the shield's host. "The last chosen
-    // color" (Chromatic Armor) is linked the same way, but its later re-choice comes
-    // from an activated ability whose persistence on the host is unverified, so it
-    // is not recognized here and the line fails closed.
+    // color" (Chromatic Armor) is linked the same way, and its later choices are
+    // kept on the host (`oracle::persist_choices_read_by_the_object`).
     if let Ok((rest, prop)) = alt((
         value(
             FilterProp::IsChosenCreatureType,
             tag::<_, _, OracleError<'_>>("of the chosen type"),
         ),
-        value(FilterProp::IsChosenColor, tag("of the chosen color")),
+        value(
+            FilterProp::IsChosenColor,
+            alt((tag("of the chosen color"), tag("of the last chosen color"))),
+        ),
     ))
     .parse(tail)
     {
@@ -28234,39 +28316,41 @@ mod tests {
         );
     }
 
-    // A non-action middle — a subject/quantifier phrase like "you and an
-    // opponent each" (Null Chamber) or "you and target opponent each secretly"
-    // (Power Level Analyzer) — is NOT composed. parse_as_enters_choose falls back
-    // to the bare choice (the pre-existing parse that ignored the prefix), rather
-    // than bailing (which would drop a previously-supported `Moved` replacement)
-    // or wrapping the subject as a leading action. Regression guard for Null
-    // Chamber / Power Level Analyzer, surfaced by the coverage parse-diff.
+    // CR 101.4: "you and an opponent each" (Null Chamber) is two persisted choices, yours and then
+    // that of the opponent you choose. Another non-action middle ("you and target opponent each
+    // secretly" — Power Level Analyzer) still falls back to the bare choice.
     #[test]
-    fn as_enters_non_action_middle_falls_back_to_bare_choice() {
+    fn as_enters_you_and_an_opponent_each_choose() {
         let def = parse_as_enters_choose(
             "as ~ enters, you and an opponent each choose a card name.",
             "As ~ enters, you and an opponent each choose a card name.",
         )
         .expect("a supported as-enters choice must still produce a Moved replacement");
-        let execute = def.execute.as_ref().unwrap();
-        // The bare persisted choice is the primary effect — the subject phrase is
-        // neither wrapped as a leading action nor allowed to drop the Moved node.
-        assert!(
-            matches!(
-                &*execute.effect,
-                Effect::Choose {
-                    choice_type: ChoiceType::CardName { .. },
-                    persist: true,
-                    ..
-                }
-            ),
-            "non-action middle must fall back to the bare persisted choice, got {:?}",
-            execute.effect
-        );
-        assert!(
-            execute.sub_ability.is_none(),
-            "no leading action should be composed for a subject-phrase middle, got {:?}",
-            execute.sub_ability
+        let mut node = def.execute.as_deref();
+        let mut choices = Vec::new();
+        while let Some(step) = node {
+            let Effect::Choose {
+                chooser,
+                choice_type,
+                persist: true,
+                ..
+            } = &*step.effect
+            else {
+                panic!("unexpected step {:?}", step.effect);
+            };
+            choices.push((
+                chooser.clone(),
+                matches!(choice_type, ChoiceType::CardName { .. }),
+            ));
+            node = step.sub_ability.as_deref();
+        }
+        assert_eq!(
+            choices,
+            [
+                (ControllerRef::You, true),
+                (ControllerRef::You, false),
+                (ControllerRef::ChosenPlayer { index: 0 }, true),
+            ]
         );
     }
 

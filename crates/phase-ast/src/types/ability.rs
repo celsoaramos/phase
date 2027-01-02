@@ -3413,6 +3413,10 @@ pub enum PreventionAmount {
     All,
     /// "Prevent all but N of that damage" (Temple Altisaur)
     AllBut(u32),
+    /// "For each 1 damage that would be dealt to ~, if it has a +1/+1 counter on it, remove a
+    /// +1/+1 counter from it and prevent that 1 damage." (Rock Hydra): the counters go as the
+    /// damage is prevented, so simultaneous sources share them.
+    OnePerCounterRemoved,
     /// CR 615.8: "The next time [a specific source] would deal damage this turn,
     /// prevent that damage" (Awe Strike) — prevents the next instance of damage
     /// from that source, however much it is; later instances are dealt normally.
@@ -10485,6 +10489,9 @@ pub enum FilterProp {
     /// evaluator compares through the shared `names_shared` rule.
     NameMatchesAnyPermanent {
         controller: Option<ControllerRef>,
+        /// "… as a nontoken permanent" (Cornered Market).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        nontoken: bool,
     },
     /// CR 903.3 + CR 903.3d: Matches an object that is a commander. It checks no zone
     /// itself; whatever reads the filter supplies the zone. A population reads the

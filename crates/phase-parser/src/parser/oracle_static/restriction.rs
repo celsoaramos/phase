@@ -1933,10 +1933,19 @@ pub(crate) fn parse_cant_cast_type_spells(
                 .description(text.to_string());
             return attach_parsed_static_gate(def, gate_condition_text);
         }
-        // Other references (Cornered Market's "a nontoken permanent") keep the
-        // conservative blanket prohibition.
-        let def =
-            StaticDefinition::new(StaticMode::CantBeCast { who }).description(text.to_string());
+        // CR 201.2: a name some nontoken permanent has (Cornered Market). Any other reference is
+        // unread: without its filter the static would lock out every spell.
+        all_consuming(tag::<_, _, OracleError<'_>>("a nontoken permanent"))
+            .parse(reference)
+            .ok()?;
+        let def = StaticDefinition::new(StaticMode::CantBeCast { who })
+            .affected(TargetFilter::Typed(TypedFilter::default().properties(
+                vec![FilterProp::NameMatchesAnyPermanent {
+                    controller: None,
+                    nontoken: true,
+                }],
+            )))
+            .description(text.to_string());
         return attach_parsed_static_gate(def, gate_condition_text);
     }
 
@@ -1977,13 +1986,6 @@ pub(crate) fn parse_cant_cast_type_spells(
         }
     }
 
-    // --- "spells by paying alternative costs" ---
-    if nom_tag_lower(trimmed, trimmed, "spells by paying alternative cost").is_some() {
-        let def =
-            StaticDefinition::new(StaticMode::CantBeCast { who }).description(text.to_string());
-        return attach_parsed_static_gate(def, gate_condition_text);
-    }
-
     // --- "[type] spells with mana value <comparison>" ---
     // CR 101.2 + CR 202.3: the type prefix and the mana-value comparison are
     // independent axes; the comparison delegates to the shared type-phrase
@@ -2009,10 +2011,14 @@ pub(crate) fn parse_cant_cast_type_spells(
     let spell_filter = if type_text.is_empty() {
         None
     } else {
-        let (filter, _) = parse_type_phrase_folding(type_text);
+        // An unread quality must not widen into "can't cast spells".
+        let (filter, unread) = parse_type_phrase_folding(type_text);
         match &filter {
-            TargetFilter::Typed(tf) if !tf.type_filters.is_empty() => Some(filter),
-            _ => None,
+            TargetFilter::Typed(tf) if !tf.type_filters.is_empty() || !tf.properties.is_empty() => {
+                Some(filter)
+            }
+            TargetFilter::Or { .. } if unread.trim().is_empty() => Some(filter),
+            _ => return None,
         }
     };
 

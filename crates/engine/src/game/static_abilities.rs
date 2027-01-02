@@ -3560,11 +3560,18 @@ pub fn player_has_static_other(state: &GameState, player_id: PlayerId, name: &st
 
 /// Whether a static ability is about lands of some description rather than players.
 fn names_lands(definition: &StaticDefinition) -> bool {
-    matches!(
-        &definition.affected,
-        Some(TargetFilter::Typed(typed))
-            if typed.type_filters.contains(&crate::types::ability::TypeFilter::Land)
-    )
+    let is_land = |filter: &TargetFilter| {
+        matches!(
+            filter,
+            TargetFilter::Typed(typed)
+                if typed.type_filters.contains(&crate::types::ability::TypeFilter::Land)
+        )
+    };
+    match &definition.affected {
+        Some(TargetFilter::And { filters }) => filters.iter().any(is_land),
+        Some(filter) => is_land(filter),
+        None => false,
+    }
 }
 
 /// CR 101.2 + CR 305.1: whether a "players can't play lands with <quality>" ability (City in

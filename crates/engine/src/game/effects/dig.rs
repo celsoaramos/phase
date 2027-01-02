@@ -2709,7 +2709,7 @@ mod tests {
     /// name of some permanent on the battlefield. Controllers of the on-board
     /// permanents don't matter when `controller = None` — any permanent
     /// anywhere on the battlefield counts. This is the Mitotic Manipulation
-    /// primitive: `filter = NameMatchesAnyPermanent { controller: None }`.
+    /// primitive: `filter = NameMatchesAnyPermanent { controller: None, nontoken: false }`.
     #[test]
     fn dig_with_name_matches_any_permanent_filter() {
         use crate::types::ability::{ControllerRef, FilterProp, QuantityExpr, TypedFilter};
@@ -2735,7 +2735,10 @@ mod tests {
         );
 
         let filter = TargetFilter::Typed(TypedFilter::default().properties(vec![
-            FilterProp::NameMatchesAnyPermanent { controller: None },
+            FilterProp::NameMatchesAnyPermanent {
+                controller: None,
+                nontoken: false,
+            },
         ]));
         let ability = ResolvedAbility::new(
             Effect::Dig {
@@ -2800,6 +2803,7 @@ mod tests {
         let filter_you = TargetFilter::Typed(TypedFilter::default().properties(vec![
             FilterProp::NameMatchesAnyPermanent {
                 controller: Some(ControllerRef::You),
+                nontoken: false,
             },
         ]));
         let ability_you = ResolvedAbility::new(

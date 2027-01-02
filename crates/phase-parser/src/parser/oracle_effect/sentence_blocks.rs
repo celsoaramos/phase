@@ -74,8 +74,8 @@ use crate::types::ability::{
     TapStateChange, TopCardContest, TriggerDefinition, TurnOrderAnchor, ZoneChoiceChooser,
 };
 use crate::types::ability::{
-    ManaModification, ManaReplacementScope, PreventionAmount, ReplacedMana, ReplacementCondition,
-    ReplacementDefinition, RestrictionExpiry,
+    CombatDamageScope, ManaModification, ManaReplacementScope, PreventionAmount, ReplacedMana,
+    ReplacementCondition, ReplacementDefinition, RestrictionExpiry,
 };
 use crate::types::game_state_kinds::{NextSpellModifier, RetargetScope};
 use crate::types::identifiers::TrackedSetId;
@@ -162,6 +162,8 @@ pub(super) fn try_parse(text: &str, kind: AbilityKind) -> Option<AbilityDefiniti
         .or_else(|| destroy_a_matching_pair(&lower, kind))
         .or_else(|| a_sword_whose_victims_are_exiled(&lower, kind))
         .or_else(|| held_revealed_in_hand(&lower, kind))
+        .or_else(|| shielded_by_a_shared_color(&lower, kind))
+        .or_else(|| one_or_two_creatures_held_back(&lower, kind))
         .or_else(|| a_card_back_or_everyone_hurt(&lower, kind))
         .or_else(|| one_spell_paid_with_any_mana(&lower, kind))
         .or_else(|| reborn_for_the_blocked(&lower, kind))
@@ -4618,6 +4620,84 @@ fn a_card_back_or_everyone_hurt(lower: &str, kind: AbilityKind) -> Option<Abilit
     let mut definition = parse_effect_chain(discard, kind);
     definition.sub_ability = Some(Box::new(damage));
     Some(definition)
+}
+
+/// "Choose a permanent you control. Prevent all combat damage target creature would deal this turn
+/// if it shares a color with that permanent." (Guard Dogs) — the permanent is chosen only to be
+/// compared (CR 608.2d), so the shield comes when you control one that shares a color.
+fn shielded_by_a_shared_color(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let parsed: OracleResult<'_, _> = all_consuming(nom::sequence::delimited(
+        (tag("choose a permanent you control"), clause_joint),
+        tag("prevent all combat damage target creature would deal this turn"),
+        tag(" if it shares a color with that permanent"),
+    ))
+    .parse(lower);
+    let (_, shield) = parsed.ok()?;
+    let mut definition = parse_effect_chain(shield, kind);
+    definition.condition = Some(AbilityCondition::TargetMatchesFilter {
+        filter: TargetFilter::Typed(TypedFilter::default().properties(vec![
+            FilterProp::SharesQuality {
+                quality: SharedQuality::Color,
+                reference: Some(Box::new(TargetFilter::Typed(
+                    TypedFilter::permanent().controller(ControllerRef::You),
+                ))),
+                relation: Default::default(),
+            },
+        ])),
+        use_lki: false,
+        subject_slot: None,
+        subject: ObjectScope::Target,
+    });
+    Some(definition)
+}
+
+/// "Prevent all combat damage target creature would deal this turn. If this spell was kicked,
+/// prevent all combat damage another target creature would deal this turn." (Falling Timber) — CR
+/// 702.33g: the second target exists only if the spell was kicked.
+fn one_or_two_creatures_held_back(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    says_in_turn(
+        lower,
+        &[
+            "prevent all combat damage target creature would deal this turn",
+            "if this spell was kicked",
+            "prevent all combat damage another target creature would deal this turn",
+        ],
+    )
+    .then(|| {
+        let harmless = ReplacementDefinition::new(ReplacementEvent::DamageDone)
+            .damage_source_filter(TargetFilter::SelfRef)
+            .combat_scope(CombatDamageScope::CombatOnly)
+            .prevention_shield(PreventionAmount::All);
+        let creatures = step(
+            kind,
+            Effect::TargetOnly {
+                target: TargetFilter::Typed(TypedFilter::creature()),
+            },
+            Some(step(
+                kind,
+                Effect::GenericEffect {
+                    static_abilities: vec![StaticDefinition::continuous()
+                        .affected(TargetFilter::ParentTarget)
+                        .modifications(vec![ContinuousModification::GrantReplacement {
+                            replacement: Box::new(harmless),
+                        }])],
+                    duration: Some(Duration::UntilEndOfTurn),
+                    target: None,
+                    end_cost: None,
+                },
+                None,
+            )),
+        )
+        .multi_target(MultiTargetSpec::exact(QuantityExpr::Sum {
+            exprs: vec![
+                QuantityExpr::Fixed { value: 1 },
+                QuantityExpr::Ref {
+                    qty: QuantityRef::KickerCount,
+                },
+            ],
+        }));
+        step(kind, Effect::NoOp, Some(creatures))
+    })
 }
 
 /// "Until that player's next turn, that player plays with that card revealed in their hand and

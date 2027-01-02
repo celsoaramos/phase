@@ -603,6 +603,7 @@ mod mf_cobertura_20270102_dan26;
 mod mf_cobertura_20270102_dan27;
 mod mf_cobertura_20270102_dan28;
 mod mf_cobertura_20270102_dan29;
+mod mf_cobertura_20270102_dan30;
 mod mf_cobertura_20270102_jog44a;
 mod mf_cobertura_20270102_jog44b;
 mod mf_cobertura_20270102_jog44c;

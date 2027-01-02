@@ -2791,7 +2791,7 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { defender: c }
         | FilterProp::HasAttachment { controller: c, .. }
         | FilterProp::HasAnyAttachmentOf { controller: c, .. }
-        | FilterProp::NameMatchesAnyPermanent { controller: c } => {
+        | FilterProp::NameMatchesAnyPermanent { controller: c, .. } => {
             c.as_ref().is_some_and(legacy_controller_ref)
         }
         FilterProp::AnyOf { props } => props.iter().any(legacy_filter_prop),
@@ -3147,7 +3147,7 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { defender: c }
         | FilterProp::HasAttachment { controller: c, .. }
         | FilterProp::HasAnyAttachmentOf { controller: c, .. }
-        | FilterProp::NameMatchesAnyPermanent { controller: c } => {
+        | FilterProp::NameMatchesAnyPermanent { controller: c, .. } => {
             c.as_ref().is_some_and(member_bound_controller_ref)
         }
         FilterProp::AnyOf { props } => props.iter().any(member_bound_filter_prop),

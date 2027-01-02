@@ -3887,7 +3887,9 @@ fn redirect_damage_event(
             // do nothing, so the damage stays on the original recipient.
             ApplyResult::Modified(event)
         }
-        PreventionAmount::AllBut(_) | PreventionAmount::NextInstance => {
+        PreventionAmount::AllBut(_)
+        | PreventionAmount::OnePerCounterRemoved
+        | PreventionAmount::NextInstance => {
             // CR 615.8: `NextInstance` is likewise a prevention-only amount — it
             // lowers to `ShieldKind::PreventionOneShot` and never reaches here.
             // CR 615.1a vs CR 614.9: `AllBut` is exclusively a *prevention*
@@ -4427,6 +4429,48 @@ fn damage_done_applier(
                     // must name each of them rather than re-derive one from the
                     // filter. Reflecting shields accumulate here too — only
                     // their rider stays per-event (see above + Phase D).
+                    if accumulate_batch_prevention(
+                        state,
+                        applied_key,
+                        source_id,
+                        &target,
+                        prevented_amount,
+                    ) {
+                        accumulated_in_batch = true;
+                    }
+                }
+                // CR 615.1a + CR 122.1: one +1/+1 counter of the shield's own permanent for
+                // each 1 damage.
+                PreventionAmount::OnePerCounterRemoved => {
+                    let counter = crate::types::counter::CounterType::Plus1Plus1;
+                    let held = state
+                        .objects
+                        .get(&rid.source)
+                        .and_then(|object| object.counters.get(&counter).copied())
+                        .unwrap_or(0);
+                    prevented_amount = dmg.min(held);
+                    if prevented_amount > 0 {
+                        crate::game::effects::counters::remove_counter_with_replacement(
+                            state,
+                            rid.source,
+                            counter,
+                            prevented_amount,
+                            events,
+                        );
+                    }
+                    result = if prevented_amount == dmg {
+                        ApplyResult::Prevented
+                    } else {
+                        ApplyResult::Modified(ProposedEvent::Damage {
+                            source_id,
+                            target: target.clone(),
+                            amount: dmg - prevented_amount,
+                            is_combat,
+                            source_name,
+                            source_incarnation,
+                            applied,
+                        })
+                    };
                     if accumulate_batch_prevention(
                         state,
                         applied_key,

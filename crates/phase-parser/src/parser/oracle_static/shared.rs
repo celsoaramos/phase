@@ -4390,6 +4390,187 @@ fn parse_players_cant_cast_or_play_named(text: &str) -> Option<Vec<StaticDefinit
     Some(vec![cast, play])
 }
 
+/// CR 702.16a + CR 607.2a: "~ has protection from each of the exiled card's card types." (Mirror
+/// Golem) — one grant for each card type, while the card exiled with it has that type.
+fn parse_protection_from_the_exiled_cards_types(text: &str) -> Option<Vec<StaticDefinition>> {
+    let lower = text.to_lowercase();
+    all_consuming((
+        alt((tag::<_, _, OracleError<'_>>("~"), tag("this creature"))),
+        tag(" has protection from each of the exiled card's card types"),
+        opt(nom::character::complete::char('.')),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let types = [
+        (TypeFilter::Artifact, "artifacts"),
+        (TypeFilter::Battle, "battles"),
+        (TypeFilter::Creature, "creatures"),
+        (TypeFilter::Enchantment, "enchantments"),
+        (TypeFilter::Instant, "instants"),
+        (TypeFilter::Kindred, "kindred"),
+        (TypeFilter::Land, "lands"),
+        (TypeFilter::Planeswalker, "planeswalkers"),
+        (TypeFilter::Sorcery, "sorceries"),
+    ];
+    types
+        .into_iter()
+        .map(|(card_type, quality)| {
+            let keyword = Keyword::Protection(crate::types::keywords::ProtectionTarget::CardType(
+                quality.to_string(),
+            ));
+            Some(
+                StaticDefinition::continuous()
+                    .affected(TargetFilter::SelfRef)
+                    .modifications(vec![ContinuousModification::AddKeyword { keyword }])
+                    .condition(StaticCondition::IsPresent {
+                        filter: Some(TargetFilter::And {
+                            filters: vec![
+                                TargetFilter::ExiledBySource,
+                                TargetFilter::Typed(
+                                    TypedFilter::new(card_type)
+                                        .properties(vec![FilterProp::InZone { zone: Zone::Exile }]),
+                                ),
+                            ],
+                        }),
+                    })
+                    .description(text.to_string()),
+            )
+        })
+        .collect()
+}
+
+/// CR 613.4c: "Enchanted creature gets -X/-Y. If that creature is attacking, X is the number of
+/// snow lands defending player controls. Otherwise, X is the number of snow lands its controller
+/// controls. Y is equal to X or to enchanted creature's toughness minus 1, whichever is smaller."
+/// (Snowblind) — the numbers are the creature's own, so it carries the two halves itself.
+fn parse_shrunk_by_snow_lands(text: &str) -> Option<Vec<StaticDefinition>> {
+    let lower = text.to_lowercase();
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("enchanted creature gets -x/-y. "),
+        tag("if that creature is attacking, x is the number of snow lands defending player "),
+        tag("controls. otherwise, x is the number of snow lands its controller controls. "),
+        tag("y is equal to x or to enchanted creature's toughness minus 1, "),
+        tag("whichever is smaller"),
+        opt(nom::character::complete::char('.')),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let minus = |inner| QuantityExpr::Multiply {
+        factor: -1,
+        inner: Box::new(inner),
+    };
+    let shrink = |controller, condition| {
+        let x = QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: TargetFilter::Typed(TypedFilter::land().controller(controller).properties(
+                    vec![FilterProp::HasSupertype {
+                        value: Supertype::Snow,
+                    }],
+                )),
+            },
+        };
+        let y = QuantityExpr::Min {
+            exprs: vec![
+                x.clone(),
+                QuantityExpr::Offset {
+                    inner: Box::new(QuantityExpr::Ref {
+                        qty: QuantityRef::Toughness {
+                            scope: ObjectScope::Source,
+                        },
+                    }),
+                    offset: -1,
+                },
+            ],
+        };
+        ContinuousModification::GrantStaticAbility {
+            definition: Box::new(
+                StaticDefinition::continuous()
+                    .affected(TargetFilter::SelfRef)
+                    .modifications(vec![
+                        ContinuousModification::AddDynamicToughness { value: minus(y) },
+                        ContinuousModification::AddDynamicPower { value: minus(x) },
+                    ])
+                    .condition(condition),
+            ),
+        }
+    };
+    Some(vec![StaticDefinition::continuous()
+        .affected(TargetFilter::Typed(
+            TypedFilter::creature().properties(vec![FilterProp::EnchantedBy]),
+        ))
+        .modifications(vec![
+            shrink(
+                ControllerRef::DefendingPlayer {
+                    reading: Default::default(),
+                },
+                StaticCondition::SourceIsAttacking,
+            ),
+            shrink(
+                ControllerRef::You,
+                StaticCondition::Not {
+                    condition: Box::new(StaticCondition::SourceIsAttacking),
+                },
+            ),
+        ])
+        .description(text.to_string())])
+}
+
+/// CR 101.2 + CR 201.2 + CR 305.1: "Spells with the chosen names can't be cast and lands with the
+/// chosen names can't be played." (Null Chamber) and "Players can't play nonbasic lands with the
+/// same name as a nontoken permanent." (Cornered Market).
+fn parse_chosen_or_shared_names_cant_be_played(text: &str) -> Option<Vec<StaticDefinition>> {
+    let lower = text.to_lowercase();
+    let lower = lower.trim().trim_end_matches('.');
+    let no_land = |filter: TargetFilter| {
+        StaticDefinition::new(StaticMode::Other("CantPlayLand".to_string()))
+            .affected(filter)
+            .description(text.to_string())
+    };
+    let (_, shared) = all_consuming(alt((
+        value(
+            false,
+            (
+                tag::<_, _, OracleError<'_>>("spells with the chosen names can't be cast"),
+                tag(" and lands with the chosen names can't be played"),
+            ),
+        ),
+        value(
+            true,
+            (
+                tag("players can't play nonbasic lands with the same name as "),
+                tag("a nontoken permanent"),
+            ),
+        ),
+    )))
+    .parse(lower)
+    .ok()?;
+    if shared {
+        return Some(vec![no_land(TargetFilter::Typed(
+            TypedFilter::new(TypeFilter::Land).properties(vec![
+                FilterProp::NotSupertype {
+                    value: Supertype::Basic,
+                },
+                FilterProp::NameMatchesAnyPermanent {
+                    controller: None,
+                    nontoken: true,
+                },
+            ]),
+        ))]);
+    }
+    let who = crate::types::statics::ProhibitionScope::AllPlayers;
+    Some(vec![
+        StaticDefinition::new(StaticMode::CantBeCast { who })
+            .affected(TargetFilter::HasChosenName)
+            .description(text.to_string()),
+        no_land(TargetFilter::And {
+            filters: vec![
+                TargetFilter::Typed(TypedFilter::new(TypeFilter::Land)),
+                TargetFilter::HasChosenName,
+            ],
+        }),
+    ])
+}
+
 /// CR 406.3 + CR 406.6 + CR 305.1: "Each player may look at cards they exiled
 /// with ~, and they may play lands and cast spells from among those cards."
 /// (Shared Fate) is two statics in one sentence: a look permission over the face-down
@@ -4676,6 +4857,15 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     }
 
     if let Some(defs) = parse_players_cant_cast_or_play_named(&stripped) {
+        return defs;
+    }
+    if let Some(defs) = parse_chosen_or_shared_names_cant_be_played(&stripped) {
+        return defs;
+    }
+    if let Some(defs) = parse_protection_from_the_exiled_cards_types(&stripped) {
+        return defs;
+    }
+    if let Some(defs) = parse_shrunk_by_snow_lands(&stripped) {
         return defs;
     }
 

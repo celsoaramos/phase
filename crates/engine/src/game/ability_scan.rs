@@ -7252,7 +7252,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         FilterProp::AttackedThisTurn { defender } => {
             defender.as_ref().map_or(Axes::NONE, scan_controller_ref)
         }
-        FilterProp::NameMatchesAnyPermanent { controller } => {
+        FilterProp::NameMatchesAnyPermanent { controller, .. } => {
             controller.as_ref().map_or(Axes::NONE, scan_controller_ref)
         }
 

@@ -42522,7 +42522,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         }
         | FilterProp::HasAttachment { controller, .. }
         | FilterProp::HasAnyAttachmentOf { controller, .. }
-        | FilterProp::NameMatchesAnyPermanent { controller } => controller
+        | FilterProp::NameMatchesAnyPermanent { controller, .. } => controller
             .as_ref()
             .is_some_and(|x| controller_ref_reads_chosen_target(x, read)),
         FilterProp::CanEnchant { target: filter }
@@ -46044,6 +46044,21 @@ fn cant_cast_filter_matches_for(
             | ChosenAttribute::Devoured(_)
             | ChosenAttribute::NotedManaSpent(_) => false,
         }),
+        // CR 201.2: "the same name as a nontoken permanent" (Cornered Market) asks about the
+        // board, which a record of the spell alone can't answer.
+        TargetFilter::Typed(typed)
+            if typed
+                .properties
+                .iter()
+                .any(|prop| matches!(prop, FilterProp::NameMatchesAnyPermanent { .. })) =>
+        {
+            super::filter::matches_target_filter(
+                state,
+                spell_obj.id,
+                filter,
+                &super::filter::FilterContext::from_source(state, source_obj.id),
+            )
+        }
         // Everything else — including IsChosenColor / IsChosenCardType properties —
         // flows through the shared source-aware typed-filter conjunction.
         _ => super::filter::spell_object_matches_filter_with_announced_x(

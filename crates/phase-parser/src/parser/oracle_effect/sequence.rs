@@ -14789,7 +14789,7 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
             Some(ContinuationAst::DigFromAmong {
                 quantity: PutCount::up(1),
                 filter: TargetFilter::Typed(TypedFilter::default().properties(vec![
-                    FilterProp::NameMatchesAnyPermanent { controller: None },
+                    FilterProp::NameMatchesAnyPermanent { controller: None, nontoken: false },
                 ])),
                 destination: Some(Zone::Battlefield),
                 rest_destination: None,
@@ -23774,7 +23774,10 @@ mod tests {
                 selection: Default::default(),
                 quantity: PutCount::up(1),
                 filter: TargetFilter::Typed(TypedFilter::default().properties(vec![
-                    FilterProp::NameMatchesAnyPermanent { controller: None },
+                    FilterProp::NameMatchesAnyPermanent {
+                        controller: None,
+                        nontoken: false
+                    },
                 ])),
                 destination: Some(Zone::Battlefield),
                 rest_destination: None,

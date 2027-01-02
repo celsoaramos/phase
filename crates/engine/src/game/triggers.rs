@@ -21950,7 +21950,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         }
         FilterProp::HasAttachment { controller, .. }
         | FilterProp::HasAnyAttachmentOf { controller, .. }
-        | FilterProp::NameMatchesAnyPermanent { controller } => controller
+        | FilterProp::NameMatchesAnyPermanent { controller, .. } => controller
             .as_ref()
             .is_some_and(|controller| controller_ref_binding_diverges(controller, reader)),
         FilterProp::CountersPutOnThisTurn { actor, .. } => count_scope_binding_diverges(actor),

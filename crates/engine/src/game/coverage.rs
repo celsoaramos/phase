@@ -1247,7 +1247,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::SameNameAsParentTarget => parts.push("same name as parent target".into()),
             FilterProp::SameNameAsExiledBySource => parts.push("same name as exiled card".into()),
             FilterProp::ExiledWithSource => parts.push("exiled with this source".into()),
-            FilterProp::NameMatchesAnyPermanent { controller } => match controller {
+            FilterProp::NameMatchesAnyPermanent { controller, .. } => match controller {
                 Some(c) => parts.push(format!("name matches {} permanent", fmt_controller(c))),
                 None => parts.push("name matches any permanent".into()),
             },

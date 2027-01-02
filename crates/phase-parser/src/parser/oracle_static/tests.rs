@@ -27059,6 +27059,11 @@ fn cant_cast_instant_or_sorcery_spells() {
             who: ProhibitionScope::Controller,
         }
     );
+    assert!(
+        matches!(&def.affected, Some(TargetFilter::Or { filters }) if filters.len() == 2),
+        "{:?}",
+        def.affected
+    );
 }
 
 #[test]
@@ -28209,14 +28214,9 @@ fn cant_cast_spells_with_odd_mana_values() {
 
 #[test]
 fn cant_cast_by_paying_alternative_costs() {
-    // CR 101.2: "can't cast spells by paying alternative costs"
-    let def = parse_static_line("Players can't cast spells by paying alternative costs.").unwrap();
-    assert_eq!(
-        def.mode,
-        StaticMode::CantBeCast {
-            who: ProhibitionScope::AllPlayers,
-        }
-    );
+    // CR 101.2: the prohibition names how the spell is paid for, which no spell filter reads; an
+    // unfiltered static would lock out every spell.
+    assert!(parse_static_line("Players can't cast spells by paying alternative costs.").is_none());
 }
 
 #[test]

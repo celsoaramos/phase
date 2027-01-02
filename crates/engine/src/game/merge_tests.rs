@@ -870,7 +870,10 @@ fn absorbed_component_is_not_an_independent_permanent() {
         Zone::Hand,
     );
     let filter = TargetFilter::Typed(TypedFilter::card().properties(vec![
-        FilterProp::NameMatchesAnyPermanent { controller: None },
+        FilterProp::NameMatchesAnyPermanent {
+            controller: None,
+            nontoken: false,
+        },
     ]));
     let ctx = FilterContext::from_source_with_controller(probe, p0);
     assert!(
