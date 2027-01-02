@@ -255,6 +255,22 @@ fn parse_vote_block_body_ir(text: &str, kind: AbilityKind, ctx: &ParseContext) -
     let mut pre_vote_choose: Option<ChoiceType> = None;
     let mut walk = i.trim_start();
     while !walk.is_empty() {
+        // CR 121.1 + CR 608.2c: "For each card drawn this way, discard a card"
+        // after a choice's draw (Messenger Jays) follows that draw, reading
+        // the number of cards it actually drew; a choice with no votes drew
+        // nothing, so its rider never runs.
+        if let Some((rest, rider)) = parse_drawn_this_way_rider(walk, kind) {
+            let draw = slots
+                .iter_mut()
+                .flatten()
+                .map(|slot| &mut slot.value)
+                .find(|body| {
+                    matches!(&*body.effect, Effect::Draw { .. }) && body.sub_ability.is_none()
+                })?;
+            draw.sub_ability = Some(Box::new(rider));
+            walk = rest.trim_start();
+            continue;
+        }
         // CR 701.38 (Council's dilemma) + CR 608.2c: conjoined dual-suffix
         // clause — "Each [subject] [verb-A] for each <a> vote and [verb-B] for
         // each <b> vote" (Capital Punishment). Tried before the single-suffix
@@ -1485,6 +1501,37 @@ fn parse_conjoined_suffix_clauses<'a>(
         return None;
     }
     Some((rest, pairs))
+}
+
+/// CR 121.1 + CR 608.2c: a "For each card drawn this way, <effect>." sentence.
+/// The parsed repetition reads the count of the event around it; following a
+/// vote's draw, it reads that draw's own count instead.
+fn parse_drawn_this_way_rider(input: &str, kind: AbilityKind) -> Option<(&str, AbilityDefinition)> {
+    tag_no_case::<_, _, OracleError<'_>>("for each card drawn this way, ")
+        .parse(input)
+        .ok()?;
+    let (sentence, rest) = read_sentence(input);
+    let mut rider = parse_effect_chain_with_context_and_provenance(
+        sentence,
+        kind,
+        &mut ParseContext::default(),
+    )
+    .value;
+    let repeat = rider.repeat_for.as_mut()?;
+    if !matches!(
+        repeat,
+        QuantityExpr::Ref {
+            qty: QuantityRef::EventContextAmount
+        }
+    ) || matches!(&*rider.effect, Effect::Unimplemented { .. })
+    {
+        return None;
+    }
+    *repeat = QuantityExpr::Ref {
+        qty: QuantityRef::PreviousEffectCount,
+    };
+    rider.sub_link = crate::types::ability::SubAbilityLink::SequentialSibling;
+    Some((rest, rider))
 }
 
 /// CR 120.1 + CR 701.38: Match a trailing "for each <choice> vote[s]" suffix,
