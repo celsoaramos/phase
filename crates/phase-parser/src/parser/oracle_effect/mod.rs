@@ -38675,6 +38675,90 @@ fn try_synthesize_shared_amount_target_leg(
     effect_has_stack_target_declaration(&leg).then_some(leg)
 }
 
+/// CR 120.1 + CR 608.2c: an object-recipient damage instruction whose second
+/// recipient is the CONTROLLER of that object, named by a player anaphor and
+/// sharing the fronted verb, amount and source — "deals damage to that creature
+/// and that player equal to the revealed card's mana value" (Friendly Fire,
+/// after the amount is fronted). The leg is built from the primary's amount and
+/// source; its recipient is the primary object's controller, the same binding
+/// the two-amount form "… and 3 damage to that player" gets.
+///
+/// Outside a trigger, "that creature" reaches this point as the unresolved
+/// `TriggeringSource` placeholder the chunk loop later rebinds to the parent
+/// target; inside one it names the triggering object, whose controller this
+/// leg does not express, so it declines there.
+fn try_synthesize_shared_amount_controller_leg(
+    primary: &Effect,
+    sub_text: &str,
+    in_trigger: bool,
+) -> Option<Effect> {
+    let Effect::DealDamage {
+        amount,
+        target,
+        damage_source,
+        ..
+    } = primary
+    else {
+        return None;
+    };
+    let names_announced_object = match target {
+        TargetFilter::ParentTarget | TargetFilter::Typed(_) => true,
+        TargetFilter::TriggeringSource => !in_trigger,
+        _ => false,
+    };
+    if !names_announced_object {
+        return None;
+    }
+    let tail_lower = sub_text.trim().trim_end_matches('.').to_lowercase();
+    all_consuming(alt((
+        tag::<_, _, OracleError<'_>>("that player"),
+        tag("its controller"),
+        tag("that creature's controller"),
+        tag("that permanent's controller"),
+    )))
+    .parse(tail_lower.as_str())
+    .ok()?;
+    Some(Effect::DealDamage {
+        amount: amount.clone(),
+        target: TargetFilter::ParentTargetController,
+        damage_source: *damage_source,
+        excess: None,
+    })
+}
+
+/// CR 120.1: "deals damage to <A> and <B> equal to <amount>" names the amount
+/// AFTER both recipients (Friendly Fire). Fronts it — "deals damage equal to
+/// <amount> to <A> and <B>" — so the ordinary amount-first grammar and its
+/// shared-amount second leg read the clause. Declines unless exactly one
+/// " and " joins the two recipients.
+fn trailing_shared_amount_damage_rewrite(lower: &str) -> Option<String> {
+    let (_, (head, recipients, amount)) = (
+        terminated(
+            take_until::<_, _, OracleError<'_>>(" damage to "),
+            tag(" damage to "),
+        ),
+        terminated(take_until(" equal to "), tag(" equal to ")),
+        nom::combinator::rest,
+    )
+        .parse(lower)
+        .ok()?;
+    let head_is_verb = alt((tag::<_, _, OracleError<'_>>("deals"), tag("deal")))
+        .parse(head.rsplit(' ').next()?)
+        .is_ok_and(|(rest, _)| rest.is_empty());
+    let (_, (first, second)) = nom_primitives::split_once_on(recipients, " and ").ok()?;
+    if !head_is_verb
+        || first.is_empty()
+        || second.is_empty()
+        || scan_contains_phrase(second, "and")
+        || scan_contains_phrase(amount, "to")
+    {
+        return None;
+    }
+    Some(format!(
+        "{head} damage equal to {amount} to {first} and {second}"
+    ))
+}
+
 #[cfg(test)]
 fn try_split_damage_compound(text: &str, ctx: &mut ParseContext) -> Option<ParsedEffectClause> {
     try_split_damage_compound_with_damage_context(text, ctx, DamageTargetContext::FreshClause)
@@ -39028,6 +39112,9 @@ fn try_split_damage_compound_with_damage_context(
     if !scan_contains_phrase(&lower, "and") {
         return None;
     }
+    if let Some(rewritten) = trailing_shared_amount_damage_rewrite(&lower) {
+        return try_split_damage_compound_with_damage_context(&rewritten, ctx, damage_context);
+    }
     if let Some(rewritten) = shared_amount_mass_damage_rewrite(&lower) {
         let mut clause =
             try_split_damage_compound_with_damage_context(&rewritten, ctx, damage_context)?;
@@ -39162,7 +39249,14 @@ fn try_split_damage_compound_with_damage_context(
         // controls") — a verbless recipient phrase sharing the primary's verb,
         // amount, and source, synthesized from the primary rather than parsed.
         sub_clause.effect = try_synthesize_target_sweep_damage_leg(&primary_effect, sub_text, ctx)
-            .or_else(|| try_synthesize_shared_amount_target_leg(&primary_effect, sub_text, ctx))?;
+            .or_else(|| try_synthesize_shared_amount_target_leg(&primary_effect, sub_text, ctx))
+            .or_else(|| {
+                try_synthesize_shared_amount_controller_leg(
+                    &primary_effect,
+                    sub_text,
+                    ctx.in_trigger,
+                )
+            })?;
     }
 
     // If the remainder contains anaphoric references ("it", "that creature", "them"),

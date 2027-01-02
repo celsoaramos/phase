@@ -5689,6 +5689,19 @@ pub(crate) fn new_awaiting_damage_result_from_snapshots(
 
 /// CR 608.2c: Does `ability` represent a continuation portion of an already-started
 /// damage instruction (`ResumeDamageBatch` or `remaining_damage_chain` node)?
+/// CR 608.2c: whether `ability`'s next instruction is the second recipient leg
+/// of one shared-amount damage instruction ("deals damage to A and B equal to
+/// N"): both legs carry the same non-constant amount expression.
+fn next_damage_leg_shares_amount(ability: &ResolvedAbility) -> bool {
+    matches!(
+        (&ability.effect, ability.sub_ability.as_deref().map(|sub| &sub.effect)),
+        (
+            Effect::DealDamage { amount, .. },
+            Some(Effect::DealDamage { amount: next_amount, .. }),
+        ) if amount == next_amount && !matches!(amount, QuantityExpr::Fixed { .. })
+    )
+}
+
 pub(crate) fn is_damage_continuation_node(ability: &ResolvedAbility) -> bool {
     matches!(
         ability.effect,
@@ -37192,8 +37205,13 @@ fn resolve_chain_body(
     // create anaphoric referents. Suppress tap capture when the parent
     // instruction is a PayCost effect.
     let allow_taps = !matches!(ability.effect, Effect::PayCost { .. });
+    // CR 608.2c: "deals damage to that creature and that player equal to the
+    // revealed card's mana value" (Friendly Fire) is one instruction whose
+    // amount is read once; the second recipient's leg reads the amount as the
+    // first leg did, so the object the first leg damaged is not its referent.
     let event_context_object =
-        parent_referent_context(state, effect_events, allow_taps, damage_records.as_deref());
+        parent_referent_context(state, effect_events, allow_taps, damage_records.as_deref())
+            .filter(|_| !next_damage_leg_shares_amount(ability));
     // CR 608.2c + CR 614.9: the direct child reads this instruction's actual
     // delivery. Other referents and independent replacement actions stay separate.
     let damage_result = damage_records

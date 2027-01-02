@@ -3566,6 +3566,22 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
                                     remainder_lower_for_loses.as_str(),
                                 )
                                 .is_ok();
+                        // CR 120.1: "deals damage to <A> and <B> equal to <amount>"
+                        // (Friendly Fire) — both recipients share the trailing amount,
+                        // so this " and " joins two recipients of one instruction, not
+                        // two instructions. Same grammar as the damage-compound
+                        // rewrite that reads the joined sentence.
+                        let shared_trailing_damage_amount =
+                            take_till::<_, _, OracleError<'_>>(|c| c == '.')
+                                .parse(remainder_lower_for_loses.as_str())
+                                .ok()
+                                .and_then(|(_, sentence)| {
+                                    super::trailing_shared_amount_damage_rewrite(&format!(
+                                        "{} and {sentence}",
+                                        before_lower.trim()
+                                    ))
+                                })
+                                .is_some();
                         // CR 705.2 + CR 608.2c: an inline coin-flip outcome ("If you
                         // win/lose the flip, <body>") governs its whole sentence, so
                         // each " and " conjunct of the body belongs to that outcome
@@ -3610,6 +3626,7 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
                         || mass_exile_union_continuation
                         || loses_all_other_card_types_continuation
                         || shared_equal_to_quantity_conjunct
+                        || shared_trailing_damage_amount
                         || inside_prefix_comma_and_continuation
                         || coin_flip_outcome_body
                         || spellbook_draft_continuation;
