@@ -1363,6 +1363,26 @@ fn mana_type_from_word(word: &str) -> Option<crate::types::mana::ManaType> {
         .map(|(mana_type, _)| *mana_type)
 }
 
+/// CR 609.4b: Display word of a single-kind concession's input — a mana type's
+/// word, or "snow" for mana from snow sources (CR 107.4h).
+fn mana_spend_input_word(input: crate::types::ability::ManaSpendInput) -> &'static str {
+    use crate::types::ability::ManaSpendInput;
+    use crate::types::mana::ManaSupertype;
+    match input {
+        ManaSpendInput::Type(mana_type) => mana_type_word(mana_type),
+        ManaSpendInput::Supertype(ManaSupertype::Snow) => "snow",
+    }
+}
+
+fn mana_spend_input_from_word(word: &str) -> Option<crate::types::ability::ManaSpendInput> {
+    use crate::types::ability::ManaSpendInput;
+    use crate::types::mana::ManaSupertype;
+    if word == "snow" {
+        return Some(ManaSpendInput::Supertype(ManaSupertype::Snow));
+    }
+    mana_type_from_word(word).map(ManaSpendInput::Type)
+}
+
 /// The name of the `StaticMode::Other` a permanent has while it is to go back to its owner's
 /// hand during its player's next untap step (CR 502.3, Undiscovered Paradise).
 pub const RETURNS_AS_YOU_UNTAP: &str = "ReturnsAsYouUntap";
@@ -4572,7 +4592,7 @@ impl fmt::Display for StaticMode {
                         write!(f, ",anymana")?;
                     }
                     Some(crate::types::ability::ManaSpendPermission::AnyColorFrom(input)) => {
-                        write!(f, ",anycolor_from={}", mana_type_word(*input))?;
+                        write!(f, ",anycolor_from={}", mana_spend_input_word(*input))?;
                     }
                     None => {}
                 }
@@ -4694,7 +4714,7 @@ impl fmt::Display for StaticMode {
                         write!(f, ",anymana")?;
                     }
                     Some(crate::types::ability::ManaSpendPermission::AnyColorFrom(input)) => {
-                        write!(f, ",anycolor_from={}", mana_type_word(*input))?;
+                        write!(f, ",anycolor_from={}", mana_spend_input_word(*input))?;
                     }
                     None => {}
                 }
@@ -5308,7 +5328,7 @@ impl FromStr for StaticMode {
                         } else {
                             rest.iter()
                                 .find_map(|seg| seg.strip_prefix("anycolor_from="))
-                                .and_then(mana_type_from_word)
+                                .and_then(mana_spend_input_from_word)
                                 .map(crate::types::ability::ManaSpendPermission::AnyColorFrom)
                         },
                         enters_modifications: Default::default(),
@@ -5475,8 +5495,8 @@ impl FromStr for StaticMode {
                         mana_spend_permission =
                             Some(crate::types::ability::ManaSpendPermission::AnyColor);
                     } else if let Some(word) = seg.strip_prefix("anycolor_from=") {
-                        // CR 609.4b: any-color concession for one type of mana.
-                        mana_spend_permission = mana_type_from_word(word)
+                        // CR 609.4b: any-color concession for one kind of mana.
+                        mana_spend_permission = mana_spend_input_from_word(word)
                             .map(crate::types::ability::ManaSpendPermission::AnyColorFrom);
                     } else if seg == "flash" {
                         // CR 601.3b: cast-as-though-flash concession.

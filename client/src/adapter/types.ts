@@ -1206,6 +1206,8 @@ export type CoreType =
   | "Dungeon";
 
 export type ManaType = "White" | "Blue" | "Black" | "Red" | "Green" | "Colorless";
+/** CR 609.4b: the one kind of mana a single-kind spend concession relaxes — a mana type, or mana from snow sources. */
+export type ManaSpendInput = ManaType | "Snow";
 export type ConvokeMode = "Convoke" | "Waterbend" | "Improvise" | "Delve";
 /** CR 709.5b: one printed Room half's identity — the name and mana cost it
  *  contributes while unlocked (CR 709.5), and the cost its door demands to
@@ -1528,7 +1530,7 @@ export interface TopOfLibraryCastLatch {
   extra_cost?: CastExtraCost | null;
   // Mirrors the engine `ManaSpendPermission` enum (fieldless variants
   // serialize as bare strings).
-  mana_spend_permission?: "AnyTypeOrColor" | "AnyColor" | { AnyColorFrom: ManaType };
+  mana_spend_permission?: "AnyTypeOrColor" | "AnyColor" | { AnyColorFrom: ManaSpendInput };
   enters_modifications?: PendingEntersModifications;
 }
 
@@ -3122,7 +3124,7 @@ export type CastOfferKind =
       // Mirrors the engine `ManaSpendPermission` enum (fieldless variants
       // serialize as bare strings). Not consumed by the modal — the paid-cast
       // copy is fixed — but carried to mirror the serialized shape.
-      mana_spend_permission?: "AnyTypeOrColor" | "AnyColor" | { AnyColorFrom: ManaType };
+      mana_spend_permission?: "AnyTypeOrColor" | "AnyColor" | { AnyColorFrom: ManaSpendInput };
       cast_transformed?: boolean;
       // CR 601.2b: an additional mana cost the grant attaches to this cast
       // ("by paying {R}{R} in addition to its other costs", Ogre Battlecaster).

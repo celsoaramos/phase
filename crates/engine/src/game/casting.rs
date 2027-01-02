@@ -30148,6 +30148,7 @@ pub(crate) fn payment_mode_for_prepared_spell_cost(
             .all(|restriction| restriction.allows(&spell_ctx))
             && mana_source_selection_can_contribute_to_cost(
                 selection,
+                super::mana_sources::source_is_snow(state, selection.source.object_id),
                 &residual,
                 mana_spend_permission,
             )
@@ -30168,6 +30169,7 @@ pub(crate) fn payment_mode_for_prepared_spell_cost(
 /// can pay any unpaid part of a prepared spell's exact residual cost.
 fn mana_source_selection_can_contribute_to_cost(
     selection: &ManaSourceSelection,
+    source_is_snow: bool,
     cost: &ManaCost,
     mana_spend_permission: Option<crate::types::mana::ManaSpendPolicy>,
 ) -> bool {
@@ -30179,9 +30181,10 @@ fn mana_source_selection_can_contribute_to_cost(
     }
     let pays = |required| {
         let accepts = |actual| {
+            // CR 107.4h + CR 609.4b: a snow-only concession reads the row's source.
             mana_spend_permission
                 .unwrap_or_default()
-                .accepts(actual, required)
+                .accepts_provenance(actual, source_is_snow, required)
         };
         match selection.output {
             ManaSourceOutput::Concrete(output) => {

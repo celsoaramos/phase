@@ -4995,6 +4995,10 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
             tag("play lands and cast noncreature spells from among "),
         ),
         value((CardPlayMode::Play, None), tag("play ")),
+        // CR 601.2a: "cast spells from among cards in exile your opponents own
+        // with ice counters on them" (Draugr Necromancer) — the cast-only long
+        // form; the pool's cards follow "from among".
+        value((CardPlayMode::Cast, None), tag("cast spells from among ")),
         value((CardPlayMode::Cast, None), tag("cast ")),
     ))
     .parse(rest)
@@ -5012,9 +5016,15 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
             Ok((_, (head, tail))) => (head, tail, false),
             Err(_) => match nom_primitives::split_once_on(rest, " in exile") {
                 Ok((_, (head, tail))) => {
-                    let tail = tail.trim_end().trim_end_matches('.');
-                    in_exile_filter = format!("{head}{tail}");
-                    (in_exile_filter.as_str(), "", false)
+                    // The filter resumes after the zone anchor and runs to the
+                    // first rider (", and you may spend mana …") or the
+                    // sentence end; the riders stay trailing.
+                    let (trailing, tail) =
+                        take_till::<_, _, OracleError<'_>>(|c| c == ',' || c == '.')
+                            .parse(tail)
+                            .ok()?;
+                    in_exile_filter = format!("{head}{}", tail.trim_end());
+                    (in_exile_filter.as_str(), trailing, false)
                 }
                 Err(_) => {
                     let (trailing, head) =

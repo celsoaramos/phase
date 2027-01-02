@@ -116,6 +116,11 @@ impl ManaTypeSet {
         Self(self.0 | other.0)
     }
 
+    /// Every mana type in this set but not in `other`.
+    pub const fn difference(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+
     /// CR 105.1: the colored members only. Colorless is a type of mana
     /// (CR 106.1b) but not a color, so a clause that asks for mana *colors*
     /// (Exotic Orchard, Fellwar Stone) never offers it.

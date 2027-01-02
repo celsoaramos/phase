@@ -1295,7 +1295,7 @@ pub(crate) fn reduce_cost_by_pool_with_fundability(
                 filtered_single_policy(&requirement, mana_spend_permission)
             {
                 return pool.count_where(|unit| {
-                    policy.accepts(unit.color, color) && spell_permits_unit(spell, unit)
+                    policy.accepts_unit(unit, color) && spell_permits_unit(spell, unit)
                 }) > 0;
             }
             hybrid_halves(requirement).is_some_and(|(a, b)| {
@@ -1804,8 +1804,8 @@ impl PaymentContinuation<'_> {
                     !unit.is_convoke_payment()
                         && spell_permits_unit(spell, unit)
                         && self.quality_demand.preserves_after(pool, unit, spell)
-                        && (policy.accepts(unit.color, colors.0)
-                            || policy.accepts(unit.color, colors.1))
+                        && (policy.accepts_unit(unit, colors.0)
+                            || policy.accepts_unit(unit, colors.1))
                 })
             })
             .map(|(_, unit)| unit.color);
@@ -1822,6 +1822,7 @@ impl PaymentContinuation<'_> {
                 color,
                 colors,
                 spell,
+                mana_spend_permission,
                 pins,
                 self.quality_demand,
             ) else {
@@ -2305,14 +2306,13 @@ fn reduce_cost_by_pool_from(
         let hybrid_halves = hybrid_halves(shard_to_mana_type(shard));
         if let Some(((a, b), accepts)) = hybrid_halves.zip(fundable).filter(|((a, b), _)| {
             let policy = mana_spend_permission.unwrap_or_default();
-            let substitutions = policy.substitutions_for(&[*a, *b]);
             (!any_color || policy.has_filtered_inputs())
                 && scratch.count_where(|unit| {
                     is_eligible_color_unit(unit, *a, spell)
                         || is_eligible_color_unit(unit, *b, spell)
                         || (!unit.is_convoke_payment()
                             && spell_permits_unit(spell, unit)
-                            && substitutions.contains(unit.color))
+                            && (policy.accepts_unit(unit, *a) || policy.accepts_unit(unit, *b)))
                 }) > 0
         }) {
             #[cfg(test)]
@@ -2330,8 +2330,16 @@ fn reduce_cost_by_pool_from(
                 let mut branch = scratch.clone();
                 #[cfg(test)]
                 record_hybrid_work(HybridWorkEvent::ReducerAlternativeClone);
-                if spend_hybrid_color(&mut branch, color, (a, b), spell, &[], quality_demand)
-                    .is_none()
+                if spend_hybrid_color(
+                    &mut branch,
+                    color,
+                    (a, b),
+                    spell,
+                    mana_spend_permission,
+                    &[],
+                    quality_demand,
+                )
+                .is_none()
                 {
                     continue;
                 }
@@ -3722,7 +3730,15 @@ pub fn compute_phyrexian_shards(
                         life_budget,
                         &mut preferred_hybrid_colors,
                     );
-                    let _ = spend_hybrid_color(&mut sim, color, (a, b), spell, &[], quality_demand);
+                    let _ = spend_hybrid_color(
+                        &mut sim,
+                        color,
+                        (a, b),
+                        spell,
+                        mana_spend_permission,
+                        &[],
+                        quality_demand,
+                    );
                 }
             }
             ShardRequirement::Phyrexian(color) => {
@@ -3886,6 +3902,7 @@ pub fn compute_phyrexian_shards(
                         selected,
                         (ManaType::Colorless, color),
                         spell,
+                        mana_spend_permission,
                         &[],
                         quality_demand,
                     );
@@ -4885,7 +4902,7 @@ fn filtered_single_payments<'a>(
         spend_for_required_type(&mut branch, required, spell, Some(policy), pins, quality)
             .map(|unit| (branch, unit));
     payment_unit_branches(pool, pins, preferred, move |shape| {
-        policy.accepts(shape.color, required)
+        policy.accepts_unit(shape, required)
             && !shape.is_convoke_payment()
             && spell_permits_unit(spell, shape)
     })
@@ -4955,14 +4972,21 @@ fn spend_hybrid_color(
     actual: ManaType,
     requirements: (ManaType, ManaType),
     spell: Option<&PaymentContext<'_>>,
+    permission: Option<ManaSpendPolicy>,
     pins: &[ManaPipId],
     quality_demand: SourceQualityDemand,
 ) -> Option<ManaUnit> {
     if actual == requirements.0 || actual == requirements.1 {
         spend_eligible(pool, actual, spell, pins, quality_demand)
     } else {
+        // CR 107.4h + CR 609.4b: a substitute unit must itself be permitted —
+        // a snow-only concession accepts only units a snow source produced.
+        let policy = permission.unwrap_or_default();
         spend_color_prefer_non_z(pool, actual, pins, quality_demand, spell, |unit| {
-            !unit.is_convoke_payment() && spell_permits_unit(spell, unit)
+            !unit.is_convoke_payment()
+                && spell_permits_unit(spell, unit)
+                && (policy.accepts_unit(unit, requirements.0)
+                    || policy.accepts_unit(unit, requirements.1))
         })
     }
 }
@@ -4978,9 +5002,16 @@ fn spend_any_for_required_colors(
     quality_demand: SourceQualityDemand,
 ) -> Option<ManaUnit> {
     let substitutions = policy.substitutions_for(required_colors);
-    if substitutions != ManaType::ALL.into_iter().collect() {
+    // CR 107.4h + CR 609.4b: a substitute that depends on snow provenance is
+    // decided unit by unit, like a filtered type set.
+    let permits = |unit: &ManaShape| {
+        required_colors
+            .iter()
+            .any(|&required| policy.accepts_unit(unit, required))
+    };
+    if substitutions != ManaType::ALL.into_iter().collect() || policy.reads_snow_provenance() {
         let accepts = |pool: &ManaPool, unit: &ManaShape| {
-            (required_colors.contains(&unit.color) || substitutions.contains(unit.color))
+            permits(unit)
                 && !unit.is_convoke_payment()
                 && spell_permits_unit(spell, unit)
                 && quality_demand.preserves_after(pool, unit, spell)
@@ -5004,7 +5035,7 @@ fn spend_any_for_required_colors(
         for color in substitutions.iter() {
             if let Some(unit) =
                 spend_color_prefer_non_z(pool, color, pins, quality_demand, spell, |unit| {
-                    !unit.is_convoke_payment() && spell_permits_unit(spell, unit)
+                    permits(unit) && !unit.is_convoke_payment() && spell_permits_unit(spell, unit)
                 })
             {
                 return Some(unit);
