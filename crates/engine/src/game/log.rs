@@ -6,7 +6,7 @@ use crate::game::planechase::PlanarDieFace;
 use crate::types::ability::{AbilityTag, TargetRef};
 use crate::types::contest::{ContestKind, ContestOutcome, ContestResult};
 use crate::types::events::{GameEvent, PlayerActionKind};
-use crate::types::game_state::{GameState, StackObjectClass, ZoneChangeRecord};
+use crate::types::game_state::{GameState, StackEntryKind, StackObjectClass, ZoneChangeRecord};
 use crate::types::identifiers::ObjectId;
 use crate::types::log::{
     GameLogEntry, LogBoundary, LogCategory, LogImportance, LogPresentation, LogSegment, LogTone,
@@ -65,6 +65,7 @@ pub fn resolve_log_entries(
                 && !is_concealed_move(events, index, &batch, after))
             .then(|| {
                 let mut segments = format_segments(event, after);
+                name_sourceless_trigger(&mut segments, events, index, before);
                 name_ability_entries_by_source(&mut segments, before, after);
                 name_at_event_time(&mut segments, &batch, index + 1);
                 (!segments.is_empty()).then(|| GameLogEntry {
@@ -806,6 +807,47 @@ fn should_exclude_event(event: &GameEvent) -> bool {
         // not be narrated as an attack against the default defender.
         GameEvent::AttackersDeclared { attacker_ids, .. } if attacker_ids.is_empty() => true,
         _ => false,
+    }
+}
+
+/// CR 725.2 + CR 728.1 + CR 702.179d: the monarch's draw, rad counters and speed are
+/// triggered abilities with no source, so no object names them. Their stack entry carries
+/// the name a viewer sees. The entry is the one the batch finishes resolving next, or,
+/// with a resolution that paused, the topmost one on the stack.
+fn name_sourceless_trigger(
+    segments: &mut [LogSegment],
+    events: &[GameEvent],
+    index: usize,
+    before: &GameState,
+) {
+    let Some(GameEvent::EffectResolved { source_id, .. }) = events.get(index) else {
+        return;
+    };
+    if before.objects.contains_key(source_id) || before.lki_cache.contains_key(source_id) {
+        return;
+    }
+    let resolving = events[index..].iter().find_map(|event| match event {
+        GameEvent::StackResolved { object_id, .. } => Some(*object_id),
+        _ => None,
+    });
+    let name = before
+        .stack
+        .iter()
+        .rev()
+        .find_map(|entry| match &entry.kind {
+            StackEntryKind::TriggeredAbility { source_name, .. }
+                if entry.source_id == *source_id
+                    && !source_name.is_empty()
+                    && resolving.is_none_or(|id| id == entry.id) =>
+            {
+                Some(source_name.clone())
+            }
+            _ => None,
+        });
+    if let (Some(name), Some(LogSegment::CardName { name: shown, .. })) =
+        (name, segments.first_mut())
+    {
+        *shown = name;
     }
 }
 

@@ -24,6 +24,7 @@
 use engine::game::scenario::{GameScenario, P0, P1};
 use engine::types::actions::GameAction;
 use engine::types::game_state::StackEntryKind;
+use engine::types::log::LogSegment;
 use engine::types::phase::Phase;
 
 /// The `source_name` of the single triggered ability on the stack.
@@ -120,5 +121,50 @@ fn the_speed_increase_trigger_names_its_own_source() {
         "Start your engines!",
         "CR 702.179d's ability has no source object, so it names itself — \
          otherwise the client has to invent a name"
+    );
+}
+
+/// The log line of the resolution. 02/01/2027 (report 619b0037): the monarch's draw read
+/// "(unknown #0)'s effect resolves", because the line looked for a source object.
+#[test]
+fn the_monarch_draw_is_named_in_the_log() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_card_to_library_top(P0, "Forest");
+    let mut runner = scenario.build();
+    runner.state_mut().monarch = Some(P0);
+    runner.advance_to_end_step();
+    let hand = runner.state().players[0].hand.len();
+    let mut lines: Vec<String> = Vec::new();
+    for _ in 0..2 {
+        let result = runner.act(GameAction::PassPriority).expect("a legal pass");
+        lines.extend(result.log_entries.iter().map(|entry| {
+            entry
+                .segments
+                .iter()
+                .map(|segment| match segment {
+                    LogSegment::Text(text) => text.clone(),
+                    LogSegment::CardName { name, .. } | LogSegment::PlayerName { name, .. } => {
+                        name.clone()
+                    }
+                    other => format!("{other:?}"),
+                })
+                .collect::<String>()
+        }));
+    }
+    assert_eq!(
+        runner.state().players[0].hand.len(),
+        hand + 1,
+        "the monarch drew"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line == "The Monarch's effect resolves"),
+        "{lines:?}"
+    );
+    assert!(
+        !lines.iter().any(|line| line.contains("unknown")),
+        "{lines:?}"
     );
 }
