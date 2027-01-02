@@ -83935,10 +83935,10 @@ fn assimilate_without_a_card_or_permanent_operand_stays_unimplemented() {
 #[test]
 fn possessive_search_zone_lists_remain_unimplemented() {
     const CASES: &[(&str, &str)] = &[
-        (
-            "Invasive Surgery",
-            "Counter target sorcery spell.\nDelirium — If there are four or more card types among cards in your graveyard, search the graveyard, hand, and library of that spell's controller for any number of cards with the same name as that spell, exile those cards, then that player shuffles.",
-        ),
+        // Fork: Invasive Surgery left this list — "that spell's controller"
+        // names the player whose graveyard, hand, and library are searched,
+        // and "the same name as that spell" reads the countered spell
+        // (`mf_cobertura_20270102_jog44b`).
         // Fork: Lobotomy left this list — "the chosen card" now names the card
         // its reveal choice publishes, so its mandatory "all cards" sweep lowers
         // to `ChangeZoneAll { SameNameAsParentTarget }` (never SearchLibrary).

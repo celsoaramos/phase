@@ -2888,7 +2888,7 @@ fn parse_if_revealed_card_type_conditional(text: &str) -> Option<(AbilityConditi
         let (rest, _) = if active {
             tag::<_, _, OracleError<'_>>(" this way").parse(rest)?
         } else {
-            tag::<_, _, OracleError<'_>>(" is revealed this way").parse(rest)?
+            parse_is_or_was_revealed_this_way(rest)?
         };
         Ok((rest, (type_filters, additional_filter)))
     })?;
@@ -3221,6 +3221,17 @@ fn parse_if_no_revealed_cards_type_conditional(text: &str) -> Option<(AbilityCon
     ))
 }
 
+/// CR 701.20a: the passive anchor of a "this way" reveal gate, in either tense
+/// — "is revealed this way" (Delver of Secrets) or "was revealed this way"
+/// (Stomping Slabs: "If a card named Stomping Slabs was revealed this way").
+fn parse_is_or_was_revealed_this_way(input: &str) -> OracleResult<'_, &str> {
+    alt((
+        tag::<_, _, OracleError<'_>>(" is revealed this way"),
+        tag(" was revealed this way"),
+    ))
+    .parse(input)
+}
+
 /// CR 701.20a + CR 608.2c: `"If a <card description> is revealed this way, …"`
 /// whose description names no card type ("If a card with the chosen name is
 /// revealed this way" — Isperia the Inscrutable, Denied!). The preceding reveal
@@ -3236,12 +3247,13 @@ fn parse_if_revealed_card_matches_conditional(text: &str) -> Option<(AbilityCond
     )
         .parse(lower.as_str())
         .ok()?;
-    let (after_desc_lower, _) = take_until::<_, _, OracleError<'_>>(" is revealed this way")
-        .parse(desc_lower)
-        .ok()?;
-    let (remainder_lower, _) = tag::<_, _, OracleError<'_>>(" is revealed this way")
-        .parse(after_desc_lower)
-        .ok()?;
+    let (after_desc_lower, _) = alt((
+        take_until::<_, _, OracleError<'_>>(" is revealed this way"),
+        take_until(" was revealed this way"),
+    ))
+    .parse(desc_lower)
+    .ok()?;
+    let (remainder_lower, _) = parse_is_or_was_revealed_this_way(after_desc_lower).ok()?;
     let from_desc = pair.original_remainder(desc_lower)?;
     let after_desc = pair.original_remainder(after_desc_lower)?;
     let description = from_desc.strip_suffix(after_desc)?; // allow-noncombinator: split at a TextPair-mapped boundary, as parse_you_reveal_this_way_condition does

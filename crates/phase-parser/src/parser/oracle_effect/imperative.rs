@@ -4835,15 +4835,22 @@ pub(super) fn try_parse_multi_zone_same_name_exile(
     fn run(
         input: &str,
     ) -> Result<(&str, (ControllerRef, MultiZoneExileQuantifier)), nom::Err<OracleError<'_>>> {
+        fn zone_words(input: &str) -> OracleResult<'_, &str> {
+            alt((
+                tag::<_, _, OracleError<'_>>("graveyard, hand, and library"),
+                tag("graveyard, hand and library"),
+                tag("graveyard, library, and hand"),
+                tag("hand, graveyard, and library"),
+                tag("library, graveyard, and hand"),
+            ))
+            .parse(input)
+        }
         // search <possessive> graveyard, hand, and library
+        // | search the graveyard, hand, and library of <player>
         let (input, _) = tag::<_, _, OracleError<'_>>("search ").parse(input)?;
-        let (input, owner) = parse_zone_owner_possessive(input)?;
-        let (input, _) = alt((
-            tag::<_, _, OracleError<'_>>("graveyard, hand, and library"),
-            tag("graveyard, hand and library"),
-            tag("graveyard, library, and hand"),
-            tag("hand, graveyard, and library"),
-            tag("library, graveyard, and hand"),
+        let (input, owner) = alt((
+            terminated(parse_zone_owner_possessive, zone_words),
+            preceded((tag("the "), zone_words, tag(" of ")), parse_zone_owner_of),
         ))
         .parse(input)?;
         // for <quantifier> cards with that name and exile them
@@ -4973,6 +4980,33 @@ fn parse_zone_owner_possessive(input: &str) -> OracleResult<'_, ControllerRef> {
         value(ControllerRef::Opponent, tag("target opponent's ")),
         value(ControllerRef::Opponent, tag("an opponent's ")),
         value(ControllerRef::You, tag("your ")),
+    ))
+    .parse(input)
+}
+
+/// CR 108.3 + CR 109.4: the player a post-noun "of <player>" owner phrase
+/// names — "the graveyard, hand, and library of that spell's controller"
+/// (Invasive Surgery) — as the owner axis the multi-zone filter carries: an
+/// object-relative controller or owner, or the targeted player.
+fn parse_zone_owner_of(input: &str) -> OracleResult<'_, ControllerRef> {
+    alt((
+        preceded(
+            alt((
+                tag::<_, _, OracleError<'_>>("its "),
+                tag("that spell's "),
+                tag("that card's "),
+                tag("that permanent's "),
+                tag("that creature's "),
+            )),
+            alt((
+                value(ControllerRef::ParentTargetController, tag("controller")),
+                value(ControllerRef::ParentTargetOwner, tag("owner")),
+            )),
+        ),
+        value(
+            ControllerRef::TargetPlayer,
+            alt((tag("that player"), tag("target player"))),
+        ),
     ))
     .parse(input)
 }
