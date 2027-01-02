@@ -6908,10 +6908,12 @@ fn prepare_incremental_flush(
         // — stale the moment the effect's duration expires or a later CR 613.7 timestamp wins.
         // Escalate to the full pass rather than skip. `continuous_effect_scan_zones` already
         // resolves `SpecificObject` to the object's LIVE zone, so this is the same authority
-        // the apply step uses, not a second one.
-        || active_effects.iter().any(|effect| {
+        // the apply step uses, not a second one. A stack of abilities alone holds no recipient:
+        // an effect that reaches every zone (Dune Chanter's "land cards you own that aren't on
+        // the battlefield") names nothing there, however many triggers wait.
+        || (active_effects.iter().any(|effect| {
             continuous_effect_scan_zones(state, &effect.affected_filter).contains(&Zone::Stack)
-        })
+        }) && stack_holds_an_object(state))
         // CR 612.1 + CR 400.7a: a text substitution is applied by the full-pass Layer 3
         // pre-pass only; an entrant it names (a permanent spell's text change carried
         // onto the permanent) would be reset to base here and lose it.
@@ -6983,6 +6985,17 @@ fn prepare_incremental_flush(
         recipient_ids,
         active_effects,
     })
+}
+
+/// Whether any entry of the stack is an object of its own — a spell, or a card being announced —
+/// counting the one that is resolving. An activated or triggered ability has no object row, so no
+/// continuous effect reaches it (the set the full pass's stack seed visits is the same).
+fn stack_holds_an_object(state: &GameState) -> bool {
+    state
+        .stack
+        .iter()
+        .chain(state.resolving_stack_entry.iter())
+        .any(|entry| state.objects.contains_key(&entry.id))
 }
 
 /// Decide whether an `EnteredObjects` flush must conservatively escalate to a

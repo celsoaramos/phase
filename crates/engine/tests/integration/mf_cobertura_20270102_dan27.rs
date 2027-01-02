@@ -1,10 +1,11 @@
 //! Cartas antigas: uma mágica paga com qualquer mana.
 
+use engine::game::perf_counters;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
-use engine::types::game_state::CastPaymentMode;
+use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
-use engine::types::mana::{ManaCost, ManaCostShard, ManaType};
+use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType};
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 
@@ -85,4 +86,59 @@ fn north_star_fades_with_the_turn() {
     runner.act(GameAction::PassPriority).expect("P2 passa");
     give(&mut runner, P0, pool(ManaType::Green, 1));
     assert!(!try_cast(&mut runner, blue));
+}
+
+/// CR 611.3a + CR 613.1: a Dune Chanter vale também para as cartas fora do campo, mas uma pilha só
+/// de habilidades não tem nada que ela alcance; cada ficha que entra é calculada sozinha, e não a
+/// mesa inteira de novo.
+#[test]
+fn scute_swarm_entries_stay_incremental_beside_dune_chanter() {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    libraries(&mut scenario, &[P0, P1, P2]);
+    scenario.add_creature_from_oracle(P0, "Dune Chanter", 2, 3, "Reach\nLands you control and land cards you own that aren't on the battlefield are Deserts in addition to their other types.\nLands you control have \"{T}: Add one mana of any color.\"\n{T}: Mill two cards. You gain 1 life for each land card milled this way.");
+    for _ in 0..6 {
+        scenario.add_basic_land(P0, ManaColor::Green);
+    }
+    for _ in 0..8 {
+        scenario.add_creature_from_oracle(P0, "Scute Swarm", 1, 1, "Landfall — Whenever a land you control enters, create a 1/1 green Insect creature token. If you control six or more lands, create a token that's a copy of this creature instead.");
+    }
+    let land = scenario.add_land_to_hand(P0, "Forest").id();
+    let mut runner = scenario.build();
+    let card_id = runner.state().objects[&land].card_id;
+    runner
+        .act(GameAction::PlayLand {
+            object_id: land,
+            card_id,
+        })
+        .expect("joga o terreno");
+    settle_order(&mut runner);
+    assert_eq!(runner.state().stack.len(), 8);
+    perf_counters::reset();
+    settle(&mut runner, |_| None);
+    let perf = perf_counters::snapshot();
+    let swarm = runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| runner.state().objects[id].name == "Scute Swarm")
+        .count();
+    assert_eq!(swarm, 16);
+    assert!(
+        perf.layers_incremental >= 8 && perf.layers_full_eval <= 1,
+        "incremental {}, inteira {}",
+        perf.layers_incremental,
+        perf.layers_full_eval
+    );
+    let land = &runner.state().objects[&land];
+    assert!(land.card_types.subtypes.iter().any(|kind| kind == "Desert"));
+}
+
+fn settle_order(runner: &mut GameRunner) {
+    while let WaitingFor::OrderTriggers { triggers, .. } = &runner.state().waiting_for {
+        let order = (0..triggers.len()).collect();
+        runner
+            .act(GameAction::OrderTriggers { order })
+            .expect("ordena");
+    }
 }

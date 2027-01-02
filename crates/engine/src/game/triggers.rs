@@ -20206,11 +20206,12 @@ pub(crate) fn unclaimed_trigger_events_from(
         .enumerate()
         .filter_map(|(offset, event)| {
             let position = event_start + offset;
-            let occurrence = trigger_event_occurrence(events, position);
+            // Counting the occurrence reads the whole buffer before the event, so it is asked
+            // only of an event that some claim is about.
             if !consumed.iter().any(|consumed| {
-                consumed.event == *event
-                    && consumed.occurrence == occurrence
-                    && consumed.scope.consumes(requester)
+                consumed.scope.consumes(requester)
+                    && consumed.event == *event
+                    && consumed.occurrence == trigger_event_occurrence(events, position)
             }) {
                 Some((position, event.clone()))
             } else {
